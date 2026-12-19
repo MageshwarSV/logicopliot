@@ -50,6 +50,12 @@ export interface IntakeSource {
   shipment_check: ShipmentCheck;
   /** Skipped mails of the last 24 h naming a shipment number Cargora has not seen. */
   possible_misses_today: number;
+  /** AI check: off / watch / on - asks the AI about mails no rule took (app/core/mail_ai.py). */
+  ai_check?: AiCheck;
+  /** AI answers of the last 24 h. */
+  ai_today?: Partial<Record<AiAnswer, number>>;
+  /** Suggested rules waiting for a person. */
+  suggestions_open?: number;
   approved_at: string | null;
   approved_by: string;
   last_forward_at: string | null;
@@ -94,6 +100,11 @@ export interface IntakeRule {
   approved_by?: string;
   /** Mails it matched while waiting for approval. */
   waiting_mails?: number;
+  /** Where it came from ("AI suggestion, approved by ... on ..."); "" = made by hand. */
+  origin?: string;
+  /** The last mail it took; quiet = approved, and no mail for 30 days (a clean-up candidate). */
+  last_match_at?: string | null;
+  quiet?: boolean;
 }
 
 export type RuleApproval = "off" | "new" | "approved" | "changed";
@@ -101,9 +112,11 @@ export type RuleApproval = "off" | "new" | "approved" | "changed";
 export const ATTACHMENT_TYPES = ["pdf", "excel", "word", "image", "zip"] as const;
 
 export type IntakeRuleInput = Omit<IntakeRule, "id" | "destination_email" | "each_mail_new_from" | "approval" | "approved_version"
-  | "approved_destination_email" | "approved_at" | "approved_by" | "waiting_mails">;
+  | "approved_destination_email" | "approved_at" | "approved_by" | "waiting_mails" | "origin" | "last_match_at" | "quiet">;
 
 export type ShipmentCheck = "off" | "watch" | "on";
+export type AiCheck = "off" | "watch" | "on";
+export type AiAnswer = "yes" | "no" | "unsure";
 
 export interface IntakeLog {
   id: string;
@@ -118,6 +131,9 @@ export interface IntakeLog {
   reason: string;
   /** Shipment check: same_number (held), would_hold (Watch), new_number (possible missed pre-alert). */
   flag?: "" | "same_number" | "would_hold" | "new_number";
+  /** AI check: yes / no / unsure ("" = not asked), and its reason. */
+  ai_answer?: "" | AiAnswer;
+  ai_note?: string;
   destination_email: string;
   created_at: string;
 }
@@ -146,7 +162,8 @@ export async function addSource(tenantId: string, email: string, appPassword: st
   return data;
 }
 export async function updateSource(id: string, patch: { name?: string; mode?: IntakeMode; app_password?: string; check_every_minutes?: number;
-  start_from?: string; clear_start?: boolean; shipment_type?: string; shipment_check?: ShipmentCheck }): Promise<IntakeSource> {
+  start_from?: string; clear_start?: boolean; shipment_type?: string; shipment_check?: ShipmentCheck;
+  ai_check?: AiCheck }): Promise<IntakeSource> {
   const { data } = await apiClient.patch<IntakeSource>(`/mail-intake/sources/${id}`, patch);
   return data;
 }
@@ -182,9 +199,9 @@ export async function deleteRule(id: string): Promise<void> {
   await apiClient.delete(`/mail-intake/rules/${id}`);
 }
 export async function listLog(sourceId: string, decision?: string, q?: string, period?: { since?: string; until?: string },
-  flag?: string): Promise<IntakeLog[]> {
+  flag?: string, ai?: string): Promise<IntakeLog[]> {
   const { data } = await apiClient.get<IntakeLog[]>("/mail-intake/log", { params: { source_id: sourceId, decision: decision || undefined, q: q || undefined,
-    since: period?.since, until: period?.until, flag: flag || undefined } });
+    since: period?.since, until: period?.until, flag: flag || undefined, ai: ai || undefined } });
   return data;
 }
 
@@ -298,4 +315,31 @@ export interface SuggestedRule { source_id: string; subject: string; sender: str
 
 export async function suggestRule(logId: string): Promise<SuggestedRule> {
   return (await apiClient.get<SuggestedRule>(`/mail-intake/log/${logId}/suggest-rule`)).data;
+}
+
+/** A rule Cargora suggests from 3+ pre-alerts the AI said yes to (or people forwarded by hand). */
+export interface RuleSuggestionTestRow { log_id: string; sender: string; subject: string; decision: string; at: string | null; ai_note?: string }
+export interface RuleSuggestion {
+  id: string; source_id: string; name: string;
+  senders_allowed: string[]; must_contain: string[]; never_if: string[];
+  destination_mailbox_id: string | null; destination_email: string | null;
+  examples: { log_id: string; sender: string; subject: string; at: string | null; by: string }[];
+  /** The last 14 days of the log: what it would take, how many were not forwarded, the ones the AI said no to. */
+  test: { days?: number; at?: string; matches?: number; already_forwarded?: number; new?: number;
+    ai_no?: RuleSuggestionTestRow[]; examples?: RuleSuggestionTestRow[] };
+  status: "open" | "approved" | "rejected"; rule_id: string | null; decided_by: string; decided_at: string | null; created_at: string;
+}
+export type SuggestionChanges = { destination_mailbox_id?: string; must_contain?: string[]; never_if?: string[] };
+
+export async function listSuggestions(sourceId: string, status = "open"): Promise<RuleSuggestion[]> {
+  return (await apiClient.get<RuleSuggestion[]>(`/mail-intake/sources/${sourceId}/suggestions`, { params: { status } })).data;
+}
+export async function testSuggestion(id: string, changes?: SuggestionChanges): Promise<RuleSuggestion> {
+  return (await apiClient.post<RuleSuggestion>(`/mail-intake/suggestions/${id}/test`, changes ?? {})).data;
+}
+export async function approveSuggestion(id: string, changes?: SuggestionChanges): Promise<IntakeRule> {
+  return (await apiClient.post<IntakeRule>(`/mail-intake/suggestions/${id}/approve`, changes ?? {})).data;
+}
+export async function rejectSuggestion(id: string): Promise<RuleSuggestion> {
+  return (await apiClient.post<RuleSuggestion>(`/mail-intake/suggestions/${id}/reject`)).data;
 }

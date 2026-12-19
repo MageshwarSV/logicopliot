@@ -11,10 +11,10 @@ from sqlalchemy.orm import Session
 from app.core.deps import get_db, require_role
 from app.core.mail_crypto import encrypt_secret
 from app.models.connected_mailbox import ConnectedMailbox
-from app.models.mail_intake import MailIntakeLog, MailIntakeRule, MailIntakeSource
+from app.models.mail_intake import MailIntakeLog, MailIntakeRule, MailIntakeSource, MailRuleSuggestion
 from app.models.user import SUPER_ADMIN, User
 from app.schemas.mail_intake import (IntakeLogOut, IntakeRuleIn, IntakeRuleOut, IntakeRuleUpdate, IntakeSourceIn,
-                                     IntakeSourceOut, IntakeSourceUpdate)
+                                     IntakeSourceOut, IntakeSourceUpdate, RuleSuggestionApprove, RuleSuggestionOut)
 
 router = APIRouter(prefix="/mail-intake", tags=["mail intake"])
 _testing: set[str] = set()      # sources with a "test on past days" running in this process
@@ -38,6 +38,11 @@ def _source_out(db: Session, s: MailIntakeSource) -> IntakeSourceOut:
     out.possible_misses_today = (db.query(func.count(MailIntakeLog.id))
                                  .filter(MailIntakeLog.source_id == s.id, MailIntakeLog.created_at >= since,
                                          MailIntakeLog.flag == "new_number").scalar() or 0)
+    out.ai_today = dict(db.query(MailIntakeLog.ai_answer, func.count(MailIntakeLog.id))
+                        .filter(MailIntakeLog.source_id == s.id, MailIntakeLog.created_at >= since,
+                                MailIntakeLog.ai_answer != "").group_by(MailIntakeLog.ai_answer).all())
+    out.suggestions_open = (db.query(func.count(MailRuleSuggestion.id))
+                            .filter(MailRuleSuggestion.source_id == s.id, MailRuleSuggestion.status == "open").scalar() or 0)
     if s.id in _testing:
         out.last_test = {**(s.last_test or {}), "running": True}
     from app.core.mail_intake import approval_state, rule_state, waiting_rows
@@ -50,8 +55,9 @@ def _source_out(db: Session, s: MailIntakeSource) -> IntakeSourceOut:
     return out
 
 
-def _rule_out(db: Session, r: MailIntakeRule) -> IntakeRuleOut:
-    from app.core.mail_intake import rule_state, waiting_rows
+def _rule_out(db: Session, r: MailIntakeRule, last: dict | None = None) -> IntakeRuleOut:
+    from app.core import mail_ai
+    from app.core.mail_intake import _aware, rule_state, waiting_rows
 
     out = IntakeRuleOut.model_validate(r)
     box = db.get(ConnectedMailbox, r.destination_mailbox_id)
@@ -61,6 +67,10 @@ def _rule_out(db: Session, r: MailIntakeRule) -> IntakeRuleOut:
     if r.approved_version and out.approval == "changed":
         old = db.get(ConnectedMailbox, r.approved_version.get("destination_mailbox_id"))
         out.approved_destination_email = old.email if old else None
+    out.last_match_at = (last if last is not None else mail_ai.last_match(db, [r.id])).get(r.id)
+    month_ago = datetime.now(timezone.utc) - timedelta(days=mail_ai.QUIET_DAYS)
+    out.quiet = bool(out.approval == "approved" and (_aware(r.created_at) or month_ago) <= month_ago
+                     and (out.last_match_at is None or _aware(out.last_match_at) < month_ago))
     return out
 
 
@@ -223,6 +233,8 @@ def update_source(source_id: str, payload: IntakeSourceUpdate, db: Session = Dep
                                 detail=f"A rule still forwards elsewhere ({exc.detail}) - change or switch off that rule first.")
     if data.get("shipment_check"):
         s.shipment_check = data["shipment_check"]
+    if data.get("ai_check"):
+        s.ai_check = data["ai_check"]
     if "check_every_minutes" in data:
         s.check_every_minutes = data["check_every_minutes"] or None
     if data.get("start_from") or data.get("clear_start"):
@@ -415,7 +427,10 @@ def test_past(source_id: str, days: int = Query(30, ge=1, le=60), db: Session = 
 def list_rules(source_id: str, db: Session = Depends(get_db), _: User = Depends(require_role(SUPER_ADMIN))) -> list[IntakeRuleOut]:
     rows = (db.query(MailIntakeRule).filter(MailIntakeRule.source_id == source_id)
             .order_by(MailIntakeRule.priority, MailIntakeRule.created_at).all())
-    return [_rule_out(db, r) for r in rows]
+    from app.core.mail_ai import last_match
+
+    last = last_match(db, [r.id for r in rows])
+    return [_rule_out(db, r, last) for r in rows]
 
 
 def _set_each_mail_new(r: MailIntakeRule, on: bool | None) -> None:
@@ -500,6 +515,7 @@ def delete_rule(rule_id: str, db: Session = Depends(get_db), _: User = Depends(r
 
 @router.get("/log", response_model=list[IntakeLogOut])
 def list_log(source_id: str, decision: str | None = None, q: str | None = None, flag: str | None = None,
+             ai: str | None = None,
              since: datetime | None = None, until: datetime | None = None,
              limit: int = Query(200, ge=1, le=1000), db: Session = Depends(get_db),
              _: User = Depends(require_role(SUPER_ADMIN))) -> list[IntakeLogOut]:
@@ -515,6 +531,8 @@ def list_log(source_id: str, decision: str | None = None, q: str | None = None, 
         query = query.filter(MailIntakeLog.decision == decision)
     if flag:
         query = query.filter(MailIntakeLog.flag == flag)
+    if ai:
+        query = query.filter(MailIntakeLog.ai_answer == ai)
     if q:
         like = f"%{q.strip()}%"
         query = query.filter((MailIntakeLog.subject.ilike(like)) | (MailIntakeLog.sender.ilike(like)))
@@ -644,3 +662,86 @@ def suggest_rule(log_id: str, db: Session = Depends(get_db), _: User = Depends(r
         raise HTTPException(status_code=404, detail="Mail not found in the log")
     return {"source_id": row.source_id, "subject": row.subject, "sender": row.sender,
             **suggested_rule(row.sender, row.subject)}
+
+
+# ------------------------------------------------------------------------- suggested rules (AI check)
+
+def _suggestion_out(db: Session, g: MailRuleSuggestion) -> RuleSuggestionOut:
+    out = RuleSuggestionOut.model_validate(g)
+    box = db.get(ConnectedMailbox, g.destination_mailbox_id) if g.destination_mailbox_id else None
+    out.destination_email = box.email if box else None
+    return out
+
+
+def _suggestion_or_404(db: Session, suggestion_id: str) -> MailRuleSuggestion:
+    g = db.get(MailRuleSuggestion, suggestion_id)
+    if g is None:
+        raise HTTPException(status_code=404, detail="Suggested rule not found")
+    return g
+
+
+@router.get("/sources/{source_id}/suggestions", response_model=list[RuleSuggestionOut])
+def list_suggestions(source_id: str, status_: str = Query("open", alias="status"), db: Session = Depends(get_db),
+                     _: User = Depends(require_role(SUPER_ADMIN))) -> list[RuleSuggestionOut]:
+    """Suggested rules of one mailbox (open / approved / rejected / all), newest first. Looks for new ones first:
+    3+ pre-alerts the AI said yes to (or people forwarded by hand) from one sender with the same subject words."""
+    from app.core import mail_ai
+
+    s = _source_or_404(db, source_id)
+    mail_ai.refresh_suggestions(db, s)
+    q = db.query(MailRuleSuggestion).filter(MailRuleSuggestion.source_id == s.id)
+    if status_ != "all":
+        q = q.filter(MailRuleSuggestion.status == status_)
+    return [_suggestion_out(db, g) for g in q.order_by(MailRuleSuggestion.created_at.desc()).limit(100).all()]
+
+
+@router.post("/suggestions/{suggestion_id}/test", response_model=RuleSuggestionOut)
+def test_suggestion(suggestion_id: str, payload: RuleSuggestionApprove | None = None, db: Session = Depends(get_db),
+                    _: User = Depends(require_role(SUPER_ADMIN))) -> RuleSuggestionOut:
+    """Test it again on the last 14 days of the log - with changed words / never-words when given (not saved)."""
+    from app.core import mail_ai
+
+    g = _suggestion_or_404(db, suggestion_id)
+    s = _source_or_404(db, g.source_id)
+    p = payload or RuleSuggestionApprove()
+    out = _suggestion_out(db, g)
+    out.test = mail_ai.test_rule(db, s, list(g.senders_allowed or []),
+                                 p.must_contain if p.must_contain is not None else list(g.must_contain or []),
+                                 p.never_if if p.never_if is not None else list(g.never_if or []))
+    return out
+
+
+@router.post("/suggestions/{suggestion_id}/approve", response_model=IntakeRuleOut)
+def approve_suggestion(suggestion_id: str, payload: RuleSuggestionApprove | None = None, db: Session = Depends(get_db),
+                       user: User = Depends(require_role(SUPER_ADMIN))) -> IntakeRuleOut:
+    """Add the suggested rule to the mailbox, approved: it forwards from the next check (the mailbox must be On)."""
+    from app.core import mail_ai
+
+    g = _suggestion_or_404(db, suggestion_id)
+    if g.status != "open":
+        raise HTTPException(status_code=409, detail=f"This suggestion is already {g.status}.")
+    s = _source_or_404(db, g.source_id)
+    p = payload or RuleSuggestionApprove()
+    box_id = p.destination_mailbox_id or g.destination_mailbox_id
+    if not box_id:
+        raise HTTPException(status_code=400, detail="Choose the Cargora mailbox it forwards to.")
+    _check_destination(db, s, box_id)
+    try:
+        rule = mail_ai.approve(db, g, user.full_name or user.email, destination_mailbox_id=box_id,
+                               never_if=p.never_if, must_contain=p.must_contain)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    return _rule_out(db, rule)
+
+
+@router.post("/suggestions/{suggestion_id}/reject", response_model=RuleSuggestionOut)
+def reject_suggestion(suggestion_id: str, db: Session = Depends(get_db),
+                      user: User = Depends(require_role(SUPER_ADMIN))) -> RuleSuggestionOut:
+    """Not a rule we want: it is never suggested again (same sender and words)."""
+    from app.core import mail_ai
+
+    g = _suggestion_or_404(db, suggestion_id)
+    if g.status != "open":
+        raise HTTPException(status_code=409, detail=f"This suggestion is already {g.status}.")
+    mail_ai.reject(db, g, user.full_name or user.email)
+    return _suggestion_out(db, g)

@@ -40,6 +40,9 @@ class IntakeSourceOut(BaseModel):
     waiting_mails: int = 0           # mails those rules would have forwarded (approving them can forward these)
     shipment_check: str = "off"      # off / watch / on (app/core/shipment_check.py)
     possible_misses_today: int = 0   # skipped mails of the last 24 h naming a number Cargora has not seen
+    ai_check: str = "off"            # off / watch / on (app/core/mail_ai.py)
+    ai_today: dict = {}              # AI answers of the last 24 h: {"yes": n, "no": n, "unsure": n}
+    suggestions_open: int = 0        # suggested rules waiting for a person
     last_forward_at: datetime | None
     last_error: str | None
     last_test: dict | None = None
@@ -90,6 +93,7 @@ class IntakeSourceUpdate(BaseModel):
     start_from: datetime | None = None       # read from this moment (again); send null-like via clear_start
     clear_start: bool = False                # true = no start time (from the next check on)
     shipment_check: str | None = None        # off / watch / on
+    ai_check: str | None = None              # off / watch / on
     shipment_type: str | None = None         # change it (the active rules must already fit the new type)
 
     @field_validator("shipment_type")
@@ -104,6 +108,15 @@ class IntakeSourceUpdate(BaseModel):
 
         if v is not None and v != 0 and v not in CHECK_EVERY_CHOICES:
             raise ValueError(f"check every must be one of {CHECK_EVERY_CHOICES} minutes")
+        return v
+
+    @field_validator("ai_check")
+    @classmethod
+    def _ai_check(cls, v):
+        from app.core.mail_ai import MODES
+
+        if v is not None and v not in MODES:
+            raise ValueError(f"ai_check must be one of {MODES}")
         return v
 
     @field_validator("shipment_check")
@@ -153,6 +166,9 @@ class IntakeRuleOut(BaseModel):
     approved_at: datetime | None = None
     approved_by: str = ""
     waiting_mails: int = 0
+    origin: str = ""                 # where it came from ("AI suggestion, approved by ... on ..."); "" = by hand
+    last_match_at: datetime | None = None   # the last mail it took (any decision); quiet 30 days = clean-up
+    quiet: bool = False              # approved, older than 30 days, and no mail for 30 days
 
     # A word list saved empty (null) must never break the Filters / Approval screens (kamatchi@, 19 Dec 2026)
     _no_null = field_validator("must_contain", "any_of", "never_if", "senders_allowed", "senders_blocked",
@@ -226,5 +242,36 @@ class IntakeLogOut(BaseModel):
     decision: str
     reason: str
     flag: str = ""                   # shipment check: same_number / would_hold / new_number
+    ai_answer: str = ""              # AI check: yes / no / unsure ("" = not asked)
+    ai_note: str = ""
     destination_email: str
     created_at: datetime
+
+
+class RuleSuggestionOut(BaseModel):
+    model_config = {"from_attributes": True}
+
+    id: str
+    source_id: str
+    name: str
+    senders_allowed: list[str]
+    must_contain: list[str]
+    never_if: list[str]
+    destination_mailbox_id: str | None = None
+    destination_email: str | None = None
+    examples: list[dict]
+    test: dict
+    status: str
+    rule_id: str | None = None
+    decided_by: str = ""
+    decided_at: datetime | None = None
+    created_at: datetime
+
+
+class RuleSuggestionApprove(BaseModel):
+    destination_mailbox_id: str | None = None
+    must_contain: list[str] | None = None
+    never_if: list[str] | None = None
+
+    _lists = field_validator("must_contain", "never_if", mode="before")(
+        classmethod(lambda cls, v: None if v is None else _clean_list(v)))

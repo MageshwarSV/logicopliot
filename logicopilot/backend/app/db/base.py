@@ -40,7 +40,7 @@ from app.models.support_app import SupportDevice, SupportKnownIssue  # noqa: F40
 from app.models.support_item import SupportItem, SupportItemFile, SupportItemNote  # noqa: F401
 from app.models.operator_app import OperatorDevice  # noqa: F401
 from app.models.checklist_approval import ApprovalContact, ChecklistMailSettings, ChecklistSend  # noqa: F401
-from app.models.mail_intake import MailGapRun, MailIntakeLog, MailIntakeRule, MailIntakeSource  # noqa: F401
+from app.models.mail_intake import MailGapRun, MailIntakeLog, MailIntakeRule, MailIntakeSource, MailRuleSuggestion  # noqa: F401
 from app.models.checklist_compare import ChecklistBatch, ChecklistBatchJob, ChecklistUpload  # noqa: F401
 from app.models.print_agent import PrintAgent, Printer, PrintJob, PrintProfile  # noqa: F401
 from app.models.manual_invoice import ManualInvoice  # noqa: F401
