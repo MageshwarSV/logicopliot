@@ -13342,6 +13342,11 @@ def run_extraction(
     # Scheme Code 99, else Y) - after the dropdown match, so it sees the matched scheme code.
     if _apply_default_by(db, job, as_correction=False):
         db.flush()
+    # A field the documents left EMPTY filled from another field on the job (an Excel column's
+    # `fill_from` - the RBI waiver boxes take the invoice's own number and date when no waiver
+    # is printed). After default_by, so a field that rule fills is not treated as empty.
+    if _apply_fill_from(db, job):
+        db.flush()
     # What the pre-alert mail states in its own words (MBL no. / date, vessel / voyage) into fields the
     # documents left EMPTY - app/core/email_facts.py. Never overwrites; never stops the extraction.
     from app.core.email_facts import fill_from_mail
@@ -14291,6 +14296,65 @@ def _apply_default_by(db: Session, job: Job, changed_label: str | None = None,
     return changed
 
 
+def _apply_fill_from(db: Session, job: Job) -> int:
+    """Fill a field the documents left EMPTY from another field on the job - an Excel column's
+    `fill_from`, a list of labels tried in order.
+
+    Built for the RBI waiver (4S Sea / Air Export, 2026-12-19). An NFEI shipment is filed with
+    a waiver reference, but hardly any exporter prints one on the invoice, so GR_RBIWaiver_No
+    and GR_RBIWaiver_date came out blank on every 99 job. 4S fall back to the invoice's own
+    number and date there, so the columns say
+    `fill_from: ["invoice number"]` / `["invoice date"]`.
+
+    The FIELD is filled, not just the cell, so the box on the job screen shows exactly what the
+    workbook will send - the whole point of doing this here rather than with `fallback_fields`,
+    which only ever reaches the spreadsheet and would leave the screen reading "not found".
+
+    Deliberately timid: it writes only where the reading is blank AND no operator has ever
+    touched the box (`corrected_value is None`), and it writes the READING, not a correction -
+    so nothing carries an "edited" badge, an operator who clears the box is not overruled on the
+    next save, and a document that does print a waiver always wins. Does not commit."""
+    group = db.get(TemplateGroup, job.group_id)
+    rules: list[tuple[str, list[str]]] = []
+    for plan in ((group.excel_config or {}).get("sheets") or []) if group is not None else []:
+        for col in plan.get("columns") or []:
+            sources = [str(x).strip() for x in (col.get("fill_from") or []) if str(x).strip()]
+            target = str(col.get("field") or "").split("@@")[0].strip()
+            if sources and target and not target.startswith("#"):
+                rules.append((target, sources))
+    if not rules:
+        return 0
+    fvs = db.query(JobFieldValue).filter(JobFieldValue.job_id == job.id).all()
+
+    def _v(f) -> str:
+        return ((f.corrected_value if f.corrected_value is not None else f.extracted_value) or "").strip()
+
+    filled = 0
+    for target, sources in rules:
+        for t in (f for f in fvs if f.label_name == target):
+            if t.corrected_value is not None or (t.extracted_value or "").strip():
+                continue
+            here = (t.set_index or 1, t.row_index)
+            for label in sources:
+                # This slot's own reading first, then the same invoice set, then anywhere on
+                # the job - a job-level source (the invoice number) feeding a per-line target
+                # (the waiver boxes) is the normal case, so the exact key rarely matches.
+                same = [f for f in fvs if f.label_name == label and _v(f)]
+                value = next((_v(f) for f in same if (f.set_index or 1, f.row_index) == here), "")
+                if not value:
+                    value = next((_v(f) for f in same if (f.set_index or 1) == here[0]), "")
+                if not value:
+                    value = next((_v(f) for f in same), "")
+                if value:
+                    t.extracted_value = value
+                    filled += 1
+                    break
+    if filled:
+        logger.info("job %s: %d empty box(es) filled from another field (fill_from)",
+                    job.reference, filled)
+    return filled
+
+
 def _sync_port_country(db: Session, job: Job, changed_label: str | None = None,
                        as_correction: bool = True) -> int:
     """Keep a port box's code in step with its country field, as the Excel does.
@@ -14687,6 +14751,10 @@ def correct_field_value(
         _sync_port_country(db, job_for_rules, changed_label=fv.label_name)
     # ... and a field an Excel column's default_by sets from this one (Reward Item from Scheme Code).
     _apply_default_by(db, job_for_rules, changed_label=fv.label_name)
+    # ... and an empty box that can borrow from another field (fill_from). Run here too, not
+    # only after extraction: the waiver boxes are hidden until the Scheme Code is 99, so on a
+    # job whose scheme the operator changes they first appear - empty - after this save.
+    _apply_fill_from(db, job_for_rules)
     # ... and a Combined Description built from the CTH Master row behind this line's CTH - a new
     # CTH can be a different row (see rebuild_master_composites). A failure keeps the CTH saved.
     if fv.row_index is not None and fv.label_name in _CTH_LABELS:

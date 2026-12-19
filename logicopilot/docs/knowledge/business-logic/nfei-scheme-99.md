@@ -54,6 +54,11 @@ All of it is template configuration, not code for one customer:
   fields happen to hold - an ordinary 19 export produces exactly the sheet it always did.
 - GENERAL is a **one-row sheet** and these are per-line fields, so it takes the **first product
   line's** answer. An operator who fills the waiver on line 3 and not line 1 sends a blank.
+- **When no waiver is printed, the boxes take the invoice's own number and date** (`fill_from`
+  on L and M - see ERP Excel building). That is what 4S file there, and almost no exporter
+  prints a waiver. It fills the BOX, not just the cell, so the screen stops reading "not found"
+  and shows what the sheet will send. A document that does print a waiver always wins, and an
+  operator's own entry is never replaced.
 - GENERAL **AQ** keeps its `default_by`, now as a **chain of two rules** (see ERP Excel
   building): Scheme Code 99 first, then the LUT / IGST rule that has always decided it.
 
@@ -88,9 +93,12 @@ box.
   (`IsBuyerOtherThanConsignee`, `Is_Reward_Item`) uses `Y` / `N`. Nothing has filed a 99 job
   through Cargora yet, so which one SOFTLINK accepts is unconfirmed. It is a template setting,
   so changing it is an edit, not a release.
-- **The AI reading is unproven.** No export document that has reached Cargora has ever carried a
-  waiver reference - 574 pages of real export documents on production, zero hits. In practice the
-  operator types it. The fields are wired to read one if a waiver copy ever arrives.
+- **A waiver reference is almost never printed.** 574 pages of real export documents on
+  production, zero hits. The AI reads one correctly when it IS there (proved on the model
+  production uses, against a real NFEI checklist: scheme 99, `EDF/41138/2026/T`, `19-Sep-2026`,
+  all correct). When it is not, `fill_from` puts the invoice's number and date in instead, which
+  means **an invoice number is being declared in a waiver-number cell**. That is 4S's own filing
+  practice, not something Cargora decided.
 - **Reward Item stays `Y` on a 99 line.** The ITEMS column writes a flat `Y`; it carries no
   `default_by`, so nothing makes it `N`. A real NFEI checklist from the ERP shows `Reward Item:
   No`. Left alone on purpose - the item line was out of scope - but worth settling with 4S.

@@ -108,12 +108,14 @@ FIELDS = [
 CARD_GROUP = "Scheme Details"
 CARD_AFTER = SCHEME_FIELD
 
-# column letter, heading, the field it reads, and (K only) what pre-fills that field
+# column letter, heading, the field it reads, what pre-fills that field (K only), and what the
+# box borrows when no document prints a waiver - 4S file the invoice's own number and date
+# there, and `fill_from` puts them in the BOX, so the screen shows what the sheet will send.
 COLUMNS = [
     ("K", "IsGRWaived", GR_WAIVED,
-     {"field": SCHEME_FIELD, "in": list(NFEI), "then": "YES", "else": "NO"}),
-    ("L", "GR_RBIWaiver_No", WAIVER_NO, None),
-    ("M", "GR_RBIWaiver_date", WAIVER_DATE, None),
+     {"field": SCHEME_FIELD, "in": list(NFEI), "then": "YES", "else": "NO"}, None),
+    ("L", "GR_RBIWaiver_No", WAIVER_NO, None, ["invoice number"]),
+    ("M", "GR_RBIWaiver_date", WAIVER_DATE, None, ["invoice date"]),
 ]
 
 # The Scheme Code reader already ends a bullet with "no foreign exchange (NFEI) -> 99"; this
@@ -317,7 +319,7 @@ def do_group(db, group: TemplateGroup, undo: bool) -> list[str]:
     _place_on_card(db, invoice, refs, changes, undo)
 
     cols = plan.setdefault("columns", [])
-    for letter, header, field_label, pre_fill in COLUMNS:
+    for letter, header, field_label, pre_fill, fill_from in COLUMNS:
         col = next((c for c in cols if (c.get("column") or "").upper() == letter
                     or (c.get("header") or "").strip() == header), None)
         if undo:
@@ -329,10 +331,13 @@ def do_group(db, group: TemplateGroup, undo: bool) -> list[str]:
                 "only_if": {"field": SCHEME_FIELD, "in": list(NFEI)}}
         if pre_fill:
             want["default_by"] = dict(pre_fill)
+        if fill_from:
+            want["fill_from"] = list(fill_from)
         if col is None:
             cols.append(want)
             _say(changes, f"GENERAL {letter} {header} <- {field_label}, only when {SCHEME_FIELD} is 99"
-                          + (f" (pre-set {pre_fill['then']} / {pre_fill['else']})" if pre_fill else ""))
+                          + (f" (pre-set {pre_fill['then']} / {pre_fill['else']})" if pre_fill else "")
+                          + (f", else takes {', '.join(fill_from)}" if fill_from else ""))
         elif {k: col.get(k) for k in want} != want:
             col.update(want)
             _say(changes, f"GENERAL {letter} {header} re-pointed at {field_label}")

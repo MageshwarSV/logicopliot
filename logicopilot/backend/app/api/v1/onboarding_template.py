@@ -46,7 +46,7 @@ router = APIRouter(prefix="/onboarding/template", tags=["onboarding: live templa
 
 # Every per-column key app.core.excel_entry reads.
 RULE_KEYS = ("field", "value", "values", "pick_by", "from_document", "fallback_fields", "transform", "max_len",
-             "ai_map", "only_if", "required_if", "country_from", "default_by")
+             "ai_map", "only_if", "required_if", "country_from", "default_by", "fill_from")
 SCOPES = ("job", "line", "invoice", "fixed")
 
 
@@ -251,6 +251,14 @@ def _clean_rule(db: Session, group: TemplateGroup, rule: dict) -> dict:
             if str(val) not in doc_names:
                 raise HTTPException(status_code=422, detail=f"There is no document called {val!r} in this template.")
             out[key] = str(val)
+        elif key == "fill_from":
+            # The column's FIELD is filled from these, in order, wherever the documents left it
+            # empty - the RBI waiver boxes take the invoice's own number and date. Unlike
+            # fallback_fields (which only reaches the spreadsheet) this writes the field, so the
+            # job screen shows what the workbook will send. Applied in jobs._apply_fill_from.
+            if not isinstance(val, list):
+                raise HTTPException(status_code=422, detail="Fill from must be a list of fields.")
+            out[key] = [label_ok(str(v), "Fill from") for v in val if str(v).strip()]
         elif key == "fallback_fields":
             if not isinstance(val, list):
                 raise HTTPException(status_code=422, detail="Fallback fields must be a list.")
