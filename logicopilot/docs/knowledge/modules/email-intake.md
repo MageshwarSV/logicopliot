@@ -206,7 +206,8 @@ into the ERP* (`ConnectedMailbox.table_run_config`).
    number can be typed in by hand (*Save job no*), which marks it done and sends the reply again. **Dry run** stops before a chosen step
    (the ERP Save), so a test never files an entry; the reply then says DRY RUN.
 6. **Reply** when every group has finished: to the **sender only** (or to the setup's *Send replies to*
-   address when filled in - for testing), from the same mailbox, threaded
+   address when filled in - for testing; the setup as it is NOW, not as it was when the mail was
+   read, so clearing the test address also covers older mails - since 19 Dec 2026), from the same mailbox, threaded
    as a reply - the mail's own table with the result column (EXBOND JOB NO) added, a failed group
    marked *FAILED - reason* - the whole reason as the run screen shows it, never cut short
    (since 18 Dec 2026; it was cut to 150 characters). A done group shows only its job number. The

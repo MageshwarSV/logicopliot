@@ -1025,7 +1025,12 @@ def send_reply(db, run, items, *, to_sender: bool = False) -> str | None:
             raise RuntimeError("the mailbox is no longer connected")
         original = email.message_from_bytes(Path(run.eml_path).read_bytes()) if run.eml_path else None
         # "Send replies to" on the mailbox's setup wins; otherwise the sender (its Reply-To).
-        to = ("" if to_sender else ((run.config or {}).get("reply_to") or "").strip()) or parseaddr(
+        # Today's setup, not the copy the run took when the mail was read: a test address
+        # cleared later still sent an older mail's reply to it (MLB Ex-Bond, 19 Dec 2026).
+        live_cfg = getattr(mailbox, "table_run_config", None)
+        reply_to = (live_cfg.get("reply_to") if isinstance(live_cfg, dict)
+                    else (run.config or {}).get("reply_to"))
+        to = ("" if to_sender else (reply_to or "").strip()) or parseaddr(
             (original.get("Reply-To") if original else None) or run.sender or "")[1] or run.sender
         if not to:
             raise RuntimeError("the mail has no sender address to reply to")
