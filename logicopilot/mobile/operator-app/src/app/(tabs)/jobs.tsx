@@ -10,16 +10,104 @@ import { Animated, FlatList, Linking, PanResponder, Pressable, RefreshControl, T
 
 import { api, webUrl } from "../../lib/api";
 import type { Todo, TodoJob } from "../../lib/types";
-import { Chip, ErrorLine, IconBox, SearchBox, s, shortClient, useColors, waited, when } from "../../lib/ui";
+import { Chip, ErrorLine, IconBox, SearchBox, s, shortClient, useColors, waited } from "../../lib/ui";
 import { useLoad } from "../../lib/useLoad";
 
 const SWIPE_AT = 110;          // px to the right that counts as "sent"
 const DAY_MS = 24 * 3600 * 1000;
 
+// ------------------------------------------------------------------ the job card (19 Dec 2026)
+// Like the sample the team drew: the BL / AWB number big, the client, the status pill, and a footer
+// with the Shipment Type, when the mail came in and when the ERP job was made. Text glyphs only -
+// the 1.1.0 APK has no icon font.
+type Tone = "red" | "amber" | "green" | "blue";
+const STATE: Record<string, { label: string; tone: Tone }> = {
+  todo: { label: "To Do", tone: "blue" }, failed: { label: "Failed", tone: "red" },
+  erp_refused: { label: "ERP refused", tone: "red" }, review: { label: "In Review", tone: "amber" },
+  reading: { label: "Reading", tone: "blue" }, to_erp: { label: "Going to ERP", tone: "blue" },
+  waiting: { label: "Waiting for ERP", tone: "blue" }, sent: { label: "Sent", tone: "green" },
+};
+
+const isAir = (stream: string) => /air/i.test(stream || "");
+
+/** 19-Dec-2026 | 12:32 PM, India time. */
+function stamp(iso: string | null | undefined): string {
+  if (!iso) return "—";
+  const d = new Date(new Date(iso).getTime() + 330 * 60000);
+  const mon = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"][d.getUTCMonth()];
+  let h = d.getUTCHours();
+  const ap = h >= 12 ? "PM" : "AM";
+  h = h % 12 || 12;
+  const two = (n: number) => String(n).padStart(2, "0");
+  return `${two(d.getUTCDate())}-${mon}-${d.getUTCFullYear()} | ${two(h)}:${two(d.getUTCMinutes())} ${ap}`;
+}
+
+function Pill({ label, tone }: { label: string; tone: Tone }) {
+  const c = useColors();
+  return (
+    <View style={{ backgroundColor: c[tone], borderRadius: 999, paddingHorizontal: 12, paddingVertical: 5 }}>
+      <Text style={{ color: "#FFFFFF", fontSize: 12, fontWeight: "800" }} numberOfLines={1}>{label}</Text>
+    </View>
+  );
+}
+
+function Stamp({ title, iso }: { title: string; iso: string | null | undefined }) {
+  const c = useColors();
+  return (
+    <View style={{ flex: 1, paddingLeft: 10, borderLeftWidth: 1, borderLeftColor: c.line }}>
+      <Text style={{ color: c.sub, fontSize: 11, fontWeight: "700" }} numberOfLines={1}>{title}</Text>
+      <Text style={{ color: c.text, fontSize: 12, marginTop: 2 }} numberOfLines={1}>{stamp(iso)}</Text>
+    </View>
+  );
+}
+
+function JobCard({ j, sees_all, tint, trailing, note }: {
+  j: TodoJob; sees_all: boolean; tint?: Tone; trailing?: React.ReactNode; note?: React.ReactNode;
+}) {
+  const c = useColors();
+  const old = j.state === "todo" && !!j.in_erp_at && Date.now() - new Date(j.in_erp_at).getTime() > DAY_MS;
+  const st = old ? { label: `To Do · ${waited(j.in_erp_at)}`, tone: "amber" as Tone } : STATE[j.state || ""] ?? STATE.todo;
+  const air = isAir(j.stream);
+  const big = j.bl_no || j.erp_job_no || j.reference;
+  const bigLabel = j.bl_no ? (j.bl_label || (air ? "AWB" : "BL")) : j.erp_job_no ? "Job" : "Ref";
+  const small = [j.bl_no && j.erp_job_no, j.invoice_no && `Inv ${j.invoice_no}`, (sees_all || j.mine === false) && j.owner]
+    .filter(Boolean).join("  ·  ");
+  return (
+    <View style={[s.card, { marginBottom: 0, padding: 14, backgroundColor: tint ? c[`${tint}Soft` as const] : c.card,
+      borderColor: tint ? c[tint] + "44" : c.line }]}>
+      <View style={{ flexDirection: "row", gap: 12, alignItems: "flex-start" }}>
+        <IconBox glyph={air ? "✈" : "🚢"} tone={st.tone} size={42} />
+        <View style={{ flex: 1 }}>
+          <View style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
+            <Text selectable style={{ flex: 1, color: c.text, fontSize: 18, fontWeight: "900" }} numberOfLines={1}>
+              <Text style={{ color: c.sub, fontSize: 14, fontWeight: "800" }}>{bigLabel}:  </Text>{big}
+            </Text>
+            <Pill label={st.label} tone={st.tone} />
+            {trailing}
+          </View>
+          <Text style={{ color: c.text, fontSize: 15, fontWeight: "700", marginTop: 4 }} numberOfLines={1}>
+            🏢  {shortClient(j.client) || "Client not read yet"}
+          </Text>
+          {!!small && <Text selectable style={{ color: c.sub, fontSize: 12, marginTop: 2 }} numberOfLines={1}>{small}</Text>}
+        </View>
+      </View>
+      {note}
+      <View style={{ height: 1, backgroundColor: c.line, marginVertical: 12 }} />
+      <View style={{ flexDirection: "row", alignItems: "center" }}>
+        <Text style={{ color: c.text, fontSize: 13, fontWeight: "700", width: 104 }} numberOfLines={2}>
+          {air ? "✈" : "🚢"}  {j.stream || "—"}
+        </Text>
+        <Stamp title="Mail received" iso={j.created_at} />
+        <Stamp title={j.state === "sent" ? "Checklist sent" : "Job created"}
+          iso={j.state === "sent" ? j.checklist_sent_at : j.in_erp_at} />
+      </View>
+    </View>
+  );
+}
+
 function JobRow({ j, sees_all, onSent }: { j: TodoJob; sees_all: boolean; onSent: (j: TodoJob) => void }) {
   const c = useColors();
   const x = useRef(new Animated.Value(0)).current;
-  const old = j.in_erp_at ? Date.now() - new Date(j.in_erp_at).getTime() > DAY_MS : false;
   const pan = useRef(PanResponder.create({
     onMoveShouldSetPanResponder: (_e, g) => Math.abs(g.dx) > 12 && Math.abs(g.dx) > Math.abs(g.dy) * 1.5,
     onPanResponderMove: (_e, g) => x.setValue(Math.max(0, g.dx)),
@@ -33,7 +121,7 @@ function JobRow({ j, sees_all, onSent }: { j: TodoJob; sees_all: boolean; onSent
     onPanResponderTerminate: () => Animated.spring(x, { toValue: 0, useNativeDriver: true }).start(),
   })).current;
   return (
-    <View style={{ marginBottom: 10 }}>
+    <View style={{ marginBottom: 12 }}>
       <View style={{ position: "absolute", top: 0, bottom: 0, left: 0, right: 0, borderRadius: 16, backgroundColor: c.green,
         flexDirection: "row", alignItems: "center", paddingLeft: 18, gap: 10 }}>
         <View style={{ width: 30, height: 30, borderRadius: 15, backgroundColor: "#FFFFFF", alignItems: "center", justifyContent: "center" }}>
@@ -42,76 +130,29 @@ function JobRow({ j, sees_all, onSent }: { j: TodoJob; sees_all: boolean; onSent
         <Text style={{ color: "#FFFFFF", fontWeight: "800", fontSize: 15 }}>Checklist{"\n"}sent</Text>
       </View>
       <Animated.View style={{ transform: [{ translateX: x }] }} {...pan.panHandlers}>
-        <View style={[s.card, { marginBottom: 0, flexDirection: "row", gap: 12, alignItems: "center",
-          backgroundColor: old ? c.amberSoft : c.card, borderColor: old ? c.amber + "44" : c.line }]}>
-          <IconBox glyph={old ? "◷" : "▤"} tone={old ? "amber" : "blue"} />
-          <View style={{ flex: 1 }}>
-            <View style={[s.row, { justifyContent: "space-between" }]}>
-              <Text selectable style={{ color: c.text, fontSize: 16, fontWeight: "800", flexShrink: 1 }} numberOfLines={1}>{j.erp_job_no}</Text>
-              <Text style={{ color: old ? c.amber : c.sub, fontSize: 12, fontWeight: old ? "800" : "500" }}>{waited(j.in_erp_at)}</Text>
-            </View>
-            <Text style={{ color: c.text, marginTop: 2, fontSize: 14 }} numberOfLines={1}>{shortClient(j.client) || "Client not read"}</Text>
-            <BlLine j={j} />
-            <View style={[s.row, { justifyContent: "space-between", marginTop: 2 }]}>
-              <Text style={{ color: c.sub, fontSize: 12, flexShrink: 1 }} numberOfLines={1}>
-                {[j.stream, j.invoice_no && `Inv ${j.invoice_no}`].filter(Boolean).join("  ·  ")}
-              </Text>
-              {(sees_all || j.mine === false) && !!j.owner && <Text style={{ color: c.brand, fontSize: 12, fontWeight: "700" }}>{j.owner}</Text>}
-            </View>
-          </View>
-        </View>
+        <JobCard j={j} sees_all={sees_all} />
       </Animated.View>
     </View>
   );
 }
 
-// The BL / AWB number in bold - what operators look a job up by (19 Dec 2026).
-function BlLine({ j, size = 14 }: { j: TodoJob; size?: number }) {
-  const c = useColors();
-  if (!j.bl_no) return null;
-  return (
-    <Text selectable style={{ color: c.text, fontSize: size, fontWeight: "800", marginTop: 2 }} numberOfLines={1}>
-      <Text style={{ color: c.sub, fontSize: 12, fontWeight: "700" }}>{j.bl_label || "BL"}  </Text>{j.bl_no}
-    </Text>
-  );
-}
-
-function Stopped({ j }: { j: TodoJob }) {
+function Stopped({ j, sees_all }: { j: TodoJob; sees_all: boolean }) {
   const c = useColors();
   return (
-    <Pressable onPress={() => Linking.openURL(webUrl(`/jobs/${j.id}`))}>
-      <View style={[s.card, { flexDirection: "row", gap: 12, alignItems: "center", backgroundColor: c.redSoft, borderColor: c.red + "33" }]}>
-        <IconBox glyph="⚠" tone="red" />
-        <View style={{ flex: 1 }}>
-          <Text style={{ color: c.text, fontSize: 15, fontWeight: "800" }} numberOfLines={1}>{shortClient(j.client) || j.reference}</Text>
-          <BlLine j={j} />
-          <Text style={{ color: c.sub, fontSize: 12, marginTop: 1 }} numberOfLines={1}>{[j.stream, j.reference].filter(Boolean).join("  ·  ")}</Text>
-          <Text style={{ color: c.red, marginTop: 3, fontWeight: "700", fontSize: 13 }} numberOfLines={2}>{j.reason}</Text>
-        </View>
-        <Text style={{ color: c.sub, fontSize: 22 }}>›</Text>
-      </View>
+    <Pressable onPress={() => Linking.openURL(webUrl(`/jobs/${j.id}`))} style={{ marginBottom: 12 }}>
+      <JobCard j={j} sees_all={sees_all} tint="red" trailing={<Text style={{ color: c.sub, fontSize: 22 }}>›</Text>}
+        note={<Text style={{ color: c.red, marginTop: 8, fontWeight: "700", fontSize: 13 }} numberOfLines={2}>{j.reason}</Text>} />
     </Pressable>
   );
 }
 
-function OnTheWay({ j }: { j: TodoJob }) {
+function OnTheWay({ j, sees_all }: { j: TodoJob; sees_all: boolean }) {
   const c = useColors();
   return (
-    <Pressable onPress={() => Linking.openURL(webUrl(`/jobs/${j.id}`))}>
-      <View style={[s.card, { flexDirection: "row", gap: 12, alignItems: "center" }]}>
-        <IconBox glyph="➜" tone="blue" />
-        <View style={{ flex: 1 }}>
-          <Text style={{ color: c.text, fontSize: 15, fontWeight: "800" }} numberOfLines={1}>{shortClient(j.client) || j.reference}</Text>
-          <BlLine j={j} />
-          <Text style={{ color: c.sub, fontSize: 12, marginTop: 1 }} numberOfLines={1}>
-            {[j.stream, j.reference, j.mine === false && j.owner].filter(Boolean).join("  ·  ")}
-          </Text>
-          <Text style={{ color: c.brand, marginTop: 3, fontWeight: "700", fontSize: 13 }} numberOfLines={1}>
-            {j.reason} · {waited(j.created_at)}
-          </Text>
-        </View>
-        <Text style={{ color: c.sub, fontSize: 22 }}>›</Text>
-      </View>
+    <Pressable onPress={() => Linking.openURL(webUrl(`/jobs/${j.id}`))} style={{ marginBottom: 12 }}>
+      <JobCard j={j} sees_all={sees_all} trailing={<Text style={{ color: c.sub, fontSize: 22 }}>›</Text>}
+        note={<Text style={{ color: c.brand, marginTop: 8, fontWeight: "700", fontSize: 13 }} numberOfLines={1}>
+          {j.reason} · {waited(j.created_at)}</Text>} />
     </Pressable>
   );
 }
@@ -119,19 +160,10 @@ function OnTheWay({ j }: { j: TodoJob }) {
 function SentCard({ j, sees_all, onUndo }: { j: TodoJob; sees_all: boolean; onUndo: () => void }) {
   const c = useColors();
   return (
-    <View style={[s.card, { flexDirection: "row", gap: 12, alignItems: "center", backgroundColor: c.greenSoft, borderColor: c.green + "33" }]}>
-      <View style={{ width: 34, height: 34, borderRadius: 17, backgroundColor: c.green, alignItems: "center", justifyContent: "center" }}>
-        <Text style={{ color: "#FFFFFF", fontWeight: "900", fontSize: 17 }}>✓</Text>
-      </View>
-      <View style={{ flex: 1 }}>
-        <Text selectable style={{ color: c.text, fontSize: 15, fontWeight: "800" }} numberOfLines={1}>{j.erp_job_no}</Text>
-        <Text style={{ color: c.text, fontSize: 13, marginTop: 1 }} numberOfLines={1}>{shortClient(j.client)}</Text>
-        <BlLine j={j} size={13} />
-        <Text style={{ color: c.green, fontSize: 12, marginTop: 2, fontWeight: "600" }}>
-          Sent {when(j.checklist_sent_at).split(", ").pop()}{sees_all && j.owner ? `  ·  ${j.owner}` : ""}
-        </Text>
-      </View>
-      <Pressable onPress={onUndo} hitSlop={10}><Text style={{ color: c.brand, fontWeight: "800" }}>Undo</Text></Pressable>
+    <View style={{ marginBottom: 12 }}>
+      <JobCard j={j} sees_all={sees_all}
+        note={<Pressable onPress={onUndo} hitSlop={10} style={{ alignSelf: "flex-end", marginTop: 6 }}>
+          <Text style={{ color: c.brand, fontWeight: "800" }}>Undo</Text></Pressable>} />
     </View>
   );
 }
@@ -232,7 +264,7 @@ export default function JobsScreen() {
       {needs.length > 0 && (
         <>
           <Text style={{ color: c.red, fontWeight: "800", fontSize: 16, marginBottom: 8, marginTop: 4 }}>Needs You · {needs.length}</Text>
-          {needs.map((j) => <Stopped key={j.id} j={j} />)}
+          {needs.map((j) => <Stopped key={j.id} j={j} sees_all={!!data?.sees_all} />)}
         </>
       )}
       {todo.length > 0 && <Text style={{ color: c.text, fontWeight: "800", fontSize: 16, marginBottom: 8, marginTop: 4 }}>To do · {todo.length}</Text>}
@@ -268,7 +300,7 @@ export default function JobsScreen() {
           contentContainerStyle={{ padding: 14, paddingBottom: 90 }}
           refreshControl={<RefreshControl refreshing={refreshing} onRefresh={reload} tintColor={c.brand} />}
           ListHeaderComponent={way.length ? <Text style={{ color: c.sub, marginBottom: 8 }}>Today's jobs Cargora is still reading or putting into the ERP. Tap one to open it on the website.</Text> : null}
-          renderItem={({ item }) => <OnTheWay j={item} />}
+          renderItem={({ item }) => <OnTheWay j={item} sees_all={!!data?.sees_all} />}
           ListEmptyComponent={data ? <Text style={{ color: c.sub, textAlign: "center", padding: 32 }}>Nothing on the way right now.</Text> : null}
         />
       ) : (

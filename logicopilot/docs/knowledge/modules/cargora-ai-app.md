@@ -64,8 +64,13 @@ Hello and today's numbers for the jobs I follow: **Need you**, **Checklists to s
 - **On the way** - today's jobs still being read or going into the ERP.
 - **Sent** - checklists sent today, with Undo.
 - A job someone else owns shows their name. Tapping a stopped or on-the-way job opens it on the website.
-- Every job card shows the **BL / AWB number in bold** (house number first - HBL / HAWB - else MBL /
-  MAWB), read from the job's fields by their label. Search finds jobs by it too.
+- Every job card (19 Dec 2026, from the team's sample) shows the **BL / AWB number big** (house number
+  first - HBL / HAWB - else MBL / MAWB; the ERP job number when there is none), the client, a
+  **status pill** and a footer: Shipment Type, **Mail received** (when Cargora picked the mail up) and
+  **Job created** (when the ERP job number was made; on Sent, when the checklist was sent). Search
+  finds jobs by the BL / AWB number too.
+- Status pills: **To Do** (amber once it waited a day), **Failed**, **ERP refused**, **In Review**
+  (held back by Auto ERP), **Reading**, **Going to ERP**, **Waiting for ERP**, **Sent**.
 
 ## Help - tickets to our support team
 - **Help** lists the company's tickets: **Open / In Progress / Fixed / Archived** with counts, and

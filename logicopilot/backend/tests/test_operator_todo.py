@@ -62,8 +62,10 @@ def test_todo_needs_you_swipe_and_undo(client, db_session):
     assert [x["erp_job_no"] for x in r["todo"]] == ["MAA/AI/04512/26-27"]
     assert r["todo"][0]["client"] == "ABC Industries" and r["todo"][0]["invoice_no"] == "INV/77" and r["todo"][0]["mine"]
     assert (r["todo"][0]["bl_label"], r["todo"][0]["bl_no"]) == ("HBL", "HOUSE9")
+    assert r["todo"][0]["state"] == "todo"
     assert [x["id"] for x in r["needs_you"]] == [stopped.id] and r["needs_you"][0]["reason"] == "Invoice missing"
     assert [x["id"] for x in r["on_the_way"]] == [reading.id]
+    assert r["needs_you"][0]["state"] in ("failed", "erp_refused", "review") and r["on_the_way"][0]["state"] == "waiting"
     assert r["today"]["todo"] == 1 and r["today"]["received"] == 3 and r["my_work"]["chosen"] is False
 
     assert client.post(f"/api/v1/operator/app/jobs/{mine.id}/checklist-sent", json={"sent": True}).status_code == 200
