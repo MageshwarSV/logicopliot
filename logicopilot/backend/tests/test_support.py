@@ -277,3 +277,17 @@ def test_job_monitoring_views_and_user(client, db_session):
     body = client.get("/api/v1/support/jobs", params=base).json()
     assert {v["key"] for v in body["views"]} >= {"auto", "manual", "failed", "delayed"}
     assert all("user" in r and "user_how" in r for r in body["items"])
+
+
+def test_an_archived_job_that_is_not_a_duplicate_is_not_counted():
+    """20 Dec 2026: mails that were not pre-alerts were archived; Support must stop counting them."""
+    from datetime import datetime, timezone
+    from types import SimpleNamespace
+
+    from app.api.v1.support import _split_duplicates
+
+    live = SimpleNamespace(status="extracted", archived_at=None)
+    gone = SimpleNamespace(status="extracted", archived_at=datetime.now(timezone.utc))
+    dup = SimpleNamespace(status="possible_duplicate", archived_at=datetime.now(timezone.utc))
+    real, dups = _split_duplicates([live, gone, dup])
+    assert real == [live] and dups == [dup]
