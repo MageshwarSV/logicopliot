@@ -119,6 +119,10 @@ def _pipeline_stage(j: Job) -> str:
         return "failed"
     if _is_submitted(j):
         return "erp_submitted"
+    if j.gk2_status == "already_submitted":
+        # The ERP answered "a job already exists" (4S keyed it by hand) - the job screen's own
+        # "Job Already Exists" (jobs._outer_status). Was shown here as Ready for Review.
+        return "already_exists"
     if j.gk2_status in ("preparing_erp", "entering_erp", "submitted"):
         return "erp_submission"
     if j.gk2_status in ("pending", "irn_document_process"):
@@ -135,7 +139,7 @@ def _pipeline_stage(j: Job) -> str:
 PIPELINE = [
     ("received", "Received"), ("ai_processing", "AI Processing"), ("ready_for_review", "Ready for Review"),
     ("in_review", "In Review"), ("waiting_approval", "Waiting Approval"), ("erp_submission", "ERP Submission"),
-    ("erp_submitted", "ERP Submitted"), ("failed", "Failed"),
+    ("erp_submitted", "ERP Submitted"), ("already_exists", "Job Already Exists"), ("failed", "Failed"),
 ]
 PIPELINE_LABEL = dict(PIPELINE)
 

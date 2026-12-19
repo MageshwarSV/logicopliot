@@ -130,7 +130,7 @@ export function Badge({ tone, children, dot = true, title }: { tone: Tone; child
 
 /** Pipeline stage key -> colour. */
 export const STAGE_TONE: Record<string, Tone> = {
-  failed: "red", erp_submitted: "green", erp_submission: "blue", ai_processing: "blue",
+  failed: "red", erp_submitted: "green", already_exists: "orange", erp_submission: "blue", ai_processing: "blue",
   waiting_approval: "violet", in_review: "amber", ready_for_review: "amber", received: "slate", other: "slate",
 };
 
