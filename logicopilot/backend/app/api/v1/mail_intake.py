@@ -37,16 +37,27 @@ def _source_out(db: Session, s: MailIntakeSource) -> IntakeSourceOut:
     out.forwarded_today, out.watch_today = d.get("forwarded", 0), d.get("watch", 0)
     if s.id in _testing:
         out.last_test = {**(s.last_test or {}), "running": True}
-    from app.core.mail_intake import approval_state
+    from app.core.mail_intake import approval_state, rule_state, waiting_rows
 
     out.approval = approval_state(db, s)
+    out.rules_waiting = sum(1 for r in db.query(MailIntakeRule).filter(MailIntakeRule.source_id == s.id,
+                                                                       MailIntakeRule.active.is_(True))
+                            if rule_state(r) in ("new", "changed"))
+    out.waiting_mails = waiting_rows(db, s.id).count()
     return out
 
 
 def _rule_out(db: Session, r: MailIntakeRule) -> IntakeRuleOut:
+    from app.core.mail_intake import rule_state, waiting_rows
+
     out = IntakeRuleOut.model_validate(r)
     box = db.get(ConnectedMailbox, r.destination_mailbox_id)
     out.destination_email = box.email if box else None
+    out.approval = rule_state(r)
+    out.waiting_mails = waiting_rows(db, r.source_id, r.id).count()
+    if r.approved_version and out.approval == "changed":
+        old = db.get(ConnectedMailbox, r.approved_version.get("destination_mailbox_id"))
+        out.approved_destination_email = old.email if old else None
     return out
 
 
@@ -128,15 +139,6 @@ def put_switch(payload: dict, db: Session = Depends(get_db), user: User = Depend
     return mail_intake.set_on(db, bool(payload.get("on")), user.full_name or user.email)
 
 
-def _after_rule_change(db: Session, source_id: str) -> None:
-    """An On mailbox whose rules changed after approval goes back to Watch only (app/core/mail_intake)."""
-    from app.core.mail_intake import after_rule_change
-
-    s = db.get(MailIntakeSource, source_id)
-    if s is not None:
-        after_rule_change(db, s)
-
-
 # --------------------------------------------------------------------------------- sources
 
 @router.get("/sources", response_model=list[IntakeSourceOut])
@@ -201,9 +203,9 @@ def update_source(source_id: str, payload: IntakeSourceUpdate, db: Session = Dep
     if data.get("mode"):
         from app.core.mail_intake import approval_state
 
-        if data["mode"] == "on" and s.mode != "on" and approval_state(db, s) != "approved":
+        if data["mode"] == "on" and s.mode != "on" and approval_state(db, s) == "none":
             raise HTTPException(status_code=status.HTTP_409_CONFLICT,
-                                detail="Approve forwarding first: check the rules on the Approval tab, then Approve and switch On.")
+                                detail="Approve at least one rule first: check it on the Approval tab, then approve it.")
         s.mode = data["mode"]
     if data.get("shipment_type") and data["shipment_type"] != s.shipment_type:
         old = s.shipment_type
@@ -257,8 +259,9 @@ def recheck(source_id: str, payload: dict, db: Session = Depends(get_db), _: Use
 
 @router.get("/sources/{source_id}/approval")
 def approval_summary(source_id: str, db: Session = Depends(get_db), _: User = Depends(require_role(SUPER_ADMIN))) -> dict:
-    """What an approval approves: the mailbox, from when and how often it is read, every active rule with its
-    destination, and the latest Test on past days."""
+    """What there is to approve: the mailbox, from when and how often it is read, every active rule with its own
+    approval (approved / new / changed - with the approved copy to compare), how many mails each is waiting to
+    forward, and the latest Test on past days."""
     from app.core.mail_intake import approval_state
 
     s = _source_or_404(db, source_id)
@@ -268,23 +271,71 @@ def approval_summary(source_id: str, db: Session = Depends(get_db), _: User = De
     return {"source": s.email, "mode": s.mode, "start_from": s.start_from.isoformat() if s.start_from else None,
             "check_every_minutes": s.check_every_minutes, "state": approval_state(db, s),
             "approved_at": s.approved_at.isoformat() if s.approved_at else None, "approved_by": s.approved_by,
-            "rules": [_rule_out(db, r).model_dump() for r in rules],
+            "rules": [_rule_out(db, r).model_dump(mode="json") for r in rules],
             "test": {k: t.get(k) for k in ("at", "days", "inbox", "would_forward", "manual", "manual_caught", "forward_not_manual")}
             if t.get("at") else None}
 
 
+def _approve_one(db: Session, s: MailIntakeSource, r: MailIntakeRule, by: str, forward: bool) -> dict:
+    """Approve one rule as it stands; then its waiting mails are forwarded now (forward=True, the mailbox On and
+    email pulling on) or marked not forwarded (forward=False)."""
+    from app.core import mail_intake
+
+    mail_intake.approve_rule(db, r, by)
+    res: dict = {"rule": r.name, "forwarded": 0, "discarded": 0, "error": None, "left": 0}
+    if not mail_intake.waiting_rows(db, s.id, r.id).count():
+        return res
+    if not forward:
+        res["discarded"] = mail_intake.discard_waiting(db, s.id, r.id, f"the rule was approved without them by {by}")
+        return res
+    if s.mode != "on" or not mail_intake.is_on(db):
+        res["left"] = mail_intake.waiting_rows(db, s.id, r.id).count()
+        res["error"] = "the mailbox or email pulling is off - the waiting mails are forwarded when you approve again with it on"
+        return res
+    try:
+        with mail_intake._check_lock:
+            res.update(mail_intake.forward_waiting(db, s, r, by))
+    except Exception as exc:  # noqa: BLE001 - the approval stands; the mails stay waiting
+        db.rollback()
+        res["error"] = f"{type(exc).__name__}: {exc}"[:300]
+        res["left"] = mail_intake.waiting_rows(db, s.id, r.id).count()
+    return res
+
+
+@router.post("/rules/{rule_id}/approve")
+def approve_rule(rule_id: str, payload: dict | None = None, db: Session = Depends(get_db),
+                 user: User = Depends(require_role(SUPER_ADMIN))) -> dict:
+    """Approve this one rule as it stands now; every other rule keeps forwarding as before. forward_waiting
+    (default true): also forward the mails it matched while it waited; false = they are not forwarded."""
+    r = db.get(MailIntakeRule, rule_id)
+    if r is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Rule not found")
+    if not r.active:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Switch the rule on before approving it.")
+    s = _source_or_404(db, r.source_id)
+    res = _approve_one(db, s, r, user.full_name or user.email, bool((payload or {}).get("forward_waiting", True)))
+    db.refresh(r)
+    return {**res, "rule_out": _rule_out(db, r).model_dump(mode="json"), "source": _source_out(db, s).model_dump(mode="json")}
+
+
 @router.post("/sources/{source_id}/approve", response_model=IntakeSourceOut)
-def approve_forwarding(source_id: str, db: Session = Depends(get_db),
+def approve_forwarding(source_id: str, payload: dict | None = None, db: Session = Depends(get_db),
                        user: User = Depends(require_role(SUPER_ADMIN))) -> IntakeSourceOut:
-    """Approve today's rules and switch the mailbox On: matching mails are copied from the next check. Any later
-    rule change puts it back to Watch only until it is approved again."""
-    from app.core.mail_intake import _now, rules_hash
+    """Approve every rule waiting for approval and switch the mailbox On (a new mailbox's first approval).
+    forward_waiting (default false) as for one rule."""
+    from app.core.mail_intake import rule_state
 
     s = _source_or_404(db, source_id)
-    if not db.query(MailIntakeRule.id).filter(MailIntakeRule.source_id == s.id, MailIntakeRule.active.is_(True)).first():
+    rules = db.query(MailIntakeRule).filter(MailIntakeRule.source_id == s.id, MailIntakeRule.active.is_(True)).all()
+    if not rules:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Add an active rule before approving.")
-    s.approved_hash, s.approved_at, s.approved_by, s.mode = rules_hash(db, s), _now(), user.full_name or user.email, "on"
-    db.commit()
+    by, forward = user.full_name or user.email, bool((payload or {}).get("forward_waiting", False))
+    if s.mode == "watch":
+        s.mode = "on"
+        db.commit()
+    for r in rules:
+        if rule_state(r) in ("new", "changed"):
+            _approve_one(db, s, r, by, forward)
     db.refresh(s)
     return _source_out(db, s)
 
@@ -391,7 +442,6 @@ def add_rule(payload: IntakeRuleIn, db: Session = Depends(get_db), _: User = Dep
     db.add(r)
     db.commit()
     db.refresh(r)
-    _after_rule_change(db, r.source_id)
     return _rule_out(db, r)
 
 
@@ -421,7 +471,11 @@ def update_rule(rule_id: str, payload: IntakeRuleUpdate, db: Session = Depends(g
                             detail="Give at least one word under 'must contain' or 'any of'.")
     db.commit()
     db.refresh(r)
-    _after_rule_change(db, r.source_id)
+    if not r.active:
+        # switched off: it forwards nothing from now on, and the mails it was waiting to forward are not sent
+        from app.core.mail_intake import discard_waiting
+
+        discard_waiting(db, r.source_id, r.id, "the rule was switched off")
     return _rule_out(db, r)
 
 
@@ -430,10 +484,11 @@ def delete_rule(rule_id: str, db: Session = Depends(get_db), _: User = Depends(r
     r = db.get(MailIntakeRule, rule_id)
     if r is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Rule not found")
-    source_id = r.source_id
+    from app.core.mail_intake import discard_waiting
+
+    discard_waiting(db, r.source_id, r.id, "the rule was removed")
     db.delete(r)
     db.commit()
-    _after_rule_change(db, source_id)
 
 
 # --------------------------------------------------------------------------------- log

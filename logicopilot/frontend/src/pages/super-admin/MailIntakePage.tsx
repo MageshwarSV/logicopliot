@@ -29,9 +29,19 @@ import type { Tenant } from "../../types/tenant";
 
 const MODE_TONE: Record<api.IntakeMode, Tone> = { watch: "amber", on: "emerald", paused: "slate" };
 const MODE_LABEL: Record<api.IntakeMode, string> = { watch: "Watch only", on: "Active", paused: "Disabled" };
-const DECISION_TONE: Record<string, Tone> = { forwarded: "emerald", watch: "amber", skipped: "slate", repeat: "violet", error: "rose" };
-const DECISION_LABEL: Record<string, string> = { forwarded: "Forwarded", watch: "Would forward", skipped: "Skipped",
-  repeat: "Same shipment", error: "Error" };
+const DECISION_TONE: Record<string, Tone> = { forwarded: "emerald", watch: "amber", waiting: "brand", skipped: "slate", repeat: "violet", error: "rose" };
+const DECISION_LABEL: Record<string, string> = { forwarded: "Forwarded", watch: "Would forward", waiting: "Waiting for approval",
+  skipped: "Skipped", repeat: "Same shipment", error: "Error" };
+/** Each rule's own approval (a new or edited rule waits alone; the others keep forwarding). */
+const RULE_TONE: Record<api.RuleApproval, Tone> = { approved: "emerald", new: "amber", changed: "amber", off: "slate" };
+const RULE_LABEL: Record<api.RuleApproval, string> = { approved: "Approved", new: "New - waiting for approval",
+  changed: "Edited - waiting for approval", off: "Off" };
+const isWaiting = (r: api.IntakeRule) => r.approval === "new" || r.approval === "changed";
+/** The rule as its approved copy reads, to show next to the edit. */
+function approvedCopy(r: api.IntakeRule): api.IntakeRule | null {
+  if (!r.approved_version) return null;
+  return { ...r, ...(r.approved_version as Partial<api.IntakeRule>), destination_email: r.approved_destination_email ?? r.destination_email };
+}
 const SUGGESTED_NEVER = ["RE:", "CHECKLIST FOR APPROVAL", "APPROVAL PENDING", "BOE COPY", "REVISED", "CORRECT INVOICE",
   "ADDRESS CONFIRMATION", "AUTOMATIC REPLY", "UNDELIVERABLE"];
 const TYPE_LABEL: Record<string, string> = { pdf: "PDF", excel: "Excel / CSV", word: "Word", image: "Image", zip: "Zip" };
@@ -153,6 +163,8 @@ export function MailIntakePage() {
   const [previewQuery, setPreviewQuery] = useState("");
   const [master, setMaster] = useState<api.IntakeSwitch | null>(null);
   const [approval, setApproval] = useState<api.IntakeApproval | null>(null);
+  // per waiting rule: also forward the mails it held while it waited (default yes)
+  const [forwardHeld, setForwardHeld] = useState<Record<string, boolean>>({});
   // the Pulling Schedule being edited (saved with Save changes)
   const [startEdit, setStartEdit] = useState("");
   const [everyEdit, setEveryEdit] = useState("0");
@@ -252,9 +264,9 @@ export function MailIntakePage() {
 
   function chooseMode(mode: api.IntakeMode) {
     if (!selected || selected.mode === mode) return;
-    if (mode === "on" && selected.approval !== "approved") {
+    if (mode === "on" && selected.approval === "none") {
       setTab("approval");
-      setNotice("Automatic forwarding needs an approval of the rules - review them below and press Approve and switch On.");
+      setNotice("Automatic forwarding needs at least one approved rule - review them below and approve.");
       return;
     }
     run("mode", async () => { await api.updateSource(selected.id, { mode }); await loadSources(); });
@@ -299,7 +311,6 @@ export function MailIntakePage() {
   async function saveRule(e: FormEvent) {
     e.preventDefault();
     if (!selected) return;
-    const wasOn = selected.mode === "on";
     const body = { source_id: selected.id, destination_mailbox_id: ruleForm.destination_mailbox_id, name: ruleForm.name.trim(),
       must_contain: toList(ruleForm.must_contain), any_of: toList(ruleForm.any_of), never_if: toList(ruleForm.never_if),
       senders_allowed: toList(ruleForm.senders_allowed), senders_blocked: toList(ruleForm.senders_blocked),
@@ -311,7 +322,8 @@ export function MailIntakePage() {
       setRuleOpen(false);
       setRules(await api.listRules(selected.id));
       await loadSources();
-      if (wasOn) setNotice("Rules changed, so forwarding is back to Watch only. Approve the new rules to switch it On again.");
+      setNotice(ruleForm.active ? "Saved. This rule waits for its own approval (Approval tab) - the other rules keep forwarding as before."
+        : "Saved. The rule is off - it forwards nothing from now on.");
     });
   }
 
@@ -320,6 +332,11 @@ export function MailIntakePage() {
       <span className="block">
         <span className="font-medium text-ink">{r.name}{!r.active && <span className="text-slate-400"> (off)</span>}</span>
         <span className="block text-xs text-slate-500">order {r.priority} · to {r.destination_email ?? "—"}</span>
+        {r.approval && r.approval !== "off" && (
+          <span className="mt-1 flex flex-wrap items-center gap-1.5">
+            <Pill tone={RULE_TONE[r.approval]}>{RULE_LABEL[r.approval]}</Pill>
+            {!!r.waiting_mails && <span className="text-xs text-brand-700">{r.waiting_mails} mail{r.waiting_mails === 1 ? "" : "s"} held</span>}
+          </span>)}
       </span>) },
     { header: "Looks for", render: (r) => <span className="block min-w-[14rem] whitespace-normal text-sm text-slate-600">{ruleSummary(r)}</span> },
     { header: "", render: (r) => (
@@ -345,8 +362,9 @@ export function MailIntakePage() {
     { header: "Status", render: (s) => (
       <span className="flex flex-col items-start gap-1">
         <Pill tone={MODE_TONE[s.mode]}>{s.mode === "on" ? <CheckCircle2 className="h-3.5 w-3.5" /> : s.mode === "watch" ? <Eye className="h-3.5 w-3.5" /> : null}{MODE_LABEL[s.mode]}</Pill>
-        <span className={`text-xs ${s.approval === "approved" || s.approval === "legacy" ? "text-emerald-700" : "text-amber-700"}`}>
-          {s.approval === "approved" || s.approval === "legacy" ? "Approved" : s.approval === "changed" ? "Rules changed" : "Not approved"}</span>
+        <span className={`text-xs ${s.approval === "approved" ? "text-emerald-700" : "text-amber-700"}`}>
+          {s.approval === "approved" ? "Approved" : s.approval === "waiting"
+            ? `${s.rules_waiting} rule${s.rules_waiting === 1 ? "" : "s"} waiting for approval` : "Not approved"}</span>
       </span>) },
     { header: "Forward to", render: (s) => (
       <span className="flex flex-col items-start gap-1 whitespace-normal text-sm">
@@ -400,7 +418,7 @@ export function MailIntakePage() {
 
   const approvalBanner = selected && (() => {
     const a = selected.approval;
-    const good = a === "approved" || a === "legacy";
+    const good = a === "approved";
     return (
       <div className={`flex flex-wrap items-center justify-between gap-4 rounded-xl border p-4 ${good ? "border-emerald-200 bg-emerald-50" : "border-amber-200 bg-amber-50"}`}>
         <div className="flex items-start gap-3">
@@ -408,10 +426,11 @@ export function MailIntakePage() {
           <div>
             <p className="font-semibold text-ink">Forwarding approval</p>
             <p className="text-sm text-slate-600">
-              {a === "approved" && `Approved by ${selected.approved_by || "someone"} · ${when(selected.approved_at)}. Mails matching the rules are forwarded to Cargora.`}
-              {a === "legacy" && "Forwarding was switched on before approvals existed. Any rule change will ask for an approval."}
-              {a === "changed" && "The rules changed after the last approval - forwarding is paused in Watch only until they are approved again."}
-              {a === "none" && "Not approved yet. Review the rules and the Email Preview, then approve to start forwarding."}
+              {a === "approved" && `Every rule is approved (latest by ${selected.approved_by || "someone"} · ${when(selected.approved_at)}). Mails matching the rules are forwarded to Cargora.`}
+              {a === "waiting" && `${selected.rules_waiting} new or edited rule${selected.rules_waiting === 1 ? " waits" : "s wait"} for approval`
+                + (selected.waiting_mails ? ` (${selected.waiting_mails} mail${selected.waiting_mails === 1 ? "" : "s"} held)` : "")
+                + ". The approved rules keep forwarding as before; an edited rule forwards on its approved copy until then."}
+              {a === "none" && "No rule approved yet. Review the rules and the Email Preview, then approve to start forwarding."}
             </p>
           </div>
         </div>
@@ -640,7 +659,8 @@ export function MailIntakePage() {
                     <Button variant="secondary" isLoading={busy === "check"} disabled={selected.mode === "paused" || master?.on === false} onClick={() => run("check", async () => {
                       const r = await api.checkNow(selected.id); await loadSources();
                       setNotice(r.started_at_uid != null ? "First check done - reading starts from the start time (old mail is never sent)."
-                        : `Checked: ${r.looked ?? 0} new mail(s), ${r.forwarded ?? 0} forwarded, ${r.watch ?? 0} would forward, ${r.skipped ?? 0} skipped.`); })}>
+                        : `Checked: ${r.looked ?? 0} new mail(s), ${r.forwarded ?? 0} forwarded, ${r.watch ?? 0} would forward, `
+                          + `${r.waiting ? `${r.waiting} held for approval, ` : ""}${r.skipped ?? 0} skipped.`); })}>
                       <RefreshCw className="h-4 w-4" /> Fetch now
                     </Button>
                   </div>
@@ -655,7 +675,7 @@ export function MailIntakePage() {
             {tab === "filters" && (
               <div className="flex flex-col gap-3">
                 <div className="flex flex-wrap items-center justify-between gap-3">
-                  <p className="text-sm text-slate-600">Which mails are forwarded, and where. Rules are checked in order; the first match wins. Changing a rule of an active mailbox needs a new approval.</p>
+                  <p className="text-sm text-slate-600">Which mails are forwarded, and where. Rules are checked in order; the first match wins. A new or edited rule needs its own approval - the other rules keep forwarding meanwhile. Switching a rule off or deleting it takes effect at once.</p>
                   <Button size="sm" onClick={() => openRule()} disabled={!tenantDestinations.length}><Plus className="h-4 w-4" /> Add rule</Button>
                 </div>
                 {!tenantDestinations.length && <Alert>{selected.shipment_type
@@ -724,9 +744,58 @@ export function MailIntakePage() {
                           <p className="mt-1 font-semibold text-ink">{v}</p>
                         </div>))}
                     </div>
+                    <div className="flex flex-col gap-3">
+                      <p className="font-semibold text-ink">Waiting for approval ({approval.rules.filter(isWaiting).length})</p>
+                      {!approval.rules.filter(isWaiting).length && <p className="text-sm text-slate-500">Nothing waits - every active rule is approved.</p>}
+                      {approval.rules.filter(isWaiting).map((r) => {
+                        const old = r.approval === "changed" ? approvedCopy(r) : null;
+                        const held = r.waiting_mails ?? 0;
+                        const fwd = forwardHeld[r.id] ?? true;
+                        return (
+                          <div key={r.id} className="rounded-xl border border-amber-200 p-4">
+                            <div className="flex flex-wrap items-center justify-between gap-2">
+                              <span className="flex flex-wrap items-center gap-2">
+                                <span className="font-semibold text-ink">{r.name}</span>
+                                <Pill tone="amber">{r.approval === "new" ? "New rule" : "Edited"}</Pill>
+                                {!!held && <Pill tone="brand">{held} mail{held === 1 ? "" : "s"} held</Pill>}
+                              </span>
+                              <span className="text-xs text-slate-500">order {r.priority}</span>
+                            </div>
+                            <div className={`mt-3 grid gap-3 ${old ? "md:grid-cols-2" : ""}`}>
+                              {old && (
+                                <div className="rounded-lg bg-slate-50 p-3 text-sm">
+                                  <p className="text-xs font-medium text-slate-500">Forwarding today (approved {when(r.approved_at)}{r.approved_by ? ` by ${r.approved_by}` : ""})</p>
+                                  <p className="mt-1 text-slate-700">{ruleSummary(old) || "—"}</p>
+                                  <p className="mt-1 text-xs text-slate-500">order {old.priority} · to {old.destination_email ?? "—"}</p>
+                                </div>)}
+                              <div className="rounded-lg bg-brand-50 p-3 text-sm">
+                                <p className="text-xs font-medium text-slate-500">{old ? "After approval" : "Looks for"}</p>
+                                <p className="mt-1 text-slate-700">{ruleSummary(r) || "—"}</p>
+                                <p className="mt-1 text-xs text-slate-500">order {r.priority} · to {r.destination_email ?? "—"}</p>
+                              </div>
+                            </div>
+                            <div className="mt-3 flex flex-wrap items-center justify-between gap-3">
+                              {held ? (
+                                <span className="flex items-center gap-2 text-sm text-slate-700">
+                                  <Toggle checked={fwd} label="Also forward the held mails" onChange={() => setForwardHeld((m) => ({ ...m, [r.id]: !fwd }))} />
+                                  {fwd ? `Also forward the ${held} held mail${held === 1 ? "" : "s"} now` : `Do not forward the ${held} held mail${held === 1 ? "" : "s"}`}
+                                </span>) : <span className="text-sm text-slate-500">No mail held yet.</span>}
+                              <Button size="sm" isLoading={busy === `approve-${r.id}`} onClick={() => run(`approve-${r.id}`, async () => {
+                                const res = await api.approveRule(r.id, fwd);
+                                setRules(await api.listRules(selected.id)); await loadSources();
+                                setNotice(`"${res.rule}" approved.`
+                                  + (res.forwarded ? ` ${res.forwarded} held mail(s) forwarded.` : "")
+                                  + (res.discarded ? ` ${res.discarded} held mail(s) not forwarded.` : "")
+                                  + (res.error ? ` ${res.left} mail(s) still held: ${res.error}` : ""));
+                              })}><ShieldCheck className="h-4 w-4" /> Approve this rule</Button>
+                            </div>
+                          </div>);
+                      })}
+                    </div>
                     <div>
-                      <p className="mb-2 font-semibold text-ink">Rules to approve ({approval.rules.length})</p>
-                      <DataTable columns={ruleColumns.slice(0, 2)} rows={approval.rules} keyFor={(r) => r.id} emptyMessage="No active rule - add one on the Filters tab." />
+                      <p className="mb-2 font-semibold text-ink">Approved and forwarding ({approval.rules.filter((r) => r.approval === "approved").length})</p>
+                      <DataTable columns={ruleColumns.slice(0, 2)} rows={approval.rules.filter((r) => r.approval === "approved")} keyFor={(r) => r.id}
+                        emptyMessage={approval.rules.length ? "No rule approved yet." : "No active rule - add one on the Filters tab."} />
                     </div>
                     <div className="rounded-xl border border-slate-200 p-4 text-sm">
                       <p className="font-semibold text-ink">Latest Email Preview</p>
@@ -736,12 +805,12 @@ export function MailIntakePage() {
                       ) : <p className="mt-1 text-amber-700">No preview run yet - run one on the Email Preview tab before approving.</p>}
                     </div>
                     <div className="flex flex-wrap items-center justify-end gap-3">
-                      {approval.state === "approved" && selected.mode === "on"
+                      {selected.mode === "on"
                         ? <Button variant="secondary" isLoading={busy === "mode"} onClick={() => chooseMode("watch")}>Back to Watch only</Button>
                         : <Button isLoading={busy === "approve"} disabled={!approval.rules.length || selected.mode === "paused"} onClick={() => run("approve", async () => {
-                          await api.approve(selected.id); await loadSources();
+                          await api.approve(selected.id); setRules(await api.listRules(selected.id)); await loadSources();
                           setNotice("Approved - matching mails are forwarded to Cargora from the next check."); })}>
-                          <ShieldCheck className="h-4 w-4" /> Approve and switch On
+                          <ShieldCheck className="h-4 w-4" /> {approval.rules.some(isWaiting) ? "Approve all and switch On" : "Switch On"}
                         </Button>}
                     </div>
                   </>
@@ -755,7 +824,7 @@ export function MailIntakePage() {
                 <div className="flex flex-wrap items-end gap-3">
                   <Tabs value={logFilter} onChange={setLogFilter}
                     items={[{ key: "", label: "All" }, { key: "forwarded", label: "Forwarded" }, { key: "watch", label: "Would forward" },
-                      { key: "skipped", label: "Skipped" }, { key: "error", label: "Errors" }]} />
+                      { key: "waiting", label: "Waiting for approval" }, { key: "skipped", label: "Skipped" }, { key: "error", label: "Errors" }]} />
                   <div className="w-64"><Input label="Search subject or sender" value={logQuery} onChange={(e) => setLogQuery(e.target.value)} /></div>
                 </div>
                 <p className="text-sm text-slate-500">{log.length} mail{log.length === 1 ? "" : "s"}{log.length >= 200 ? " (the latest 200)" : ""}</p>

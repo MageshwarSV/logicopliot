@@ -42,8 +42,8 @@ automatically, so every one becomes a job.
 4. A matching mail is **copied unchanged** (original sender and attachments) into the Cargora mailbox,
    **unread and dated now** - the email puller reads today's unread mail and makes the job as before.
    Cargora's duplicate check (same B/L or HAWB is held) still applies.
-5. Every mail looked at is written to the **log**: Forwarded / Would forward / Skipped /
-   Same shipment / Error, and why.
+5. Every mail looked at is written to the **log**: Forwarded / Would forward / Waiting for approval /
+   Skipped / Same shipment / Error, and why.
 
 ## Modes - every new source and rule starts in Watch
 | Mode | What happens |
@@ -55,6 +55,26 @@ automatically, so every one becomes a job.
 Go-live for a new source: add it, add the rules, **Test on past days**, run in Watch for a few days
 and compare the log with what the team forwards by hand, then switch **On** and ask the team to stop
 forwarding those mails by hand.
+
+## Approval - each rule on its own
+Forwarding is approved **rule by rule** on the Approval tab, not for the whole mailbox at once.
+Editing one rule never stops the others.
+
+| What you do | What happens |
+|---|---|
+| Add a rule | It shows **New - waiting for approval**. The approved rules keep forwarding. A mail only the new rule matches is logged **Waiting for approval** and held (On mailbox) or **Would forward** (Watch). |
+| Edit a rule (words, senders, attachment, order, copy-into, "every mail in a thread") | It shows **Edited - waiting for approval** and keeps forwarding on its **approved copy** until the edit is approved. The Approval tab shows the approved copy next to the edit. |
+| Rename a rule | Nothing to approve. |
+| Switch a rule off or delete it | Takes effect at once, no approval. Mails it held are marked not forwarded. |
+| Approve a rule | Its current version forwards from now on. With **Also forward the held mails** on (the default) the mails it held while waiting are copied now - each mail once, never a second copy. With it off they are marked not forwarded. |
+
+The mailbox **mode** (Watch / On / Disabled) is the master switch and rule changes never change it.
+A mailbox can be switched **On** once at least one rule is approved; **Approve all and switch On**
+approves every waiting rule (without forwarding their held mails) and switches it On.
+Held mails are forwarded only while the mailbox is On and email pulling is on; otherwise they stay
+held until the rule is approved again with it on.
+The mailboxes that were approved or On before per-rule approval (19 Dec 2026) had all their active
+rules marked approved, so nothing stopped forwarding.
 
 ## Test on past days
 Runs the current rules over the last 7-60 days of the source (read-only) and shows how many mails
@@ -86,9 +106,8 @@ those the rules catch, and the pre-alerts that were never forwarded. Use it to w
   cannot be read is held as before. Turn it on only for a rule narrowed to that agent (sender and
   subject words) - every other rule keeps holding repeats. If the agent ever resends the same AWBs,
   Cargora's house-bill check holds the copy on Duplicate Emails before any document is read.
-  Changing it is a rule change: an On mailbox goes back to Watch until it is approved again.
-  While it is off it is not part of the approval, so adding this setting left every approved mailbox
-  approved (a new rule setting only counts once it is used).
+  Changing it is a rule edit: that rule waits for its own approval and forwards on its approved
+  copy meanwhile.
 - **A failed copy is tried again** at the next check; reading stops at that mail so nothing is skipped.
 - **No loops.** Mail sent from one of Cargora's own mailboxes is never copied, and a Cargora mailbox
   cannot be added as a source.

@@ -35,7 +35,9 @@ class IntakeSourceOut(BaseModel):
     start_from: datetime | None = None
     approved_at: datetime | None = None
     approved_by: str = ""
-    approval: str = "none"           # approved | changed | none | legacy (app/core/mail_intake.approval_state)
+    approval: str = "none"           # approved | waiting | none (app/core/mail_intake.approval_state)
+    rules_waiting: int = 0           # active rules new or edited and not approved yet
+    waiting_mails: int = 0           # mails those rules would have forwarded (approving them can forward these)
     last_forward_at: datetime | None
     last_error: str | None
     last_test: dict | None = None
@@ -131,6 +133,18 @@ class IntakeRuleOut(BaseModel):
     active: bool
     # "Every mail in this thread is a new pre-alert" - on since this moment (None = off)
     each_mail_new_from: datetime | None = None
+    # This rule's own approval: approved / new / changed (edited since - it forwards on approved_version until
+    # the edit is approved) / off (app/core/mail_intake.rule_state), with the approved copy to compare
+    approval: str = "new"
+    approved_version: dict | None = None
+    approved_destination_email: str | None = None
+    approved_at: datetime | None = None
+    approved_by: str = ""
+    waiting_mails: int = 0
+
+    # A word list saved empty (null) must never break the Filters / Approval screens (kamatchi@, 19 Dec 2026)
+    _no_null = field_validator("must_contain", "any_of", "never_if", "senders_allowed", "senders_blocked",
+                               mode="before")(classmethod(lambda cls, v: list(v or [])))
 
 
 def _clean_types(v):

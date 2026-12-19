@@ -111,6 +111,14 @@ class FakeIMAP:
         return "BYE", []
 
 
+def _check(db, src, **kw):
+    """One check, with every active rule of the mailbox approved as it stands (each rule needs its own approval)."""
+    for r in db.query(MailIntakeRule).filter(MailIntakeRule.source_id == src.id, MailIntakeRule.active.is_(True)).all():
+        if mi.rule_state(r) != "approved":
+            mi.approve_rule(db, r, "test")
+    return mi.check_source(db, src, **kw)
+
+
 @pytest.fixture()
 def setup(db_session):
     t = make_tenant(db_session, name="4S Logistics")
@@ -132,7 +140,7 @@ def setup(db_session):
 def test_first_check_starts_from_now_and_sends_nothing_old(db_session, setup):
     _, _, src = setup
     fake = FakeIMAP({1: FORWARD[0], 2: FORWARD[1]})
-    res = mi.check_source(db_session, src, connect=lambda s: fake)
+    res = _check(db_session, src, connect=lambda s: fake)
     assert res["started_at_uid"] == 2 and src.last_uid == 2
     assert fake.appended == [] and db_session.query(MailIntakeLog).count() == 0
 
@@ -142,7 +150,7 @@ def test_watch_logs_but_copies_nothing(db_session, setup):
     src.last_uid, src.uid_validity = 0, "77"
     db_session.commit()
     fake = FakeIMAP({1: FORWARD[0], 2: SKIP[0], 3: FORWARD[3]})
-    res = mi.check_source(db_session, src, connect=lambda s: fake)
+    res = _check(db_session, src, connect=lambda s: fake)
     assert (res["watch"], res["skipped"], res["forwarded"]) == (2, 1, 0)
     assert fake.appended == [] and fake.readonly is True and fake.changes == []
     assert src.last_uid == 3
@@ -153,7 +161,7 @@ def test_on_copies_matching_mail_unchanged_once(db_session, setup):
     src.mode, src.last_uid, src.uid_validity = "on", 0, "77"
     db_session.commit()
     source, dest = FakeIMAP({1: FORWARD[0], 2: SKIP[1], 3: FORWARD[2]}), FakeIMAP({})
-    res = mi.check_source(db_session, src, connect=lambda s: source, connect_dest=lambda b: dest)
+    res = _check(db_session, src, connect=lambda s: source, connect_dest=lambda b: dest)
     assert res["forwarded"] == 2 and res["skipped"] == 1
     assert dest.appended[0] == _raw(1, *FORWARD[0])           # the original, byte for byte
     assert source.changes == [] and source.readonly is True    # the customer's mailbox untouched
@@ -163,7 +171,7 @@ def test_on_copies_matching_mail_unchanged_once(db_session, setup):
     # the next check sends nothing again, even if the same mails are still there
     src.last_uid = 0
     db_session.commit()
-    res2 = mi.check_source(db_session, src, connect=lambda s: source, connect_dest=lambda b: dest)
+    res2 = _check(db_session, src, connect=lambda s: source, connect_dest=lambda b: dest)
     assert res2["forwarded"] == 0 and len(dest.appended) == 2
 
 
@@ -177,10 +185,10 @@ def test_failed_copy_is_tried_again(db_session, setup):
             return "NO", [b"over quota"]
 
     source = FakeIMAP({1: FORWARD[0], 2: FORWARD[1]})
-    res = mi.check_source(db_session, src, connect=lambda s: source, connect_dest=lambda b: Broken({}))
+    res = _check(db_session, src, connect=lambda s: source, connect_dest=lambda b: Broken({}))
     assert res["errors"] == 1 and src.last_uid == 0 and "copy failed" in src.last_error
     dest = FakeIMAP({})
-    res = mi.check_source(db_session, src, connect=lambda s: source, connect_dest=lambda b: dest)
+    res = _check(db_session, src, connect=lambda s: source, connect_dest=lambda b: dest)
     assert res["forwarded"] == 2 and src.last_error is None
 
 
@@ -188,7 +196,7 @@ def test_paused_reads_nothing(db_session, setup):
     _, _, src = setup
     src.mode = "paused"
     db_session.commit()
-    assert mi.check_source(db_session, src, connect=lambda s: pytest.fail("must not log in"))["looked"] == 0
+    assert _check(db_session, src, connect=lambda s: pytest.fail("must not log in"))["looked"] == 0
 
 
 # --------------------------------------------------------------------------- API
@@ -356,7 +364,7 @@ def test_start_from_copies_mail_from_that_moment_only(db_session, setup):
     mails = {1: FORWARD[0], 2: FORWARD[1], 3: FORWARD[2]}
     arrived = {1: now - timedelta(hours=5), 2: now - timedelta(hours=1), 3: now - timedelta(minutes=10)}
     source, dest = TimedIMAP(mails, arrived), FakeIMAP({})
-    res = mi.check_source(db_session, src, connect=lambda s: source, connect_dest=lambda b: dest)
+    res = _check(db_session, src, connect=lambda s: source, connect_dest=lambda b: dest)
     assert res["forwarded"] == 2 and len(dest.appended) == 2           # 2 and 3; mail 1 is before the start
     assert src.last_uid == 3 and source.changes == []
 
@@ -388,40 +396,108 @@ def test_future_start_waits_and_moving_it_reads_again_once(client, db_session, s
 
 # --------------------------------------------------------------------------- approval, more filters, preview
 
-def test_rule_change_after_approval_goes_back_to_watch(client, db_session, setup):
+def _on(db_session, src):
+    src.mode, src.last_uid, src.uid_validity = "on", 0, "77"
+    db_session.commit()
+
+
+def test_an_edited_rule_keeps_forwarding_on_its_approved_copy(client, db_session, setup):
+    """20 Dec 2026: before, editing one rule put the whole mailbox back to Watch only until every rule was approved
+    again. Now the edited rule forwards on its approved copy, the mailbox stays On, and only the edit waits."""
     t, box, src = setup
     make_user(db_session, role=SUPER_ADMIN, email="sa5@example.com", full_name="Asha")
     assert login(client, "sa5@example.com").status_code == 200
     summary = client.get(f"/api/v1/mail-intake/sources/{src.id}/approval").json()
-    assert summary["state"] == "none" and summary["rules"][0]["destination_email"] == "cargora.airimport@4s.com"
-    assert client.post(f"/api/v1/mail-intake/sources/{src.id}/approve").json()["approved_by"] == "Asha"
+    assert summary["state"] == "none" and summary["rules"][0]["approval"] == "new"
+    assert summary["rules"][0]["destination_email"] == "cargora.airimport@4s.com"
+    ap = client.post(f"/api/v1/mail-intake/sources/{src.id}/approve").json()
+    assert (ap["mode"], ap["approval"], ap["approved_by"]) == ("on", "approved", "Asha")
     rule = db_session.query(MailIntakeRule).filter(MailIntakeRule.source_id == src.id).first()
-    client.patch(f"/api/v1/mail-intake/rules/{rule.id}", json={"any_of": ["PRE ALERT"]})
+    r = client.patch(f"/api/v1/mail-intake/rules/{rule.id}", json={"must_contain": ["NOKIA", "HAWB"]})
+    assert r.json()["approval"] == "changed" and r.json()["approved_version"]["must_contain"] == ["NOKIA"]
     db_session.expire_all()
     s = db_session.get(MailIntakeSource, src.id)
-    assert s.mode == "watch" and mi.approval_state(db_session, s) == "changed"
+    assert s.mode == "on" and mi.approval_state(db_session, s) == "waiting"
+    s.last_uid, s.uid_validity = 0, "77"
+    db_session.commit()
+    source, dest = FakeIMAP({1: FORWARD[0]}), FakeIMAP({})       # no "HAWB" in it: the edit would skip it
+    res = mi.check_source(db_session, s, connect=lambda x: source, connect_dest=lambda b: dest)
+    assert res["forwarded"] == 1 and len(dest.appended) == 1     # the approved copy still forwards
+    assert "the edit waiting for approval would not take this mail" in db_session.query(MailIntakeLog).one().reason
+    ok = client.post(f"/api/v1/mail-intake/rules/{rule.id}/approve", json={})
+    assert ok.status_code == 200 and ok.json()["rule_out"]["approval"] == "approved"
+    assert ok.json()["source"]["approval"] == "approved"
 
 
-def test_a_new_unused_rule_setting_keeps_old_approvals(db_session, setup):
-    """17 Dec 2026: each_mail_new_from joined the fingerprint and every approved mailbox fell back to Watch only.
-    An approval made before a setting existed stays valid until that setting is used."""
-    import hashlib
-    import json
-    from datetime import datetime, timezone
-
+def test_a_new_rule_waits_and_its_mails_are_forwarded_when_approved(client, db_session, setup, monkeypatch):
+    """A new rule never stops the approved ones: its mails are logged "waiting", a reply to one is held as a
+    repeat, and approving the rule forwards the waiting mails once."""
     t, box, src = setup
-    rows = (db_session.query(MailIntakeRule).filter(MailIntakeRule.source_id == src.id, MailIntakeRule.active.is_(True))
-            .order_by(MailIntakeRule.priority, MailIntakeRule.created_at).all())
-    keys = ("destination_mailbox_id", "must_contain", "any_of", "never_if", "senders_allowed", "senders_blocked",
-            "to_contains", "body_contains", "has_attachment", "attachment_name_contains", "attachment_types", "priority")
-    before = hashlib.sha256(json.dumps([{k: getattr(r, k, None) for k in keys} for r in rows], sort_keys=True,
-                                       default=str).encode()).hexdigest()       # the fingerprint before 17 Dec
-    src.mode, src.approved_hash, src.approved_at = "on", before, datetime.now(timezone.utc)
+    _check(db_session, src, connect=lambda x: FakeIMAP({}))       # approves the Nokia rule
+    _on(db_session, src)
+    ceva = MailIntakeRule(tenant_id=t.id, source_id=src.id, destination_mailbox_id=box.id, name="CEVA",
+                          must_contain=[], any_of=["//PRE-ALERT//"], never_if=[], senders_allowed=["@cevalogistics.com"],
+                          senders_blocked=[])
+    db_session.add(ceva)
     db_session.commit()
-    assert mi.approval_state(db_session, src) == "approved"
-    rows[0].each_mail_new_from = datetime(2026, 12, 15, tzinfo=timezone.utc)   # using it is a rule change
+    ceva_mail = ("varshini@cevalogistics.com", "//PRE-ALERT//876-44401803//CN108294976//")
+    source = FakeIMAP({1: FORWARD[0], 2: ceva_mail})
+    dest = FakeIMAP({})
+    res = mi.check_source(db_session, src, connect=lambda x: source, connect_dest=lambda b: dest)
+    assert (res["forwarded"], res["waiting"]) == (1, 1) and len(dest.appended) == 1
+    assert src.mode == "on"
+    waiting = db_session.query(MailIntakeLog).filter(MailIntakeLog.decision == "waiting").one()
+    assert waiting.rule_name == "CEVA" and "rule waiting for approval" in waiting.reason
+    # a reply in that thread is the same shipment: held, so approving later forwards it once
+    source.mails[3] = (ceva_mail[0], "RE: " + ceva_mail[1], "<m2@agent>")
+    assert mi.check_source(db_session, src, connect=lambda x: source, connect_dest=lambda b: dest)["repeat"] == 1
+    # approving it forwards the waiting mail, once
+    out = mi.forward_waiting(db_session, src, ceva, "Asha", connect=lambda x: source, connect_dest=lambda b: dest)
+    assert out["forwarded"] == 1 and out["left"] == 0 and dest.appended[-1] == _raw(2, *ceva_mail)
+    db_session.refresh(waiting)
+    assert waiting.decision == "forwarded" and "approved by Asha" in waiting.reason
+    assert source.changes == []
+
+
+def test_approving_without_the_waiting_mails_and_switching_off_send_nothing(client, db_session, setup):
+    t, box, src = setup
+    _check(db_session, src, connect=lambda x: FakeIMAP({}))
+    _on(db_session, src)
+    make_user(db_session, role=SUPER_ADMIN, email="sa6@example.com", full_name="Ravi")
+    assert login(client, "sa6@example.com").status_code == 200
+    rid = client.post("/api/v1/mail-intake/rules", json={"source_id": src.id, "destination_mailbox_id": box.id,
+                                                         "name": "CEVA", "any_of": ["//PRE-ALERT//"]}).json()["id"]
+    db_session.expire_all()
+    assert db_session.get(MailIntakeSource, src.id).mode == "on"            # adding a rule never stops the mailbox
+    s = db_session.get(MailIntakeSource, src.id)
+    source = FakeIMAP({1: ("a@cevalogistics.com", "//PRE-ALERT//1//"), 2: ("b@cevalogistics.com", "//PRE-ALERT//2//")})
+    mi.check_source(db_session, s, connect=lambda x: source, connect_dest=lambda b: FakeIMAP({}))
+    assert client.get("/api/v1/mail-intake/sources", params={"tenant_id": t.id}).json()[0]["waiting_mails"] == 2
+    r = client.post(f"/api/v1/mail-intake/rules/{rid}/approve", json={"forward_waiting": False}).json()
+    assert r["discarded"] == 2 and r["forwarded"] == 0
+    assert {x.decision for x in db_session.query(MailIntakeLog).all()} == {"skipped"}
+    # a rule switched off forwards nothing and its waiting mails are not sent
+    rid2 = client.post("/api/v1/mail-intake/rules", json={"source_id": src.id, "destination_mailbox_id": box.id,
+                                                          "name": "DSV", "any_of": ["ARRIVAL NOTICE"]}).json()["id"]
+    s.last_uid = 2
+    source.mails[3] = ("x@dsv.com", "ARRIVAL NOTICE 3")
     db_session.commit()
-    assert mi.approval_state(db_session, src) == "changed"
+    mi.check_source(db_session, s, connect=lambda x: source, connect_dest=lambda b: FakeIMAP({}))
+    assert client.patch(f"/api/v1/mail-intake/rules/{rid2}", json={"active": False}).json()["approval"] == "off"
+    assert db_session.query(MailIntakeLog).filter(MailIntakeLog.decision == "waiting").count() == 0
+
+
+def test_a_rule_saved_with_an_empty_word_list_still_shows(client, db_session, setup):
+    """19 Dec 2026: one rule with must_contain null broke the Filters and Approval screens of kamatchi@."""
+    t, box, src = setup
+    rule = db_session.query(MailIntakeRule).filter(MailIntakeRule.source_id == src.id).first()
+    rule.must_contain = None
+    db_session.commit()
+    make_user(db_session, role=SUPER_ADMIN, email="sa7@example.com")
+    assert login(client, "sa7@example.com").status_code == 200
+    r = client.get("/api/v1/mail-intake/rules", params={"source_id": src.id})
+    assert r.status_code == 200 and r.json()[0]["must_contain"] == []
+    assert client.get(f"/api/v1/mail-intake/sources/{src.id}/approval").status_code == 200
 
 
 def test_body_and_attachment_conditions():
@@ -465,7 +541,7 @@ def test_recheck_from_judges_skipped_mails_again_but_never_copies_twice(db_sessi
     mails = {1: FORWARD[0], 2: ("ops@4slogistics.com", "FW: PRE ALERT // FXC/ AIR EXW REQUEST/ SGN- MAA")}
     arrived = {1: now - timedelta(minutes=30), 2: now - timedelta(minutes=20)}
     source, dest = TimedIMAP(mails, arrived), FakeIMAP({})
-    res = mi.check_source(db_session, src, connect=lambda s: source, connect_dest=lambda b: dest)
+    res = _check(db_session, src, connect=lambda s: source, connect_dest=lambda b: dest)
     assert res["forwarded"] == 1 and res["skipped"] == 1                    # the FXC forward is skipped (own domain)
     # a rule for it is added, then a re-check from before both mails
     rule = db_session.query(MailIntakeRule).first()
@@ -474,7 +550,7 @@ def test_recheck_from_judges_skipped_mails_again_but_never_copies_twice(db_sessi
                                   senders_allowed=["@4slogistics.com"], senders_blocked=[], priority=200))
     db_session.commit()
     assert mi.recheck_from(db_session, src, now - timedelta(hours=1)) == 1   # the skipped decision is cleared
-    res = mi.check_source(db_session, src, connect=lambda s: source, connect_dest=lambda b: dest)
+    res = _check(db_session, src, connect=lambda s: source, connect_dest=lambda b: dest)
     assert res["forwarded"] == 1 and len(dest.appended) == 2                 # FXC now copied; Nokia not copied again
 
 
@@ -489,9 +565,9 @@ def test_copy_that_timed_out_but_arrived_is_not_copied_twice(db_session, setup):
             raise TimeoutError("The read operation timed out")
 
     source, dest = FakeIMAP({1: FORWARD[0]}), SlowArrives({})
-    res = mi.check_source(db_session, src, connect=lambda s: source, connect_dest=lambda b: dest)
+    res = _check(db_session, src, connect=lambda s: source, connect_dest=lambda b: dest)
     assert res["errors"] == 1 and len(dest.appended) == 1
-    res = mi.check_source(db_session, src, connect=lambda s: source, connect_dest=lambda b: dest)
+    res = _check(db_session, src, connect=lambda s: source, connect_dest=lambda b: dest)
     assert res["forwarded"] == 1 and len(dest.appended) == 1               # found there, not copied again
     log = db_session.query(MailIntakeLog).one()
     assert log.decision == "forwarded" and "already in the Cargora mailbox" in log.reason
@@ -563,7 +639,7 @@ def test_a_reply_to_a_forwarded_prealert_is_not_a_second_job(db_session, setup):
                        2: (sender, "RE: " + subject, "<m1@agent>"),
                        3: (sender, "RE: " + subject, "<m1@agent> <m2@agent>")})
     dest = FakeIMAP({})
-    res = mi.check_source(db_session, src, connect=lambda s: source, connect_dest=lambda b: dest)
+    res = _check(db_session, src, connect=lambda s: source, connect_dest=lambda b: dest)
 
     assert (res["forwarded"], res["repeat"]) == (1, 2)
     assert len(dest.appended) == 1                       # one shipment, one job
@@ -589,7 +665,7 @@ def test_a_new_prealert_sent_inside_an_old_thread_is_a_new_job(db_session, setup
                        3: (sender, "RE: " + day2, "<m1@agent> <m2@agent>"),  # a reply to it
                        4: (sender, "Re:  fw: " + day1, "<m1@agent>")})       # a reply to day 1
     dest = FakeIMAP({})
-    res = mi.check_source(db_session, src, connect=lambda s: source, connect_dest=lambda b: dest)
+    res = _check(db_session, src, connect=lambda s: source, connect_dest=lambda b: dest)
 
     log = {x.uid: x.decision for x in db_session.query(MailIntakeLog).all()}
     assert log == {1: "forwarded", 2: "forwarded", 3: "repeat", 4: "repeat"}
@@ -612,7 +688,7 @@ def test_a_fresh_prealert_is_never_held_however_alike_the_subject(db_session, se
     sender, subject = FORWARD[0]
     source = FakeIMAP({1: (sender, subject), 2: (sender, subject), 3: (sender, subject)})
     dest = FakeIMAP({})
-    res = mi.check_source(db_session, src, connect=lambda s: source, connect_dest=lambda b: dest)
+    res = _check(db_session, src, connect=lambda s: source, connect_dest=lambda b: dest)
 
     assert (res["forwarded"], res["repeat"]) == (3, 0)
     assert len(dest.appended) == 3
@@ -627,7 +703,7 @@ def test_a_watch_mailbox_previews_the_same_holding(db_session, setup):
     db_session.commit()
     sender, subject = FORWARD[0]
     source = FakeIMAP({1: (sender, subject), 2: (sender, "RE: " + subject, "<m1@agent>")})
-    res = mi.check_source(db_session, src, connect=lambda s: source)
+    res = _check(db_session, src, connect=lambda s: source)
 
     assert (res["watch"], res["repeat"], res["forwarded"]) == (1, 1, 0)
     assert source.appended == []
@@ -709,7 +785,7 @@ def test_switch_on_every_mail_in_the_thread_is_a_new_prealert(db_session, setup)
     _, _, src = setup
     source = _dhl_thread(db_session, src, switched_on_at=MAIL_DATE - timedelta(hours=1))
     dest = FakeIMAP({})
-    res = mi.check_source(db_session, src, connect=lambda s: source, connect_dest=lambda b: dest)
+    res = _check(db_session, src, connect=lambda s: source, connect_dest=lambda b: dest)
 
     assert (res["forwarded"], res["repeat"]) == (3, 0) and len(dest.appended) == 3
     log = {x.uid: x for x in db_session.query(MailIntakeLog).all()}
@@ -720,7 +796,7 @@ def test_switch_off_holds_them_as_before(db_session, setup):
     _, _, src = setup
     source = _dhl_thread(db_session, src, switched_on_at=None)
     dest = FakeIMAP({})
-    res = mi.check_source(db_session, src, connect=lambda s: source, connect_dest=lambda b: dest)
+    res = _check(db_session, src, connect=lambda s: source, connect_dest=lambda b: dest)
     assert (res["forwarded"], res["repeat"]) == (1, 2)
 
 
@@ -730,7 +806,7 @@ def test_mail_from_before_the_switch_is_never_sent(db_session, setup):
     _, _, src = setup
     source = _dhl_thread(db_session, src, switched_on_at=MAIL_DATE + timedelta(minutes=1))
     dest = FakeIMAP({})
-    res = mi.check_source(db_session, src, connect=lambda s: source, connect_dest=lambda b: dest)
+    res = _check(db_session, src, connect=lambda s: source, connect_dest=lambda b: dest)
     assert (res["forwarded"], res["repeat"]) == (1, 2) and len(dest.appended) == 1
 
 
@@ -743,12 +819,12 @@ def test_held_repeats_are_not_sent_by_a_recheck_after_the_switch(db_session, set
     source = TimedIMAP(plain.mails, {1: now - timedelta(minutes=30), 2: now - timedelta(minutes=20),
                                      3: now - timedelta(minutes=10)})
     dest = FakeIMAP({})
-    assert mi.check_source(db_session, src, connect=lambda s: source, connect_dest=lambda b: dest)["repeat"] == 2
+    assert _check(db_session, src, connect=lambda s: source, connect_dest=lambda b: dest)["repeat"] == 2
     rule = db_session.query(MailIntakeRule).filter(MailIntakeRule.source_id == src.id).first()
     rule.each_mail_new_from = MAIL_DATE - timedelta(days=1)          # switched on, dated before those mails
     db_session.commit()
     assert mi.recheck_from(db_session, src, now - timedelta(hours=1)) == 0
-    res = mi.check_source(db_session, src, connect=lambda s: source, connect_dest=lambda b: dest)
+    res = _check(db_session, src, connect=lambda s: source, connect_dest=lambda b: dest)
     assert res["forwarded"] == 0 and len(dest.appended) == 1
 
 
@@ -767,7 +843,7 @@ def test_only_the_rule_with_the_switch_is_affected(db_session, setup):
                        3: ("madavan@kuehne-nagel.com", kn),
                        4: ("madavan@kuehne-nagel.com", "FW: " + kn, "<m3@agent>")})
     dest = FakeIMAP({})
-    mi.check_source(db_session, src, connect=lambda s: source, connect_dest=lambda b: dest)
+    _check(db_session, src, connect=lambda s: source, connect_dest=lambda b: dest)
     log = {x.uid: x.decision for x in db_session.query(MailIntakeLog).all()}
     assert log == {1: "forwarded", 2: "forwarded", 3: "forwarded", 4: "repeat"}
 
@@ -793,7 +869,8 @@ def test_api_switch_keeps_its_first_moment_and_needs_approval_again(client, db_s
     assert r.status_code == 201 and r.json()["each_mail_new_from"]
     first = r.json()["each_mail_new_from"]
     db_session.expire_all()
-    assert db_session.get(MailIntakeSource, src.id).mode == "watch"          # a rule change: approve again
+    assert db_session.get(MailIntakeSource, src.id).mode == "on"             # a new rule never stops the mailbox
+    assert r.json()["approval"] == "new"                                     # it waits for its own approval
     again = client.patch(f"/api/v1/mail-intake/rules/{r.json()['id']}", json={"each_mail_new": True, "priority": 5})
     assert again.json()["each_mail_new_from"] == first                       # saving again keeps the moment
     off = client.patch(f"/api/v1/mail-intake/rules/{r.json()['id']}", json={"each_mail_new": False})

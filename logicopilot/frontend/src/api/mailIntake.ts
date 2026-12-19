@@ -39,8 +39,13 @@ export interface IntakeSource {
   check_every_minutes: number | null;
   /** Mail before this moment is never copied; null = from the first check. */
   start_from: string | null;
-  /** Forwarding approval: approved (today's rules), changed (a rule changed since), none, legacy (On before approvals). */
-  approval: "approved" | "changed" | "none" | "legacy";
+  /** Forwarding approval, per rule: approved (every active rule approved), waiting (a new or edited rule waits for
+   * its own approval - the others keep forwarding), none (no rule approved yet). */
+  approval: "approved" | "waiting" | "none";
+  /** Active rules that are new or edited since their approval. */
+  rules_waiting: number;
+  /** Mails held for a rule that waits for approval. */
+  waiting_mails: number;
   approved_at: string | null;
   approved_by: string;
   last_forward_at: string | null;
@@ -75,11 +80,24 @@ export interface IntakeRule {
   each_mail_new_from?: string | null;
   // sent when saving: switch it on / off (the server records the moment)
   each_mail_new?: boolean;
+  /** Its own approval: off (switched off), new (never approved), approved, changed (edited since its approval). */
+  approval?: RuleApproval;
+  /** The copy that forwards today (null = never approved). */
+  approved_version?: Record<string, unknown> | null;
+  /** For a changed rule: the Cargora mailbox its approved copy forwards to. */
+  approved_destination_email?: string | null;
+  approved_at?: string | null;
+  approved_by?: string;
+  /** Mails it matched while waiting for approval. */
+  waiting_mails?: number;
 }
+
+export type RuleApproval = "off" | "new" | "approved" | "changed";
 
 export const ATTACHMENT_TYPES = ["pdf", "excel", "word", "image", "zip"] as const;
 
-export type IntakeRuleInput = Omit<IntakeRule, "id" | "destination_email" | "each_mail_new_from">;
+export type IntakeRuleInput = Omit<IntakeRule, "id" | "destination_email" | "each_mail_new_from" | "approval" | "approved_version"
+  | "approved_destination_email" | "approved_at" | "approved_by" | "waiting_mails">;
 
 export interface IntakeLog {
   id: string;
@@ -88,8 +106,9 @@ export interface IntakeLog {
   sender: string;
   subject: string;
   rule_name: string;
-  // "repeat" = a reply to a mail already sent on for this shipment, held so one thread makes one job
-  decision: "forwarded" | "watch" | "skipped" | "repeat" | "error";
+  // "repeat" = a reply to a mail already sent on for this shipment, held so one thread makes one job;
+  // "waiting" = matched only by a rule that waits for approval - forwarded when that rule is approved
+  decision: "forwarded" | "watch" | "waiting" | "skipped" | "repeat" | "error";
   reason: string;
   destination_email: string;
   created_at: string;
@@ -183,7 +202,18 @@ export async function getApproval(id: string): Promise<IntakeApproval> {
   return (await apiClient.get<IntakeApproval>(`/mail-intake/sources/${id}/approval`)).data;
 }
 
-/** Approve today's rules and switch the mailbox On. */
-export async function approve(id: string): Promise<IntakeSource> {
-  return (await apiClient.post<IntakeSource>(`/mail-intake/sources/${id}/approve`)).data;
+/** Approve every rule waiting for approval and switch the mailbox On; forwardWaiting also forwards their held mails. */
+export async function approve(id: string, forwardWaiting = false): Promise<IntakeSource> {
+  return (await apiClient.post<IntakeSource>(`/mail-intake/sources/${id}/approve`, { forward_waiting: forwardWaiting })).data;
+}
+
+export interface RuleApproveResult {
+  rule: string; forwarded: number; discarded: number; error: string | null; left: number;
+  rule_out: IntakeRule; source: IntakeSource;
+}
+
+/** Approve one rule as it stands; the other rules keep forwarding as before. forwardWaiting = also forward the
+ * mails it matched while it waited (false = they are not forwarded). */
+export async function approveRule(id: string, forwardWaiting: boolean): Promise<RuleApproveResult> {
+  return (await apiClient.post<RuleApproveResult>(`/mail-intake/rules/${id}/approve`, { forward_waiting: forwardWaiting })).data;
 }

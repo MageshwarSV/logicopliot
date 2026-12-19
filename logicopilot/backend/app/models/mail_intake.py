@@ -63,8 +63,9 @@ class MailIntakeSource(Base, UUIDPrimaryKeyMixin, TimestampMixin):
     # Mail that arrived before this moment is never copied; None = from the first check. Changing it
     # starts reading again from that moment (each mail is still handled only once - see the log).
     start_from: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
-    # Forwarding approval: who approved switching it On, when, and which rule set (a fingerprint of the
-    # active rules with their destinations). A rule changed after that puts the mailbox back to Watch only.
+    # The latest approval of one of its rules: who and when (each rule carries its own approval -
+    # MailIntakeRule.approved_version). approved_hash is the old whole-mailbox fingerprint, kept for history
+    # only: nothing reads it since 20 Dec 2026, and a rule change never changes the mode any more.
     approved_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     approved_by: Mapped[str] = mapped_column(String(255), nullable=False, default="", server_default="")
     approved_hash: Mapped[str | None] = mapped_column(String(64), nullable=True)
@@ -101,6 +102,14 @@ class MailIntakeRule(Base, UUIDPrimaryKeyMixin, TimestampMixin):
     # Jagan, Dec 2026). Mails this rule matches are then never held as a repeat - only mails dated from this
     # moment, so mail that arrived before it was switched on is never sent again. None = off (the default).
     each_mail_new_from: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    # Approval of THIS rule (20 Dec 2026 - before, one approval covered every rule of the mailbox, and any rule
+    # change stopped all forwarding until everything was approved again). approved_version is a copy of what
+    # decides matching and destination (app/core/mail_intake.rule_snapshot) when it was approved: forwarding
+    # always uses that copy. A new rule (None) only logs "waiting for approval"; an edited rule keeps
+    # forwarding on its approved copy until the edit is approved. The name is not part of it.
+    approved_version: Mapped[dict | None] = mapped_column(JSON, nullable=True)
+    approved_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    approved_by: Mapped[str] = mapped_column(String(255), nullable=False, default="", server_default="")
 
 
 class MailIntakeLog(Base, UUIDPrimaryKeyMixin):
@@ -117,7 +126,8 @@ class MailIntakeLog(Base, UUIDPrimaryKeyMixin):
     subject: Mapped[str] = mapped_column(String(500), nullable=False, default="")
     rule_id: Mapped[str | None] = mapped_column(String(36), ForeignKey("mail_intake_rules.id", ondelete="SET NULL"), nullable=True)
     rule_name: Mapped[str] = mapped_column(String(255), nullable=False, default="")
-    # forwarded / watch (would forward) / skipped / error
+    # forwarded / watch (would forward - the mailbox is in Watch only) / waiting (would forward, but only by a
+    # rule, or a rule edit, not approved yet - approving it can forward these) / repeat / skipped / error
     decision: Mapped[str] = mapped_column(String(12), nullable=False, index=True)
     reason: Mapped[str] = mapped_column(Text, nullable=False, default="")
     destination_email: Mapped[str] = mapped_column(String(320), nullable=False, default="")

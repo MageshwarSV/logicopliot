@@ -13,7 +13,9 @@ One check of one source, start to finish:
   3. read the headers only (BODY.PEEK), skip a Message-ID already in the log
   4. first matching rule wins; watch mode logs "would forward", on mode copies the whole original
      (BODY.PEEK[]) into the destination mailbox as UNREAD and dated now - the puller reads today's
-     unread mail - and logs "forwarded"
+     unread mail - and logs "forwarded". Only approved copies of rules forward (each rule has its own
+     approval); a mail only a rule waiting for approval matches is logged "waiting" and forwarded when
+     that rule is approved
   5. last_uid moves on after each mail; a copy that fails stops the check there, so that mail is
      tried again next time instead of being lost
 
@@ -339,66 +341,184 @@ def _now() -> datetime:
 
 # ------------------------------------------------------------------------------------- one check
 
-def _rules_for(db: Session, source) -> list[RuleView]:
-    from app.models.connected_mailbox import ConnectedMailbox
+# The fields that decide which mails a rule matches and where they go: what a rule's approval approves.
+# Its name is not one of them - renaming a rule needs no approval.
+SNAPSHOT_LISTS = ("must_contain", "any_of", "never_if", "senders_allowed", "senders_blocked", "to_contains",
+                  "body_contains", "attachment_name_contains", "attachment_types")
+
+
+def rule_snapshot(rule) -> dict:
+    """The approvable part of a rule as plain JSON (an empty value and an empty list are the same)."""
+    d: dict = {k: [str(x) for x in (getattr(rule, k, None) or [])] for k in SNAPSHOT_LISTS}
+    d["destination_mailbox_id"] = rule.destination_mailbox_id
+    d["has_attachment"] = bool(getattr(rule, "has_attachment", False))
+    d["priority"] = int(rule.priority if rule.priority is not None else 100)
+    t = _aware(getattr(rule, "each_mail_new_from", None))
+    d["each_mail_new_from"] = t.isoformat() if t else None
+    return d
+
+
+def rule_state(rule) -> str:
+    """off (switched off), new (never approved), changed (approved, then edited - it keeps forwarding on its
+    approved copy until the edit is approved) or approved."""
+    if not rule.active:
+        return "off"
+    if not rule.approved_version:
+        return "new"
+    return "approved" if rule.approved_version == rule_snapshot(rule) else "changed"
+
+
+def _approved_view(rule, destination_email: str) -> RuleView:
+    """The rule as it was approved - what forwarding uses."""
+    from types import SimpleNamespace
+
+    snap = rule.approved_version or {}
+    t = snap.get("each_mail_new_from")
+    ns = SimpleNamespace(id=rule.id, name=rule.name, destination_mailbox_id=snap.get("destination_mailbox_id"),
+                         has_attachment=bool(snap.get("has_attachment")),
+                         each_mail_new_from=datetime.fromisoformat(t) if t else None,
+                         **{k: snap.get(k) or [] for k in SNAPSHOT_LISTS})
+    return rule_view(ns, destination_email)
+
+
+def _active_rules(db: Session, source) -> list:
     from app.models.mail_intake import MailIntakeRule
 
-    rows = (db.query(MailIntakeRule).filter(MailIntakeRule.source_id == source.id, MailIntakeRule.active.is_(True))
+    return (db.query(MailIntakeRule).filter(MailIntakeRule.source_id == source.id, MailIntakeRule.active.is_(True))
             .order_by(MailIntakeRule.priority, MailIntakeRule.created_at).all())
-    boxes = {b.id: b for b in db.query(ConnectedMailbox).all()}
-    return [rule_view(r, boxes[r.destination_mailbox_id].email if r.destination_mailbox_id in boxes else "") for r in rows]
+
+
+def _box_emails(db: Session) -> dict[str, str]:
+    from app.models.connected_mailbox import ConnectedMailbox
+
+    return {b.id: b.email for b in db.query(ConnectedMailbox).all()}
+
+
+def _rules_for(db: Session, source) -> list[RuleView]:
+    """Every active rule as it stands now (approved or not) - what Test on past days previews."""
+    boxes = _box_emails(db)
+    return [rule_view(r, boxes.get(r.destination_mailbox_id, "")) for r in _active_rules(db, source)]
+
+
+def _forwarding_rules(db: Session, source) -> tuple[list[RuleView], list[RuleView], set[str]]:
+    """(the approved copies, in their approved order - what forwards; every active rule as it stands now;
+    the ids of the rules waiting for approval - new, or edited since their approval)."""
+    rows, boxes = _active_rules(db, source), _box_emails(db)
+    live = [rule_view(r, boxes.get(r.destination_mailbox_id, "")) for r in rows]
+    approved = sorted((r for r in rows if r.approved_version),
+                      key=lambda r: (int(r.approved_version.get("priority", 100)), _aware(r.created_at) or _now()))
+    views = [_approved_view(r, boxes.get((r.approved_version or {}).get("destination_mailbox_id"), "")) for r in approved]
+    return views, live, {r.id for r in rows if rule_state(r) in ("new", "changed")}
 
 
 def recheck_from(db: Session, source, since: datetime) -> int:
-    """Run today's rules again over every mail that arrived since `since`: the skipped / would-forward / error
-    decisions logged since then are cleared and reading restarts from that moment. Mails already forwarded keep
-    their log row, so they are never copied twice. Returns how many decisions were cleared."""
+    """Run today's rules again over every mail that arrived since `since`: the skipped / would-forward / waiting /
+    error decisions logged since then are cleared and reading restarts from that moment. Mails already forwarded
+    keep their log row, so they are never copied twice. Returns how many decisions were cleared."""
     from app.models.mail_intake import MailIntakeLog
 
     since = _aware(since)
     n = (db.query(MailIntakeLog).filter(MailIntakeLog.source_id == source.id, MailIntakeLog.created_at >= since,
-                                        MailIntakeLog.decision.in_(("skipped", "watch", "error")))
+                                        MailIntakeLog.decision.in_(("skipped", "watch", "waiting", "error")))
          .delete(synchronize_session=False))
     source.start_from, source.last_uid = since, None
     db.commit()
     return n
 
 
-def rules_hash(db: Session, source) -> str:
-    """A fingerprint of the active rules with their destinations: what an approval approves."""
-    import hashlib
-    import json
-
-    from app.models.mail_intake import MailIntakeRule
-
-    rows = (db.query(MailIntakeRule).filter(MailIntakeRule.source_id == source.id, MailIntakeRule.active.is_(True))
-            .order_by(MailIntakeRule.priority, MailIntakeRule.created_at).all())
-    keys = ("destination_mailbox_id", "must_contain", "any_of", "never_if", "senders_allowed", "senders_blocked",
-            "to_contains", "body_contains", "has_attachment", "attachment_name_contains", "attachment_types", "priority")
-    # Settings added later count only once they are used: a new, unused setting must not change every mailbox's
-    # fingerprint (each_mail_new_from did on 17 Dec 2026 - every approved mailbox fell back to Watch only).
-    later = ("each_mail_new_from",)
-    data = [{k: getattr(r, k, None) for k in keys} | {k: getattr(r, k) for k in later if getattr(r, k, None) is not None}
-            for r in rows]
-    return hashlib.sha256(json.dumps(data, sort_keys=True, default=str).encode()).hexdigest()
-
-
 def approval_state(db: Session, source) -> str:
-    """approved (the current rules were approved), changed (approved, then a rule changed), none (never
-    approved), legacy (On from before approvals existed - allowed until a rule changes)."""
-    if source.approved_hash is None:
-        return "legacy" if source.mode == "on" and source.approved_at is None else "none"
-    return "approved" if source.approved_hash == rules_hash(db, source) else "changed"
+    """The mailbox's rules taken together: approved (every active rule approved as it stands), waiting (some rule
+    new or edited and not approved yet - the approved ones keep forwarding), none (no approved rule yet)."""
+    rows = _active_rules(db, source)
+    if not any(r.approved_version for r in rows):
+        return "none"
+    return "waiting" if any(rule_state(r) in ("new", "changed") for r in rows) else "approved"
 
 
-def after_rule_change(db: Session, source) -> bool:
-    """A rule of this mailbox was added, changed or removed: an On mailbox whose rules no longer match the
-    approval goes back to Watch only. Returns True when it did."""
-    if source.mode == "on" and source.approved_hash != rules_hash(db, source):
-        source.mode = "watch"
-        db.commit()
-        return True
-    return False
+def approve_rule(db: Session, rule, by: str) -> None:
+    """Approve the rule as it stands now: forwarding uses this version from the next mail."""
+    from app.models.mail_intake import MailIntakeSource
+
+    rule.approved_version, rule.approved_at, rule.approved_by = rule_snapshot(rule), _now(), (by or "")[:255]
+    src = db.get(MailIntakeSource, rule.source_id)
+    if src is not None:
+        src.approved_at, src.approved_by = rule.approved_at, rule.approved_by
+    db.commit()
+
+
+def waiting_rows(db: Session, source_id: str, rule_id: str | None = None):
+    from app.models.mail_intake import MailIntakeLog
+
+    q = db.query(MailIntakeLog).filter(MailIntakeLog.source_id == source_id, MailIntakeLog.decision == "waiting")
+    if rule_id:
+        q = q.filter(MailIntakeLog.rule_id == rule_id)
+    return q
+
+
+def discard_waiting(db: Session, source_id: str, rule_id: str, why: str) -> int:
+    """The mails a rule was waiting to forward are not forwarded after all (approved without them, or the rule
+    was switched off / removed): they become skipped, with the reason."""
+    n = 0
+    for row in waiting_rows(db, source_id, rule_id).all():
+        row.decision, row.reason = "skipped", (row.reason + f" | not forwarded: {why}")[:2000]
+        n += 1
+    db.commit()
+    return n
+
+
+MAX_FORWARD_WAITING = 300
+
+
+def forward_waiting(db: Session, source, rule, by: str, *, connect=None, connect_dest=None) -> dict:
+    """Forward, now, the mails this rule matched while it waited for approval (oldest first). Each is copied
+    once: a mail already in the Cargora mailbox is not copied again. A copy that fails stops here; the rest
+    stay waiting and can be forwarded with the next approval."""
+    from app.models.connected_mailbox import ConnectedMailbox
+
+    rows = waiting_rows(db, source.id, rule.id).order_by("created_at").limit(MAX_FORWARD_WAITING).all()
+    out = {"forwarded": 0, "errors": 0, "error": None, "left": 0}
+    if not rows:
+        return out
+    box = db.get(ConnectedMailbox, rule.destination_mailbox_id)
+    if box is None:
+        return {**out, "errors": 1, "error": "the destination Cargora mailbox is no longer connected"}
+    conn = (connect or (lambda s: _login(s.host, s.email, s.app_password_encrypted)))(source)
+    dest = None
+    try:
+        typ, _ = conn.select(source.folder or "INBOX", readonly=True)
+        if typ != "OK":
+            raise RuntimeError(f"could not open folder {source.folder!r}")
+        dest = (connect_dest or (lambda b: _login(b.host, b.email, b.app_password_encrypted)))(box)
+        for row in rows:
+            try:
+                raw = _fetch_full(conn, row.uid) if row.uid else None
+                if raw is None or (row.message_id and not row.message_id.startswith("<no-message-id")
+                                   and _parse_headers(raw)["message_id"] != row.message_id):
+                    raise RuntimeError("the mail is no longer in the mailbox")
+                note = "forwarded when the rule was approved"
+                if _already_in(dest, row.message_id):
+                    note += " (it was already in the Cargora mailbox)"
+                else:
+                    _append(dest, raw)
+                row.decision, row.destination_email = "forwarded", box.email
+                row.reason = (row.reason + f" | {note} by {by}")[:2000]
+                source.last_forward_at = _now()
+                out["forwarded"] += 1
+                db.commit()
+            except Exception as exc:  # noqa: BLE001 - stop; the rest stay waiting
+                db.rollback()
+                out["errors"] += 1
+                out["error"] = f"'{row.subject[:80]}': {exc}"[:300]
+                break
+    finally:
+        for c in (conn, dest):
+            try:
+                if c is not None:
+                    c.logout()
+            except Exception:  # noqa: BLE001
+                pass
+    out["left"] = waiting_rows(db, source.id, rule.id).count()
+    return out
 
 
 def _own_addresses(db: Session) -> set[str]:
@@ -414,10 +534,12 @@ def check_source(db: Session, source, *, connect=None, connect_dest=None) -> dic
     from app.models.connected_mailbox import ConnectedMailbox
     from app.models.mail_intake import MailIntakeLog
 
-    counts = {"looked": 0, "forwarded": 0, "watch": 0, "skipped": 0, "repeat": 0, "errors": 0}
+    counts = {"looked": 0, "forwarded": 0, "watch": 0, "waiting": 0, "skipped": 0, "repeat": 0, "errors": 0}
     if source.mode == "paused":
         return counts
-    rules = _rules_for(db, source)
+    # Forwarding uses each rule's approved copy; a new or edited rule only says what it would do
+    # ("waiting for approval") - one rule's change never stops the others (20 Dec 2026).
+    approved, live, pending = _forwarding_rules(db, source)
     own = _own_addresses(db)
     conn = (connect or (lambda s: _login(s.host, s.email, s.app_password_encrypted)))(source)
     dest_conns: dict[str, object] = {}
@@ -442,17 +564,16 @@ def check_source(db: Session, source, *, connect=None, connect_dest=None) -> dic
                 return {**counts, "started_at_uid": newest}
             all_uids = [u for u in all_uids if u >= first]      # and read them now
         source.uid_validity = validity or source.uid_validity
-        # copies only with an approval of today's rules (or an On mailbox from before approvals existed)
-        forwarding_ok = approval_state(db, source) in ("approved", "legacy")
         # The mails this source has already acted on, by Message-ID, with their subject: what a
         # reply to one of them would be a second job for. On a Watch mailbox the same question
         # is asked of what it WOULD have sent, so the log previews honestly instead of showing
         # repeats it would never make.
-        _earlier = "forwarded" if (source.mode == "on" and forwarding_ok) else "watch"
+        # (On: what it sent, and what a rule waiting for approval would send - approving it can send those.)
+        _earlier = ("forwarded", "waiting") if source.mode == "on" else ("watch",)
         already_sent = {m: _thread_subject(sub) for (m, sub) in db.query(
             MailIntakeLog.message_id, MailIntakeLog.subject).filter(
             MailIntakeLog.source_id == source.id,
-            MailIntakeLog.decision == _earlier,
+            MailIntakeLog.decision.in_(_earlier),
             MailIntakeLog.created_at >= _now() - timedelta(days=ONE_JOB_PER_THREAD_DAYS)).all() if m}
         todo = [u for u in all_uids if u > (source.last_uid or 0)][:MAX_PER_CHECK]
         if not todo:
@@ -482,7 +603,19 @@ def check_source(db: Session, source, *, connect=None, connect_dest=None) -> dic
                         _c["parts"] = None
                 return _c["parts"]
 
-            rule, why = first_match(rules, h["sender"], h["subject"], own, h.get("to"), full)
+            rule, why = first_match(approved, h["sender"], h["subject"], own, h.get("to"), full)
+            now_rule, now_why = first_match(live, h["sender"], h["subject"], own, h.get("to"), full) \
+                if pending else (rule, why)
+            waiting_only = False
+            if rule is None and now_rule is not None:
+                # only a rule (or an edit) that is not approved yet takes it
+                rule, why, waiting_only = now_rule, now_why + " | rule waiting for approval", True
+            elif rule is None:
+                why = now_why
+            elif now_rule is None and rule.id in pending:
+                why += " | the edit waiting for approval would not take this mail"
+            elif now_rule is not None and now_rule.id != rule.id and now_rule.id in pending:
+                why += f' | "{now_rule.name}" (waiting for approval) would take it first'
             log = MailIntakeLog(tenant_id=source.tenant_id, source_id=source.id, message_id=mid, uid=uid,
                                 sender=h["sender"][:320], subject=h["subject"][:500], created_at=_now(),
                                 rule_id=rule.id if rule else None, rule_name=rule.name if rule else "",
@@ -508,7 +641,10 @@ def check_source(db: Session, source, *, connect=None, connect_dest=None) -> dic
                 log.decision = "repeat"
                 log.reason = (log.reason + " | a reply to a mail already sent for this shipment")[:2000]
                 counts["repeat"] += 1
-            elif source.mode != "on" or not forwarding_ok:
+            elif waiting_only and source.mode == "on":
+                log.decision = "waiting"
+                counts["waiting"] += 1
+            elif source.mode != "on" or waiting_only:
                 log.decision = "watch"
                 counts["watch"] += 1
             else:
@@ -533,7 +669,7 @@ def check_source(db: Session, source, *, connect=None, connect_dest=None) -> dic
                     db.commit()
                     logger.warning("mail intake %s: %s", source.email, source.last_error)
                     return counts
-            if log.decision == _earlier:
+            if log.decision in _earlier:
                 already_sent[mid] = subject_now
             db.add(log)
             source.last_uid = uid
