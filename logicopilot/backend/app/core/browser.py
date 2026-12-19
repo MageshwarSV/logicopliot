@@ -86,6 +86,9 @@ SCROLL_STEP_PX = 600
 # drawn by script after login can take a couple of seconds, and declaring it missing at 8s
 # turns a slow screen into a failed replay.
 REPLAY_WAIT_MS = 20000
+# How long a marked success check (the ERP job-number box) is waited for before the entry is
+# reported "check the ERP" - a branch login running several entries at once is slow to fill it.
+SUCCESS_CHECK_WAIT_S = 60
 _UA = (
     "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
     "(KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36"
@@ -6107,6 +6110,11 @@ def _play_steps(
     _page_for_url: list = []
     start = _time.monotonic()
     executed: set[int] = set()  # indices of steps that actually ran
+    # Optional steps skipped because their element was not on screen at the time. A success
+    # check that reads empty looks back at these: the ERP's "Job saved successfully" Ok box is
+    # optional, and under load it can come up AFTER the short look - the job-number box then
+    # stays empty until somebody presses it (SOFTLINK Ex-Bond BOE 9904683, 19 Dec 2026).
+    skipped_optional: set[int] = set()
     # Steps that genuinely FAILED, as opposed to being legitimately skipped. Until now a step
     # could raise, get logged as FAILED, and the run would still report "ok" as long as the
     # final Submit went through - so a job completed with a blank date, an unattached document
@@ -6469,6 +6477,28 @@ def _play_steps(
                     if opens:
                         page = opens[-1]
 
+            def _press_late_popups(at: int) -> None:
+                """Press an optional click skipped in the last few steps before `at` whose
+                element is on screen now - a pop-up that came up after its short look."""
+                for j in sorted(skipped_optional):
+                    if not (at - 6 <= j < at):
+                        continue
+                    prev = steps[j]
+                    psel = prev.get("selector")
+                    if prev.get("action") not in ("click", "submit") or not psel:
+                        continue
+                    if not present(psel, prev.get("frames") or [], timeout=300):
+                        continue
+                    try:
+                        _perform_step(page, dict(prev, _uploads=uploads), "")
+                        skipped_optional.discard(j)
+                        log.append(f"step {j + 1} {prev.get('action')} done late - "
+                                   f"{(prev.get('description') or psel)!r} came up after its "
+                                   f"short look; pressed while waiting for step {at + 1}")
+                        _settle(page)
+                    except Exception as exc:  # noqa: BLE001
+                        log.append(f"step {j + 1} late press failed: {exc}"[:200])
+
             def perform(step, val) -> None:
                 """Run one element-bound step (element assumed present).
 
@@ -6488,12 +6518,24 @@ def _play_steps(
                     # the ERP has written the new number into it, and reading it that instant gave
                     # "" - an entry that WAS saved then failed as unsaved (SOFTLINK Ex-Bond, 9 Dec
                     # 2026, two BOEs even after the read stopped being skipped).
+                    # Up to SUCCESS_CHECK_WAIT_S (60s): a branch login running several entries at
+                    # once fills the box slowly. While waiting it presses any optional pop-up
+                    # skipped just before this step that has since come up (the late "saved" Ok
+                    # box), because the number only appears once that box is gone.
                     if action == "get_text" and step.get("is_success_check") and not got.strip():
-                        for _ in range(40):
+                        deadline = _time.monotonic() + SUCCESS_CHECK_WAIT_S
+                        tick = 0
+                        while _time.monotonic() < deadline:
+                            if tick % 4 == 0:
+                                _press_late_popups(i)
+                            tick += 1
                             page.wait_for_timeout(500)
                             got = _read_text(loc, step.get("capture_kind"))
                             if got.strip():
                                 break
+                        if not got.strip():
+                            log.append(f"step {i + 1} success check still empty after "
+                                       f"{SUCCESS_CHECK_WAIT_S}s")
                     if action == "assert_text":
                         if val and val.lower() not in got.lower():
                             raise AssertionError(
@@ -7195,6 +7237,7 @@ def _play_steps(
                         log.append(f"step {i + 1} {action} skipped — optional, and "
                                    f"{(step.get('description') or sel)!r} is not on screen"
                                    + note)
+                        skipped_optional.add(i)
                         # PHOTOGRAPH IT. A skipped optional step is the one moment nobody can
                         # look at afterwards: the live frames are dropped minutes later and the
                         # success screenshot is taken twenty steps too late. Reading the ids off

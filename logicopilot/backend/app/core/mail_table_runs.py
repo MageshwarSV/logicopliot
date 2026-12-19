@@ -831,6 +831,8 @@ def run_item(item_id: str) -> None:
                 item.screenshot_path = str(p)
             except Exception:  # noqa: BLE001
                 pass
+        run_log = "\n".join(str(x) for x in ((result or {}).get("log") or []))
+        item.run_log = run_log[-20000:] or None
         captured = (result or {}).get("captured") or {}
         got = ((captured.get(cfg.get("result_capture") or "") or {}).get("value") or "").strip()
         status = (result or {}).get("status")

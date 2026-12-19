@@ -240,8 +240,14 @@ robot last saw, **Retry** runs a failed BOE again (and *Retry all failed BOEs* e
 after a confirm; the reply then goes again. **Send the reply again** (after a confirm) sends the
 mail's reply back to **the person who sent that mail** (its Reply-To) - never to the setup's *Send
 replies to* test address, which only the automatic reply and the Super Admin's button use. A
-*Check ERP* BOE (maybe already saved) is never run again from here - that stays with the Super
-Admin's Ex-Bond runs screen. It refreshes every 30 seconds.
+A BOE shows **Done** only once the ERP gave its job number. A *Check ERP* BOE (Save was pressed
+but no job number came back - it is probably in the ERP) and a failed one have **Save job no**: the
+person types the number they found in the ERP's Import Job list, the BOE becomes Done and the reply
+goes again. **Retry** on a *Check ERP* BOE first warns that it may already be saved and asks the
+person to confirm it is **not** in the ERP (else it is entered twice); *Retry all failed BOEs* never
+takes a *Check ERP* one (since 19 Dec 2026). **Log** shows the robot's step-by-step log of that
+BOE's last ERP run (kept on the BOE, `mail_table_run_items.run_log`) - which step ran, was skipped or
+waited. It refreshes every 30 seconds.
 
 ## How it works - Smart Upload
 1. The operator drops one or more files on a job (`smart_upload`). Files are sent **together in

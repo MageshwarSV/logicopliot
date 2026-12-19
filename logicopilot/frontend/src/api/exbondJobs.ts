@@ -11,6 +11,8 @@ export interface ExbondBoe {
   reason: string | null;
   /** The ERP screen the robot last saw for this BOE can be opened. */
   has_screenshot: boolean;
+  /** The robot's step-by-step log of the last ERP run can be opened. */
+  has_log: boolean;
   finished_at: string | null;
 }
 
@@ -36,10 +38,23 @@ export async function listExbondJobs(scope: "mine" | "all" = "mine"): Promise<Ex
   return data.runs;
 }
 
-/** Run a mail's failed BOEs again - all of them, or just the ones named. Never a "Check ERP" one. */
-export async function retryExbond(runId: string, itemIds?: string[]): Promise<number> {
-  const { data } = await apiClient.post<{ queued: number }>(`/exbond-jobs/${runId}/retry`, { item_ids: itemIds ?? null });
+/** Run a mail's failed BOEs again - all of them, or just the ones named. A named "Check ERP" BOE
+ *  only with includeCheck, after the person confirmed it is NOT in the ERP. */
+export async function retryExbond(runId: string, itemIds?: string[], includeCheck = false): Promise<number> {
+  const { data } = await apiClient.post<{ queued: number }>(`/exbond-jobs/${runId}/retry`,
+    { item_ids: itemIds ?? null, include_check: includeCheck });
   return data.queued;
+}
+
+/** Save job no: the job number read off the ERP for a "Check ERP" / failed BOE - it becomes done. */
+export async function saveExbondJobNo(itemId: string, jobNo: string): Promise<void> {
+  await apiClient.put(`/exbond-jobs/items/${itemId}/job-no`, { job_no: jobNo });
+}
+
+/** The robot's step-by-step log of a BOE's last ERP run. */
+export async function exbondLog(itemId: string): Promise<string> {
+  const { data } = await apiClient.get<{ log: string }>(`/exbond-jobs/items/${itemId}/log`);
+  return data.log;
 }
 
 /** Send the mail's reply again - to the person who sent the mail. Returns the address it went to. */

@@ -60,6 +60,9 @@ class MailTableRunItem(Base, UUIDPrimaryKeyMixin, TimestampMixin):
     result: Mapped[str | None] = mapped_column(String(200), nullable=True)   # the job number
     error: Mapped[str | None] = mapped_column(Text, nullable=True)
     screenshot_path: Mapped[str | None] = mapped_column(String(500), nullable=True)
+    # the robot's step-by-step log of the last ERP run (last 20,000 chars) - which step ran,
+    # was skipped or waited, so a "check the ERP" BOE can be explained afterwards
+    run_log: Mapped[str | None] = mapped_column(Text, nullable=True)
     attempts: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
     started_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     finished_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
