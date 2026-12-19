@@ -3734,7 +3734,24 @@ def _finalize_job_approval(db: Session, job: Job) -> None:
     # The same pre-flight complete_job requires before it touches the real ERP - a GK2 run is
     # no less real now, so a required field the operator never answered must block it here
     # exactly as it would block Submit Entry.
-    pending = _unanswered_operator_fields(db, job)
+    #
+    # Not for a FAILED run of a job Auto ERP sent: its asked fields were never a person's to
+    # answer - Auto ERP fills them (auto_erp.maybe_auto_submit, and auto_erp_complete when the
+    # ERP sheet is built). Asking for them here meant the desk's Retry and the automatic retry
+    # of a temporary failure could never resend an Auto ERP job (409, 19-20 Dec 2026). It is
+    # resent to the same bar as its first send; a person's corrections go with it.
+    auto_retry = bool(getattr(job, "auto_erp_submitted", False)) and job.gk2_status == "failed"
+    if auto_retry:
+        try:
+            from app.core.customs_tariff_jobs import auto_apply as _tariff_auto
+
+            with db.begin_nested():
+                _tariff_auto(db, job)       # each line's tariff code into the CTH box - no AI
+        except Exception:  # noqa: BLE001 - the CTH boxes stay as they are
+            logger.exception("job %s: tariff codes not refreshed before the retry", job.reference)
+        db.add(JobEvent(tenant_id=job.tenant_id, job_id=job.id, status=job.status, stage="ERP Submission",
+                        note="Retried as Auto ERP sends it - the fields Auto ERP fills are filled again"))
+    pending = [] if auto_retry else _unanswered_operator_fields(db, job)
     if pending:
         raise HTTPException(
             status_code=status.HTTP_409_CONFLICT,
