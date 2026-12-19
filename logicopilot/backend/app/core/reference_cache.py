@@ -124,6 +124,27 @@ def reference_map_for(db: Session, custom_field_id: str) -> dict[tuple, str]:
     }
 
 
+def agreed_value_for_first_key(db: Session, custom_field_id: str | None, first: str | None) -> str | None:
+    """The value every learned row of this field gives for this first key (a part code),
+    whatever the rest of the key (the description) - or None when there is none or they
+    disagree. For a line whose part was answered before under another spelling of its
+    description: 20 Dec 2026, 21 of 43 Sea Import lines with a part code had no CTH although a
+    person had typed one for that same part (2A838562-00EWA "AMOEFRONTDOORCASTING PART" vs
+    "AMOE_FRONT_DOOR_CASTING PART"). Exact matching (lookup_reference) is always tried first."""
+    key = normalize_key(first or "")
+    if not key or not custom_field_id:
+        return None
+    values = {
+        (v or "").strip() for (v,) in db.query(CustomFieldReferenceValue.resolved_value).filter(
+            *read_filter(db, custom_field_id, None),
+            CustomFieldReferenceValue.is_active.is_(True),
+            CustomFieldReferenceValue.match_value_1 == key,
+        ).all()
+    }
+    values.discard("")
+    return next(iter(values)) if len(values) == 1 else None
+
+
 def lookup_reference(
     db: Session, custom_field_id: str | None = None, match_values=None, *, mark_id: str | None = None,
     fuzzy: bool = False,

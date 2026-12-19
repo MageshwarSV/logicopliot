@@ -13038,6 +13038,12 @@ def run_extraction(
                             # products sharing one material code) keeps matching on both exactly
                             # as before - this never overrides a match that already exists.
                             cached = lookup_reference(db, cf.id, [material])
+                        if not cached and material:
+                            # The same part answered before under another wording of its
+                            # description - used only when every earlier answer agrees.
+                            from app.core.reference_cache import agreed_value_for_first_key
+
+                            cached = agreed_value_for_first_key(db, cf.id, material)
                         if not cached and material and getattr(cf, "lookup_ai_fallback", False):
                             # Last resort: the reference sheet (both tiers above) has nothing
                             # for this exact text either. Rather than ask an operator to type a
@@ -14964,6 +14970,10 @@ def _recompute_per_row_custom_field(
                         remember_reference(db, cf.id, [material, desc], code)
                 if not code and desc and not rows_of_part:
                     code = lookup_reference(db, cf.id, [material]) or ""
+                if not code and material:
+                    from app.core.reference_cache import agreed_value_for_first_key
+
+                    code = agreed_value_for_first_key(db, cf.id, material) or ""
                 if not code and material and getattr(cf, "lookup_ai_fallback", False):
                     from app.core.llm import classify_container_type_code
                     from app.core.reference_cache import remember_reference
