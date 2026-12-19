@@ -146,6 +146,16 @@ from that.
    the Invoice and the Packing List slot.
 6. **Combined documents.** A deterministic keyword check adds a second type the AI missed when
    the page plainly carries it (for example, "SHIPPING INVOICE CUM PACKING LIST").
+   **Sea Export, also from the page title** (since 19 Dec 2026): the page-image reader also
+   returns the page's printed title on the same call. A title naming both an invoice and a
+   packing list ("EXPORT INVOICE CUM PACKING LIST", "INVOICE & PACKING LIST") puts the page in
+   both slots, and its untitled continuation pages with it. This is what catches a **scan with
+   no text layer** (production reads only a PDF's own text, `OCR_ENGINE=pdftext`), where the
+   keyword check sees nothing - Schwing Stetter's scanned invoice went to Invoice only and the
+   job sat in Missing Documents (18-19 Dec 2026). A title that only refers to an invoice
+   ("PACKING LIST - INVOICE NO 123") does not count, and a separate packing-list file in the same
+   mail still wins the Packing List slot. Code: `classifier_sea_export.classify_pages_from_images`
+   (pass 3), `classifier_common.title_is_invoice_and_packing_list`.
 7. **A page that bills for the shipping is freight, and nothing else.** A freight forwarder's
    own "Tax Invoice" honestly carries both signatures - it is headed Tax Invoice with an
    invoice number and date, and it itemises air freight charges, customs clearance, delivery
