@@ -482,6 +482,30 @@ def forward_waiting(db: Session, source, rule, by: str, *, connect=None, connect
     box = db.get(ConnectedMailbox, rule.destination_mailbox_id)
     if box is None:
         return {**out, "errors": 1, "error": "the destination Cargora mailbox is no longer connected"}
+    out.update(_copy_rows(db, source, rows, box, "forwarded when the rule was approved", by,
+                          connect=connect, connect_dest=connect_dest))
+    out["left"] = waiting_rows(db, source.id, rule.id).count()
+    return out
+
+
+# What Forward now (the Gap check) may send late: a mail no approved rule forwarded.
+LATE_DECISIONS = ("skipped", "watch", "waiting", "repeat", "error")
+
+
+def forward_late(db: Session, source, row, box, by: str, *, connect=None, connect_dest=None) -> dict:
+    """Forward now one mail a person picked on the Gap check (skipped, Watch only, waiting, held as the same
+    shipment or failed) into the Cargora mailbox `box`. Copied once, like every forward: a mail already in that
+    mailbox is not copied again. Returns {"forwarded": 0|1, "errors": 0|1, "error": str|None}."""
+    if row.decision not in LATE_DECISIONS:
+        return {"forwarded": 0, "errors": 1, "error": f"this mail is {row.decision}, not one to forward late"}
+    return _copy_rows(db, source, [row], box, "forwarded late from the Gap check", by,
+                      connect=connect, connect_dest=connect_dest)
+
+
+def _copy_rows(db: Session, source, rows: list, box, note: str, by: str, *, connect=None, connect_dest=None) -> dict:
+    """Copy these logged mails (by IMAP uid, checked against their Message-ID) from the customer's mailbox into
+    the Cargora mailbox `box`, and mark each forwarded. Stops at the first failure."""
+    out = {"forwarded": 0, "errors": 0, "error": None}
     conn = (connect or (lambda s: _login(s.host, s.email, s.app_password_encrypted)))(source)
     dest = None
     try:
@@ -495,17 +519,17 @@ def forward_waiting(db: Session, source, rule, by: str, *, connect=None, connect
                 if raw is None or (row.message_id and not row.message_id.startswith("<no-message-id")
                                    and _parse_headers(raw)["message_id"] != row.message_id):
                     raise RuntimeError("the mail is no longer in the mailbox")
-                note = "forwarded when the rule was approved"
+                said = note
                 if _already_in(dest, row.message_id):
-                    note += " (it was already in the Cargora mailbox)"
+                    said += " (it was already in the Cargora mailbox)"
                 else:
                     _append(dest, raw)
                 row.decision, row.destination_email = "forwarded", box.email
-                row.reason = (row.reason + f" | {note} by {by}")[:2000]
+                row.reason = (row.reason + f" | {said} by {by}")[:2000]
                 source.last_forward_at = _now()
                 out["forwarded"] += 1
                 db.commit()
-            except Exception as exc:  # noqa: BLE001 - stop; the rest stay waiting
+            except Exception as exc:  # noqa: BLE001 - stop; the rest stay as they were
                 db.rollback()
                 out["errors"] += 1
                 out["error"] = f"'{row.subject[:80]}': {exc}"[:300]
@@ -517,7 +541,6 @@ def forward_waiting(db: Session, source, rule, by: str, *, connect=None, connect
                     c.logout()
             except Exception:  # noqa: BLE001
                 pass
-    out["left"] = waiting_rows(db, source.id, rule.id).count()
     return out
 
 

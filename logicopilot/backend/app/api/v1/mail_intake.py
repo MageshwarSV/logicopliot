@@ -511,3 +511,128 @@ def list_log(source_id: str, decision: str | None = None, q: str | None = None,
         like = f"%{q.strip()}%"
         query = query.filter((MailIntakeLog.subject.ilike(like)) | (MailIntakeLog.sender.ilike(like)))
     return [IntakeLogOut.model_validate(x) for x in query.order_by(MailIntakeLog.created_at.desc()).limit(limit).all()]
+
+
+# --------------------------------------------------------------------------------- gap check
+
+def _run_out(g, rows: bool = True) -> dict:
+    out = {"id": g.id, "tenant_id": g.tenant_id, "shipment_type": g.shipment_type, "branch": g.branch,
+           "date_from": g.date_from.isoformat(), "date_to": g.date_to.isoformat(), "source_ids": g.source_ids or [],
+           "run_by": g.run_by, "created_at": g.created_at.isoformat() if g.created_at else None, "totals": g.totals or {}}
+    if rows:
+        out["rows"] = g.rows or []
+    return out
+
+
+@router.get("/gap-check/options")
+def gap_options(tenant_id: str, db: Session = Depends(get_db), _: User = Depends(require_role(SUPER_ADMIN))) -> dict:
+    """What a Gap check can be run on for this customer: the shipment types and branches in its ERP job register,
+    its mailboxes, and how fresh the register is (the latest job date read, and how many of the last 7 days' jobs
+    carry a HAWB - the robot's read does not always; an uploaded ERP export fills it in)."""
+    from app.models.erp_job_register import ErpJobRegister
+
+    reg = db.query(ErpJobRegister.stream, ErpJobRegister.branch).filter(ErpJobRegister.tenant_id == tenant_id).distinct().all()
+    latest = db.query(func.max(ErpJobRegister.job_date)).filter(ErpJobRegister.tenant_id == tenant_id).scalar()
+    read_at = db.query(func.max(ErpJobRegister.last_seen_at)).filter(ErpJobRegister.tenant_id == tenant_id).scalar()
+    coverage = []
+    if latest:
+        rows = (db.query(ErpJobRegister.stream, func.count(ErpJobRegister.id),
+                         func.count(func.nullif(ErpJobRegister.hbl_no, "")))
+                .filter(ErpJobRegister.tenant_id == tenant_id, ErpJobRegister.job_date > latest - timedelta(days=7))
+                .group_by(ErpJobRegister.stream).all())
+        coverage = [{"shipment_type": s or "Unknown", "jobs": n, "with_hawb": h} for s, n, h in rows]
+    sources = db.query(MailIntakeSource).filter(MailIntakeSource.tenant_id == tenant_id).order_by(MailIntakeSource.email).all()
+    return {"shipment_types": sorted({s for s, _ in reg if s}), "branches": sorted({b for _, b in reg if b}),
+            "latest_job_date": latest.isoformat() if latest else None,
+            "register_read_at": read_at.isoformat() if read_at else None, "hawb_last_7_days": coverage,
+            "mailboxes": [{"id": s.id, "email": s.email, "name": s.name, "shipment_type": s.shipment_type, "mode": s.mode}
+                          for s in sources]}
+
+
+@router.post("/gap-check")
+def gap_check(payload: dict, db: Session = Depends(get_db), user: User = Depends(require_role(SUPER_ADMIN))) -> dict:
+    """Run a Gap check: {tenant_id, shipment_type, date_from, date_to, branch?, source_ids?} - the ERP jobs of
+    those days against Cargora's jobs, and why each missing one's mail was not made into a job. Saved."""
+    from datetime import date
+
+    from app.core import mail_gap_check
+    from app.models.tenant import Tenant
+
+    try:
+        d_from, d_to = date.fromisoformat(payload["date_from"]), date.fromisoformat(payload["date_to"])
+        tenant_id, stype = str(payload["tenant_id"]), str(payload["shipment_type"]).strip()
+    except (KeyError, ValueError, TypeError):
+        raise HTTPException(status_code=400, detail="Choose the customer, shipment type and both dates.")
+    if db.get(Tenant, tenant_id) is None:
+        raise HTTPException(status_code=404, detail="No such customer")
+    if d_to < d_from:
+        raise HTTPException(status_code=400, detail="The end date is before the start date.")
+    if (d_to - d_from).days > 31:
+        raise HTTPException(status_code=400, detail="Check at most 31 days at a time.")
+    ids = [str(x) for x in (payload.get("source_ids") or [])]
+    g = mail_gap_check.run(db, tenant_id, stype, d_from, d_to, branch=str(payload.get("branch") or ""),
+                           source_ids=ids or None, by=user.full_name or user.email)
+    return _run_out(g)
+
+
+@router.get("/gap-check/runs")
+def gap_runs(tenant_id: str, limit: int = Query(20, ge=1, le=100), db: Session = Depends(get_db),
+             _: User = Depends(require_role(SUPER_ADMIN))) -> list[dict]:
+    """This customer's earlier Gap checks, newest first (totals only)."""
+    from app.models.mail_intake import MailGapRun
+
+    q = db.query(MailGapRun).filter(MailGapRun.tenant_id == tenant_id).order_by(MailGapRun.created_at.desc()).limit(limit)
+    return [_run_out(g, rows=False) for g in q.all()]
+
+
+@router.get("/gap-check/runs/{run_id}")
+def gap_run(run_id: str, db: Session = Depends(get_db), _: User = Depends(require_role(SUPER_ADMIN))) -> dict:
+    from app.models.mail_intake import MailGapRun
+
+    g = db.get(MailGapRun, run_id)
+    if g is None:
+        raise HTTPException(status_code=404, detail="Gap check not found")
+    return _run_out(g)
+
+
+@router.post("/log/{log_id}/forward")
+def forward_now(log_id: str, payload: dict, db: Session = Depends(get_db),
+                user: User = Depends(require_role(SUPER_ADMIN))) -> dict:
+    """Forward now one mail the rules did not forward (Gap check): {destination_mailbox_id} - one of the
+    customer's Cargora mailboxes. Copied once; the email puller makes the job as for any forwarded mail."""
+    from app.core import mail_gap_check, mail_intake
+
+    row = db.get(MailIntakeLog, log_id)
+    if row is None:
+        raise HTTPException(status_code=404, detail="Mail not found in the log")
+    s = _source_or_404(db, row.source_id)
+    box = db.get(ConnectedMailbox, str((payload or {}).get("destination_mailbox_id") or ""))
+    if box is None or box.tenant_id != s.tenant_id:
+        raise HTTPException(status_code=400, detail="Choose one of this customer's Cargora mailboxes.")
+    if row.decision not in mail_intake.LATE_DECISIONS:
+        raise HTTPException(status_code=409, detail=f"This mail is already {row.decision}.")
+    if not mail_intake.is_on(db):
+        raise HTTPException(status_code=409, detail="Email pulling is off - switch it on first.")
+    if s.mode == "paused":
+        raise HTTPException(status_code=409, detail="This mailbox is disabled - enable it first.")
+    by = user.full_name or user.email
+    with mail_intake._check_lock:
+        res = mail_intake.forward_late(db, s, row, box, by)
+    if res["forwarded"]:
+        mail_gap_check.mark_forwarded(db, log_id, box.email)
+    elif res["error"]:
+        raise HTTPException(status_code=502, detail=f"Not forwarded: {res['error']}")
+    return {"forwarded": res["forwarded"], "destination_email": box.email}
+
+
+@router.get("/log/{log_id}/suggest-rule")
+def suggest_rule(log_id: str, db: Session = Depends(get_db), _: User = Depends(require_role(SUPER_ADMIN))) -> dict:
+    """A starting point for a rule that takes this mail (sender's domain, first subject words) - to check and
+    edit in the mailbox's rule form; it forwards only after its own approval."""
+    from app.core.mail_gap_check import suggested_rule
+
+    row = db.get(MailIntakeLog, log_id)
+    if row is None:
+        raise HTTPException(status_code=404, detail="Mail not found in the log")
+    return {"source_id": row.source_id, "subject": row.subject, "sender": row.sender,
+            **suggested_rule(row.sender, row.subject)}
