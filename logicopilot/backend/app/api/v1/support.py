@@ -57,12 +57,18 @@ _desk = require_role(SUPER_ADMIN, SUPPORT)
 
 
 def _split_duplicates(jobs: list[Job]) -> tuple[list[Job], list[Job]]:
-    """(real jobs, duplicate jobs) - a duplicate job is not counted as a job anywhere here."""
+    """(real jobs, duplicate jobs) - a duplicate job is not counted as a job anywhere here.
+
+    An archived job that is not a duplicate is in neither list: it was set aside as not a job at
+    all (20 Dec 2026: mails that were not pre-alerts), and the Jobs list hides it the same way."""
     from app.core.duplicate_archive import is_duplicate
 
     real, dups = [], []
     for j in jobs:
-        (dups if is_duplicate(j) else real).append(j)
+        if is_duplicate(j):
+            dups.append(j)
+        elif j.archived_at is None:
+            real.append(j)
     return real, dups
 
 
