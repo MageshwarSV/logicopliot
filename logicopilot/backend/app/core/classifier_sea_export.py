@@ -20,7 +20,9 @@ import logging
 import re
 from pathlib import Path
 
-from app.core.classifier_common import AIServiceUnavailable, headed_packing_list_only
+from app.core.classifier_common import (
+    PAGE_TITLE_QUESTION, AIServiceUnavailable, headed_packing_list_only, title_is_invoice_and_packing_list,
+)
 from app.core.config import get_settings
 from app.core.doc_sets import PAGE_INVOICE_NUMBER_QUESTION
 from app.core.scanned_invoice_numbers import remember as remember_number
@@ -786,6 +788,9 @@ def classify_page_image(filename: str, page_no: int, image_path: Path, candidate
         # without a second call per page (app/core/doc_sets.py).
         + TURN_QUESTION
         + PAGE_INVOICE_NUMBER_QUESTION
+        # ...and its printed title: an "INVOICE CUM PACKING LIST" goes into both slots
+        # (classify_pages_from_images, pass 3), also when it is a scan with no text layer.
+        + PAGE_TITLE_QUESTION
     )
     try:
         from openai import APIError
@@ -839,7 +844,7 @@ def classify_page_image(filename: str, page_no: int, image_path: Path, candidate
         number = str(data.get("invoice_number") or "").strip()[:40]
         remember_number(image_path, number)
         return {"key": key, "confidence": confidence, "evidence": ev[:300],
-                "invoice_number": number}
+                "invoice_number": number, "title": str(data.get("title") or "").strip()[:160]}
     except APIError as exc:
         raise AIServiceUnavailable(str(exc)) from exc
     except Exception as exc:  # noqa: BLE001
@@ -962,6 +967,8 @@ def classify_pages_from_images(filename: str, page_images: list[tuple[int, Path]
     # 3 - the page's own text
     keys_by_page: dict[int, list[tuple[str, str, str]]] = {}
     by_text = 0
+    by_title = 0
+    combined_key: str | None = None   # the second slot of the combined document running now
     for n in order:
         result = results.get(n)
         entries = [(result["key"], result["evidence"], "model")] if result else []
@@ -972,6 +979,23 @@ def classify_pages_from_images(filename: str, page_images: list[tuple[int, Path]
                     continue
                 entries.append((key, "keyword signature on this page's own text", "signature"))
                 by_text += 1
+        # Its printed title: an "INVOICE CUM PACKING LIST" is both documents - read from the
+        # picture, so a scan with no text layer gets it too. The untitled pages that continue
+        # it (same slot, no title of their own) are the same document, so they go too.
+        # Source "title", not "signature": a separate packing-list file in the same mail
+        # still wins the Packing List slot (assign_documents_detailed, step 2).
+        title = (result or {}).get("title") or ""
+        continues = (result is not None and not title
+                     and _prev_page_model_key(keys_by_page, order, n) == result["key"])
+        if result and title_is_invoice_and_packing_list(title):
+            combined_key = _other_half_of_invoice_and_packing_list(result["key"], candidates)
+        elif not continues:
+            combined_key = None
+        if combined_key and not any(k == combined_key for k, _, _ in entries):
+            entries.append((combined_key, f"its title names it an invoice and a packing list: {title}"
+                            if title else "continues a page titled as an invoice and a packing list",
+                            "title"))
+            by_title += 1
         keys_by_page[n] = entries
 
     out: list[dict] = []
@@ -994,11 +1018,34 @@ def classify_pages_from_images(filename: str, page_images: list[tuple[int, Path]
     out.sort(key=lambda c: c["pages"][0])
     unplaced = [n for n in order if not keys_by_page[n]]
     logger.info("classify %s: %d page(s) - %d placed by their own image, %d as a continuation, "
-                "%d slot(s) added from the page text, %d left unplaced%s",
+                "%d slot(s) added from the page text, %d from the page title, %d left unplaced%s",
                 filename, len(order), sum(1 for n in order if results.get(n)) - continued,
-                continued, by_text, len(unplaced),
+                continued, by_text, by_title, len(unplaced),
                 f" (pages {unplaced})" if unplaced else "")
     return out
+
+
+def _prev_page_model_key(keys_by_page: dict[int, list[tuple[str, str, str]]], order: list[int], n: int) -> str | None:
+    """The slot the model gave the page before page `n` (None for the first page or none)."""
+    i = order.index(n)
+    if i == 0:
+        return None
+    return next((k for k, _, src in keys_by_page.get(order[i - 1]) or [] if src == "model"), None)
+
+
+def _other_half_of_invoice_and_packing_list(key: str, candidates: list[dict]) -> str | None:
+    """A page placed as the Invoice -> this template's Packing List slot, and the other way
+    round; None when the page is neither or the template has no slot for the other half."""
+    first_of: dict[str, str] = {}
+    placed = None
+    for c in candidates:
+        t = _effective_doc_type(c)
+        if t in ("Invoice", "PackingList"):
+            first_of.setdefault(t, c["key"])
+        if c["key"] == key:
+            placed = t
+    other = {"Invoice": "PackingList", "PackingList": "Invoice"}.get(placed or "")
+    return first_of.get(other) if other else None
 
 
 def assign_documents_detailed(

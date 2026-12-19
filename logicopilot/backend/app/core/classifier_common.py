@@ -18,6 +18,7 @@ per-document classification work - see its own docstring below.
 
 import json
 import logging
+import re
 
 from app.core.config import get_settings
 
@@ -53,6 +54,32 @@ def headed_packing_list_only(text: str | None, lines: int = 3) -> bool:
             # label further down ("Invoice No : ...") is the header the page repeats, not a title.
             return not any("INVOICE" in ln for ln in head[:n + 1])
     return False
+
+
+# The page-image reader's own call also says what the page is TITLED (no extra call). A scanned
+# "EXPORT INVOICE CUM PACKING LIST" has no text layer under OCR_ENGINE=pdftext, so the keyword
+# signature never sees it; the printed title is what tells the reader it is both documents.
+# Schwing Stetter, 4S Sea Export, 18-19 Dec 2026 (JOB-B6AB28, JOB-6A8428): Invoice only, the
+# Packing List slot stayed empty and the job went to Missing Documents.
+PAGE_TITLE_QUESTION = (
+    ' Also return "title": the document title printed at the top of this page, word for word '
+    '(for example "COMMERCIAL INVOICE", "PACKING LIST", "EXPORT INVOICE CUM PACKING LIST"). '
+    'Use "" when the page prints no title of its own.'
+)
+
+# "Invoice No", "Inv. Date", "Invoice 85908670" - a title REFERRING to an invoice, not naming
+# the page one ("PACKING LIST - INVOICE NO 123" is a packing list only).
+_INVOICE_REFERENCE = re.compile(
+    r"\binv(?:oice)?\b\.?\s*(?:no\b|number|num\b|date|dt\b|ref|#|[:#]?\s*\d)", re.IGNORECASE)
+
+
+def title_is_invoice_and_packing_list(title: str | None) -> bool:
+    """Does a page's printed title name it BOTH an invoice and a packing list - "EXPORT INVOICE
+    CUM PACKING LIST", "INVOICE & PACKING LIST", "PACKING LIST CUM INVOICE"? Only the title
+    counts, and a mere reference to an invoice in it ("PACKING LIST - INVOICE NO 123") does not."""
+    t = _INVOICE_REFERENCE.sub(" ", str(title or ""))
+    return bool(re.search(r"\binvoice\b", t, re.IGNORECASE)
+                and re.search(r"\bpacking\s*(?:list|slip)\b", t, re.IGNORECASE))
 
 
 def classifier_module(mode: str | None):
