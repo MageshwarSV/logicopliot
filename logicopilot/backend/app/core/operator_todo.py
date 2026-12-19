@@ -129,6 +129,24 @@ def _stop_reason(job) -> str | None:
 WAY_STATUS = ("extracting", "extracted", "processing", "queued", "classifying")
 
 
+def _stop_state(job) -> str:
+    """The status pill of a stopped job (19 Dec 2026 job cards): failed / erp_refused / review."""
+    if job.status == "failed":
+        return "failed"
+    if job.erp_status == "failed":
+        return "erp_refused"
+    return "review"
+
+
+def _way_state(job) -> str:
+    """The status pill of a job on its way: reading / to_erp / waiting."""
+    if job.status in ("queued", "classifying", "extracting"):
+        return "reading"
+    if job.status == "processing" or (job.erp_status or "") in ("queued", "running", "submitting", "in_progress"):
+        return "to_erp"
+    return "waiting"
+
+
 def _way(job) -> str:
     """Where a job of today with no ERP number is, in a few words."""
     if job.status in ("queued", "classifying", "extracting"):
@@ -175,15 +193,15 @@ def lists(db: Session, user, now: datetime | None = None) -> dict:
         no = erp_no(j)
         if no:
             if _fresh(in_erp_at(j), now, TODO_DAYS):
-                picked.append(("todo", j, {}))
+                picked.append(("todo", j, {"state": "todo"}))
         elif _fresh(j.created_at, now, NEEDS_DAYS):
             why = _stop_reason(j)
             if why:
-                picked.append(("needs", j, {"reason": why}))
+                picked.append(("needs", j, {"reason": why, "state": _stop_state(j)}))
             elif j.status in WAY_STATUS and _aware(j.created_at) >= day_start:
-                picked.append(("way", j, {"reason": _way(j)}))
+                picked.append(("way", j, {"reason": _way(j), "state": _way_state(j)}))
     for j in base.filter(Job.checklist_sent_at >= day_start).order_by(Job.checklist_sent_at.desc()).limit(400).all():
-        picked.append(("sent", j, {}))
+        picked.append(("sent", j, {"state": "sent"}))
 
     jobs = [j for _, j, _ in picked]
     seer.prefetch(jobs)
