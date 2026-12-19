@@ -95,6 +95,12 @@ def _effective_doc_type(candidate: dict) -> str | None:
     return _key_from_name(candidate.get("name") or "")
 
 
+def _is_the_carriers_own_document(file_claims: list[dict], by_key: dict) -> bool:
+    """Whether this file is the carrier's own paperwork - it claims a BL-typed slot (the air
+    waybill here, the bill of lading on a sea template)."""
+    return any(_effective_doc_type(by_key.get(m["key"]) or {}) == "BL" for m in file_claims)
+
+
 # ---------------------------------------------------------------------------------------------
 # A deterministic backstop for a genuinely COMBINED document - one page/file that is truly
 # BOTH an Invoice and a Packing List at once ("SHIPPING INVOICE CUM PACKING LIST" is exactly
@@ -1205,6 +1211,7 @@ def assign_documents_detailed(
     #    stripped. The arrival notice then sat in the Invoice slot and the real invoice had to
     #    share it. Stripping the evidenced claim and keeping the guess is exactly backwards.
     breadth = [len({m["key"] for m in ms}) for ms in claims]
+    by_key = {c["key"]: c for c in candidates}
     for cand in candidates:
         key = cand["key"]
         holders = [i for i, ms in enumerate(claims) if any(m["key"] == key for m in ms)]
@@ -1216,11 +1223,36 @@ def assign_documents_detailed(
             if i not in winners:
                 if any(m["key"] == key and m.get("source") == "signature"
                        for m in claims[i]):
+                    # ...with one carve-out: the CARRIER'S OWN document does not keep a
+                    # freight slot that another file is claiming outright. A rated air waybill
+                    # or bill of lading IS the carrier's charge sheet, so the Freight keyword
+                    # signature fires on practically every one of them - and because a
+                    # signature claim is exempt from the rule above, it beat a file whose only
+                    # claim was the certificate. That is how the air waybill came to sit in
+                    # the Fright Certificate slot on every job that had both, and on
+                    # MAA/AI/38542/26-27 its 750.52 then displaced the certificate's 638.88.
+                    #
+                    # With NO freight certificate on the job the carrier keeps the slot
+                    # exactly as before - that is what makes freight readable at all on a
+                    # shipment that never got one, and is the half of this rule that was
+                    # already right.
+                    carrier_loses_to_a_certificate = (
+                        _effective_doc_type(cand) == "Freight"
+                        and _is_the_carriers_own_document(claims[i], by_key)
+                        and not any(_is_the_carriers_own_document(claims[w], by_key)
+                                    for w in winners)
+                    )
+                    if not carrier_loses_to_a_certificate:
+                        logger.info(
+                            "classify: %s keeps %r despite claiming %s slot(s) - its own text "
+                            "carries the keyword signature for it",
+                            files[i].get("name"), cand.get("name"), breadth[i])
+                        continue
                     logger.info(
-                        "classify: %s keeps %r despite claiming %s slot(s) - its own text "
-                        "carries the keyword signature for it",
-                        files[i].get("name"), cand.get("name"), breadth[i])
-                    continue
+                        "classify: %s loses %r - it is the carrier's own document and %s "
+                        "claims that slot outright",
+                        files[i].get("name"), cand.get("name"),
+                        " and ".join(str(files[w].get("name")) for w in winners))
                 if cand.get("doc_type") == "Invoice" and _pages_of_its_own(claims[i], key):
                     logger.info(
                         "classify: %s keeps %r despite claiming %s slot(s) - its pages for it "
