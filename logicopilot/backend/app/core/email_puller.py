@@ -1940,14 +1940,22 @@ def _file_prealert_awb(db: Session, group_id: str, job: Job, slots: dict, shipme
 
 
 def only_generated_waybill(filled: list[str], awb_generated: bool, *, resume: bool = False,
-                           split_child: bool = False) -> bool:
-    """True when the only document a new job would hold is the Air Waybill Cargora wrote from
-    the pre-alert's own text (_file_prealert_awb) - nothing the mail brought fits a slot.
-    Such a mail is not a pre-alert and makes no job (19 Dec 2026, see _process_one_message).
+                           split_child: bool = False, waybill_name: str | None = None,
+                           supporting: set[str] | frozenset = frozenset()) -> bool:
+    """True when a new job would hold only the Air Waybill Cargora wrote from the pre-alert's
+    own text (_file_prealert_awb) and, at most, supporting papers - slots of document type
+    "Custom" (`supporting`, e.g. the Freight Certificate a DHL charges notice is filed in).
+    Nothing the mail brought is an invoice, a packing list or a real waybill: it is not a
+    pre-alert and makes no job (19-20 Dec 2026, see _process_one_message). 30 days of 4S Air
+    Import: 8 jobs with only a Freight Certificate, none ever completed.
 
     Not for a job resumed after its zip password (it is already the operator's job), nor for
     one shipment of a split mail: the split's own record says that shipment exists."""
-    return awb_generated and not resume and not split_child and len(filled) <= 1
+    if not awb_generated or resume or split_child:
+        return False
+    if waybill_name is None:
+        return len(filled) <= 1
+    return all(n in supporting for n in filled if n != waybill_name)
 
 
 def _exbond_hit(db: Session, ctx: dict | None, mail_email: str | None, subject: str,
@@ -3141,8 +3149,20 @@ def _process_one_message(
             logger.exception("could not keep the pre-alert row on email job %s", job.id)
             db.rollback()
 
+    _waybill_name, _supporting = None, frozenset()
+    if awb_generated:
+        try:
+            _slots = (db.query(TemplateDocument.name, TemplateDocument.doc_type)
+                      .filter(TemplateDocument.group_id == group.id)
+                      .order_by(TemplateDocument.order_index).all())
+            _waybill_name = next((n for n, t in _slots if t == "BL"), None)
+            _supporting = frozenset(n for n, t in _slots if t == "Custom")
+        except Exception:  # noqa: BLE001 - falls back to "only the waybill"
+            logger.exception("could not read the document slots of %s", group.id)
+            db.rollback()
     if only_generated_waybill(filled, awb_generated, resume=resume_job is not None,
-                              split_child=awb_generated and bool(msg.get(_ps.SHIPMENT_HEADER))):
+                              split_child=awb_generated and bool(msg.get(_ps.SHIPMENT_HEADER)),
+                              waybill_name=_waybill_name, supporting=_supporting):
         # Nothing the mail brought fits a document slot - the job would hold only the waybill
         # Cargora wrote from the mail's own text. That is not a pre-alert: a reply in an old
         # thread, or DHL's charges notice (…-CAN-CAN.pdf) sent with a pre-alert's subject.
@@ -3155,7 +3175,8 @@ def _process_one_message(
         # mail whose attachments fit no slot ("unrouted" below).
         _discard_pre_created_job(db, job)
         _record(db, mid, sender, subject, "no_documents",
-                "only the waybill written from the mail text - no invoice or other document attached",
+                "only the waybill written from the mail text (and supporting papers such as a charges "
+                "notice) - no invoice, packing list or waybill attached",
                 group_id=group.id, evidence=who.get("evidence") or "")
         return {"from": sender, "subject": subject, "matched": group.name,
                 "reason": "no shipment documents attached (only the mail text) - no job created"}
