@@ -133,6 +133,32 @@ def _seen(db: Session, message_ids: set[str]) -> dict[str, object]:
     return out
 
 
+NO_MESSAGE_ID = "<no-message-id"
+SEEN_WITHIN = timedelta(days=3)
+
+
+def _seen_without_id(db: Session, logs: list) -> dict[str, object]:
+    """{log id: the email puller's row} for forwarded mails that had no Message-ID. The intake log names such a
+    mail by its UID, the puller by a digest of From / Subject / Date ("synthetic:..."), so they are matched on
+    the same sender and subject, read by the puller within 3 days after the copy (the earliest such row).
+    19 Dec 2026: Expeditors' "Arrival-Alert" mails carry no Message-ID, and the Gap check showed their jobs as
+    missing."""
+    from app.models.email_seen import EmailSeen
+
+    out: dict[str, object] = {}
+    for r in logs:
+        at = r.created_at
+        q = db.query(EmailSeen).filter(EmailSeen.message_id.like("synthetic:%"),
+                                       func.lower(EmailSeen.sender) == (r.sender or "").lower(),
+                                       EmailSeen.subject == (r.subject or "")[:500])
+        if at is not None:
+            q = q.filter(EmailSeen.created_at >= at - timedelta(minutes=5), EmailSeen.created_at <= at + SEEN_WITHIN)
+        e = q.order_by(EmailSeen.created_at).first()
+        if e is not None:
+            out[r.id] = e
+    return out
+
+
 def _best(found: list[dict]) -> dict:
     return min(found, key=lambda m: (_RANK.index(m["row"].decision) if m["row"].decision in _RANK else len(_RANK),
                                      -m["row"].created_at.timestamp()))
@@ -190,10 +216,13 @@ def run(db: Session, tenant_id: str, shipment_type: str, date_from: date, date_t
     # or the job has not reached the ERP yet)
     msg_of = {m["row"].id: m["row"].message_id for m in mails}
     seen = _seen(db, {msg_of.get(r["mail"]["log_id"], "") for r in rows if r["reason"] == "forwarded_no_job"})
+    row_of = {m["row"].id: m["row"] for m in mails}
+    seen_by_log = _seen_without_id(db, [row_of[r["mail"]["log_id"]] for r in rows if r["reason"] == "forwarded_no_job"
+                                        and (msg_of.get(r["mail"]["log_id"]) or "").startswith(NO_MESSAGE_ID)])
     for r in rows:
         if r["reason"] != "forwarded_no_job":
             continue
-        e = seen.get(msg_of.get(r["mail"]["log_id"], ""))
+        e = seen.get(msg_of.get(r["mail"]["log_id"], "")) or seen_by_log.get(r["mail"]["log_id"])
         if e is not None and getattr(e, "job_id", None):
             r.update(in_cargora=True, matched_by="mail", job_id=e.job_id, reason="")
         else:
