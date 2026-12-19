@@ -56,21 +56,23 @@ Hello and today's numbers for the jobs I follow: **Need you**, **Checklists to s
 24 hours). A number opens its list in Jobs. Below: what My work is set to, and Help.
 
 ## Jobs
-- **To do** - jobs in the ERP whose checklist is not sent yet; swipe right = Checklist sent (Undo for
-  5 seconds). **Needs you** on top: jobs that stopped before the ERP. A manager also sees a row per
-  operator. Anyone who sees the job may swipe it.
-- **On the way** - today's jobs still being read or going into the ERP.
-- **Sent** - checklists sent today, with Undo.
-- A job someone else owns shows their name. Tapping a stopped or on-the-way job opens it on the website.
-- Every job card (19 Dec 2026, from the team's sample) shows the **BL / AWB number big** (house number
-  first - HBL / HAWB - else MBL / MAWB; the ERP job number when there is none), the client, the
-  job's **status** and a footer: Shipment Type, **Mail received** (when Cargora picked the mail up) and
-  **Job created** (when the ERP job number was made; on Sent, when the checklist was sent). Search
-  finds jobs by the BL / AWB number too.
-- The status is **Cargora's own word, exactly as the website shows it** (AI - ERP Submitted, Failed,
-  Job Already Exists, Missing Documents, GK1 Review, Ready for Submission...) - never a word of the
-  app's own; only its colour is the app's (red = stopped, amber = a person checks, green = in the ERP).
-- **Needs you** includes **Job Already Exists** - the ERP already has a job for that importer + invoice.
+The team's spec of 19 Dec 2026 - light Cargora colours, four tabs, newest mail first.
+- Tabs **All / Failed / Submitted / In Review**, each with its count. Every job that is not sent yet
+  (in the ERP in the last 7 days, or stopped / on its way in the last 3 days), **sorted by Mail
+  received, latest first** - on every tab, by the server. A job with no time goes last.
+- Which tab, by the job's own Cargora status word (the website's - nothing new is decided here):
+  **Failed** = Failed or Job Already Exists (the ERP already has that importer + invoice);
+  **Submitted** = AI - ERP Submitted; **In Review** = anything else (GK1 Review, Missing Documents,
+  Ready for Submission, AI - Processing...). When the Cargora word says more than the tab it shows
+  under the client (e.g. "GK1 Review").
+- The card: the **HBL / HAWB number big** (house first, else MBL / MAWB; the ERP job number when there
+  is none), the client, the badge, invoice number and the owner, the **ERP error (Failed only)**, and
+  the Shipment Type, **Mail received** (when Cargora picked the mail up) and **Job created** (when
+  the ERP job number was made).
+- The workflow is unchanged: swipe a Submitted job right = **Checklist sent** (Undo for 5 seconds); it
+  leaves the list and shows under **Sent today** (button above the list, with Undo). A Failed or In
+  Review job opens on the website. A manager also sees a row per operator; tap one to filter.
+- Search by job number, HAWB / HBL, client or invoice.
 
 ## Help - tickets to our support team
 - **Help** lists the company's tickets: **Open / In Progress / Fixed / Archived** with counts, and

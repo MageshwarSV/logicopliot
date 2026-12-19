@@ -277,3 +277,8 @@ def test_status_pill_is_the_websites_word_and_job_already_exists_needs_you(clien
     by_id = {x["id"]: x for x in r["needs_you"]}
     assert by_id[exists.id]["status"] == "Job Already Exists" and by_id[exists.id]["reason"] == "Job already exists for this invoice"
     assert by_id[failed.id]["status"] == "Failed"
+    tabs = {x["reference"]: x["tab"] for x in r["jobs"]}
+    assert tabs == {"J1": "submitted", "J2": "failed", "J3": "failed"}
+    assert r["counts"] == {"all": 3, "failed": 2, "submitted": 1, "review": 0}
+    made = [x["created_at"] for x in r["jobs"]]
+    assert made == sorted(made, reverse=True)                     # newest mail first

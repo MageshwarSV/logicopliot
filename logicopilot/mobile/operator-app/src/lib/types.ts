@@ -51,6 +51,7 @@ export type TodoJob = {
   owner: string; mine?: boolean; reason?: string;
   // The job's status word exactly as the website shows it ("AI - ERP Submitted", "Failed", "GK1 Review"...)
   status?: string;
+  tab?: string;      // the Jobs tab it is in: failed | submitted | review
 };
 // A manager's view: one row per operator (and "No owner"), busiest first.
 export type TeamRow = { owner: string; todo: number; sent_today: number; oldest_in_erp_at: string | null };
@@ -63,6 +64,8 @@ export type Todo = {
   todo: TodoJob[]; needs_you: TodoJob[]; on_the_way?: TodoJob[]; sent_today: TodoJob[]; sees_all: boolean; team?: TeamRow[];
   name?: string; role?: string; today?: Today; my_work?: MyWorkRule & { chosen: boolean };
   gaps?: Gap[];
+  // The Jobs tab (19 Dec 2026): every job not sent yet, newest mail first, with the tab counts.
+  jobs?: TodoJob[]; counts?: { all: number; failed: number; submitted: number; review: number };
 };
 // A Shipment Type at a branch no operator follows (partly = only for some clients) - managers only.
 export type Gap = { stream: string; branch: string; partly: boolean };

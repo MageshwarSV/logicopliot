@@ -1,6 +1,7 @@
-// Shared colours, time formatting and small building blocks. Light and dark follow the phone.
+// Shared colours, time formatting and small building blocks. Always the light Cargora look (19 Dec 2026:
+// the team chose light over following the phone's dark mode); `dark` is kept for later.
 import { ReactNode } from "react";
-import { ActivityIndicator, Image, Pressable, StyleSheet, Text, TextInput, View, useColorScheme } from "react-native";
+import { ActivityIndicator, Image, Pressable, StyleSheet, Text, TextInput, View } from "react-native";
 
 import type { HelpJob } from "./types";
 
@@ -20,8 +21,9 @@ const dark: typeof light = {
 export type Palette = typeof light;
 
 export function useColors(): Palette {
-  return useColorScheme() === "dark" ? dark : light;
+  return light;
 }
+export const darkPalette = dark;
 
 const IST = "Asia/Kolkata";
 

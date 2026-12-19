@@ -156,6 +156,20 @@ def _light(query):
     return query.options(*[defer(getattr(Job, c)) for c in _HEAVY if hasattr(Job, c)])
 
 
+# The Jobs tab's three tabs, by the job's Cargora status word (the website's): the ERP refused it or
+# it stopped = Failed; it is in the ERP = Submitted; anything else waits for a person or the AI.
+FAILED_WORDS = {"Failed", "Job Already Exists"}
+SUBMITTED_WORDS = {"AI - ERP Submitted", "Submitted"}
+
+
+def tab_of(status: str) -> str:
+    if status in FAILED_WORDS:
+        return "failed"
+    if status in SUBMITTED_WORDS:
+        return "submitted"
+    return "review"
+
+
 def job_status(db: Session, job) -> str:
     """The job's status word exactly as the website shows it (Jobs list / job header) - the phone's
     status pill (19 Dec 2026: Cargora's own words only, nothing new). A job the ERP robot has
@@ -210,6 +224,16 @@ def lists(db: Session, user, now: datetime | None = None) -> dict:
         lists_[kind].append({**_row(db, j, names, seer.facts_of(j), user.id, values.get(j.id, [])), **extra,
                              "status": job_status(db, j)})
     todo, needs, way, sent = lists_["todo"], lists_["needs"], lists_["way"], lists_["sent"]
+    # The Jobs tab (19 Dec 2026): one list - every job above that is not sent yet - newest mail first,
+    # each in its tab: Failed / Submitted / In Review (by the job's own Cargora status word).
+    seen_ids: set[str] = set()
+    jobs = []
+    for r in todo + needs + way:
+        if r["id"] not in seen_ids:
+            seen_ids.add(r["id"])
+            jobs.append({**r, "tab": tab_of(r["status"])})
+    jobs.sort(key=lambda r: r["created_at"] or "", reverse=True)       # no time = last
+    counts = {"all": len(jobs), **{t: sum(1 for r in jobs if r["tab"] == t) for t in ("failed", "submitted", "review")}}
     todo.sort(key=lambda r: r["in_erp_at"] or "")
     way.sort(key=lambda r: r["created_at"] or "", reverse=True)
 
@@ -232,6 +256,7 @@ def lists(db: Session, user, now: datetime | None = None) -> dict:
 
     lead = user.role in LEAD_ROLES
     out = {"todo": todo, "needs_you": needs, "on_the_way": way, "sent_today": sent, "sees_all": lead,
+           "jobs": jobs, "counts": counts,
            "name": user.full_name or user.email, "role": user.role,
            "today": {"received": received, "in_erp": in_erp, "todo": len(todo), "needs_you": len(needs),
                      "on_the_way": len(way), "sent_today": len(sent)},

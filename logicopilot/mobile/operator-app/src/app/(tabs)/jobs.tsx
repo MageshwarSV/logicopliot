@@ -1,33 +1,33 @@
-// Jobs (Cargora AI app): To do / On the way / Sent today. Which jobs: mine and every job that fits
-// My work (server: app/core/operator_todo.py). A job someone else owns shows their name.
-// To do: the jobs Cargora put into the ERP whose checklist is not sent yet - like a mail inbox.
-// Swipe a job to the right = "Checklist sent" (a green Undo bar stays 5 s). Needs you (red) on top:
-// jobs that stopped before the ERP, fixed on the website. Sent today: the swiped ones, with Undo.
-// A manager sees everyone's jobs and a row per person (to do · sent today · oldest); tap one to filter.
+// Jobs (Cargora AI app, 19 Dec 2026 - the team's spec): four tabs - All / Failed / Submitted / In Review -
+// with counts, every list newest mail first (sorted by the server: app/core/operator_todo.py, "jobs").
+// Which jobs: mine and every job that fits My work; a manager sees everyone's, with a row per person.
+// The tab comes from the job's own Cargora status word: Failed / Job Already Exists = Failed;
+// AI - ERP Submitted = Submitted; anything else (GK1 Review, Missing Documents, AI - Processing...) =
+// In Review. The workflow is unchanged: swipe a Submitted job to the right = "Checklist sent" (Undo
+// for 5 s); it then leaves the list and shows under "Sent today". A Failed / In Review job opens on
+// the website.
 import { useLocalSearchParams } from "expo-router";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { Animated, FlatList, Linking, PanResponder, Pressable, RefreshControl, Text, View } from "react-native";
 
 import { api, webUrl } from "../../lib/api";
 import type { Todo, TodoJob } from "../../lib/types";
-import { Chip, ErrorLine, IconBox, SearchBox, s, shortClient, useColors, waited } from "../../lib/ui";
+import { ErrorLine, IconBox, SearchBox, shortClient, useColors, waited } from "../../lib/ui";
 import { useLoad } from "../../lib/useLoad";
 
 const SWIPE_AT = 110;          // px to the right that counts as "sent"
 const DAY_MS = 24 * 3600 * 1000;
 
-// ------------------------------------------------------------------ the job card (19 Dec 2026)
-// Like the sample the team drew: the BL / AWB number big, the client, the status pill, and a footer
-// with the Shipment Type, when the mail came in and when the ERP job was made. Text glyphs only -
-// the 1.1.0 APK has no icon font.
 type Tone = "red" | "amber" | "green" | "blue";
-// The pill shows Cargora's own status word (the website's), only coloured by what it means.
-function toneOf(status: string): Tone {
-  if (/fail|duplicate|already exists|missing|password/i.test(status)) return "red";
-  if (/review|ready for submission|pending/i.test(status)) return "amber";
-  if (/erp submitted/i.test(status)) return "green";
-  return "blue";
-}
+type TabKey = "all" | "failed" | "submitted" | "review";
+const TABS: { key: TabKey; label: string; tone: Tone }[] = [
+  { key: "all", label: "All", tone: "blue" }, { key: "failed", label: "Failed", tone: "red" },
+  { key: "submitted", label: "Submitted", tone: "green" }, { key: "review", label: "In Review", tone: "amber" },
+];
+const BADGE: Record<string, { label: string; tone: Tone }> = {
+  failed: { label: "Failed", tone: "red" }, submitted: { label: "Submitted", tone: "green" },
+  review: { label: "In Review", tone: "amber" }, sent: { label: "Checklist sent", tone: "green" },
+};
 
 const isAir = (stream: string) => /air/i.test(stream || "");
 
@@ -46,8 +46,9 @@ function stamp(iso: string | null | undefined): string {
 function Pill({ label, tone }: { label: string; tone: Tone }) {
   const c = useColors();
   return (
-    <View style={{ backgroundColor: c[tone], borderRadius: 999, paddingHorizontal: 12, paddingVertical: 5 }}>
-      <Text style={{ color: "#FFFFFF", fontSize: 12, fontWeight: "800" }} numberOfLines={1}>{label}</Text>
+    <View style={{ backgroundColor: c[`${tone}Soft` as const], borderRadius: 999, paddingHorizontal: 12, paddingVertical: 5,
+      borderWidth: 1, borderColor: c[tone] + "40" }}>
+      <Text style={{ color: c[tone], fontSize: 12, fontWeight: "800" }} numberOfLines={1}>{label}</Text>
     </View>
   );
 }
@@ -55,36 +56,39 @@ function Pill({ label, tone }: { label: string; tone: Tone }) {
 function Stamp({ title, iso }: { title: string; iso: string | null | undefined }) {
   const c = useColors();
   return (
-    <View style={{ flex: 1, paddingLeft: 10, borderLeftWidth: 1, borderLeftColor: c.line }}>
-      <Text style={{ color: c.sub, fontSize: 11, fontWeight: "700" }} numberOfLines={1}>{title}</Text>
-      <Text style={{ color: c.text, fontSize: 12, marginTop: 2 }} numberOfLines={1}>{stamp(iso)}</Text>
+    <View style={{ flex: 1, paddingLeft: 12, borderLeftWidth: 1, borderLeftColor: c.line }}>
+      <Text style={{ color: c.sub, fontSize: 11, fontWeight: "700" }} numberOfLines={1}>📅 {title}</Text>
+      <Text style={{ color: c.text, fontSize: 12, fontWeight: "600", marginTop: 2 }} numberOfLines={1}>{stamp(iso)}</Text>
     </View>
   );
 }
 
-function JobCard({ j, sees_all, tint, trailing, note }: {
-  j: TodoJob; sees_all: boolean; tint?: Tone; trailing?: React.ReactNode; note?: React.ReactNode;
-}) {
+// The job card: HBL / HAWB big, the client, the badge, invoice + who, the ERP error (Failed only), and
+// the Shipment Type, Mail received and Job created. Text glyphs only - the 1.1.0 APK has no icon font.
+function JobCard({ j, sees_all, kind, chevron }: { j: TodoJob; sees_all: boolean; kind: string; chevron?: boolean }) {
   const c = useColors();
-  const st = { label: j.status || "—", tone: toneOf(j.status || "") };
-  const sent = !!j.checklist_sent_at;
+  const badge = BADGE[kind] ?? BADGE.review;
   const air = isAir(j.stream);
   const big = j.bl_no || j.erp_job_no || j.reference;
   const bigLabel = j.bl_no ? (j.bl_label || (air ? "AWB" : "BL")) : j.erp_job_no ? "Job" : "Ref";
-  const small = [j.bl_no && j.erp_job_no, j.invoice_no && `Inv ${j.invoice_no}`, (sees_all || j.mine === false) && j.owner]
+  // The Cargora word behind "In Review" / "Failed" when it says more (GK1 Review, Job Already Exists...).
+  const word = j.status && !["AI - ERP Submitted", "Submitted", "Failed"].includes(j.status) ? j.status : "";
+  const small = [j.bl_no && j.erp_job_no, j.invoice_no && `Inv ${j.invoice_no}`, (sees_all || j.mine === false) && j.owner, word]
     .filter(Boolean).join("  ·  ");
+  const sent = kind === "sent";
   return (
-    <View style={[s.card, { marginBottom: 0, padding: 14, backgroundColor: tint ? c[`${tint}Soft` as const] : c.card,
-      borderColor: tint ? c[tint] + "44" : c.line }]}>
+    <View style={{ backgroundColor: c.card, borderRadius: 18, padding: 16, borderWidth: 1,
+      borderColor: kind === "failed" ? c.red + "40" : c.line, borderLeftWidth: 4, borderLeftColor: c[badge.tone],
+      shadowColor: c.brand, shadowOpacity: 0.06, shadowRadius: 12, shadowOffset: { width: 0, height: 4 }, elevation: 2 }}>
       <View style={{ flexDirection: "row", gap: 12, alignItems: "flex-start" }}>
-        <IconBox glyph={air ? "✈" : "🚢"} tone={st.tone} size={42} />
+        <IconBox glyph={air ? "✈" : "🚢"} tone={badge.tone} size={44} />
         <View style={{ flex: 1 }}>
           <View style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
             <Text selectable style={{ flex: 1, color: c.text, fontSize: 18, fontWeight: "900" }} numberOfLines={1}>
-              <Text style={{ color: c.sub, fontSize: 14, fontWeight: "800" }}>{bigLabel}:  </Text>{big}
+              <Text style={{ color: c.sub, fontSize: 13, fontWeight: "800" }}>{bigLabel}:  </Text>{big}
             </Text>
-            <Pill label={st.label} tone={st.tone} />
-            {trailing}
+            <Pill label={badge.label} tone={badge.tone} />
+            {chevron && <Text style={{ color: c.sub, fontSize: 22 }}>›</Text>}
           </View>
           <Text style={{ color: c.text, fontSize: 15, fontWeight: "700", marginTop: 4 }} numberOfLines={1}>
             🏢  {shortClient(j.client) || "Client not read yet"}
@@ -92,10 +96,14 @@ function JobCard({ j, sees_all, tint, trailing, note }: {
           {!!small && <Text selectable style={{ color: c.sub, fontSize: 12, marginTop: 2 }} numberOfLines={1}>{small}</Text>}
         </View>
       </View>
-      {note}
+      {kind === "failed" && !!j.reason && (
+        <View style={{ backgroundColor: c.redSoft, borderRadius: 10, padding: 10, marginTop: 10 }}>
+          <Text style={{ color: c.red, fontWeight: "600", fontSize: 13 }} numberOfLines={2}>{j.reason}</Text>
+        </View>
+      )}
       <View style={{ height: 1, backgroundColor: c.line, marginVertical: 12 }} />
       <View style={{ flexDirection: "row", alignItems: "center" }}>
-        <Text style={{ color: c.text, fontSize: 13, fontWeight: "700", width: 104 }} numberOfLines={2}>
+        <Text style={{ color: c.text, fontSize: 13, fontWeight: "700", width: 100 }} numberOfLines={2}>
           {air ? "✈" : "🚢"}  {j.stream || "—"}
         </Text>
         <Stamp title="Mail received" iso={j.created_at} />
@@ -105,7 +113,8 @@ function JobCard({ j, sees_all, tint, trailing, note }: {
   );
 }
 
-function JobRow({ j, sees_all, onSent }: { j: TodoJob; sees_all: boolean; onSent: (j: TodoJob) => void }) {
+// A Submitted job with its checklist still to send: swipe right = Checklist sent.
+function SwipeRow({ j, sees_all, onSent }: { j: TodoJob; sees_all: boolean; onSent: (j: TodoJob) => void }) {
   const c = useColors();
   const x = useRef(new Animated.Value(0)).current;
   const pan = useRef(PanResponder.create({
@@ -122,7 +131,7 @@ function JobRow({ j, sees_all, onSent }: { j: TodoJob; sees_all: boolean; onSent
   })).current;
   return (
     <View style={{ marginBottom: 12 }}>
-      <View style={{ position: "absolute", top: 0, bottom: 0, left: 0, right: 0, borderRadius: 16, backgroundColor: c.green,
+      <View style={{ position: "absolute", top: 0, bottom: 0, left: 0, right: 0, borderRadius: 18, backgroundColor: c.green,
         flexDirection: "row", alignItems: "center", paddingLeft: 18, gap: 10 }}>
         <View style={{ width: 30, height: 30, borderRadius: 15, backgroundColor: "#FFFFFF", alignItems: "center", justifyContent: "center" }}>
           <Text style={{ color: c.green, fontWeight: "900", fontSize: 17 }}>✓</Text>
@@ -130,69 +139,56 @@ function JobRow({ j, sees_all, onSent }: { j: TodoJob; sees_all: boolean; onSent
         <Text style={{ color: "#FFFFFF", fontWeight: "800", fontSize: 15 }}>Checklist{"\n"}sent</Text>
       </View>
       <Animated.View style={{ transform: [{ translateX: x }] }} {...pan.panHandlers}>
-        <JobCard j={j} sees_all={sees_all} />
+        <JobCard j={j} sees_all={sees_all} kind="submitted" />
       </Animated.View>
     </View>
   );
 }
 
-function Stopped({ j, sees_all }: { j: TodoJob; sees_all: boolean }) {
-  const c = useColors();
+function OpenRow({ j, sees_all, kind }: { j: TodoJob; sees_all: boolean; kind: string }) {
   return (
     <Pressable onPress={() => Linking.openURL(webUrl(`/jobs/${j.id}`))} style={{ marginBottom: 12 }}>
-      <JobCard j={j} sees_all={sees_all} tint="red" trailing={<Text style={{ color: c.sub, fontSize: 22 }}>›</Text>}
-        note={<Text style={{ color: c.red, marginTop: 8, fontWeight: "700", fontSize: 13 }} numberOfLines={2}>{j.reason}</Text>} />
+      <JobCard j={j} sees_all={sees_all} kind={kind} chevron />
     </Pressable>
   );
 }
 
-function OnTheWay({ j, sees_all }: { j: TodoJob; sees_all: boolean }) {
-  const c = useColors();
-  return (
-    <Pressable onPress={() => Linking.openURL(webUrl(`/jobs/${j.id}`))} style={{ marginBottom: 12 }}>
-      <JobCard j={j} sees_all={sees_all} trailing={<Text style={{ color: c.sub, fontSize: 22 }}>›</Text>}
-        note={<Text style={{ color: c.brand, marginTop: 8, fontWeight: "700", fontSize: 13 }} numberOfLines={1}>
-          {j.reason} · {waited(j.created_at)}</Text>} />
-    </Pressable>
-  );
-}
-
-function SentCard({ j, sees_all, onUndo }: { j: TodoJob; sees_all: boolean; onUndo: () => void }) {
+function SentRow({ j, sees_all, onUndo }: { j: TodoJob; sees_all: boolean; onUndo: () => void }) {
   const c = useColors();
   return (
     <View style={{ marginBottom: 12 }}>
-      <JobCard j={j} sees_all={sees_all}
-        note={<Pressable onPress={onUndo} hitSlop={10} style={{ alignSelf: "flex-end", marginTop: 6 }}>
-          <Text style={{ color: c.brand, fontWeight: "800" }}>Undo</Text></Pressable>} />
+      <JobCard j={j} sees_all={sees_all} kind="sent" />
+      <Pressable onPress={onUndo} hitSlop={10} style={{ position: "absolute", right: 16, bottom: -2 }}>
+        <Text style={{ color: c.brand, fontWeight: "800", fontSize: 12 }}>Undo</Text>
+      </Pressable>
     </View>
   );
 }
 
-function AllDone({ text }: { text: string }) {
+function TabButton({ label, count, tone, active, onPress }: {
+  label: string; count?: number; tone: Tone; active: boolean; onPress: () => void;
+}) {
   const c = useColors();
   return (
-    <View style={{ alignItems: "center", paddingTop: 48, paddingHorizontal: 24 }}>
-      <View style={{ width: 96, height: 96, borderRadius: 48, backgroundColor: c.greenSoft, alignItems: "center", justifyContent: "center" }}>
-        <View style={{ width: 64, height: 64, borderRadius: 32, backgroundColor: c.green, alignItems: "center", justifyContent: "center" }}>
-          <Text style={{ color: "#FFFFFF", fontSize: 34, fontWeight: "900" }}>✓</Text>
-        </View>
-      </View>
-      <Text style={{ color: c.text, fontSize: 20, fontWeight: "800", marginTop: 18, textAlign: "center" }}>{text}</Text>
-      <Text style={{ color: c.sub, marginTop: 6, textAlign: "center" }}>Swipe a job to the right when its checklist is sent.</Text>
-    </View>
+    <Pressable onPress={onPress} style={{ flex: 1, minHeight: 40, borderRadius: 12, alignItems: "center", justifyContent: "center",
+      paddingHorizontal: 4, backgroundColor: active ? c[tone] : c[`${tone}Soft` as const], borderWidth: 1,
+      borderColor: active ? c[tone] : c[tone] + "33" }}>
+      <Text style={{ color: active ? "#FFFFFF" : c[tone], fontWeight: "800", fontSize: 13 }} numberOfLines={1}>
+        {label}{count != null ? ` · ${count}` : ""}
+      </Text>
+    </Pressable>
   );
 }
-
-type Tab = "todo" | "way" | "sent";
 
 export default function JobsScreen() {
   const c = useColors();
   const { data, error, refreshing, reload } = useLoad<Todo>("/operator/app/todo");
   const params = useLocalSearchParams<{ tab?: string }>();
-  const [tab, setTab] = useState<Tab>("todo");
-  // Home's numbers open the matching list.
+  const [tab, setTab] = useState<TabKey | "sent">("all");
+  // Home's numbers open the matching tab.
   useEffect(() => {
-    if (params.tab === "todo" || params.tab === "way" || params.tab === "sent") setTab(params.tab);
+    const p = params.tab;
+    if (p === "all" || p === "failed" || p === "submitted" || p === "review" || p === "sent") setTab(p);
   }, [params.tab]);
   const [q, setQ] = useState("");
   const [who, setWho] = useState<string | null>(null);
@@ -230,17 +226,27 @@ export default function JobsScreen() {
   const words = q.trim().toLowerCase();
   const hit = (j: TodoJob) => !words || [j.erp_job_no, j.client, j.invoice_no, j.reference, j.bl_no].join(" ").toLowerCase().includes(words);
   const own = (j: TodoJob) => !who || (j.owner || "No owner") === who;
-  const todo = (data?.todo ?? []).filter((j) => !hidden.has(j.id) && hit(j) && own(j));
-  const done = (data?.sent_today ?? []).filter((j) => hit(j) && own(j));
-  const needs = (data?.needs_you ?? []).filter(own);
-  const way = (data?.on_the_way ?? []).filter((j) => hit(j) && own(j));
+  // Older server (before 19 Dec): no "jobs" list yet - build it from the old lists.
+  const all = useMemo<TodoJob[]>(() => {
+    if (data?.jobs) return data.jobs;
+    const t = (data?.todo ?? []).map((j) => ({ ...j, tab: "submitted" }));
+    const n = (data?.needs_you ?? []).map((j) => ({ ...j, tab: "failed" }));
+    const w = (data?.on_the_way ?? []).map((j) => ({ ...j, tab: "review" }));
+    return [...t, ...n, ...w].sort((a, b) => (b.created_at || "").localeCompare(a.created_at || ""));
+  }, [data]);
+  const live = all.filter((j) => !hidden.has(j.id) && own(j));
+  const count = (k: TabKey) => (k === "all" ? live.length : live.filter((j) => j.tab === k).length);
+  const shown = tab === "sent"
+    ? (data?.sent_today ?? []).filter((j) => hit(j) && own(j))
+    : live.filter((j) => (tab === "all" || j.tab === tab) && hit(j));
   const team = data?.sees_all ? (data?.team ?? []) : [];
-  const todoCount = (data?.todo ?? []).filter((j) => !hidden.has(j.id)).length;
+  const sentCount = data?.sent_today?.length ?? 0;
+  const title = tab === "sent" ? "Sent today" : `${TABS.find((t) => t.key === tab)?.label ?? "All"} Jobs`;
 
   const header = (
     <View>
       {team.length > 0 && (
-        <View style={[s.card, { paddingVertical: 6, paddingHorizontal: 0 }]}>
+        <View style={{ backgroundColor: c.card, borderRadius: 16, borderWidth: 1, borderColor: c.line, paddingVertical: 6, marginBottom: 12 }}>
           <Text style={{ color: c.sub, fontSize: 12, fontWeight: "800", paddingHorizontal: 14, paddingVertical: 4 }}>👥 TEAM</Text>
           {team.map((r) => {
             const late = r.oldest_in_erp_at ? Date.now() - new Date(r.oldest_in_erp_at).getTime() > DAY_MS : false;
@@ -261,59 +267,49 @@ export default function JobsScreen() {
           {who && <Text onPress={() => setWho(null)} style={{ color: c.brand, fontSize: 12, fontWeight: "700", paddingHorizontal: 14, paddingVertical: 4 }}>Showing {who} only  ·  show everyone</Text>}
         </View>
       )}
-      {needs.length > 0 && (
-        <>
-          <Text style={{ color: c.red, fontWeight: "800", fontSize: 16, marginBottom: 8, marginTop: 4 }}>Needs You · {needs.length}</Text>
-          {needs.map((j) => <Stopped key={j.id} j={j} sees_all={!!data?.sees_all} />)}
-        </>
-      )}
-      {todo.length > 0 && <Text style={{ color: c.text, fontWeight: "800", fontSize: 16, marginBottom: 8, marginTop: 4 }}>To do · {todo.length}</Text>}
+      <View style={{ flexDirection: "row", alignItems: "flex-end", justifyContent: "space-between", marginBottom: 12 }}>
+        <View>
+          <Text style={{ color: c.text, fontSize: 20, fontWeight: "900" }}>{title} ({shown.length})</Text>
+          <Text style={{ color: c.sub, fontSize: 12, marginTop: 2 }}>⇅ Sorted by Mail received · latest first</Text>
+        </View>
+        <Pressable onPress={() => setTab(tab === "sent" ? "all" : "sent")} hitSlop={8}
+          style={{ backgroundColor: c.greenSoft, borderRadius: 999, paddingHorizontal: 12, paddingVertical: 6 }}>
+          <Text style={{ color: c.green, fontWeight: "800", fontSize: 12 }}>{tab === "sent" ? "‹ Back to jobs" : `✓ Sent today · ${sentCount}`}</Text>
+        </Pressable>
+      </View>
     </View>
   );
 
   return (
     <View style={{ flex: 1, backgroundColor: c.bg }}>
-      <View style={{ paddingHorizontal: 14, paddingTop: 10, paddingBottom: 6, gap: 10, backgroundColor: c.card }}>
-        <SearchBox value={q} onChangeText={setQ} placeholder="Search job no., BL / AWB, client, invoice" />
-        <View style={[s.row, { flexWrap: "wrap" }]}>
-          <Chip label={`To do · ${todoCount}`} tone="brand" active={tab === "todo"} onPress={() => setTab("todo")} />
-          <Chip label={`On the way · ${data?.on_the_way?.length ?? 0}`} tone="brand" active={tab === "way"} onPress={() => setTab("way")} />
-          <Chip label={`Sent · ${data?.sent_today.length ?? 0}`} tone="green" active={tab === "sent"} onPress={() => setTab("sent")} />
+      <View style={{ paddingHorizontal: 14, paddingTop: 12, paddingBottom: 12, gap: 12, backgroundColor: c.card,
+        borderBottomWidth: 1, borderBottomColor: c.line }}>
+        <SearchBox value={q} onChangeText={setQ} placeholder="Search job no., HAWB / HBL, client, invoice" />
+        <View style={{ flexDirection: "row", gap: 8 }}>
+          {TABS.map((t) => (
+            <TabButton key={t.key} label={t.label} count={data ? count(t.key) : undefined} tone={t.tone}
+              active={tab === t.key} onPress={() => setTab(t.key)} />
+          ))}
         </View>
       </View>
       <ErrorLine text={error || fail} />
-      {tab === "todo" ? (
-        <FlatList
-          data={todo}
-          keyExtractor={(j) => j.id}
-          contentContainerStyle={{ padding: 14, paddingBottom: 90 }}
-          refreshControl={<RefreshControl refreshing={refreshing} onRefresh={reload} tintColor={c.brand} />}
-          ListHeaderComponent={header}
-          renderItem={({ item }) => <JobRow j={item} sees_all={!!data?.sees_all} onSent={sent} />}
-          ListEmptyComponent={data ? (words || who ? <Text style={{ color: c.sub, textAlign: "center", padding: 32 }}>Nothing matches.</Text>
-            : <AllDone text={"All checklists sent.\nNice work!"} />) : null}
-        />
-      ) : tab === "way" ? (
-        <FlatList
-          data={way}
-          keyExtractor={(j) => j.id}
-          contentContainerStyle={{ padding: 14, paddingBottom: 90 }}
-          refreshControl={<RefreshControl refreshing={refreshing} onRefresh={reload} tintColor={c.brand} />}
-          ListHeaderComponent={way.length ? <Text style={{ color: c.sub, marginBottom: 8 }}>Today's jobs Cargora is still reading or putting into the ERP. Tap one to open it on the website.</Text> : null}
-          renderItem={({ item }) => <OnTheWay j={item} sees_all={!!data?.sees_all} />}
-          ListEmptyComponent={data ? <Text style={{ color: c.sub, textAlign: "center", padding: 32 }}>Nothing on the way right now.</Text> : null}
-        />
-      ) : (
-        <FlatList
-          data={done}
-          keyExtractor={(j) => j.id}
-          contentContainerStyle={{ padding: 14, paddingBottom: 90 }}
-          refreshControl={<RefreshControl refreshing={refreshing} onRefresh={reload} tintColor={c.brand} />}
-          ListHeaderComponent={done.length ? <Text style={{ color: c.text, fontWeight: "800", fontSize: 16, marginBottom: 8 }}>Sent today · {done.length}</Text> : null}
-          renderItem={({ item: j }) => <SentCard j={j} sees_all={!!data?.sees_all} onUndo={() => void mark(j, false)} />}
-          ListEmptyComponent={data ? <Text style={{ color: c.sub, textAlign: "center", padding: 32 }}>No checklists sent yet today.</Text> : null}
-        />
-      )}
+      <FlatList
+        data={shown}
+        keyExtractor={(j) => j.id}
+        contentContainerStyle={{ padding: 14, paddingBottom: 90 }}
+        refreshControl={<RefreshControl refreshing={refreshing} onRefresh={reload} tintColor={c.brand} />}
+        ListHeaderComponent={header}
+        renderItem={({ item: j }) => tab === "sent"
+          ? <SentRow j={j} sees_all={!!data?.sees_all} onUndo={() => void mark(j, false)} />
+          : j.tab === "submitted" && j.erp_job_no
+            ? <SwipeRow j={j} sees_all={!!data?.sees_all} onSent={sent} />
+            : <OpenRow j={j} sees_all={!!data?.sees_all} kind={j.tab || "review"} />}
+        ListEmptyComponent={data ? (
+          <Text style={{ color: c.sub, textAlign: "center", padding: 32 }}>
+            {words || who ? "Nothing matches." : tab === "sent" ? "No checklists sent yet today." : "No jobs here."}
+          </Text>
+        ) : null}
+      />
       {undo && (
         <View style={{ position: "absolute", left: 14, right: 14, bottom: 16, backgroundColor: c.green, borderRadius: 14,
           paddingVertical: 13, paddingHorizontal: 16, flexDirection: "row", alignItems: "center", gap: 10, elevation: 4 }}>
