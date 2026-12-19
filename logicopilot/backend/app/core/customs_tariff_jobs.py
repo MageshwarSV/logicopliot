@@ -128,7 +128,7 @@ def _apply(db: Session, job, group) -> dict:
         targets.append(target)
 
     if need:
-        out = suggest_many(db, list(need.values()), job.tenant_id)
+        out = suggest_many(db, list(need.values()), job.tenant_id, context=_shipment_context(db, job))
         for fv in targets:
             s = out.get((fv.set_index or 1, fv.row_index))
             if s is None or not s.cth:
@@ -209,6 +209,34 @@ def _where(keys) -> str:
     multi = len({s for s, _r in keys}) > 1
     parts = [f"invoice {s} line {r}" if multi else str(r) for s, r in keys]
     return ("lines " if len(parts) > 1 else "line ") + ", ".join(parts) if not multi else ", ".join(parts)
+
+
+# Header fields naming the shipment's parties, by words in their label - any template.
+_PARTY_WORDS = ("supplier", "consignee", "importer", "exporter", "shipper", "buyer")
+
+
+def _shipment_context(db: Session, job) -> str:
+    """"Supplier Name: X; ERP Consignee Name: Y" - the parties this job read, for the tariff AI's
+    second try. Never raises."""
+    from app.models.job import JobFieldValue
+
+    try:
+        rows = db.query(JobFieldValue.label_name, JobFieldValue.corrected_value,
+                        JobFieldValue.extracted_value).filter(
+            JobFieldValue.job_id == job.id, JobFieldValue.row_index.is_(None)).all()
+    except Exception:  # noqa: BLE001
+        logger.exception("no shipment context for job %s", getattr(job, "id", None))
+        return ""
+    seen, parts = set(), []
+    for label, corrected, extracted in sorted(rows, key=lambda r: r[0] or ""):
+        low = (label or "").lower()
+        if "address" in low or not any(w in low for w in _PARTY_WORDS):
+            continue
+        val = " ".join(str(corrected or extracted or "").split())[:80]
+        if val and val.upper() not in seen:
+            seen.add(val.upper())
+            parts.append(f"{label}: {val}")
+    return "; ".join(parts[:4])
 
 
 def auto_apply(db: Session, job) -> list[str]:

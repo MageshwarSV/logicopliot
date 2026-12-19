@@ -161,11 +161,18 @@ _PICK_SYSTEM = (
 )
 
 
-def _guess(lines: list[Line], tenant_id: str | None) -> dict[int, str]:
+_RETRY_NOTE = ("A first try gave no usable code for these lines. Each one is a real imported "
+               "product: give your best 8-digit Indian tariff item for EVERY line, from its words, "
+               "its part code and the shipment it came in.")
+
+
+def _guess(lines: list[Line], tenant_id: str | None, note: str = "") -> dict[int, str]:
     out: dict[int, str] = {}
     for start in range(0, len(lines), BATCH):
         chunk = lines[start:start + BATCH]
         user = "\n".join(_describe(start + i + 1, ln) for i, ln in enumerate(chunk))
+        if note:
+            user = f"{note}\n{user}"
         for n, item in _ask(_GUESS_SYSTEM, user, tenant_id, len(chunk)).items():
             out[n] = re.sub(r"\D", "", str(item.get("cth") or ""))
     return out
@@ -193,8 +200,12 @@ def _pick(lines: list[Line], choices: list[list[str]], info: dict[str, CustomsTa
 # ---------------------------------------------------------------- the engine
 
 def suggest_many(db: Session, lines: list[Line], tenant_id: str | None,
-                 remember: bool = True) -> dict[Any, Suggestion]:
-    """The nearest allowed CTH for each line, keyed by Line.key. See the module docstring."""
+                 remember: bool = True, context: str = "") -> dict[Any, Suggestion]:
+    """The nearest allowed CTH for each line, keyed by Line.key. See the module docstring.
+
+    `context`: who the shipment is from / for (supplier, importer) - given to the AI only on the
+    second try for lines its first guess could not place (20 Dec 2026: Vestas "TUBE 10,3X1000
+    FOR CABLE TIE", Nokia "MPP_FS-M2_5-L4-PH_" were left with no CTH at all)."""
     codes = active_codes(db)
     out: dict[Any, Suggestion] = {ln.key: Suggestion() for ln in lines}
     if not codes:
@@ -243,6 +254,7 @@ def suggest_many(db: Session, lines: list[Line], tenant_id: str | None,
             need_guess.append(ln)
     if need_guess:
         guesses = _guess(need_guess, tenant_id)
+        missed = []
         for i, ln in enumerate(need_guess, start=1):
             g = guesses.get(i, "")
             # Even a guess that is itself an allowed code goes through step b with its
@@ -251,7 +263,18 @@ def suggest_many(db: Session, lines: list[Line], tenant_id: str | None,
             if found:
                 shortlist[ln.key], hints[ln.key] = found, g
             else:
-                out[ln.key].note = "The AI could not place this line in the tariff."
+                missed.append(ln)
+        if missed:
+            # One more try, for the missed lines only, with the shipment's parties as context.
+            note = _RETRY_NOTE + (f" Shipment: {context.strip()}." if (context or "").strip() else "")
+            again = _guess(missed, tenant_id, note=note)
+            for i, ln in enumerate(missed, start=1):
+                g = again.get(i, "")
+                _prefix, found = candidates_for(codes, g)
+                if found:
+                    shortlist[ln.key], hints[ln.key] = found, g
+                else:
+                    out[ln.key].note = "The AI could not place this line in the tariff (two tries)."
 
     # Step b: pick one code from each line's list.
     picking = [ln for ln in todo if ln.key in shortlist]
