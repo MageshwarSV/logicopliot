@@ -123,6 +123,42 @@ def _nearest_importer_branch(db: Session, group_id, name: str, country: str, opt
     return by_key[pick], f"address nearest to the consignee address ({score:.2f})"
 
 
+def _mail_subject(db: Session, job) -> str:
+    """The subject of the mail the job was made from ("" when it came another way)."""
+    from app.models.email_seen import EmailSeen
+
+    row = db.query(EmailSeen.subject).filter(EmailSeen.job_id == job.id).first()
+    return (row[0] or "") if row else ""
+
+
+def _has_branch(db: Session, grp, branch_cf, name: str, country: str) -> bool:
+    """The importer name has a branch the ERP can take (for India: one with a GSTIN in the dump). A name without
+    one is refused by the ERP with branch "NA" (19 Dec 2026: the US "ADVANCED STERILIZATION PRODUCTS" for an
+    Indian consignee). No branch field on the template = nothing to check."""
+    from app.api.v1.jobs import _reference_options_payload
+    from app.core.auto_erp_match import is_junk
+    from app.core.importer_gstin import gstin_rule
+
+    if branch_cf is None:
+        return True
+    gst = gstin_rule(db, grp, branch_cf) if grp is not None else None
+    b = _reference_options_payload(db, branch_cf.id, key=name, country=country, gstin=gst)["options"]
+    return any(o.get("value") and not is_junk(str(o["value"])) for o in b)
+
+
+def _nearest_importer(db: Session, grp, branch_cf, opts: list, country: str,
+                      targets: list[str]) -> tuple[str | None, str]:
+    """No sure match: the nearest importer name of the importer's country that HAS a branch in the master - the
+    ERP refuses a name it cannot give a branch to (19 Dec 2026: 9 jobs refused with branch "NA"). 4S corrects a
+    wrong pick in the ERP; the job note says to check it."""
+    from app.core.auto_erp_match import nearest_names
+
+    for value, score, src in nearest_names(targets, opts, country)[:15]:
+        if _has_branch(db, grp, branch_cf, value, country):
+            return value, f'nearest name to "{src}" ({score:.2f}) - not sure, check it in the ERP'
+    return None, ""
+
+
 def fill_operator_defaults(db: Session, job, branch: str | None = None,
                            items: list | None = None) -> list[str]:
     """Give every required operator-pick field that is still empty (or holds only a junk value
@@ -162,6 +198,16 @@ def fill_operator_defaults(db: Session, job, branch: str | None = None,
             if fv is not None and (fv.value or "").strip():
                 return fv.value.strip()
         return ""
+
+    def vals(labels) -> list[str]:
+        """Every different value these labels hold, in label order."""
+        out: list[str] = []
+        for label in labels:
+            fv = current.get(label)
+            v = (fv.value or "").strip() if fv is not None else ""
+            if v and v.upper() not in {x.upper() for x in out}:
+                out.append(v)
+        return out
 
     country = val(_COUNTRY_LABELS)
     filled: list[str] = []
@@ -235,17 +281,33 @@ def fill_operator_defaults(db: Session, job, branch: str | None = None,
                     if value:
                         how = f'{how} for "{doc_q}"'
             if master.get("source") == "importer_master" and master.get("level") == "name":
-                doc_name = val(_DOC_NAME_LABELS)
+                # Every name the documents give for the consignee, then the one the mail subject names; no
+                # sure match = the nearest name that has a branch (_nearest_importer) - the job still goes in.
+                from app.core.auto_erp_match import name_from_subject
+
+                doc_names = vals(_DOC_NAME_LABELS)
+                doc_name = doc_names[0] if doc_names else ""
+                subject_name = name_from_subject(_mail_subject(db, job))
+                targets = doc_names + ([subject_name] if subject_name and subject_name.upper()
+                                       not in {d.upper() for d in doc_names} else [])
                 from app.core import party_learning
 
+                branch_cf = next((c for c in fields if (master_of(c.label_name) or {}).get("source") == "importer_master"
+                                  and (master_of(c.label_name) or {}).get("level") == "branch"), None)
                 lp = party_learning.learned_party(db, job.tenant_id, doc_name)
                 hit = party_learning.in_options(lp[0], opts) if lp else None
                 if hit:
                     value, how = hit, f'learned from {lp[2]} job(s) for "{doc_name}"'
                 else:
-                    value, how = match_name(doc_name, opts, country, job.tenant_id)
-                    if value:
-                        how = f'{how} for "{doc_name}"'
+                    for name in targets:
+                        value, how = match_name(name, opts, country, job.tenant_id)
+                        if value and not _has_branch(db, grp, branch_cf, value, country):
+                            value, how = None, ""      # a match the ERP would refuse for want of a branch
+                        if value:
+                            how = f'{how} for "{name}"' + (" (mail subject)" if name == subject_name else "")
+                            break
+                if not value and opts and targets:
+                    value, how = _nearest_importer(db, grp, branch_cf, opts, country, targets)
             if master.get("source") == "quotation_master" and not value:
                 # No learned / matched quotation: left EMPTY (2026-12-06, the user) - the ERP's
                 # quotation is optional, and a "first customer" guess was wrong more often than not.
@@ -266,6 +328,10 @@ def fill_operator_defaults(db: Session, job, branch: str | None = None,
             current[cf.label_name] = fv
         else:
             fv.extracted_value = value
+            if fv.corrected_value is not None and not fv.corrected_value.strip():
+                # A blank "correction" chooses nothing, but it would hide this value from the
+                # job (and from the branch picked next) - 19 Dec 2026, JOB-548664 / JOB-2F2F6A.
+                fv.corrected_value = None
         filled.append(f"{cf.label_name} = {value} ({how})" if how else f"{cf.label_name} = {value}")
         touched.append((cf.label_name, value, how, fv))
     db.flush()
