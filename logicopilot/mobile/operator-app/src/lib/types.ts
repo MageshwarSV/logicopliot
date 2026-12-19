@@ -72,10 +72,13 @@ export type MyWork = MyWorkRule & { chosen: boolean; can_pick: boolean; options:
 // tickets, our replies and status changes - never our internal notes.
 export type TicketStatus = "open" | "in_progress" | "fixed";
 export type TicketPriority = "blocker" | "critical" | "high" | "medium" | "low";
+// The ticket's job, found by whatever number was given (job no., ERP job no., BL / AWB or invoice no.).
+export type HelpJob = { reference: string; erp_job_no: string; bl_label: string; bl_no: string };
 export type HelpTicket = {
   id: string; key: string; kind: "defect" | "requirement"; title: string; details: string; status: TicketStatus;
   job_ref: string; raised_by: string; mine: boolean; created_at: string; updated_at: string; fixed_at: string | null;
   archived?: boolean;   // Fixed a week ago or more, or archived by the support team
+  job?: HelpJob | null; // null: no job given, or the number matched none of the company's jobs
 };
 export type HelpList = { items: HelpTicket[]; counts: Record<TicketStatus, number>; archived_count?: number };
 export type HelpEntry = {

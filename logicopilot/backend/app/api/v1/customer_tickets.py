@@ -18,6 +18,11 @@ nobody has it yet).
 Back to the customer (step 3, 19 Dec 2026): our Reply to customer, and the ticket moving to In
 Progress or Fixed, push the Cargora AI phones of the person who raised it and of anyone from their
 company who wrote on it (tell_customer). Internal notes and moving back never push.
+
+The job on a ticket (19 Dec 2026): operators name a job by whatever number they have - Cargora's
+job number, the ERP job number, the BL / AWB number or an invoice number - so find_job tries each,
+and every ticket shows its job's job number and BL / AWB number (job_numbers). They then check that
+job in the app's Jobs tab.
 """
 from __future__ import annotations
 
@@ -28,11 +33,13 @@ from pathlib import Path
 from fastapi import APIRouter, Depends, File, Form, HTTPException, UploadFile
 from fastapi.responses import FileResponse
 from pydantic import BaseModel, Field
-from sqlalchemy import func, not_
+from sqlalchemy import Text, cast, func, not_, or_
 from sqlalchemy.orm import Session
 
 from app.api.v1 import support_items as si
 from app.core.deps import get_db, require_role
+from app.core.operator_todo import _BL_KINDS, _bl_rank, erp_no
+from app.models.job import Job, JobFieldValue
 from app.models.support_item import (
     KINDS, PRIORITIES, STATUSES, SupportItem, SupportItemFile, SupportItemNote, archived_condition, is_archived,
 )
@@ -81,10 +88,65 @@ def _company_user_ids(db: Session, tenant_id: str) -> set:
     return {r[0] for r in db.query(User.id).filter(User.tenant_id == tenant_id).all()}
 
 
-def _row(i: SupportItem, user: User) -> dict:
+def _is_invoice_no(low: str) -> bool:
+    """An invoice-number field label (lower case) - the same test as the Jobs cards' invoice number."""
+    return "invoice" in low and ("no" in low or "number" in low)
+
+
+def find_job(db: Session, ref: str, tenant_id: str) -> Job | None:
+    """The company's job a ticket names, by any number the operator has: Cargora's job number
+    (JOB-1A2B3C), the ERP job number (MAA/AI/37566/26-27), or the job's BL / AWB or invoice number.
+    Only this company's jobs; a live job before an archived duplicate, then the newest."""
+    ref = (ref or "").strip().upper()
+    if not ref:
+        return None
+    job = si._find_job(db, ref, tenant_id)
+    if job is not None:
+        return job
+    newest = (Job.archived_at.isnot(None), Job.created_at.desc())
+    for j in (db.query(Job).filter(Job.tenant_id == tenant_id, cast(Job.erp_captured, Text).ilike(f"%{ref}%"))
+              .order_by(*newest).limit(20).all()):
+        if erp_no(j).upper() == ref:
+            return j
+    if len(ref) < 4:            # too short to be a BL / AWB or invoice number
+        return None
+    hits = (db.query(JobFieldValue).join(Job, Job.id == JobFieldValue.job_id)
+            .filter(JobFieldValue.tenant_id == tenant_id, Job.tenant_id == tenant_id, JobFieldValue.row_index.is_(None),
+                    or_(func.upper(func.trim(JobFieldValue.corrected_value)) == ref,
+                        func.upper(func.trim(JobFieldValue.extracted_value)) == ref))
+            .order_by(*newest).limit(50).all())
+    for fv in hits:
+        low = (fv.label_name or "").lower()
+        if (fv.value or "").strip().upper() == ref and (_bl_rank(low) is not None or _is_invoice_no(low)):
+            return db.get(Job, fv.job_id)
+    return None
+
+
+def job_numbers(db: Session, job: Job) -> dict:
+    """What a ticket shows of its job: Cargora's job number, the ERP job number once it is in the ERP,
+    and the BL / AWB number - the house number first, like the Jobs cards."""
+    bl: dict[int, tuple[str, str]] = {}
+    for fv in db.query(JobFieldValue).filter(JobFieldValue.job_id == job.id, JobFieldValue.row_index.is_(None)).all():
+        val = (fv.value or "").strip()
+        rank = _bl_rank((fv.label_name or "").lower())
+        if val and rank is not None and rank not in bl:
+            bl[rank] = (_BL_KINDS[rank], val)
+    bl_label, bl_no = bl[min(bl)] if bl else ("", "")
+    return {"reference": job.reference, "erp_job_no": erp_no(job), "bl_label": bl_label, "bl_no": bl_no}
+
+
+def _ticket_job(db: Session, i: SupportItem) -> dict | None:
+    """The ticket's job numbers. A ticket raised before find_job (job_id empty) is looked up by the
+    number typed on it, read-only."""
+    job = db.get(Job, i.job_id) if i.job_id else (find_job(db, i.job_ref, i.tenant_id) if i.job_ref else None)
+    return job_numbers(db, job) if job is not None and job.tenant_id == i.tenant_id else None
+
+
+def _row(db: Session, i: SupportItem, user: User) -> dict:
     return {
         "id": i.id, "key": si._key(i.number), "kind": i.kind, "title": i.title, "details": i.details,
-        "status": i.status, "job_ref": i.job_ref, "raised_by": i.raised_by_name, "mine": i.raised_by_id == user.id,
+        "status": i.status, "job_ref": i.job_ref, "job": _ticket_job(db, i),
+        "raised_by": i.raised_by_name, "mine": i.raised_by_id == user.id,
         "created_at": i.created_at.isoformat(), "updated_at": i.updated_at.isoformat(),
         "fixed_at": i.fixed_at.isoformat() if i.fixed_at else None, "archived": is_archived(i),
     }
@@ -111,7 +173,7 @@ def _thread(db: Session, item: SupportItem) -> list[dict]:
 
 def _detail(db: Session, item: SupportItem, user: User) -> dict:
     company = _company_user_ids(db, item.tenant_id)
-    out = _row(item, user)
+    out = _row(db, item, user)
     out["thread"] = _thread(db, item)
     out["files"] = [{"id": f.id, "file_name": f.file_name, "content_type": f.content_type, "size": f.size,
                      "user_name": f.user_name, "created_at": f.created_at.isoformat()}
@@ -181,7 +243,7 @@ def list_tickets(status: str | None = None, mine: bool = False, archived: bool =
     for s, n in base.with_entities(SupportItem.status, func.count(SupportItem.id)).group_by(SupportItem.status).all():
         counts[s] = n
     rows = base.filter(SupportItem.status == status) if status in STATUSES else base
-    return {"items": [_row(i, user) for i in rows.order_by(SupportItem.number.desc()).limit(500).all()],
+    return {"items": [_row(db, i, user) for i in rows.order_by(SupportItem.number.desc()).limit(500).all()],
             "counts": counts, "archived_count": archived_count}
 
 
@@ -207,7 +269,7 @@ def create_ticket(payload: TicketIn, db: Session = Depends(get_db), user: User =
     tenant_id = _tenant(user)
     kind = payload.kind if payload.kind in KINDS else "defect"
     priority = payload.priority if payload.priority in PRIORITIES else "medium"
-    job = si._find_job(db, payload.job_ref, tenant_id)       # only their own company's jobs
+    job = find_job(db, payload.job_ref, tenant_id)       # only their own company's jobs
     last = db.query(SupportItem).order_by(SupportItem.number.desc()).with_for_update().first()
     item = SupportItem(
         number=(last.number if last else 0) + 1, kind=kind, title=payload.title.strip(),
@@ -272,7 +334,9 @@ def _system_prompt() -> str:
         "- priority: 'blocker' = their work has stopped; 'critical' = many jobs affected; 'high' = urgent "
         "or keeps happening; 'medium' = default; 'low' = small / wording.\n"
         f"- module: one of {', '.join(si.MODULES)}, else empty.\n"
-        "- job_ref: a job number like JOB-1A2B3C if mentioned (upper case), else empty.\n"
+        "- job_ref: the number they give for the job, exactly as written (upper case): Cargora's job number "
+        "like JOB-1A2B3C, the ERP job number like MAA/AI/37566/26-27, or the BL / AWB or invoice number. "
+        "Else empty.\n"
         "- title: at most 90 characters, says what is wrong or wanted.\n"
         "- details: for a problem use 'What happened:', 'Expected:', 'Where:' when known; for a change "
         "'What is needed:' and 'Why:'. Never invent facts - leave a line out instead.\n\n"
@@ -307,7 +371,7 @@ def chat(payload: si.ChatIn, db: Session = Depends(get_db), user: User = Depends
     ref = str(d.get("job_ref") or "").strip().upper()
     if ref:
         draft["job_ref"] = ref
-        job = si._find_job(db, ref, tenant_id)
+        job = find_job(db, ref, tenant_id)
         draft["job"] = ({"id": job.id, "reference": job.reference, "status": job.status, "found": True}
                         if job is not None and job.tenant_id == tenant_id else {"reference": ref, "found": False})
         if job is not None and job.tenant_id == tenant_id and job.erp_reason and "ERP error" not in draft["details"]:

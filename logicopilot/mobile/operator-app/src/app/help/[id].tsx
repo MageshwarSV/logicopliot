@@ -7,7 +7,7 @@ import { Image, Modal, Pressable, RefreshControl, ScrollView, Text, TextInput, V
 
 import { api, authedSource, upload } from "../../lib/api";
 import { TICKET_STATUS_LABEL, TICKET_STATUS_TONE, type HelpDetail } from "../../lib/types";
-import { Button, Card, Chip, ErrorLine, agoIso, s, useColors, when } from "../../lib/ui";
+import { Button, Card, Chip, ErrorLine, TicketJob, agoIso, s, useColors, when } from "../../lib/ui";
 import { useLoad } from "../../lib/useLoad";
 
 export default function HelpTicketScreen() {
@@ -53,8 +53,9 @@ export default function HelpTicketScreen() {
                 <Chip label={t.kind === "defect" ? "Problem" : "New need"} tone={t.kind === "defect" ? "red" : "blue"} />
               </View>
               <Text style={[s.h2, { color: c.text }]}>{t.title}</Text>
+              <TicketJob job={t.job} />
               <Text style={{ color: c.sub, fontSize: 12, marginTop: 4 }}>
-                {[t.key, t.job_ref, `raised by ${t.mine ? "you" : t.raised_by}`, when(t.created_at)].filter(Boolean).join(" · ")}
+                {[t.key, !t.job && t.job_ref, `raised by ${t.mine ? "you" : t.raised_by}`, when(t.created_at)].filter(Boolean).join(" · ")}
               </Text>
               {t.details ? <Text style={{ color: c.text, marginTop: 10 }}>{t.details}</Text> : null}
             </Card>
