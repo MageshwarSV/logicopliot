@@ -339,7 +339,8 @@ Two things make this document hard, and both are measured:
 - **It is scanned sideways.** Read as it is, page 4 puts the PO number in the material column
   (`86182453` instead of `29566063`) and misses most quantities; turned upright the same page
   gives 28 of 28 rows with the right material and quantity. `page_turn.py` turns a page it can
-  judge, but its pixel check cannot read this one (ratio 1.137, inside its unsure band).
+  judge, but its pixel check cannot read this one (ratio 1.137, inside its unsure band). Since
+  19 Dec 2026 such a page gets a second look when the AI calls it sideways (see Classification).
 - **Nothing cross-checks the count any more.** Document AI's own table row count used to say
   "this table really has 41 rows" and settle a short read. `OCR_ENGINE=pdftext` since 7 Dec
   2026, so that signal is gone - along with the document text the crate rule depends on.
