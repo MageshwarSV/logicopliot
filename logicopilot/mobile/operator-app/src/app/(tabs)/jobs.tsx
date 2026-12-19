@@ -51,6 +51,7 @@ function JobRow({ j, sees_all, onSent }: { j: TodoJob; sees_all: boolean; onSent
               <Text style={{ color: old ? c.amber : c.sub, fontSize: 12, fontWeight: old ? "800" : "500" }}>{waited(j.in_erp_at)}</Text>
             </View>
             <Text style={{ color: c.text, marginTop: 2, fontSize: 14 }} numberOfLines={1}>{shortClient(j.client) || "Client not read"}</Text>
+            <BlLine j={j} />
             <View style={[s.row, { justifyContent: "space-between", marginTop: 2 }]}>
               <Text style={{ color: c.sub, fontSize: 12, flexShrink: 1 }} numberOfLines={1}>
                 {[j.stream, j.invoice_no && `Inv ${j.invoice_no}`].filter(Boolean).join("  ·  ")}
@@ -64,6 +65,17 @@ function JobRow({ j, sees_all, onSent }: { j: TodoJob; sees_all: boolean; onSent
   );
 }
 
+// The BL / AWB number in bold - what operators look a job up by (19 Dec 2026).
+function BlLine({ j, size = 14 }: { j: TodoJob; size?: number }) {
+  const c = useColors();
+  if (!j.bl_no) return null;
+  return (
+    <Text selectable style={{ color: c.text, fontSize: size, fontWeight: "800", marginTop: 2 }} numberOfLines={1}>
+      <Text style={{ color: c.sub, fontSize: 12, fontWeight: "700" }}>{j.bl_label || "BL"}  </Text>{j.bl_no}
+    </Text>
+  );
+}
+
 function Stopped({ j }: { j: TodoJob }) {
   const c = useColors();
   return (
@@ -72,6 +84,7 @@ function Stopped({ j }: { j: TodoJob }) {
         <IconBox glyph="⚠" tone="red" />
         <View style={{ flex: 1 }}>
           <Text style={{ color: c.text, fontSize: 15, fontWeight: "800" }} numberOfLines={1}>{shortClient(j.client) || j.reference}</Text>
+          <BlLine j={j} />
           <Text style={{ color: c.sub, fontSize: 12, marginTop: 1 }} numberOfLines={1}>{[j.stream, j.reference].filter(Boolean).join("  ·  ")}</Text>
           <Text style={{ color: c.red, marginTop: 3, fontWeight: "700", fontSize: 13 }} numberOfLines={2}>{j.reason}</Text>
         </View>
@@ -89,6 +102,7 @@ function OnTheWay({ j }: { j: TodoJob }) {
         <IconBox glyph="➜" tone="blue" />
         <View style={{ flex: 1 }}>
           <Text style={{ color: c.text, fontSize: 15, fontWeight: "800" }} numberOfLines={1}>{shortClient(j.client) || j.reference}</Text>
+          <BlLine j={j} />
           <Text style={{ color: c.sub, fontSize: 12, marginTop: 1 }} numberOfLines={1}>
             {[j.stream, j.reference, j.mine === false && j.owner].filter(Boolean).join("  ·  ")}
           </Text>
@@ -112,6 +126,7 @@ function SentCard({ j, sees_all, onUndo }: { j: TodoJob; sees_all: boolean; onUn
       <View style={{ flex: 1 }}>
         <Text selectable style={{ color: c.text, fontSize: 15, fontWeight: "800" }} numberOfLines={1}>{j.erp_job_no}</Text>
         <Text style={{ color: c.text, fontSize: 13, marginTop: 1 }} numberOfLines={1}>{shortClient(j.client)}</Text>
+        <BlLine j={j} size={13} />
         <Text style={{ color: c.green, fontSize: 12, marginTop: 2, fontWeight: "600" }}>
           Sent {when(j.checklist_sent_at).split(", ").pop()}{sees_all && j.owner ? `  ·  ${j.owner}` : ""}
         </Text>
@@ -181,7 +196,7 @@ export default function JobsScreen() {
   };
 
   const words = q.trim().toLowerCase();
-  const hit = (j: TodoJob) => !words || [j.erp_job_no, j.client, j.invoice_no, j.reference].join(" ").toLowerCase().includes(words);
+  const hit = (j: TodoJob) => !words || [j.erp_job_no, j.client, j.invoice_no, j.reference, j.bl_no].join(" ").toLowerCase().includes(words);
   const own = (j: TodoJob) => !who || (j.owner || "No owner") === who;
   const todo = (data?.todo ?? []).filter((j) => !hidden.has(j.id) && hit(j) && own(j));
   const done = (data?.sent_today ?? []).filter((j) => hit(j) && own(j));
@@ -227,7 +242,7 @@ export default function JobsScreen() {
   return (
     <View style={{ flex: 1, backgroundColor: c.bg }}>
       <View style={{ paddingHorizontal: 14, paddingTop: 10, paddingBottom: 6, gap: 10, backgroundColor: c.card }}>
-        <SearchBox value={q} onChangeText={setQ} placeholder="Search job no., client, invoice" />
+        <SearchBox value={q} onChangeText={setQ} placeholder="Search job no., BL / AWB, client, invoice" />
         <View style={[s.row, { flexWrap: "wrap" }]}>
           <Chip label={`To do · ${todoCount}`} tone="brand" active={tab === "todo"} onPress={() => setTab("todo")} />
           <Chip label={`On the way · ${data?.on_the_way?.length ?? 0}`} tone="brand" active={tab === "way"} onPress={() => setTab("way")} />

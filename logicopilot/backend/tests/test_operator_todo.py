@@ -36,6 +36,9 @@ def _job(db, t, g, owner, ref, erp_no="", **kw):
     db.commit()
     db.add(JobFieldValue(tenant_id=t.id, job_id=j.id, label_name="Consignee", extracted_value="ABC Industries"))
     db.add(JobFieldValue(tenant_id=t.id, job_id=j.id, label_name="Invoice Number", extracted_value="INV/77"))
+    db.add(JobFieldValue(tenant_id=t.id, job_id=j.id, label_name="MBL No", extracted_value="MASTER1"))
+    db.add(JobFieldValue(tenant_id=t.id, job_id=j.id, label_name="HBL Date", extracted_value="01/12/2026"))
+    db.add(JobFieldValue(tenant_id=t.id, job_id=j.id, label_name="HBL No", extracted_value="HOUSE9"))
     db.commit()
     return j
 
@@ -58,6 +61,7 @@ def test_todo_needs_you_swipe_and_undo(client, db_session):
     r = client.get("/api/v1/operator/app/todo").json()
     assert [x["erp_job_no"] for x in r["todo"]] == ["MAA/AI/04512/26-27"]
     assert r["todo"][0]["client"] == "ABC Industries" and r["todo"][0]["invoice_no"] == "INV/77" and r["todo"][0]["mine"]
+    assert (r["todo"][0]["bl_label"], r["todo"][0]["bl_no"]) == ("HBL", "HOUSE9")
     assert [x["id"] for x in r["needs_you"]] == [stopped.id] and r["needs_you"][0]["reason"] == "Invoice missing"
     assert [x["id"] for x in r["on_the_way"]] == [reading.id]
     assert r["today"]["todo"] == 1 and r["today"]["received"] == 3 and r["my_work"]["chosen"] is False
@@ -247,3 +251,11 @@ def test_pushes_follow_my_work_and_managers_see_gaps(client, db_session, monkeyp
     client.post("/api/v1/auth/logout")
     assert login(client, ravi.email).status_code == 200
     assert client.get("/api/v1/operator/app/team-work").status_code == 403
+
+
+def test_bl_awb_label_ranks():
+    from app.core.operator_todo import _bl_rank, _BL_KINDS
+    kind = lambda label: None if _bl_rank(label.lower()) is None else _BL_KINDS[_bl_rank(label.lower())]
+    assert kind("HBL No") == "HBL" and kind("MAWB Number") == "MAWB" and kind("MBL No") == "MBL"
+    assert kind("HAWB No.") == "HAWB" and kind("Bill of Lading No") == "BL" and kind("Airway Bill Number") == "AWB"
+    assert kind("HBL Date") is None and kind("Bill of Entry No") is None and kind("Invoice No") is None

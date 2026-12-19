@@ -47,7 +47,7 @@ export type Shipments = { tracking_on: boolean; total: number; items: ShipmentIt
 // The To do list (GET /operator/app/todo): jobs Cargora put into the ERP, checklist not sent yet.
 export type TodoJob = {
   id: string; reference: string; erp_job_no: string; client: string; stream: string; branch: string;
-  invoice_no: string; in_erp_at: string | null; created_at: string | null; checklist_sent_at: string | null;
+  invoice_no: string; bl_no?: string; bl_label?: string; in_erp_at: string | null; created_at: string | null; checklist_sent_at: string | null;
   owner: string; mine?: boolean; reason?: string;
 };
 // A manager's view: one row per operator (and "No owner"), busiest first.

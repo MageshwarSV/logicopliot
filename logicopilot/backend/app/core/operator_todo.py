@@ -48,21 +48,49 @@ def in_erp_at(job):
     return job.erp_first_submitted_at or job.completed_at or job.erp_submitted_at
 
 
+# The BL / AWB number shown in bold on the phone's job cards (19 Dec 2026): the house number first
+# (HBL / HAWB), else the master (MBL / MAWB). Found by the field's label, like the invoice number.
+_BL_KINDS = ["HBL", "HAWB", "MBL", "MAWB", "BL", "AWB"]
+
+
+def _bl_rank(low: str) -> int | None:
+    """Where a field label (lower case) stands in _BL_KINDS, or None if it is not a BL / AWB number."""
+    if "date" in low or not ("no" in low or "number" in low or "#" in low):
+        return None
+    words = low.replace(".", " ").replace("/", "").split()
+    for i, kind in enumerate(_BL_KINDS):
+        if kind.lower() in words:
+            return i
+    if "lading" in low:
+        return _BL_KINDS.index("BL")
+    if "airway" in low or "air way" in low or "waybill" in low:
+        return _BL_KINDS.index("AWB")
+    return None
+
+
 def _row(db: Session, job, names: dict, facts: dict | None = None, me: str | None = None) -> dict:
     from app.core.job_owner import job_facts
     from app.models.job import JobFieldValue
 
     f = facts or job_facts(db, job)
     inv = ""
+    bl: dict[int, tuple[str, str]] = {}
     for fv in db.query(JobFieldValue).filter(JobFieldValue.job_id == job.id, JobFieldValue.row_index.is_(None)).all():
         low = (fv.label_name or "").lower()
-        if "invoice" in low and ("no" in low or "number" in low) and (fv.value or "").strip():
-            inv = fv.value.strip()
-            break
+        val = (fv.value or "").strip()
+        if not val:
+            continue
+        if not inv and "invoice" in low and ("no" in low or "number" in low):
+            inv = val
+        rank = _bl_rank(low)
+        if rank is not None and rank not in bl:
+            bl[rank] = (_BL_KINDS[rank], val)
+    bl_label, bl_no = bl[min(bl)] if bl else ("", "")
     at = in_erp_at(job)
     owner = job.assigned_operator_id or job.created_by_id
     return {"id": job.id, "reference": job.reference, "erp_job_no": erp_no(job), "client": f["client"],
             "stream": f["stream"], "branch": f["branch"], "invoice_no": inv,
+            "bl_no": bl_no, "bl_label": bl_label,
             "in_erp_at": at.isoformat() if at else None,
             "created_at": job.created_at.isoformat() if job.created_at else None,
             "checklist_sent_at": job.checklist_sent_at.isoformat() if job.checklist_sent_at else None,
