@@ -24,6 +24,10 @@ How - no new AI call, no OCR. Each of the two checks only answers the question i
      (plus a half if the AI says the quarter-turned page is upside down); a page whose lines run
      across is turned only when the AI says it is upside down. Anything else - no answer, an
      answer that does not fit, a page with too little print to tell - leaves it exactly as it is.
+     One exception (2026-12-19): a page the pixel check cannot judge that the AI calls sideways
+     gets a second look (second_look) - shown turned a quarter, the AI again only answers upright
+     or upside down. One small extra call, only for those pages (MAA/AI/37566: 4 of 8 sideways
+     Vishay invoices were "cannot tell" and stayed sideways).
   4. When the page is saved into the job's own document PDF, the matching PDF page is turned
      (turn_document) - a page setting, not a re-drawn picture - so every picture made from it
      afterwards is upright: the field reading, the Document Preview, Print pages, re-extraction.
@@ -150,12 +154,84 @@ def _sidecar(image_path: Path) -> Path:
     return image_path.with_name(image_path.name + SIDECAR_SUFFIX)
 
 
+def wants_second_look(answer, pre_turn: int = 0, lines: str | None = None) -> bool:
+    """A page the pixel check could not judge (lines None, shown as it is) that the classification
+    AI called sideways (90 or 270). Its left-or-right is not trusted (see agreed_turn), but that
+    it IS sideways is worth one more look - second_look."""
+    try:
+        said = int(float(answer)) % 360
+    except (TypeError, ValueError):
+        return False
+    return pre_turn == 0 and lines is None and said in (90, 270)
+
+
+# Asked by second_look about a page shown already turned a quarter clockwise.
+SECOND_LOOK_QUESTION = (
+    "This is one page of a shipping document. Look only at which way its main printed text runs. "
+    'Return JSON {"turn": N}: 0 if the text reads normally, left to right; 180 if the page is '
+    "upside down; 90 if the text runs up or down the page instead of across it."
+)
+
+
+def second_look(image_path: Path) -> int:
+    """For a page wants_second_look picked: show it to the AI turned a quarter clockwise - then it
+    is upright or upside down, the one question the AI never got wrong - and turn it 90 (upright)
+    or 270 (upside down after the quarter). Any other answer, or any trouble, leaves the page as
+    it is (0). One small extra AI call, only for these pages.
+
+    Why: the pixel check reads "cannot tell" on about a third of real pages, and a sideways page
+    among them was never turned. Live: 4 of the 8 sideways Vishay invoices of MAA/AI/37566
+    (production, 10 Dec 2026) measured 0.89-1.03, stayed sideways, and one came out as invoice
+    number "681999G47"."""
+    try:
+        import base64
+        import io
+        import json
+
+        from PIL import Image
+
+        from app.core.config import get_settings
+        from app.core.llm import create_chat_completion_with_retry, reasoning_safe_chat_params
+
+        settings = get_settings()
+        if not settings.openai_api_key:
+            return 0
+        model = settings.vision_engine_model
+        with Image.open(image_path) as im:
+            turned = im.rotate(-90, expand=True)          # a quarter turn clockwise
+        buf = io.BytesIO()
+        turned.save(buf, format="PNG")
+        b64 = base64.b64encode(buf.getvalue()).decode()
+        resp = create_chat_completion_with_retry(
+            timeout=45, model=model, response_format={"type": "json_object"},
+            messages=[{"role": "user", "content": [
+                {"type": "text", "text": SECOND_LOOK_QUESTION},
+                {"type": "image_url", "image_url": {"url": f"data:image/png;base64,{b64}"}},
+            ]}],
+            **reasoning_safe_chat_params(model, temperature=0, max_tokens=100),
+        )
+        said = int(float(json.loads(resp.choices[0].message.content or "{}").get("turn"))) % 360
+    except Exception:  # noqa: BLE001 - a second look that fails must only ever mean "do not turn"
+        logger.exception("page turn: second look failed for %s - left as it is", image_path)
+        return 0
+    if said in (0, 180):
+        turn = (90 + said) % 360
+        logger.info("page turn: %s - pixel check could not tell, AI said sideways; second look: %s",
+                    Path(image_path).name, turn)
+        return turn
+    logger.info("page turn: %s - second look still sideways (%s) - left as it is", Path(image_path).name, said)
+    return 0
+
+
 def record(image_path: Path, answer, pre_turn: int = 0, lines: str | None = None) -> int:
     """Called by classification with the AI's "turn" answer for this page picture (shown to it
     already turned `pre_turn` - see image_for_ai). Writes the agreed turn beside the picture (or
-    clears an old one) and returns it. Never raises."""
+    clears an old one) and returns it. A page the pixel check could not judge but the AI called
+    sideways gets one more look (second_look). Never raises."""
     try:
         turn = agreed_turn(answer, pre_turn, lines)
+        if not turn and wants_second_look(answer, pre_turn, lines):
+            turn = second_look(image_path)
         side = _sidecar(image_path)
         if turn:
             side.write_text(str(turn), encoding="utf-8")
