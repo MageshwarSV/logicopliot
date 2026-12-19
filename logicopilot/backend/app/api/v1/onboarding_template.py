@@ -268,13 +268,23 @@ def _clean_rule(db: Session, group: TemplateGroup, rule: dict) -> dict:
             # The column's field is SET on each line from another field there: {"field": "Scheme
             # Code", "in": ["99"], "then": "N", "else": "Y"} - Reward Item N for scheme 99, Y
             # otherwise; the operator may still change it. Applied in jobs._apply_default_by.
-            if not isinstance(val, dict) or not str(val.get("field") or "").strip():
-                raise HTTPException(status_code=422, detail="Default by needs the field that decides it.")
-            allowed = [str(v).strip() for v in (val.get("in") or []) if str(v).strip()]
-            if not allowed:
-                raise HTTPException(status_code=422, detail="Default by needs at least one value.")
-            out[key] = {"field": label_ok(str(val["field"]), "Default by"), "in": allowed,
-                        "then": str(val.get("then") or ""), "else": str(val.get("else") or "")}
+            # A LIST of those rules is read in order: the first one met wins, and the last one's
+            # "else" is the answer when none is (Marks & Nos: the NFEI declaration on Scheme Code
+            # 99, otherwise the RODTEP / IGST wording).
+            many = isinstance(val, list)
+            raw = val if many else [val]
+            if not raw:
+                raise HTTPException(status_code=422, detail="Default by needs at least one rule.")
+            cleaned = []
+            for one in raw:
+                if not isinstance(one, dict) or not str(one.get("field") or "").strip():
+                    raise HTTPException(status_code=422, detail="Default by needs the field that decides it.")
+                allowed = [str(v).strip() for v in (one.get("in") or []) if str(v).strip()]
+                if not allowed:
+                    raise HTTPException(status_code=422, detail="Default by needs at least one value.")
+                cleaned.append({"field": label_ok(str(one["field"]), "Default by"), "in": allowed,
+                                "then": str(one.get("then") or ""), "else": str(one.get("else") or "")})
+            out[key] = cleaned if many else cleaned[0]
         elif key == "country_from":
             # The field whose country code replaces the code's first two letters (Air Export:
             # Discharge_Port_Code = Discharge Country + the airport's 3 letters) - excel_entry.

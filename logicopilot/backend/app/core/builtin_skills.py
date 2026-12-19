@@ -235,12 +235,23 @@ def template_rules(db: Session, skills_by_key: dict[str, dict]) -> list[dict]:
                                      title=f"{header}: required when {_cond_text(c)}",
                                      plain=f"{field or header} must be filled on the lines where {_cond_text(c)}.",
                                      rule_type="check", job_field=field, where=at, when=_when(c), **common))
-                if isinstance(col.get("default_by"), dict):
-                    c = col["default_by"]
-                    out.append(_item(id_=base + ":default_by", skill=skills_by_key.get("field_mapping"),
-                                     title=f"{field or header}: {c.get('then')} when {_cond_text(c)}, else {c.get('else')}",
-                                     plain=f"{field or header} is set to {c.get('then')!r} on lines where {_cond_text(c)}, "
-                                           f"and {c.get('else')!r} on every other line. The operator may still change it.",
+                # One rule, or a list read in order - the first met wins, the last one's
+                # "else" answers when none is. Each is listed on its own, in that order, so the
+                # Skills page shows the whole chain rather than only its first link.
+                from app.core.show_if import rules as _rule_list
+
+                _db_chain = _rule_list(col.get("default_by"))
+                for _i, c in enumerate(_db_chain):
+                    _last = _i == len(_db_chain) - 1
+                    _tail = (f", else {c.get('else')}" if _last
+                             else " (checked first)" if _i == 0 else f" (checked {_i + 1})")
+                    out.append(_item(id_=f"{base}:default_by" + ("" if _i == 0 else f":{_i}"),
+                                     skill=skills_by_key.get("field_mapping"),
+                                     title=f"{field or header}: {c.get('then')} when {_cond_text(c)}{_tail}",
+                                     plain=f"{field or header} is set to {c.get('then')!r} on lines where {_cond_text(c)}"
+                                           + (f", and {c.get('else')!r} on every other line" if _last
+                                              else ", and the next rule decides the rest")
+                                           + ". The operator may still change it.",
                                      rule_type="default", job_field=field, where=at, when=_when(c),
                                      then={"field": field or header, "value": c.get("then")}, **common))
                 if col.get("country_from"):
