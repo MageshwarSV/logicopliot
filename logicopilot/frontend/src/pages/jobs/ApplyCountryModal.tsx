@@ -8,6 +8,8 @@ import { Button } from "../../components/ui/Button";
 import { Input, Select } from "../../components/ui/Input";
 import { Alert } from "../../components/ui/Alert";
 import { DataTable } from "../../components/ui/DataTable";
+import { Globe, ListOrdered, Replace } from "lucide-react";
+import { BulkChoice, BulkHeader, BulkHint, BulkStep, BulkSuccess } from "./BulkUpdateParts";
 
 /** The product line's country of origin box (CountryOfOriginCode / "Country of Origin Code"),
  *  found by the field's own name - its screen name can be anything ("Country"). */
@@ -220,44 +222,31 @@ export function ApplyCountryModal({ open, onClose, lineRows, onApplied }: Props)
   return (
     <Modal open={open} onClose={handleClose} title="Apply Country" maxWidth="max-w-2xl">
       <div className="flex flex-col gap-5">
-        <p className="text-sm text-slate-500">
-          Changes the <span className="font-medium text-slate-700">country of origin</span> of this
-          document's products · {boxes.length} product{boxes.length === 1 ? "" : "s"} · from the ERP's
-          own country list
-        </p>
+        <BulkHeader icon={<Globe className="h-5 w-5" />} field="Country of origin" count={boxes.length}
+          note="Picked from the ERP's own country list." />
         {error && <Alert>{error}</Alert>}
-        {successMsg && <p className="text-sm font-medium text-emerald-700">{successMsg}</p>}
+        {successMsg && <BulkSuccess>{successMsg}</BulkSuccess>}
 
         {mode === "choice" && (
           <div className="grid gap-3 sm:grid-cols-3">
-            <Button variant="secondary" className="h-auto flex-col items-start gap-1 p-4 text-left"
-              onClick={() => { setError(null); setSuccessMsg(null); setMode("all"); }}>
-              <span className="font-medium text-slate-800">Apply for all products</span>
-              <span className="text-xs font-normal text-slate-500">One country on every product.</span>
-            </Button>
-            <Button variant="secondary" className="h-auto flex-col items-start gap-1 p-4 text-left"
-              onClick={() => { setError(null); setSuccessMsg(null); setMode("range"); }}>
-              <span className="font-medium text-slate-800">Apply for selected products</span>
-              <span className="text-xs font-normal text-slate-500">
-                By product number ranges (e.g. 1-10 one country, 11-20 another).
-              </span>
-            </Button>
-            <Button variant="secondary" className="h-auto flex-col items-start gap-1 p-4 text-left"
-              onClick={() => { setError(null); setSuccessMsg(null); setMode("byCountry"); }}>
-              <span className="font-medium text-slate-800">Change by country</span>
-              <span className="text-xs font-normal text-slate-500">
-                Each country in this document with its product count - change any of them.
-              </span>
-            </Button>
+            <BulkChoice icon={<Globe className="h-4 w-4" />} title="All products" text="One country on every product."
+              onClick={() => { setError(null); setSuccessMsg(null); setMode("all"); }} />
+            <BulkChoice icon={<ListOrdered className="h-4 w-4" />} title="Selected products"
+              text="By product number ranges - e.g. 1-10 one country, 11-20 another."
+              onClick={() => { setError(null); setSuccessMsg(null); setMode("range"); }} />
+            <BulkChoice icon={<Replace className="h-4 w-4" />} title="Change by country"
+              text="Each country in this invoice with its product count - change any of them."
+              onClick={() => { setError(null); setSuccessMsg(null); setMode("byCountry"); }} />
           </div>
         )}
 
         {mode === "range" && (
           <div className="flex flex-col gap-4">
-            <p className="text-xs text-slate-500">
+            <BulkStep title="Selected products" onBack={() => setMode("choice")} disabled={saving} />
+            <BulkHint>
               From / To is the product's number - the same as on its "Product N" card. Ranges
               can't touch: use 1-10 then 11-20.
-            </p>
+            </BulkHint>
             {ranges.map((r) => (
               <div key={r.id} className="grid grid-cols-1 items-end gap-2 sm:grid-cols-[1fr_1fr_3fr_auto]">
                 <Input label="From" id={`cty-from-${r.id}`} type="number" min={1} value={r.from}
@@ -272,8 +261,7 @@ export function ApplyCountryModal({ open, onClose, lineRows, onApplied }: Props)
               </div>
             ))}
             <Button variant="secondary" size="sm" onClick={addRange} className="self-start">+ Add range</Button>
-            <div className="flex justify-between gap-2 border-t border-slate-100 pt-4">
-              <Button variant="secondary" onClick={() => setMode("choice")} disabled={saving}>← Back</Button>
+            <div className="flex justify-end gap-2 border-t border-slate-100 pt-4">
               <Button onClick={applyRanges} isLoading={saving}>Apply</Button>
             </div>
           </div>
@@ -281,9 +269,9 @@ export function ApplyCountryModal({ open, onClose, lineRows, onApplied }: Props)
 
         {mode === "all" && (
           <div className="flex flex-col gap-4">
+            <BulkStep title="All products" onBack={() => setMode("choice")} disabled={saving} />
             {countrySelect("cty-all", "Country for every product", allValue, setAllValue)}
-            <div className="flex justify-between gap-2 border-t border-slate-100 pt-4">
-              <Button variant="secondary" onClick={() => setMode("choice")} disabled={saving}>← Back</Button>
+            <div className="flex justify-end gap-2 border-t border-slate-100 pt-4">
               <Button onClick={applyAll} isLoading={saving}>Apply</Button>
             </div>
           </div>
@@ -291,6 +279,7 @@ export function ApplyCountryModal({ open, onClose, lineRows, onApplied }: Props)
 
         {mode === "byCountry" && (
           <div className="flex flex-col gap-4">
+            <BulkStep title="Change by country" onBack={() => setMode("choice")} disabled={saving} />
             <DataTable<CountryGroup>
               rows={groups}
               keyFor={(g) => g.code || "(none)"}
@@ -308,8 +297,7 @@ export function ApplyCountryModal({ open, onClose, lineRows, onApplied }: Props)
                 },
               ]}
             />
-            <div className="flex items-center justify-between gap-2 border-t border-slate-100 pt-4">
-              <Button variant="secondary" onClick={() => setMode("choice")} disabled={saving}>← Back</Button>
+            <div className="flex items-center justify-end gap-2 border-t border-slate-100 pt-4">
               <Button onClick={applySelected} isLoading={saving} disabled={!pending}>
                 Apply{pending ? ` to ${pending} product${pending === 1 ? "" : "s"}` : ""}
               </Button>
