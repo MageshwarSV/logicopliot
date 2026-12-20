@@ -1,5 +1,6 @@
-import { useEffect, useRef, useState, type ReactNode } from "react";
+import { useEffect, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type ReactNode } from "react";
 import { createPortal } from "react-dom";
+import * as jobsApi from "../../api/jobs";
 import { Button } from "../../components/ui/Button";
 import type { JobFieldValue } from "../../types/jobs";
 
@@ -8,13 +9,17 @@ import type { JobFieldValue } from "../../types/jobs";
  *  own product grid - a list of every product with its key columns, and under it the product
  *  being edited.
  *
- *  The list is for reading and picking: Sr No, then the template's own Combined Description,
- *  Quantity, Unit, Unit Price, Amount, CTH, Dump CTH and Document CTH fields (each found by the
- *  field's own name, headed by its display name; a column the template has no field for is
- *  left out). A click on a row opens that product's own card underneath - the very same card
- *  as on the job screen (renderCard), with every field and everything it can do there: the
- *  CTH picker, tariff search, dropdowns, Delete, Insert below. Its boxes save when left, as on
- *  the job screen; Update / Update & Next confirm the box being typed in and move on. */
+ *  The list: Sr No, then the template's own Combined Description, Quantity, Unit, Unit Price,
+ *  Amount, CTH, Dump CTH and Document CTH fields (each found by the field's own name, headed by
+ *  its display name; a column the template has no field for is left out). Its cells are edited
+ *  in place - saved when the cell is left, Enter saves and moves down the column - except Dump
+ *  CTH and Document CTH, the two sources the CTH picker chooses between (picked on the card).
+ *  The top bar carries the job screen's Bulk Update PQU, Combined Description and Apply CTH.
+ *
+ *  A click on a Sr No opens that product's own card underneath - the very same card as on the
+ *  job screen (renderCard), with every field and everything it can do there: the CTH picker,
+ *  tariff search, dropdowns, Delete, Insert below. Update / Update & Next confirm the box being
+ *  typed in and move on. */
 export function ProductTableView({
   title,
   onClose,
@@ -24,6 +29,8 @@ export function ProductTableView({
   readOnly,
   isFlagged,
   renderCard,
+  tools,
+  reload,
 }: {
   /** Job No and document, for the popup's top bar. */
   title: string;
@@ -39,6 +46,9 @@ export function ProductTableView({
   isFlagged: (fv: JobFieldValue) => boolean;
   /** The job screen's own product card for one line. */
   renderCard: (row: [number, JobFieldValue[]]) => ReactNode;
+  /** Bulk Update PQU / Combined Description / Apply CTH - the job screen's own buttons. */
+  tools?: ReactNode;
+  reload: () => Promise<void>;
 }) {
   const [selected, setSelected] = useState<number | null>(null);
   const selectedIdx = selected == null ? -1 : rows.findIndex(([n]) => n === selected);
@@ -89,6 +99,9 @@ export function ProductTableView({
     columnFor(["dump cth number", "dump cth"]),
     columnFor(["document cth"]),
   ].filter((c): c is { label: string; name: string } => !!c);
+  // The CTH picker's two sources: shown, but chosen on the product card, not typed over.
+  const pickerSource = (label: string) => /^(dump cth( number)?|document cth)$/.test(norm(label));
+  const isCth = (label: string) => norm(label) === "cth";
   const numeric = (label: string) => {
     const l = norm(label);
     return /quantity|price|amount|rate/.test(l) && !/(unit|type)$/.test(l);
@@ -114,12 +127,17 @@ export function ProductTableView({
         <div className="min-w-0">
           <p className="text-sm font-semibold text-ink">Product Table · {rows.length} products</p>
           <p className="truncate text-xs text-slate-500">
-            {title} · {readOnly ? "view only" : "click a product to edit it"}
+            {title} · {readOnly
+              ? "view only"
+              : "type in a cell; it saves when you leave it · Enter = next product · click a Sr No for the full product"}
           </p>
         </div>
-        <Button variant="secondary" onClick={onClose}>
-          Close
-        </Button>
+        <div className="flex items-center gap-3">
+          {tools}
+          <Button variant="secondary" onClick={onClose}>
+            Close
+          </Button>
+        </div>
       </div>
 
       <div
@@ -144,30 +162,42 @@ export function ProductTableView({
             </tr>
           </thead>
           <tbody>
-            {rows.map(([n, cells]) => {
+            {rows.map(([n, cells], rowIdx) => {
               const on = n === selected;
               return (
-                <tr
-                  key={n}
-                  data-pt-row={n}
-                  onClick={() => {
-                    confirmTyping();
-                    setSelected(n);
-                  }}
-                  className={`cursor-pointer ${on ? "bg-brand-50" : "hover:bg-slate-50"}`}
-                >
-                  <td className={`border-b border-slate-100 px-3 py-2 font-semibold ${on ? "text-brand-700" : "text-slate-500"}`}>{n}</td>
-                  {listColumns.map((c) => {
+                <tr key={n} data-pt-row={n} className={on ? "bg-brand-50" : "hover:bg-slate-50"}>
+                  <td className="border-b border-slate-100 px-2 py-1">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        confirmTyping();
+                        setSelected(n);
+                      }}
+                      title={`Open product ${n} - every field`}
+                      className={`rounded px-2 py-1 font-semibold hover:bg-brand-100 ${on ? "text-brand-700" : "text-brand-600"}`}
+                    >
+                      {n} ›
+                    </button>
+                  </td>
+                  {listColumns.map((c, colIdx) => {
                     const fv = valueOf(n, cells, c.label);
-                    const v = (fv?.value ?? "").trim();
-                    const red = fv ? isFlagged(fv) : false;
                     return (
-                      <td
-                        key={c.label}
-                        className={`max-w-xs truncate border-b border-slate-100 px-3 py-2 ${numeric(c.label) ? "text-right tabular-nums" : ""} ${red ? "bg-rose-50 text-rose-700" : on ? "text-brand-700" : "text-slate-700"}`}
-                        title={v || undefined}
-                      >
-                        {v || <span className="text-slate-300">—</span>}
+                      <td key={c.label} className="border-b border-slate-100 px-1.5 py-1">
+                        {fv ? (
+                          <TableCell
+                            key={fv.id}
+                            fv={fv}
+                            editable={!readOnly && !pickerSource(c.label)}
+                            flagged={isFlagged(fv)}
+                            numeric={numeric(c.label)}
+                            digitsOnly={isCth(c.label)}
+                            wide={colIdx === 0}
+                            cellId={`${rowIdx}:${colIdx}`}
+                            reload={reload}
+                          />
+                        ) : (
+                          <span className="px-1.5 text-slate-300">—</span>
+                        )}
                       </td>
                     );
                   })}
@@ -217,5 +247,149 @@ export function ProductTableView({
       )}
     </div>,
     document.body,
+  );
+}
+
+/** Enter: on to the same column of the next product that has an editable cell there. */
+function focusBelow(cellId: string): boolean {
+  const [row, col] = cellId.split(":").map(Number);
+  const next = Array.from(document.querySelectorAll<HTMLElement>(`[data-pt-col="${col}"]`))
+    .map((el) => ({ el, row: Number(el.dataset.ptRow) }))
+    .filter((x) => x.row > row)
+    .sort((a, b) => a.row - b.row)[0];
+  if (!next) return false;
+  next.el.focus();
+  if (next.el instanceof HTMLInputElement) next.el.select();
+  return true;
+}
+
+/** One list cell: the value, typed over in place and saved when the cell is left - the same
+ *  save as a card box (corrected_value). A fixed list stays a dropdown. */
+function TableCell({
+  fv,
+  editable,
+  flagged,
+  numeric,
+  digitsOnly,
+  wide,
+  cellId,
+  reload,
+}: {
+  fv: JobFieldValue;
+  editable: boolean;
+  flagged: boolean;
+  numeric: boolean;
+  /** CTH: digits only, at most 8, as on the card. */
+  digitsOnly: boolean;
+  /** The description column - room for a long line. */
+  wide: boolean;
+  /** "row:column" in the list, for Enter's move down. */
+  cellId: string;
+  reload: () => Promise<void>;
+}) {
+  const saved = fv.value ?? "";
+  const [draft, setDraft] = useState(saved);
+  const [saving, setSaving] = useState(false);
+  const [error, setError] = useState(false);
+  // Esc puts the saved value back: the blur that follows must not save what was typed.
+  const discard = useRef(false);
+  // A reload (this cell's own save, the card, Apply CTH ...) brings the new value in.
+  useEffect(() => setDraft(saved), [saved]);
+
+  const tone = flagged
+    ? "border-rose-300 bg-rose-50 text-rose-800"
+    : error
+      ? "border-amber-300 bg-amber-50 text-amber-900"
+      : "border-transparent text-slate-700";
+  const align = numeric ? "text-right tabular-nums" : "";
+  const size = wide ? "min-w-[28rem]" : numeric ? "min-w-[7rem]" : "min-w-[6rem]";
+
+  if (!editable) {
+    return (
+      <div className={`truncate rounded border px-2 py-1 ${tone} ${align} ${size}`} title={saved || "Picked on the product card"}>
+        {saved || <span className="text-slate-300">—</span>}
+      </div>
+    );
+  }
+
+  const commit = async (next: string) => {
+    if (next === saved) return;
+    setSaving(true);
+    setError(false);
+    try {
+      await jobsApi.correctFieldValue(fv.id, next);
+      await reload();
+    } catch {
+      setError(true);
+    } finally {
+      setSaving(false);
+    }
+  };
+  const [ptRow, ptCol] = cellId.split(":");
+  const nav = { "data-pt-row": ptRow, "data-pt-col": ptCol };
+  const box = `w-full rounded border px-2 py-1 outline-none hover:border-slate-300 focus:border-brand-500 focus:bg-white ${tone} ${align} ${size} ${saving ? "opacity-60" : ""}`;
+
+  if (fv.fixed_options?.length) {
+    const parsed = fv.fixed_options.map((o) => {
+      const i = o.indexOf(":");
+      return i === -1 ? { value: o, label: o } : { value: o.slice(0, i).trim(), label: o.slice(i + 1).trim() };
+    });
+    return (
+      <select
+        {...nav}
+        className={box}
+        value={draft}
+        disabled={saving}
+        title={error ? "Could not save - try again" : undefined}
+        onChange={(e) => {
+          setDraft(e.target.value);
+          void commit(e.target.value);
+        }}
+        onKeyDown={(e: ReactKeyboardEvent<HTMLSelectElement>) => {
+          if (e.key === "Enter") {
+            e.preventDefault();
+            focusBelow(cellId);
+          }
+        }}
+      >
+        <option value="" />
+        {draft && !parsed.some((o) => o.value === draft) && <option value={draft}>{draft} (not in the list)</option>}
+        {parsed.map((o) => (
+          <option key={o.value} value={o.value}>
+            {o.label}
+          </option>
+        ))}
+      </select>
+    );
+  }
+  return (
+    <input
+      {...nav}
+      className={box}
+      value={draft}
+      disabled={saving}
+      inputMode={digitsOnly ? "numeric" : undefined}
+      title={error ? "Could not save - try again" : flagged ? "Mandatory - needs a value" : draft || undefined}
+      onChange={(e) => setDraft(digitsOnly ? e.target.value.replace(/\D/g, "").slice(0, 8) : e.target.value)}
+      onBlur={() => {
+        if (discard.current) {
+          discard.current = false;
+          return;
+        }
+        void commit(draft.trim() === saved.trim() ? saved : draft);
+      }}
+      onKeyDown={(e: ReactKeyboardEvent<HTMLInputElement>) => {
+        if (e.key === "Enter") {
+          e.preventDefault();
+          // Leaving the cell saves it (onBlur); the next product's cell takes the focus.
+          if (!focusBelow(cellId)) (e.target as HTMLInputElement).blur();
+        }
+        if (e.key === "Escape") {
+          discard.current = true;
+          setDraft(saved);
+          (e.target as HTMLInputElement).blur();
+        }
+      }}
+    />
   );
 }
