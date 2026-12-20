@@ -3,8 +3,7 @@ import { useNavigate } from "react-router-dom";
 import { ArrowRight, Sparkles } from "lucide-react";
 import * as annApi from "../api/announcements";
 import type { Announcement } from "../api/announcements";
-import { Modal } from "./ui/Modal";
-import { Button } from "./ui/Button";
+import { AnnouncementPopup, ListEntry, Picture, when } from "./whatsNewContent";
 import { pollWhileVisible } from "../utils/visiblePoll";
 
 /** Announcements only change with a deploy - a slow re-check is plenty. */
@@ -13,62 +12,6 @@ const PULSE = "whatsnew-pulse";
 /** Every page draws its own header, so keep the list between pages instead of asking again. */
 const REUSE_MS = 5 * 60_000;
 let memo: { at: number; items: Announcement[] } | null = null;
-
-function when(d: string): string {
-  const dt = new Date(`${d}T00:00:00`);
-  return Number.isNaN(dt.getTime()) ? d : dt.toLocaleDateString("en-IN", { day: "numeric", month: "short" });
-}
-
-/** **bold** inside a line; everything else stays plain text. */
-function Inline({ text }: { text: string }) {
-  const parts = text.split(/(\*\*[^*]+\*\*)/g);
-  return (
-    <>
-      {parts.map((p, i) =>
-        /^\*\*[^*]+\*\*$/.test(p) ? <strong key={i} className="font-semibold text-slate-800">{p.slice(2, -2)}</strong> : p,
-      )}
-    </>
-  );
-}
-
-/** An announcement's text: plain lines, "- " lines as bullets, **bold** inside a line. */
-function Body({ text }: { text: string }) {
-  const blocks: { bullets: boolean; lines: string[] }[] = [];
-  for (const raw of text.split("\n")) {
-    const line = raw.trim();
-    if (!line) continue;
-    const bullet = /^[-*]\s+/.test(line);
-    const clean = line.replace(/^[-*]\s+/, "");
-    const last = blocks[blocks.length - 1];
-    if (last && last.bullets === bullet) last.lines.push(clean);
-    else blocks.push({ bullets: bullet, lines: [clean] });
-  }
-  return (
-    <div className="space-y-2 text-sm leading-relaxed text-slate-600">
-      {blocks.map((b, i) =>
-        b.bullets ? (
-          <ul key={i} className="list-disc space-y-1 pl-5">
-            {b.lines.map((l, j) => <li key={j}><Inline text={l} /></li>)}
-          </ul>
-        ) : (
-          b.lines.map((l, j) => <p key={`${i}-${j}`}><Inline text={l} /></p>)
-        ),
-      )}
-    </div>
-  );
-}
-
-function Picture({ name, title }: { name: string; title: string }) {
-  if (!name) return null;
-  return (
-    <img
-      src={`/whats-new/${encodeURIComponent(name)}`}
-      alt={title}
-      className="w-full rounded-xl border border-slate-200"
-      onError={(e) => { e.currentTarget.style.display = "none"; }}
-    />
-  );
-}
 
 /**
  * The header's What's New icon: the list of recent screen changes, a one-time popup for a major
@@ -211,8 +154,8 @@ export function WhatsNew() {
                   )}
                 </div>
                 <p className="text-sm font-semibold text-slate-900">{a.title}</p>
-                <Body text={a.body} />
                 <Picture name={a.image} title={a.title} />
+                <ListEntry a={a} />
                 {a.link && (
                   <button
                     type="button"
@@ -229,25 +172,11 @@ export function WhatsNew() {
       )}
 
       {popup && (
-        <Modal open onClose={() => markLocal([popup.key], "seen")} title={popup.title} maxWidth="max-w-lg">
-          <div className="space-y-4">
-            <div className="flex items-center gap-2 text-xs font-semibold uppercase tracking-wide text-accent-600">
-              <Sparkles className="h-4 w-4" /> What's New · {when(popup.date)}
-            </div>
-            <Picture name={popup.image} title={popup.title} />
-            <Body text={popup.body} />
-            <div className="flex justify-end gap-2 pt-2">
-              {popup.link ? (
-                <>
-                  <Button variant="secondary" onClick={() => markLocal([popup.key], "seen")}>Got it</Button>
-                  <Button onClick={() => showMe(popup)}>Show me <ArrowRight className="h-4 w-4" /></Button>
-                </>
-              ) : (
-                <Button onClick={() => markLocal([popup.key], "seen")}>Got it</Button>
-              )}
-            </div>
-          </div>
-        </Modal>
+        <AnnouncementPopup
+          a={popup}
+          onClose={() => markLocal([popup.key], "seen")}
+          onShowMe={popup.link ? () => showMe(popup) : undefined}
+        />
       )}
     </div>
   );

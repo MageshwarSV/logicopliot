@@ -38,7 +38,7 @@ def list_announcements(db: Session = Depends(get_db), user: User = Depends(get_c
     }
     out = []
     for a in items:
-        row = {k: a[k] for k in ("key", "title", "type", "date", "until", "highlight", "link", "image", "body")}
+        row = {k: a[k] for k in ("key", "title", "subtitle", "icon", "type", "date", "until", "highlight", "link", "image", "body")}
         if user.role == SUPER_ADMIN:
             row["audience"] = {"roles": a["roles"], "customers": a["customers"]}
         row["seen"] = (a["key"], "seen") in marks

@@ -4,6 +4,10 @@ import { apiClient } from "./client";
 export interface Announcement {
   key: string;
   title: string;
+  /** Second line of the popup header, "" for none. */
+  subtitle: string;
+  /** Popup header icon name (see whatsNewContent.tsx), "" = sparkles. */
+  icon: string;
   /** "major" opens once as a popup; "minor" is only in the list. */
   type: "major" | "minor";
   date: string;
