@@ -96,6 +96,7 @@ from app.schemas.jobs import (
     AvailableGroup,
     DuplicateDecision,
     CarryAcrossRows,
+    FieldValuesBulk,
     FieldValueCorrect,
     JobActivityChartOut,
     JobActivityDay,
@@ -14706,23 +14707,15 @@ def carry_across_rows(
     return out
 
 
-@router.patch("/job-field-values/{value_id}", response_model=JobFieldValueOut)
-def correct_field_value(
-    value_id: str,
-    payload: FieldValueCorrect,
-    db: Session = Depends(get_db),
-    scope: TenantScope = Depends(get_tenant_scope),
-    user: User = Depends(require_write_access(OPERATOR, MANAGER, TENANT_ADMIN, SUPER_ADMIN, ADMIN, GK2)),
-) -> JobFieldValueOut:
-    fv = scoped_query(db, JobFieldValue, scope).filter(JobFieldValue.id == value_id).first()
-    if fv is None:
-        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Field value not found")
-    # A value on its own carries no owner or mode - only its job does. Loading the job through
-    # the shared helper is what actually enforces an operator's own-job restriction and a
-    # GK2 user's assigned_modes; skipping it here (this used to discard `user` entirely) meant
-    # either restriction could be bypassed just by knowing/guessing a value's id.
-    job_for_rules = _load_job(db, fv.job_id, scope, user)
-    if fv.custom_field_id and fv.row_index is None and (payload.corrected_value or "").strip():
+def _prepare_correction(db: Session, job: Job, fv: JobFieldValue, raw: str | None,
+                        cache: dict | None = None) -> str:
+    """What a typed value is saved as, or an HTTPException saying why it cannot be: the checks
+    and rewrites of PATCH /job-field-values/{id} (required-first fields, NO MAWB, Indian
+    Customs Tariff, the field's AI-aided condition, ERP country / currency codes). Shared by
+    that endpoint and the bulk save (correct_field_values_bulk), so the two never drift.
+    `cache` (bulk only) remembers a tariff check / AI conversion per distinct value: 144
+    products on one CTH are checked once. Writes nothing."""
+    if fv.custom_field_id and fv.row_index is None and (raw or "").strip():
         from app.models.custom_field import CustomField as _CFr
 
         own_cf = db.get(_CFr, fv.custom_field_id)
@@ -14740,7 +14733,7 @@ def correct_field_value(
     # to the Excel export and failed the ERP's own upload there, while clearing the cell and
     # retyping it by hand produced a clean string that "just worked" - the same value, by eye,
     # behaving differently purely because of what came along with it.
-    saved = payload.corrected_value or ""
+    saved = raw or ""
     # MAWB Number saved EMPTY by an operator is stored as "NO MAWB" - the same words extraction
     # uses for a waybill with no master number. Only where MAWB Date depends on it
     # (requires_value_of - today only Air import (November 5)); everywhere else empty stays empty.
@@ -14748,7 +14741,7 @@ def correct_field_value(
             and (fv.label_name or "").strip().upper() == "MAWB NUMBER":
         from app.models.custom_field import CustomField as _CFm
 
-        if db.query(_CFm).filter(_CFm.group_id == job_for_rules.group_id,
+        if db.query(_CFm).filter(_CFm.group_id == job.group_id,
                                  _CFm.requires_value_of == fv.label_name).first() is not None:
             saved = "NO MAWB"
     # A CTH on a template using the Indian Customs Tariff must be a tariff code.
@@ -14756,10 +14749,16 @@ def correct_field_value(
         from app.core.customs_tariff_jobs import check_correction
         from app.models.custom_field import CustomField as _CFt
 
-        try:
-            saved = check_correction(db, job_for_rules, db.get(_CFt, fv.custom_field_id), saved)
-        except ValueError as exc:
-            raise HTTPException(status_code=422, detail=str(exc)) from exc
+        key = ("tariff", fv.custom_field_id, saved)
+        if cache is not None and key in cache:
+            saved = cache[key]
+        else:
+            try:
+                saved = check_correction(db, job, db.get(_CFt, fv.custom_field_id), saved)
+            except ValueError as exc:
+                raise HTTPException(status_code=422, detail=str(exc)) from exc
+            if cache is not None:
+                cache[key] = saved
     # AI-aided field (4S, 2026-11-27): what the operator typed is rewritten by the field's own
     # condition before it is stored - "santos" -> "Santos (BRSSZ)" - so the screen shows exactly
     # what the Excel will carry. A failed or unsure conversion keeps what was typed.
@@ -14781,20 +14780,53 @@ def correct_field_value(
         if _condition and not _picked:
             from app.core.llm import ai_aided_convert
 
-            saved = ai_aided_convert(saved, _condition, getattr(_owner, "display_label", None) or fv.label_name,
-                                     tenant_id=job_for_rules.tenant_id) or saved
+            key = ("ai", fv.mark_id or fv.custom_field_id, saved)
+            if cache is not None and key in cache:
+                saved = cache[key]
+            else:
+                converted = ai_aided_convert(saved, _condition, getattr(_owner, "display_label", None) or fv.label_name,
+                                             tenant_id=job.tenant_id) or saved
+                if cache is not None:
+                    cache[key] = converted
+                saved = converted
     # A box feeding an ERP country / currency code column saves the code: "Poland" -> "PL".
     # Not on a box with its own AI-aided condition (above) - that box keeps its "Name (CODE)"
     # form, and its Excel column sends the code in brackets.
     if saved.strip() and not _condition:
         from app.core.erp_rules import code_for_saving, master_by_label
 
-        _master = master_by_label(db.get(TemplateGroup, job_for_rules.group_id)).get(fv.label_name)
+        if cache is not None and "masters" in cache:
+            _masters = cache["masters"]
+        else:
+            _masters = master_by_label(db.get(TemplateGroup, job.group_id))
+            if cache is not None:
+                cache["masters"] = _masters
+        _master = _masters.get(fv.label_name)
         if _master:
             try:
                 saved = code_for_saving(_master, saved)
             except ValueError as exc:
                 raise HTTPException(status_code=422, detail=str(exc)) from exc
+    return saved
+
+
+@router.patch("/job-field-values/{value_id}", response_model=JobFieldValueOut)
+def correct_field_value(
+    value_id: str,
+    payload: FieldValueCorrect,
+    db: Session = Depends(get_db),
+    scope: TenantScope = Depends(get_tenant_scope),
+    user: User = Depends(require_write_access(OPERATOR, MANAGER, TENANT_ADMIN, SUPER_ADMIN, ADMIN, GK2)),
+) -> JobFieldValueOut:
+    fv = scoped_query(db, JobFieldValue, scope).filter(JobFieldValue.id == value_id).first()
+    if fv is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Field value not found")
+    # A value on its own carries no owner or mode - only its job does. Loading the job through
+    # the shared helper is what actually enforces an operator's own-job restriction and a
+    # GK2 user's assigned_modes; skipping it here (this used to discard `user` entirely) meant
+    # either restriction could be bypassed just by knowing/guessing a value's id.
+    job_for_rules = _load_job(db, fv.job_id, scope, user)
+    saved = _prepare_correction(db, job_for_rules, fv, payload.corrected_value)
     from app.core import field_edits
 
     field_edits.record(db, fv, fv.value, saved, user, source="edit")
@@ -14899,6 +14931,88 @@ def correct_field_value(
         source_note=fv.source_note,
     )
 
+
+
+@router.post("/jobs/{job_id}/field-values/bulk")
+def correct_field_values_bulk(
+    job_id: str,
+    payload: FieldValuesBulk,
+    db: Session = Depends(get_db),
+    scope: TenantScope = Depends(get_tenant_scope),
+    user: User = Depends(require_write_access(OPERATOR, MANAGER, TENANT_ADMIN, SUPER_ADMIN, ADMIN, GK2)),
+) -> dict:
+    """Save many product-line values of one job in ONE request (20 Dec 2026) - the bulk update
+    windows used to send one PATCH /job-field-values/{id} per product, one after another, and
+    each of those re-ran the whole-job steps: on a 144-product invoice that took minutes.
+
+    Every value goes through exactly what that PATCH does - _prepare_correction (tariff, AI-aided
+    condition, ERP codes), the edit history, _apply_correction, the line's synced boxes and value
+    links - and the whole-job steps (default_by, fill_from, the CTH Master Combined Description)
+    run ONCE at the end instead of once per product. All or nothing: a value that is refused
+    stops the save before anything is written, and the message names the product. Product-line
+    values only; a job-level box is saved on its own."""
+    from app.core import field_edits
+
+    job = _load_job(db, job_id, scope, user)
+    ids = [u.id for u in payload.updates]
+    by_id = {fv.id: fv for fv in db.query(JobFieldValue).filter(
+        JobFieldValue.job_id == job.id, JobFieldValue.id.in_(ids)).all()}
+    missing = [i for i in ids if i not in by_id]
+    if missing:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND,
+                            detail=f"{len(missing)} of these values are not on this job - reload the job and try again.")
+    cache: dict = {}
+    prepared: list[tuple[JobFieldValue, str]] = []
+    for u in payload.updates:
+        fv = by_id[u.id]
+        if fv.row_index is None:
+            raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST,
+                                detail=f"{fv.label_name} is not a product-line value - save it on its own.")
+        try:
+            prepared.append((fv, _prepare_correction(db, job, fv, u.value, cache)))
+        except HTTPException as exc:
+            raise HTTPException(status_code=exc.status_code,
+                                detail=f"Product {fv.row_index}: {exc.detail}") from exc
+
+    labels: set[str] = set()
+    cth_lines: set = set()
+    for fv, saved in prepared:
+        field_edits.record(db, fv, fv.value, saved, user, source="edit")
+        _apply_correction(db, fv, saved)
+        _carry_to_synced_partners(db, fv, saved)
+        _apply_value_links(db, fv, saved)
+        labels.add(fv.label_name)
+        if fv.label_name in _CTH_LABELS:
+            cth_lines.add(((fv.set_index or 1), fv.row_index))
+    _mark_review_started(job)
+    for label in sorted(labels):
+        _apply_default_by(db, job, changed_label=label)
+    _apply_fill_from(db, job)
+    if cth_lines:
+        try:
+            with db.begin_nested():
+                rebuild_master_composites(db, job, cth_lines, user)
+        except Exception:  # noqa: BLE001
+            logger.exception("job %s: Combined Description after a CTH change failed", job.reference)
+    db.commit()
+
+    # A value that may call for a supporting document (Scheme Code 03 -> DEEC): read it for each
+    # changed line, as the single save does. The values themselves are already saved.
+    ref_lines: set = set()
+    for fv, _saved in prepared:
+        mark = db.get(FieldMark, fv.mark_id) if fv.mark_id else None
+        if mark is not None and mark.reference_document:
+            ref_lines.add(((fv.set_index or 1), fv.row_index))
+    if ref_lines:
+        from app.core.reference_document import run_for_job as _ref_docs
+
+        for line in sorted(ref_lines):
+            try:
+                _ref_docs(db, job, only_line=line)
+            except Exception:  # noqa: BLE001
+                logger.exception("job %s: reference document read after a bulk save failed", job.reference)
+                db.rollback()
+    return {"updated": len(prepared)}
 
 def _erp_master_of(db: Session, job: Job, fv: JobFieldValue) -> str | None:
     """"country" / "currency" when this value's box feeds an ERP code column (erp_rules)."""

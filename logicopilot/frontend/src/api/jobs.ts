@@ -702,6 +702,15 @@ export async function correctFieldValue(valueId: string, correctedValue: string)
   return data;
 }
 
+/** Many product-line values of one job saved in ONE request (the bulk update windows), through the
+ *  same checks as correctFieldValue. All or nothing: a refused value saves none of them. */
+export async function correctFieldValues(jobId: string, updates: { id: string; value: string }[]): Promise<number> {
+  const { data } = await apiClient.post<{ updated: number }>(`/jobs/${jobId}/field-values/bulk`, {
+    updates: updates.map((u) => ({ id: u.id, value: u.value })),
+  });
+  return data.updated;
+}
+
 export interface CustomFieldReferenceOption {
   value: string;
   /** This row's own match keys, in upload order (e.g. [port of entry, transport mode]) - so

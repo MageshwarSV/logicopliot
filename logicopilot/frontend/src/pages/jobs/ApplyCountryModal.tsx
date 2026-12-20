@@ -31,6 +31,8 @@ interface Props {
   onApplied: () => Promise<void>;
   /** The job's number, shown as the document line. */
   jobRef?: string;
+  /** The job's id - every change is saved in one request (correctFieldValues). */
+  jobId: string;
 }
 
 interface CountryGroup {
@@ -55,7 +57,7 @@ function newRangeRow(from = "", inv = ""): RangeRow {
  *  change each country in use to another, at once. The same three ways as Apply CTH; the
  *  country is picked from the ERP's own country list (the list the card's Country box offers),
  *  so only a code the ERP knows is saved. Each change is an ordinary correction of that box. */
-export function ApplyCountryModal({ open, onClose, invoices, defaultScope, onApplied, jobRef }: Props) {
+export function ApplyCountryModal({ open, onClose, invoices, defaultScope, onApplied, jobRef, jobId }: Props) {
   const [mode, setMode] = useState<"all" | "range" | "byCountry">("all");
   const [allValue, setAllValue] = useState("");
   const [ranges, setRanges] = useState<RangeRow[]>([newRangeRow()]);
@@ -113,10 +115,7 @@ export function ApplyCountryModal({ open, onClose, invoices, defaultScope, onApp
     setSuccessMsg(null);
     let done = 0;
     try {
-      for (const u of updates) {
-        await jobsApi.correctFieldValue(u.id, u.value);
-        done += 1;
-      }
+      done = await jobsApi.correctFieldValues(jobId, updates);
       if (done) await onApplied();
       setChangeTo({});
       setSuccessMsg(`Country changed on ${done} product${done === 1 ? "" : "s"}${perInvoice(updates.map((u) => labelOf.get(u.id) ?? ""))}.`);

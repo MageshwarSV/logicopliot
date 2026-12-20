@@ -16,7 +16,7 @@ import { BulkHint, BulkModal, perInvoice, useBulkScope, type BulkInvoice } from 
 //     value from that box, like the card's Dump / Document picker) or Type a CTH.
 //   - Change by CTH: every CTH used on this document once, with how many products carry it, and
 //     a "change to" box beside it - every product with that CTH gets the new one.
-// Writes go through correctFieldValue, the same save the CTH box itself uses, so the server's
+// Writes go through correctFieldValues (one request, the same checks as the CTH box's own save), so the server's
 // Indian Customs Tariff check (check_correction) and the "Previous entry" memory (only on a
 // line the dump had nothing for) apply as they do to a code typed by hand. Only the CTH answer box changes - "Dump CTH Number" keeps what
 // the customer's dump gave.
@@ -62,6 +62,8 @@ interface Props {
   onApplied: () => Promise<void>;
   /** The job's number, shown as the document line. */
   jobRef?: string;
+  /** The job's id - every change is saved in one request (correctFieldValues). */
+  jobId: string;
 }
 
 interface CthGroup {
@@ -87,7 +89,7 @@ function newRangeRow(from = "", inv = ""): RangeRow {
 
 const SOURCE_NAME = { dump: "Dump CTH", document: "Document CTH", typed: "typed CTH" } as const;
 
-export function ApplyCthModal({ open, onClose, invoices, defaultScope, tariffOn, onApplied, jobRef }: Props) {
+export function ApplyCthModal({ open, onClose, invoices, defaultScope, tariffOn, onApplied, jobRef, jobId }: Props) {
   const [mode, setMode] = useState<"all" | "range" | "byCth">("all");
   const [allValue, setAllValue] = useState("");
   const [ranges, setRanges] = useState<RangeRow[]>([newRangeRow()]);
@@ -187,11 +189,8 @@ export function ApplyCthModal({ open, onClose, invoices, defaultScope, tariffOn,
         if (problem) bad.set(code, problem);
       }
       const skipped = updates.filter((u) => bad.has(u.value));
-      for (const u of updates) {
-        if (bad.has(u.value)) continue;
-        await jobsApi.correctFieldValue(u.id, u.value);
-        done += 1;
-      }
+      const toSave = updates.filter((u) => !bad.has(u.value));
+      if (toSave.length) done = await jobsApi.correctFieldValues(jobId, toSave);
       if (done) await onApplied();
       setChangeTo({});
       const notes = [opts.note,

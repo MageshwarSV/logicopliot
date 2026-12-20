@@ -9688,6 +9688,7 @@ function ExtractionReview({
         defaultScope={bulkScope}
         onApplied={reload}
         jobRef={job.reference}
+        jobId={jobId}
       />
       <ApplyLineFieldModal
         open={lineFieldOpen !== null}
@@ -9699,6 +9700,7 @@ function ExtractionReview({
         defaultScope={bulkScope}
         onApplied={reload}
         jobRef={job.reference}
+        jobId={jobId}
       />
       <ApplyCountryModal
         open={countryOpen}
@@ -9707,6 +9709,7 @@ function ExtractionReview({
         defaultScope={bulkScope}
         onApplied={reload}
         jobRef={job.reference}
+        jobId={jobId}
       />
       <ApplyCthModal
         open={cthOpen}
@@ -9716,6 +9719,7 @@ function ExtractionReview({
         tariffOn={Boolean(job.customs_tariff_on)}
         onApplied={reload}
         jobRef={job.reference}
+        jobId={jobId}
       />
       {insurancePopup && (
         <InsuranceCertificatePopup
