@@ -11,6 +11,7 @@ import * as printingApi from "../api/printing";
 import * as waApi from "../api/biWhatsapp";
 import * as mySkillsApi from "../api/mySkills";
 import { NotificationBell } from "./NotificationBell";
+import { WhatsNew } from "./WhatsNew";
 import { ErpBranchButton } from "./ErpBranchButton";
 import { SystemAlertBanner } from "./SystemAlertBanner";
 import { ChangePasswordModal } from "./ChangePasswordModal";
@@ -908,6 +909,7 @@ export function AppShell({
             {/* Only for users a Super Admin ticked ERP branch logins for - renders nothing otherwise. */}
             <ErpBranchButton />
             <AppLauncher role={user?.role} />
+            <WhatsNew />
             <NotificationBell />
             {actions}
           </div>

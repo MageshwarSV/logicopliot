@@ -2819,7 +2819,7 @@ export function JobRunPage() {
       actions={
         <div className="flex items-center gap-3">
           {activeTab === "extraction" && !isAdditionalDetailsActive && activeProductCount > 1 && (
-            <Button variant="primary" onClick={() => setProductTableOpen(true)}
+            <Button variant="primary" data-whatsnew="product-table" onClick={() => setProductTableOpen(true)}
               title="New: all products of every invoice in one table, to correct them quickly">
               <LayersIcon className="h-4 w-4" />
               Product Table
