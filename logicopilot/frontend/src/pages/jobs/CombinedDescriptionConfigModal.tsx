@@ -205,11 +205,14 @@ interface Props {
   /** The boxes of the job's product card, in the card's order and under the card's names -
    *  when given, these are the fields offered (instead of every per-line field of the template). */
   cardFields?: { label: string; name: string }[];
+  /** The open job's own products, each line's values by field name - the Live Preview goes
+   *  through these (instead of earlier jobs' lines) when the window is opened from a job. */
+  previewLines?: Record<string, string>[];
   onSaved?: (fieldValues: jobsApi.CompositeFieldConfigSaveResult["field_values"]) => void;
 }
 
 export function CombinedDescriptionConfigModal({
-  open, onClose, groupId, defaultConsignee, jobBranch, defaultBranch, searchOnly, jobId, productCount, fieldName, cardFields, onSaved,
+  open, onClose, groupId, defaultConsignee, jobBranch, defaultBranch, searchOnly, jobId, productCount, fieldName, cardFields, previewLines, onSaved,
 }: Props) {
   const cardName = new Map((cardFields ?? []).map((f) => [f.label, f.name]));
   const nameOf = (label: string) => cardName.get(label) ?? (fieldName ? fieldName(label) : label);
@@ -355,7 +358,9 @@ export function CombinedDescriptionConfigModal({
     return () => window.removeEventListener("keydown", onKey, true);
   }, [open, onClose]);
 
-  const sample = sampleRows[Math.min(sampleIdx, Math.max(0, sampleRows.length - 1))] ?? {};
+  // This job's own products when opened from a job; else lines of this importer's earlier jobs.
+  const samples = previewLines && previewLines.length ? previewLines : sampleRows;
+  const sample = samples[Math.min(sampleIdx, Math.max(0, samples.length - 1))] ?? {};
   // What can go in: the product card's own boxes (same order, same names) when the job screen
   // sent them, else every per-line field of the template; never the combined field itself.
   const offered: { label: string; name: string }[] = (cardFields && cardFields.length
@@ -553,6 +558,10 @@ export function CombinedDescriptionConfigModal({
   }
 
   const liveOutput = active ? preview(active.rows, sample) : "";
+  // Fields of the format this product has nothing for - their Before / After cannot show here.
+  const emptyHere = active
+    ? [...new Set(active.rows.filter((r) => r.kind === "field" && r.field && !(sample[r.field] ?? "").trim()).map((r) => nameOf(r.field)))]
+    : [];
   async function copyOutput() {
     try {
       await navigator.clipboard.writeText(liveOutput);
@@ -880,12 +889,12 @@ export function CombinedDescriptionConfigModal({
                     <div className="mt-4 rounded-2xl border border-emerald-100 bg-emerald-50 p-4">
                       <div className="mb-2 flex items-center justify-between gap-2">
                         <p className="flex items-center gap-2 text-base font-semibold text-emerald-700"><Eye className="h-5 w-5" />Live Preview</p>
-                        {sampleRows.length > 1 && (
+                        {samples.length > 1 && (
                           <div className="flex items-center gap-1 text-xs text-emerald-700">
                             <button type="button" aria-label="Previous product" disabled={sampleIdx === 0} onClick={() => setSampleIdx((n) => n - 1)}
                               className="rounded p-1 hover:bg-emerald-100 disabled:opacity-30"><ChevronLeft className="h-4 w-4" /></button>
-                            Product {sampleIdx + 1} of {sampleRows.length}
-                            <button type="button" aria-label="Next product" disabled={sampleIdx >= sampleRows.length - 1} onClick={() => setSampleIdx((n) => n + 1)}
+                            {previewLines && previewLines.length ? "Product" : "Earlier product"} {sampleIdx + 1} of {samples.length}
+                            <button type="button" aria-label="Next product" disabled={sampleIdx >= samples.length - 1} onClick={() => setSampleIdx((n) => n + 1)}
                               className="rounded p-1 hover:bg-emerald-100 disabled:opacity-30"><ChevronRight className="h-4 w-4" /></button>
                           </div>
                         )}
@@ -897,6 +906,11 @@ export function CombinedDescriptionConfigModal({
                           {copied ? <><Check className="h-4 w-4" />Copied</> : <><Copy className="h-4 w-4" />Copy</>}
                         </button>
                       </div>
+                      {emptyHere.length > 0 && (
+                        <p className="mt-2 text-xs text-emerald-800">
+                          Empty on this product (left out, with its Before / After): {emptyHere.join(", ")}
+                        </p>
+                      )}
                     </div>
                   </>
                 )}
