@@ -26,7 +26,7 @@ const shown = (fv: JobFieldValue) => (fv.corrected_value ?? fv.value ?? fv.extra
  *  number ranges, or change each value in use to another. Each change is an ordinary correction
  *  of that product's box, the same save the Product Table cell and Additional Details make.
  *  Reaches every invoice of the job by default (Apply to: All invoices), or one of them. */
-export function ApplyLineFieldModal({ open, onClose, fieldName, fieldLabel, icon, invoices, defaultScope, onApplied, jobRef, placeholder }: {
+export function ApplyLineFieldModal({ open, onClose, fieldName, fieldLabel, icon, invoices, defaultScope, onApplied, jobRef, jobId, placeholder }: {
   open: boolean;
   onClose: () => void;
   /** The field's screen name ("IGST Levy Sr No"). */
@@ -40,6 +40,8 @@ export function ApplyLineFieldModal({ open, onClose, fieldName, fieldLabel, icon
   defaultScope?: string;
   onApplied: () => Promise<void>;
   jobRef?: string;
+  /** The job's id - every change is saved in one request (correctFieldValues). */
+  jobId: string;
   placeholder?: string;
 }) {
   const [mode, setMode] = useState<"all" | "range" | "byValue">("all");
@@ -88,10 +90,7 @@ export function ApplyLineFieldModal({ open, onClose, fieldName, fieldLabel, icon
     setSuccessMsg(null);
     let done = 0;
     try {
-      for (const u of updates) {
-        await jobsApi.correctFieldValue(u.id, u.value);
-        done += 1;
-      }
+      done = await jobsApi.correctFieldValues(jobId, updates);
       await onApplied();
       setChangeTo({});
       setSuccessMsg(`${fieldName} changed on ${done} product${done === 1 ? "" : "s"}${perInvoice(updates.map((u) => labelOf.get(u.id) ?? ""))}.`);

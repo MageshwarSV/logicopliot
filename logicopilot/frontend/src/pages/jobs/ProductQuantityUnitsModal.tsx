@@ -47,9 +47,11 @@ interface Props {
   onApplied: () => Promise<void>;
   /** The job's number, shown as the document line. */
   jobRef?: string;
+  /** The job's id - every change is saved in one request (correctFieldValues). */
+  jobId: string;
 }
 
-export function ProductQuantityUnitsModal({ open, onClose, invoices, defaultScope, onApplied, jobRef }: Props) {
+export function ProductQuantityUnitsModal({ open, onClose, invoices, defaultScope, onApplied, jobRef, jobId }: Props) {
   const [mode, setMode] = useState<"all" | "selected" | "byUnit">("all");
   // By Existing Unit: each unit on this document -> the unit it should become.
   const [changeTo, setChangeTo] = useState<Record<string, string>>({});
@@ -123,9 +125,7 @@ export function ProductQuantityUnitsModal({ open, onClose, invoices, defaultScop
     setError(null);
     setSuccessMsg(null);
     try {
-      for (const u of updates) {
-        await jobsApi.correctFieldValue(u.id, u.value);
-      }
+      await jobsApi.correctFieldValues(jobId, updates);
       await onApplied();
       setSuccessMsg(summary);
     } catch (err) {

@@ -1,7 +1,7 @@
 from typing import Literal
 from datetime import datetime
 
-from pydantic import BaseModel, ConfigDict
+from pydantic import Field, BaseModel, ConfigDict
 
 
 class JobCreate(BaseModel):
@@ -481,6 +481,17 @@ class JobDetailOut(BaseModel):
 
 class FieldValueCorrect(BaseModel):
     corrected_value: str
+
+
+class FieldValueBulkItem(BaseModel):
+    id: str
+    value: str
+
+
+class FieldValuesBulk(BaseModel):
+    """Many product-line values of one job saved in ONE request - the bulk update windows
+    (Bulk Update PQU, Apply CTH, Apply Country, IGST Levy Sr No). See correct_field_values_bulk."""
+    updates: list[FieldValueBulkItem] = Field(..., min_length=1, max_length=20000)
 
 
 class CarryAcrossRows(BaseModel):
