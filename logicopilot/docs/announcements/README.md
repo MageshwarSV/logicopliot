@@ -15,7 +15,9 @@ never rename a live one, or everybody sees it again.
 
 ```markdown
 ---
-title: Product Table - all invoices in one place
+title: New Product Table
+subtitle: View All Invoice Products in One Place
+icon: table
 type: major
 date: 2026-12-21
 until: 2027-01-20
@@ -25,13 +27,20 @@ highlight: product-table
 link: /jobs
 image: 2026-12-21-product-table.png
 ---
-Two to four short lines in plain words: what changed, where it is, why it helps.
-- A line starting with "- " shows as a bullet.
+For jobs with multiple products, click the blue [[Product Table]] button next to Print Pages.
+
+### table | All Products in One Table
+View products from all invoices. Select an invoice to see only its products.
+
+### add+delete | Add or Delete Products
+Delete a product or add one below any product, straight from the table.
 ```
 
 | Line | Needed | Meaning |
 |---|---|---|
 | title | yes | One line, what the user will notice. |
+| subtitle | no | Second line in the popup's blue header. |
+| icon | no | Icon in the popup's header (names below); default sparkles. |
 | type | no | `major` = popup once + list; `minor` (default) = list only. Use major for a change to a screen people use daily. |
 | date | no | First day it shows (default: the date in the file name). |
 | until | no | Last day it shows (default: 30 days after `date`). |
@@ -41,7 +50,14 @@ Two to four short lines in plain words: what changed, where it is, why it helps.
 | link | no | A screen path for the popup's "Show me" button. |
 | image | no | A picture in `frontend/public/whats-new/`. Only SIT data or cropped screenshots - never real customer documents. |
 
-The text is plain lines, `- ` bullets and `**bold**` - no other Markdown. Keep it short; the Knowledge Hub
-(updated weekly) holds the full how-to.
+### The text
+- Lines before the first `###` line: the "how to find it" note (blue box with a pointer).
+- `### icon | Title` then one or two lines: a feature card. Two icons: `add+delete`.
+- Inside any line: `**bold**`, `[[Blue button]]`, `[(Outline button)]` - to draw a button the
+  user should look for. `- ` lines are bullets. No other Markdown.
+- Icons: table, bulk, apply, add, delete, layers, click, speed, eye, print, bell, mail,
+  settings, search, filter, file, new.
+- Keep it to a short note and at most five cards; the Knowledge Hub (updated weekly) holds the
+  full how-to.
 
 Who has seen each announcement is in the `announcement_seen` table (kind `seen` / `used`).

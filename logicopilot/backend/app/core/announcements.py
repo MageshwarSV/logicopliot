@@ -59,6 +59,8 @@ def _parse(path: Path) -> dict | None:
     return {
         "key": path.stem,
         "title": meta.get("title") or path.stem,
+        "subtitle": meta.get("subtitle") or "",
+        "icon": meta.get("icon") or "",
         "type": "major" if (meta.get("type") or "").lower() == "major" else "minor",
         "date": start.isoformat(),
         "until": until.isoformat(),
