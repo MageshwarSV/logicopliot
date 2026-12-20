@@ -12,6 +12,7 @@ import * as waApi from "../api/biWhatsapp";
 import * as mySkillsApi from "../api/mySkills";
 import { NotificationBell } from "./NotificationBell";
 import { WhatsNew } from "./WhatsNew";
+import { UpdateNotice } from "./UpdateNotice";
 import { ErpBranchButton } from "./ErpBranchButton";
 import { SystemAlertBanner } from "./SystemAlertBanner";
 import { ChangePasswordModal } from "./ChangePasswordModal";
@@ -914,6 +915,7 @@ export function AppShell({
             {actions}
           </div>
         </header>
+        <UpdateNotice />
         {user?.role === "super_admin" && <SystemAlertBanner />}
         <main className={dark ? "p-4 sm:p-6 lg:p-8" : "p-8"}>{children}</main>
       </div>
