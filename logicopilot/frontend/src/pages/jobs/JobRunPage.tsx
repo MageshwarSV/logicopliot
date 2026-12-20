@@ -31,6 +31,8 @@ import { CombinedDescriptionConfigModal } from "./CombinedDescriptionConfigModal
 import { ProductQuantityUnitsModal } from "./ProductQuantityUnitsModal";
 import { ApplyCthModal, findCthField } from "./ApplyCthModal";
 import { ApplyCountryModal, findCountryField } from "./ApplyCountryModal";
+import { ApplyLineFieldModal } from "./ApplyLineFieldModal";
+import { Hash } from "lucide-react";
 import { ProductTableView } from "./ProductTableView";
 import { useAuth } from "../../auth/useAuth";
 import type { ErpHelpItem, JobDetail, JobDocument, JobEvent, JobFieldValue } from "../../types/jobs";
@@ -8426,6 +8428,42 @@ function ExtractionReview({
   // Apply Country - the same, for the products' country of origin. See ApplyCountryModal.
   const [countryOpen, setCountryOpen] = useState(false);
   const hasCountryBox = useMemo(() => lineRows.some(([, cells]) => !!findCountryField(cells)), [lineRows]);
+  // Per-product-line fields the operator types (asked on Additional Details, "one value per
+  // product line") that the Product Table also shows as a column, with a bulk update of their
+  // own - matched by the field's own name, compared without case, spaces or underscores.
+  // IGST_LevyNotnSrNo = ICEGATE ITEMS column AE (20 Dec 2026).
+  const TABLE_LINE_FIELDS = ["igstlevynotnsrno"];
+  const lineFieldKey = (label: string) => label.toLowerCase().replace(/[\s_]+/g, "");
+  const askByRow = useMemo(() => {
+    const rows = new Map<number, JobFieldValue[]>();
+    const activeSet = active?.set_index ?? 1;
+    for (const fv of job.field_values) {
+      if (!fv.custom_field_id || fv.row_index == null || fv.hidden_from_capture) continue;
+      if ((fv.set_index ?? 1) !== activeSet) continue;
+      if (!TABLE_LINE_FIELDS.includes(lineFieldKey(fv.label_name ?? ""))) continue;
+      rows.set(fv.row_index, [...(rows.get(fv.row_index) ?? []), fv]);
+    }
+    return rows;
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [job.field_values, active]);
+  const tableLineColumns = useMemo(() => {
+    const seen = new Map<string, string>();
+    for (const fvs of askByRow.values()) for (const fv of fvs) {
+      if (!seen.has(fv.label_name)) seen.set(fv.label_name, fieldLabelOverride(fv.display_label) ?? fv.label_name);
+    }
+    return [...seen.entries()].map(([label, name]) => ({ label, name }));
+  }, [askByRow]);
+  // The bulk update window of one such field (only one today: IGST Levy Sr No).
+  const [lineFieldOpen, setLineFieldOpen] = useState<string | null>(null);
+  const lineFieldBoxes = useMemo(() => {
+    const out = new Map<number, JobFieldValue>();
+    if (!lineFieldOpen) return out;
+    for (const [n, fvs] of askByRow) {
+      const fv = fvs.find((x) => x.label_name === lineFieldOpen);
+      if (fv) out.set(n, fv);
+    }
+    return out;
+  }, [askByRow, lineFieldOpen]);
   const hasCthBox = useMemo(
     () => [...lookedUpByRow.values()].some((cells) => !!findCthField(cells)),
     [lookedUpByRow],
@@ -8490,6 +8528,11 @@ function ExtractionReview({
                             Apply Country
                           </Button>
                         )}
+                        {tableLineColumns.map((c) => (
+                          <Button key={c.label} size="sm" variant="secondary" onClick={() => setLineFieldOpen(c.label)}>
+                            Apply {c.name}
+                          </Button>
+                        ))}
                       </div>
   );
   const renderProductCard = ([n, cells]: [number, JobFieldValue[]]) => {
@@ -9463,11 +9506,14 @@ function ExtractionReview({
                       readOnly={readOnly}
                       isFlagged={(fv) => missingRequiredIds.has(fv.id) || !!erpFixIds?.has(fv.id)}
                       renderCard={renderProductCard}
+                      extraByRow={askByRow}
+                      extraColumns={tableLineColumns}
                       bulk={{
                         pqu: () => setUnitsOpen(true),
                         descriptions: () => setCompositeOpen(true),
                         cth: hasCthBox ? () => setCthOpen(true) : undefined,
                         country: hasCountryBox ? () => setCountryOpen(true) : undefined,
+                        lineFields: tableLineColumns.map((c) => ({ name: c.name, open: () => setLineFieldOpen(c.label) })),
                       }}
                       reload={reload}
                     />
@@ -9573,6 +9619,15 @@ function ExtractionReview({
         open={unitsOpen}
         onClose={() => setUnitsOpen(false)}
         lineRows={lineRows}
+        onApplied={reload}
+        jobRef={job.reference}
+      />
+      <ApplyLineFieldModal
+        open={lineFieldOpen !== null}
+        onClose={() => setLineFieldOpen(null)}
+        fieldName={tableLineColumns.find((c) => c.label === lineFieldOpen)?.name ?? lineFieldOpen ?? ""}
+        icon={<Hash className="h-6 w-6" />}
+        boxes={lineFieldBoxes}
         onApplied={reload}
         jobRef={job.reference}
       />
