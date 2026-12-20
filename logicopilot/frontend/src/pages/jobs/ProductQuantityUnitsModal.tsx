@@ -54,7 +54,7 @@ export function ProductQuantityUnitsModal({ open, onClose, lineRows, onApplied }
   const unitFieldLabel = useMemo(() => {
     for (const [, cells] of lineRows) {
       const fv = findUnitField(cells);
-      if (fv) return fv.label_name;
+      if (fv) return fv.display_label?.trim() || fv.label_name;
     }
     return null;
   }, [lineRows]);
