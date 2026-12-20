@@ -70,3 +70,22 @@ def test_values_for_an_erp_robot_carry_no_rate():
     strip_values(values, rows)
     assert values == {"Importer": "TVS"}
     assert rows == {"Product": ["A"], "__invoice_values__": [{"Inv No": "7"}]}
+
+
+def test_only_a_column_that_asks_for_it_carries_a_rate_from_a_strict_currency_map(tmp_path):
+    """eRoyal's bulk upload refuses an empty INVOICE_EXRATE (5WAY, 20 Dec 2026). A layout column with
+    erp_needs_rate: true keeps its layout-set value (currency -> rate, strict: an unknown currency
+    stays empty). A field called "exchange rate" never gets through, flag or not; nothing else changes."""
+    cfg = {"source": "blank", "sheets": [{"sheet": "INVOICE", "scope": "job", "columns": [
+        {"column": "A", "header": "INVOICE_CURRENCY", "field": "Currency_type"},
+        {"column": "B", "header": "INVOICE_EXRATE", "field": "Currency_type", "value_map": {"USD": "93.7"},
+         "value_map_strict": True, "erp_needs_rate": True},
+        {"column": "C", "header": "OTHER_EXRATE", "field": "Exchange Rate", "erp_needs_rate": True},
+        {"column": "D", "header": "EXCH_RATE", "field": "Currency_type", "value_map": {"USD": "93.7"}},
+    ]}]}
+    usd = openpyxl.load_workbook(build_for_job(cfg, {"Currency_type": "USD", "Exchange Rate": "97.2"}, {}, tmp_path / "u"))["INVOICE"]
+    assert usd["B2"].value == "93.7"                       # the flagged, mapped column
+    assert usd["C2"].value in (None, "")                   # a typed rate field: never
+    assert usd["D2"].value in (None, "")                   # no flag: blank, as for every customer
+    eur = openpyxl.load_workbook(build_for_job(cfg, {"Currency_type": "EUR"}, {}, tmp_path / "e"))["INVOICE"]
+    assert eur["A2"].value == "EUR" and eur["B2"].value in (None, "")   # not in the map: empty, never a USD rate
