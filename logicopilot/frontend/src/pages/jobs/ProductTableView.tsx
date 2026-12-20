@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type ReactNode } from "react";
 import { createPortal } from "react-dom";
-import { Check, FileText, Filter, Globe, Hash, Layers, Pencil, Puzzle, Search, TableProperties } from "lucide-react";
+import { Check, FileText, Filter, Search, TableProperties, TextPen } from "lucide-react";
 import * as jobsApi from "../../api/jobs";
 import { getMasterList, type MasterEntry } from "../../api/erpRules";
 import { BrandLogo } from "../../components/BrandLogo";
@@ -27,7 +27,8 @@ interface Row extends BulkLine {
  *  itself when it is left - there is no draft and no Save button - except Dump CTH and Document
  *  CTH, the two sources the CTH picker chooses between (picked on the product card). Enter saves
  *  and moves down the column. Search, a filter (needs a value / no CTH), 20-50-100 rows a page,
- *  and the job screen's own bulk updates (PQU, Descriptions, CTH, Country) on the top bar. The tick boxes
+ *  and the job screen's own bulk updates, each opened by the blue icon beside its column heading
+ *  (Description, Unit, CTH, Country, IGST Levy Sr No). The tick boxes
  *  mark rows for the operator's own checking; nothing acts on them.
  *
  *  A click on a Sr No opens that product's own card underneath - the very same card as on the
@@ -72,7 +73,7 @@ export function ProductTableView({
     cth?: (scope: string) => void;
     country?: (scope: string) => void;
     /** Per-line typed fields with their own bulk update (IGST Levy Sr No). */
-    lineFields?: { name: string; open: (scope: string) => void }[];
+    lineFields?: { label: string; name: string; open: (scope: string) => void }[];
   };
   /** Per-line typed fields shown as extra columns (Additional Details' "one value per product
    *  line" fields the table also carries - IGST Levy Sr No). */
@@ -203,8 +204,22 @@ export function ProductTableView({
     setTimeout(() => listRef.current?.querySelector(`[data-pt-row="${row.key}"]`)?.scrollIntoView({ block: "nearest" }), 0);
   };
 
+  // A column's bulk update, opened by the blue icon beside its heading (on the table's own
+  // invoice choice): Description = Combined Description, Unit = PQU, CTH, Country, a per-line
+  // typed field (IGST Levy Sr No).
+  const bulkFor = (label: string, idx: number): { tip: string; open: () => void } | undefined => {
+    if (readOnly || !bulk) return undefined;
+    const l = norm(label);
+    if (idx === 0 && /description/.test(l)) return { tip: "Bulk edit Description - how each product's description is put together", open: bulk.descriptions };
+    if (/(unit|type)$/.test(l) && /quantity|unit/.test(l) && !/price/.test(l)) return { tip: "Bulk edit Unit (PQU) - all products, a range, or every product with one unit", open: () => bulk.pqu(scope) };
+    if (isCth(label) && bulk.cth) return { tip: "Bulk edit CTH - all products, a range, or every product on one code", open: () => bulk.cth?.(scope) };
+    if (/countryoforigin|country of origin/.test(l) && bulk.country) return { tip: "Bulk edit Country - all products, a range, or every product of one country", open: () => bulk.country?.(scope) };
+    const f = (bulk.lineFields ?? []).find((x) => x.label === label);
+    if (f) return { tip: `Bulk edit ${f.name} - all products, a range, or every product with one value`, open: () => f.open(scope) };
+    return undefined;
+  };
+
   const filterLabels = { all: "All products", attention: "Needs a value", nocth: "No CTH yet" } as const;
-  const bulkButton = "inline-flex items-center gap-1.5 rounded-lg border border-cyan-200 bg-cyan-50 px-3 py-1.5 text-sm font-medium text-cyan-700 shadow-sm transition-colors hover:bg-cyan-100";
 
   return createPortal(
     <div className="fixed inset-0 z-50 flex flex-col bg-slate-50" role="dialog" aria-modal="true" aria-label="Product Details">
@@ -219,38 +234,12 @@ export function ProductTableView({
               Job: {jobRef}
               <span className="mx-2 text-slate-300">|</span>
               {scope === "all"
-                ? (multi ? `All ${invoices.length} invoices` : `Invoice: ${invoices[0]?.label.replace(/^1\. /, "") ?? ""}`)
+                ? (multi ? `All ${invoices.length} invoices` : `Invoice: ${invoices[0]?.label ?? ""}`)
                 : `Invoice: ${invoices.find((i) => i.id === scope)?.label ?? ""}`}
             </p>
           </div>
         </div>
         <div className="flex shrink-0 items-center gap-2">
-          {!readOnly && bulk && (
-            <>
-              <span className="mr-1 text-sm font-semibold text-ink">Bulk Update:</span>
-              <button type="button" className={bulkButton} onClick={() => bulk.pqu(scope)} title="Bulk Update PQU - the quantity unit of many products at once">
-                <Pencil className="h-4 w-4" /> PQU
-              </button>
-              <button type="button" className={bulkButton} onClick={bulk.descriptions} title="Combined Description - how each product's description is put together">
-                <Puzzle className="h-4 w-4" /> Descriptions
-              </button>
-              {bulk.cth && (
-                <button type="button" className={bulkButton} onClick={() => bulk.cth?.(scope)} title="Apply CTH - the CTH of all products, a range, or every product on one code">
-                  <Layers className="h-4 w-4" /> CTH
-                </button>
-              )}
-              {bulk.country && (
-                <button type="button" className={bulkButton} onClick={() => bulk.country?.(scope)} title="Apply Country - the country of origin of all products, a range, or every product of one country">
-                  <Globe className="h-4 w-4" /> Country
-                </button>
-              )}
-              {(bulk.lineFields ?? []).map((f) => (
-                <button key={f.name} type="button" className={bulkButton} onClick={() => f.open(scope)} title={`Apply ${f.name} - all products, a range, or every product with one value`}>
-                  <Hash className="h-4 w-4" /> {f.name}
-                </button>
-              ))}
-            </>
-          )}
           <Button variant="secondary" onClick={onClose} className="ml-2">
             Close
           </Button>
@@ -364,14 +353,33 @@ export function ProductTableView({
                   <th className="sticky top-0 z-10 whitespace-nowrap border-b border-slate-200 bg-slate-50 px-3 py-2.5 text-xs font-semibold text-ink">Invoice</th>
                 )}
                 <th className="sticky top-0 z-10 border-b border-slate-200 bg-slate-50 px-3 py-2.5 text-xs font-semibold text-ink">Sr No</th>
-                {listColumns.map((c) => (
-                  <th
-                    key={c.label}
-                    className={`sticky top-0 z-10 whitespace-nowrap border-b border-l border-slate-200 bg-slate-50 px-3 py-2.5 text-xs font-semibold text-ink ${numeric(c.label) ? "text-right" : ""}`}
-                  >
-                    {c.name}
-                  </th>
-                ))}
+                {listColumns.map((c, idx) => {
+                  const b = bulkFor(c.label, idx);
+                  return (
+                    <th
+                      key={c.label}
+                      className={`sticky top-0 z-10 whitespace-nowrap border-b border-l border-slate-200 bg-slate-50 px-3 py-2.5 text-xs font-semibold text-ink ${numeric(c.label) ? "text-right" : ""}`}
+                    >
+                      <span className="inline-flex items-center gap-2">
+                        {c.name}
+                        {b && (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              confirmTyping();
+                              b.open();
+                            }}
+                            title={b.tip}
+                            aria-label={b.tip}
+                            className="inline-flex h-7 w-7 items-center justify-center rounded-md border border-brand-200 bg-brand-50 text-brand-600 transition-colors hover:bg-brand-100 hover:text-brand-700"
+                          >
+                            <TextPen className="h-4 w-4" />
+                          </button>
+                        )}
+                      </span>
+                    </th>
+                  );
+                })}
               </tr>
             </thead>
             <tbody>
