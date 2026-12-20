@@ -8458,6 +8458,31 @@ function ExtractionReview({
 
   // One product card - the Product Detail list below, and the Product Table popup's editor
   // (ProductTableView), draw the very same card, so a product is edited the same way in both.
+  // Bulk Update PQU, Combined Description, Apply CTH - over Product Detail, and again on the
+  // Product Table popup's top bar (the same buttons, opening the same dialogs).
+  const productTools = (
+                      <div className="flex items-center gap-2">
+                        <button
+                          type="button"
+                          onClick={() => setUnitsOpen(true)}
+                          className="rounded-md border border-teal-200 bg-teal-50 px-2.5 py-1 text-xs font-medium text-teal-700 hover:bg-teal-100 dark:border-teal-500/20 dark:bg-teal-500/10 dark:text-teal-300 dark:hover:bg-teal-500/20"
+                        >
+                          📏 Bulk Update PQU
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setCompositeOpen(true)}
+                          className="rounded-md border border-teal-200 bg-teal-50 px-2.5 py-1 text-xs font-medium text-teal-700 hover:bg-teal-100 dark:border-teal-500/20 dark:bg-teal-500/10 dark:text-teal-300 dark:hover:bg-teal-500/20"
+                        >
+                          🧩 Combined Description
+                        </button>
+                        {hasCthBox && (
+                          <Button size="sm" variant="secondary" onClick={() => setCthOpen(true)}>
+                            Apply CTH
+                          </Button>
+                        )}
+                      </div>
+  );
   const renderProductCard = ([n, cells]: [number, JobFieldValue[]]) => {
                       // A field keyed on a standalone mark (ContainerTypeCode, keyed on
                       // container_type) belongs on THAT mark's own card (Container Detail),
@@ -9416,29 +9441,7 @@ function ExtractionReview({
                       {" · "}
                       {lineRows.length}
                     </p>
-                    {!readOnly && !docIsStandalone && (
-                      <div className="flex items-center gap-2">
-                        <button
-                          type="button"
-                          onClick={() => setUnitsOpen(true)}
-                          className="rounded-md border border-teal-200 bg-teal-50 px-2.5 py-1 text-xs font-medium text-teal-700 hover:bg-teal-100 dark:border-teal-500/20 dark:bg-teal-500/10 dark:text-teal-300 dark:hover:bg-teal-500/20"
-                        >
-                          📏 Bulk Update PQU
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => setCompositeOpen(true)}
-                          className="rounded-md border border-teal-200 bg-teal-50 px-2.5 py-1 text-xs font-medium text-teal-700 hover:bg-teal-100 dark:border-teal-500/20 dark:bg-teal-500/10 dark:text-teal-300 dark:hover:bg-teal-500/20"
-                        >
-                          🧩 Combined Description
-                        </button>
-                        {hasCthBox && (
-                          <Button size="sm" variant="secondary" onClick={() => setCthOpen(true)}>
-                            Apply CTH
-                          </Button>
-                        )}
-                      </div>
-                    )}
+                    {!readOnly && !docIsStandalone && productTools}
                   </div>
                   {productTableOpen && lineRows.length > 1 && !docIsStandalone && active && (
                     <ProductTableView
@@ -9450,6 +9453,8 @@ function ExtractionReview({
                       readOnly={readOnly}
                       isFlagged={(fv) => missingRequiredIds.has(fv.id) || !!erpFixIds?.has(fv.id)}
                       renderCard={renderProductCard}
+                      tools={!readOnly ? productTools : undefined}
+                      reload={reload}
                     />
                   )}
                   <div className="flex flex-col gap-2">
