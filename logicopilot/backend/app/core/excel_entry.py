@@ -585,9 +585,14 @@ def _rows_for_plan(plan: dict, values: dict, rows: dict) -> list[list]:
             so one saved value is judged identically wherever it is read: "99", "99-NFEI",
             "99:99-NFEI" and "99 (NFEI)" are all the Scheme Code 99 this names. It used to be an
             exact string compare here and a lenient one everywhere else, so a dropdown whose
-            stored value carried its label would hide the column while still showing the field."""
+            stored value carried its label would hide the column while still showing the field.
+            {"field": "Basic_NotnSrNo", "filled": true} - that field just has to hold a value on
+            this row (5WAY, 21 Dec 2026: the basic-duty notification goes only on the lines that
+            carry a serial number for it)."""
             if not isinstance(cond, dict) or not cond.get("field"):
                 return True
+            if cond.get("filled"):
+                return bool(str(_field_value(cond["field"]) or "").strip())
             from app.core.show_if import met
 
             return met(cond, [_field_value(cond["field"])])
@@ -608,6 +613,12 @@ def _rows_for_plan(plan: dict, values: dict, rows: dict) -> list[list]:
             if not _shown(col.get("show_if"), label):
                 # A field hidden by its show_if on this row / job (DBK fields, Marks & Nos when
                 # the Scheme Code is not 19 / 21 / RD) goes out blank, like on the screen.
+                line.append("")
+                continue
+            if col.get("first_row_only") and i > 0:
+                # The value belongs to the job once, not to every row (5WAY, 21 Dec 2026: on a
+                # three-invoice job the freight sat on all three INVOICE rows and the ERP would
+                # count it three times - it goes on invoice 1 only).
                 line.append("")
                 continue
             if not _condition_met(col.get("only_if")):
