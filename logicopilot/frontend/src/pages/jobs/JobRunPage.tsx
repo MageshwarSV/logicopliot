@@ -30,6 +30,7 @@ import { searchTariff, type TariffCode } from "../../api/customsTariff";
 import { CombinedDescriptionConfigModal } from "./CombinedDescriptionConfigModal";
 import { ProductQuantityUnitsModal } from "./ProductQuantityUnitsModal";
 import { ApplyCthModal, findCthField } from "./ApplyCthModal";
+import { ApplyCountryModal, findCountryField } from "./ApplyCountryModal";
 import { ProductTableView } from "./ProductTableView";
 import { useAuth } from "../../auth/useAuth";
 import type { ErpHelpItem, JobDetail, JobDocument, JobEvent, JobFieldValue } from "../../types/jobs";
@@ -8422,6 +8423,9 @@ function ExtractionReview({
   // Apply CTH - set the CTH box of all products, or change each CTH in use to another, at
   // once. Offered only when this document's products have a CTH box. See ApplyCthModal.
   const [cthOpen, setCthOpen] = useState(false);
+  // Apply Country - the same, for the products' country of origin. See ApplyCountryModal.
+  const [countryOpen, setCountryOpen] = useState(false);
+  const hasCountryBox = useMemo(() => lineRows.some(([, cells]) => !!findCountryField(cells)), [lineRows]);
   const hasCthBox = useMemo(
     () => [...lookedUpByRow.values()].some((cells) => !!findCthField(cells)),
     [lookedUpByRow],
@@ -8479,6 +8483,11 @@ function ExtractionReview({
                         {hasCthBox && (
                           <Button size="sm" variant="secondary" onClick={() => setCthOpen(true)}>
                             Apply CTH
+                          </Button>
+                        )}
+                        {hasCountryBox && (
+                          <Button size="sm" variant="secondary" onClick={() => setCountryOpen(true)}>
+                            Apply Country
                           </Button>
                         )}
                       </div>
@@ -9458,6 +9467,7 @@ function ExtractionReview({
                         pqu: () => setUnitsOpen(true),
                         descriptions: () => setCompositeOpen(true),
                         cth: hasCthBox ? () => setCthOpen(true) : undefined,
+                        country: hasCountryBox ? () => setCountryOpen(true) : undefined,
                       }}
                       reload={reload}
                     />
@@ -9562,6 +9572,12 @@ function ExtractionReview({
       <ProductQuantityUnitsModal
         open={unitsOpen}
         onClose={() => setUnitsOpen(false)}
+        lineRows={lineRows}
+        onApplied={reload}
+      />
+      <ApplyCountryModal
+        open={countryOpen}
+        onClose={() => setCountryOpen(false)}
         lineRows={lineRows}
         onApplied={reload}
       />
