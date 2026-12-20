@@ -1,16 +1,23 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState, type KeyboardEvent } from "react";
+import { createPortal } from "react-dom";
 import * as jobsApi from "../../api/jobs";
+import { Button } from "../../components/ui/Button";
 import type { JobFieldValue } from "../../types/jobs";
 
-/** Table View of a document's products (job screen, Data Extraction): every product line as
- *  one row and every product field as one column, full width, with the document preview
- *  hidden. The same values as the product cards of Document View - nothing is read or saved
- *  differently - for checking and correcting a long invoice line by line.
+/** Product Table (job screen, Required Details Review; opened from the header next to Print
+ *  pages): a full-screen popup with the open document's products ONLY - every product line a
+ *  row, every product field a column - for correcting product data quickly. Nothing else of
+ *  the job is shown, not even the menu. The same values as the product cards - nothing is read
+ *  or saved differently - and closing it shows the cards already holding what was typed.
  *
- *  A plain value is corrected in its cell (saved when the cell is left, exactly like a card
- *  box). A field filled through the Document / Dump picker is shown here but changed only in
- *  Document View, where the picker keeps its synced fields (RITC No.) in step. */
+ *  A plain value is corrected in its cell and saved when the cell is left, exactly like a card
+ *  box; Enter saves and moves down to the same column of the next product. A field filled
+ *  through the Document / Dump picker is shown but changed on the product card, where the
+ *  picker keeps its synced fields (RITC No.) in step. Esc (outside a cell being edited) or
+ *  Close shuts the popup. */
 export function ProductTableView({
+  title,
+  onClose,
   rows,
   lookedUpByRow,
   columns,
@@ -19,6 +26,9 @@ export function ProductTableView({
   isShown,
   isFlagged,
 }: {
+  /** Job No and document, for the popup's top bar. */
+  title: string;
+  onClose: () => void;
   /** The document's product lines, [product number, the values read for it]. */
   rows: [number, JobFieldValue[]][];
   /** The reference-sheet / picker values of each line (CTH, RITC ...), by product number. */
@@ -65,8 +75,39 @@ export function ProductTableView({
   }
   const allColumns = [...columns, ...extra];
 
-  return (
-    <div className="overflow-auto rounded-lg border border-slate-200" style={{ maxHeight: "calc(100vh - 220px)" }}>
+  // Esc closes - unless a cell is being typed in, where Esc puts the cell's value back first.
+  useEffect(() => {
+    const onKey = (e: globalThis.KeyboardEvent) => {
+      const t = e.target as HTMLElement | null;
+      if (e.key === "Escape" && !(t && (t.tagName === "INPUT" || t.tagName === "SELECT"))) onClose();
+    };
+    window.addEventListener("keydown", onKey);
+    const overflow = document.body.style.overflow;
+    document.body.style.overflow = "hidden";
+    return () => {
+      window.removeEventListener("keydown", onKey);
+      document.body.style.overflow = overflow;
+    };
+  }, [onClose]);
+
+  return createPortal(
+    <div className="fixed inset-0 z-50 flex flex-col bg-white" role="dialog" aria-modal="true" aria-label="Product Table">
+      <div className="flex items-center justify-between gap-4 border-b border-slate-200 px-5 py-3">
+        <div className="min-w-0">
+          <p className="text-sm font-semibold text-ink">Product Table · {rows.length} products</p>
+          <p className="truncate text-xs text-slate-500">
+            {title}
+            {readOnly
+              ? " · view only"
+              : " · type in a cell; it saves when you leave it · Enter = next product, same column · Esc = close"}
+          </p>
+        </div>
+        <Button variant="secondary" onClick={onClose}>
+          Close
+        </Button>
+      </div>
+      <div className="min-h-0 flex-1 p-3">
+    <div className="h-full overflow-auto rounded-lg border border-slate-200">
       <table className="min-w-full border-separate border-spacing-0 text-left text-xs">
         <thead>
           <tr>
@@ -84,14 +125,14 @@ export function ProductTableView({
           </tr>
         </thead>
         <tbody>
-          {rows.map(([n, cells]) => {
+          {rows.map(([n, cells], rowIdx) => {
             const { byLabel, picker } = lineOf(n, cells);
             return (
               <tr key={n} className="hover:bg-slate-50">
                 <td className="sticky left-0 z-10 border-b border-r border-slate-200 bg-white px-3 py-1.5 font-semibold text-slate-500">
                   {n}
                 </td>
-                {allColumns.map((c) => {
+                {allColumns.map((c, colIdx) => {
                   const fv = byLabel.get(c.label);
                   return (
                     <td key={c.label} className="border-b border-slate-100 px-1.5 py-1 align-top">
@@ -101,6 +142,7 @@ export function ProductTableView({
                           editable={!readOnly && !picker.has(fv.id)}
                           flagged={isFlagged(fv)}
                           reload={reload}
+                          cellId={`${rowIdx}:${colIdx}`}
                         />
                       ) : (
                         <span className="px-1.5 text-slate-300">—</span>
@@ -114,7 +156,24 @@ export function ProductTableView({
         </tbody>
       </table>
     </div>
+      </div>
+    </div>,
+    document.body,
   );
+}
+
+/** Enter: on to the same column of the next product that has an editable cell there. */
+function focusBelow(cellId: string): boolean {
+  const [row, col] = cellId.split(":").map(Number);
+  const cells = Array.from(document.querySelectorAll<HTMLElement>(`[data-pt-col="${col}"]`));
+  const next = cells
+    .map((el) => ({ el, row: Number(el.dataset.ptRow) }))
+    .filter((x) => x.row > row)
+    .sort((a, b) => a.row - b.row)[0];
+  if (!next) return false;
+  next.el.focus();
+  if (next.el instanceof HTMLInputElement) next.el.select();
+  return true;
 }
 
 function TableCell({
@@ -122,16 +181,23 @@ function TableCell({
   editable,
   flagged,
   reload,
+  cellId,
 }: {
   fv: JobFieldValue;
   editable: boolean;
   flagged: boolean;
   reload: () => Promise<void>;
+  /** "row:column" in the table, for Enter's move down. */
+  cellId: string;
 }) {
+  const [ptRow, ptCol] = cellId.split(":");
+  const nav = { "data-pt-row": ptRow, "data-pt-col": ptCol };
   const saved = fv.value ?? "";
   const [draft, setDraft] = useState(saved);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState(false);
+  // Esc puts the saved value back: the blur that follows must not save what was typed.
+  const discard = useRef(false);
   // A reload (this cell's own save, or any other change on the job) brings the new value in.
   useEffect(() => setDraft(saved), [saved]);
 
@@ -179,6 +245,7 @@ function TableCell({
     const values = parsed.map((o) => o.value);
     return (
       <select
+        {...nav}
         className={box}
         style={width}
         value={draft}
@@ -187,6 +254,12 @@ function TableCell({
         onChange={(e) => {
           setDraft(e.target.value);
           void commit(e.target.value);
+        }}
+        onKeyDown={(e: KeyboardEvent<HTMLSelectElement>) => {
+          if (e.key === "Enter") {
+            e.preventDefault();
+            focusBelow(cellId);
+          }
         }}
       >
         <option value="" />
@@ -201,16 +274,31 @@ function TableCell({
   }
   return (
     <input
+      {...nav}
       className={box}
       style={width}
       value={draft}
       disabled={saving}
       title={error ? "Could not save - try again" : flagged ? "Mandatory - needs a value" : undefined}
       onChange={(e) => setDraft(e.target.value)}
-      onBlur={() => void commit(draft)}
-      onKeyDown={(e) => {
-        if (e.key === "Enter") (e.target as HTMLInputElement).blur();
-        if (e.key === "Escape") setDraft(saved);
+      onBlur={() => {
+        if (discard.current) {
+          discard.current = false;
+          return;
+        }
+        void commit(draft);
+      }}
+      onKeyDown={(e: KeyboardEvent<HTMLInputElement>) => {
+        if (e.key === "Enter") {
+          e.preventDefault();
+          // Leaving the cell saves it (onBlur); the next product's cell takes the focus.
+          if (!focusBelow(cellId)) (e.target as HTMLInputElement).blur();
+        }
+        if (e.key === "Escape") {
+          discard.current = true;
+          setDraft(saved);
+          (e.target as HTMLInputElement).blur();
+        }
       }}
     />
   );
