@@ -387,3 +387,46 @@ def test_the_period_is_compared_as_real_instants_whatever_zone_it_is_given_in(cl
         "jobs": 2, "pages": 13, "records": 2, "applied": True}
     db_session.expire_all()
     assert sorted(e.job_id for e in db_session.query(BillablePageEvent).all()) == ["out-1", "out-2"]
+
+
+def test_a_mail_already_examined_is_not_downloaded_again(db_session):
+    """Mail stays unread after Cargora deals with it, so every poll finds it again. Its full body
+    (every attachment) used to be downloaded on every poll - 10 TB in 20 days on production. Now
+    only its identity headers are read; an examined mail's body is never fetched. A failed one is."""
+    from app.core.email_puller import _already_examined, _harvest_mailbox
+
+    db_session.add_all([EmailSeen(message_id="<done@x>", verdict="matched", note="job made"),
+                        EmailSeen(message_id="<dup@x>", verdict="duplicate_bl", note="same BL"),
+                        EmailSeen(message_id="<bad@x>", verdict="failed", note="AI down")])
+    db_session.commit()
+    ids = {b"1": "<done@x>", b"2": "<new@x>", b"3": "<dup@x>", b"4": "<bad@x>", b"5": None}
+    conn = MagicMock()
+    conn.search.return_value = ("OK", [b"1 2 3 4 5"])
+    bodies: list = []
+
+    def fetch(uid, what):
+        if "HEADER.FIELDS" in what:
+            mid = ids[uid]
+            head = (f"Message-ID: {mid}\r\n" if mid else "From: a@b\r\nSubject: hi\r\n").encode() + b"\r\n"
+            return ("OK", [(b"x", head)])
+        bodies.append(uid)
+        return ("OK", [(b"x", b"raw-" + uid)])
+
+    conn.fetch.side_effect = fetch
+    with patch("app.core.email_puller._connect", return_value=conn):
+        got = _harvest_mailbox("box@example.com", "x", "imap.example.com", 30, False,
+                               examined=lambda mids: _already_examined(db_session, mids))
+    assert [m["uid"] for m in got["messages"]] == [b"2", b"4", b"5"]   # new, failed, no Message-ID (never seen)
+    assert bodies == [b"2", b"4", b"5"]                                # done + duplicate: no download
+
+    bodies.clear()                                                    # reexamine: everything, as before
+    with patch("app.core.email_puller._connect", return_value=conn):
+        got = _harvest_mailbox("box@example.com", "x", "imap.example.com", 30, True,
+                               examined=lambda mids: _already_examined(db_session, mids))
+    assert bodies == [b"1", b"2", b"3", b"4", b"5"]
+
+    bodies.clear()                                                    # the check failing never costs a mail
+    with patch("app.core.email_puller._connect", return_value=conn):
+        got = _harvest_mailbox("box@example.com", "x", "imap.example.com", 30, False,
+                               examined=lambda mids: 1 / 0)
+    assert bodies == [b"1", b"2", b"3", b"4", b"5"]
