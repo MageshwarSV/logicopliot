@@ -24,12 +24,14 @@ import { pickedDateToFieldValue, toInputDate } from "../../utils/fieldDates";
 import { isNumberPattern, sanitizeNumericInput } from "../../utils/fieldNumbers";
 import { Input } from "../../components/ui/Input";
 import { Modal } from "../../components/ui/Modal";
+import { Tabs } from "../../components/ui/Tabs";
 import { FloatingPanel } from "../../components/ui/FloatingPanel";
 import * as jobsApi from "../../api/jobs";
 import { searchTariff, type TariffCode } from "../../api/customsTariff";
 import { CombinedDescriptionConfigModal } from "./CombinedDescriptionConfigModal";
 import { ProductQuantityUnitsModal } from "./ProductQuantityUnitsModal";
 import { ApplyCthModal, findCthField } from "./ApplyCthModal";
+import { ProductTableView } from "./ProductTableView";
 import { useAuth } from "../../auth/useAuth";
 import type { ErpHelpItem, JobDetail, JobDocument, JobEvent, JobFieldValue } from "../../types/jobs";
 import { screenLayoutRef } from "../../types/jobs";
@@ -8273,6 +8275,19 @@ function ExtractionReview({
   // lines are a different list, and carrying the previous document's count over would build
   // a hundred cards of a document nobody has looked at yet.
   useEffect(() => setShownProducts(PRODUCTS_PER_PAGE), [activeFileId]);
+  // Document View (preview beside the fields, products as cards) or Table View (preview
+  // hidden, every product a row and every product field a column, full width) - see
+  // ProductTableView. Only offered for a document with more than one product; the choice
+  // is kept for the operator's next job.
+  const [productView, setProductView] = useState<"document" | "table">(() =>
+    localStorage.getItem("cargora.productView") === "table" ? "table" : "document",
+  );
+  const pickProductView = (v: "document" | "table") => {
+    setProductView(v);
+    localStorage.setItem("cargora.productView", v);
+  };
+  const productTableOffered = lineRows.length > 1 && !docIsStandalone;
+  const tableView = productTableOffered && productView === "table";
 
   const [deletingRow, setDeletingRow] = useState<number | null>(null);
   const [addingRow, setAddingRow] = useState(false);
@@ -8502,11 +8517,13 @@ function ExtractionReview({
           under "Required Details Review" now (see stageNav in JobRunPage), so picking a
           document and seeing which ones are approved happens in one place, not two. */}
 
-      <div className="grid items-start gap-4 lg:grid-cols-2">
+      <div className={`grid items-start gap-4 ${tableView ? "" : "lg:grid-cols-2"}`}>
         {/* Sticky: the fields column is longer than the page image, and checking a value
             against the document is impossible if the document scrolls away while you read
             the twentieth field. */}
-        <Card className="p-5 lg:sticky lg:top-4">
+        {/* Hidden, not removed, in Table View: switching back shows the same page again
+            without reloading the document. */}
+        <Card className={`p-5 lg:sticky lg:top-4 ${tableView ? "hidden" : ""}`}>
           <div className="mb-3 flex items-center justify-between gap-3">
             <h2 className="font-semibold text-brand-600 dark:text-brand-400">
               Document Preview
@@ -9035,6 +9052,17 @@ function ExtractionReview({
                       {" · "}
                       {lineRows.length}
                     </p>
+                    <div className="flex items-center gap-3">
+                    {productTableOffered && (
+                      <Tabs
+                        items={[
+                          { key: "document", label: "Document View" },
+                          { key: "table", label: "Table View" },
+                        ]}
+                        value={productView}
+                        onChange={(k) => pickProductView(k === "table" ? "table" : "document")}
+                      />
+                    )}
                     {!readOnly && !docIsStandalone && (
                       <div className="flex items-center gap-2">
                         <button
@@ -9058,8 +9086,20 @@ function ExtractionReview({
                         )}
                       </div>
                     )}
+                    </div>
                   </div>
-                  <div className="flex flex-col gap-2">
+                  {tableView && (
+                    <ProductTableView
+                      rows={lineRows}
+                      lookedUpByRow={lookedUpByRow}
+                      columns={compositeCardFields ?? []}
+                      readOnly={readOnly}
+                      reload={reload}
+                      isShown={isShown}
+                      isFlagged={(fv) => missingRequiredIds.has(fv.id) || !!erpFixIds?.has(fv.id)}
+                    />
+                  )}
+                  <div className={`flex flex-col gap-2 ${tableView ? "hidden" : ""}`}>
                     {lineRows.slice(0, shownProducts).map(([n, cells]) => {
                       // A field keyed on a standalone mark (ContainerTypeCode, keyed on
                       // container_type) belongs on THAT mark's own card (Container Detail),
