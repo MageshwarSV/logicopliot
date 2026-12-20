@@ -34,6 +34,7 @@ import { ApplyCountryModal, findCountryField } from "./ApplyCountryModal";
 import { ApplyLineFieldModal } from "./ApplyLineFieldModal";
 import { Hash } from "lucide-react";
 import { ProductTableView } from "./ProductTableView";
+import type { BulkInvoice } from "./BulkUpdateParts";
 import { useAuth } from "../../auth/useAuth";
 import type { ErpHelpItem, JobDetail, JobDocument, JobEvent, JobFieldValue } from "../../types/jobs";
 import { screenLayoutRef } from "../../types/jobs";
@@ -1992,14 +1993,18 @@ export function JobRunPage() {
   const activeFile = isAdditionalDetailsActive
     ? undefined
     : reviewFiles.find((f) => f.id === activeFileId) ?? reviewFiles[0];
-  // The open document's product lines (not a standalone table like Container Detail) - the
-  // header's Document View / Table View switch is offered only when there is more than one.
+  // The product lines of the open document and every other invoice of its kind (not a
+  // standalone table like Container Detail) - the header's Product Table button is offered only
+  // when there is more than one.
   const activeProductCount = (() => {
     if (!activeFile || !job) return 0;
-    const rows = new Set<number>();
+    const docs = new Set(
+      reviewFiles.filter((f) => f.template_document_id === activeFile.template_document_id).map((f) => f.id),
+    );
+    const rows = new Set<string>();
     for (const fv of job.field_values) {
-      if (fv.row_index != null && fv.mark_id && fv.job_document_id === activeFile.id && !fv.standalone_multi_value) {
-        rows.add(fv.row_index);
+      if (fv.row_index != null && fv.mark_id && fv.job_document_id && docs.has(fv.job_document_id) && !fv.standalone_multi_value) {
+        rows.add(`${fv.job_document_id}:${fv.row_index}`);
       }
     }
     return rows.size;
@@ -7224,6 +7229,103 @@ function showIfMet(fv: JobFieldValue, all: JobFieldValue[]): boolean {
   );
 }
 
+/** One document's product lines, [product number, the values read for it] - the product
+ *  cards' own list (a line's values carry its mark; looked-up values come from lookedUpForSet). */
+function lineRowsFor(fieldValues: JobFieldValue[], docId: string): [number, JobFieldValue[]][] {
+  const byRow = new Map<number, JobFieldValue[]>();
+  for (const fv of fieldValues) {
+    if (fv.row_index == null || fv.job_document_id !== docId || !fv.mark_id) continue;
+    const arr = byRow.get(fv.row_index) ?? [];
+    arr.push(fv);
+    byRow.set(fv.row_index, arr);
+  }
+  return [...byRow.entries()].sort((a, b) => a[0] - b[0]);
+}
+
+/** The reference-sheet lookup and picker values of one invoice-set's product lines (CTH, Dump
+ *  CTH, Document CTH ...), by product number - see lookedUpByRow in ExtractionReview. */
+function lookedUpForSet(fieldValues: JobFieldValue[], setIndex: number): Map<number, JobFieldValue[]> {
+  const rows = new Map<number, JobFieldValue[]>();
+  // Group every per-row custom field by (set, row) FIRST, so a pairing can be resolved
+  // within its own row before deciding what belongs on this card - "is this field the
+  // OTHER half of some other field's pairing" can't be answered by looking at one field
+  // alone.
+  const bySetRow = new Map<string, JobFieldValue[]>();
+  for (const fv of fieldValues) {
+    if (!fv.custom_field_id || fv.row_index == null) continue;
+    if ((fv.set_index ?? 1) !== setIndex) continue;
+    const arr = bySetRow.get(String(fv.row_index)) ?? [];
+    arr.push(fv);
+    bySetRow.set(String(fv.row_index), arr);
+  }
+  for (const [rowPart, fvs] of bySetRow) {
+    const byId = new Map(fvs.map((fv) => [fv.custom_field_id, fv]));
+    const pairedIds = new Set<string>();
+    for (const fv of fvs) {
+      if (!fv.paired_custom_field_id) continue;
+      pairedIds.add(fv.id);
+      const other = byId.get(fv.paired_custom_field_id);
+      if (other) pairedIds.add(other.id);
+    }
+    // A reference-sheet lookup (self_filled) or either half of a picker pairing belongs
+    // here. A plain "ask the operator" per-row field with no pairing of its own (a duty
+    // notification number, say) belongs ONLY on Additional Details' "One value per
+    // product line" - showing it here too is the same box in two places. A field marked
+    // hidden_from_capture (e.g. ContainerTypeCode, computed purely for an ERP script's own
+    // mapping) never belongs anywhere on this screen at all.
+    const belongs = fvs.filter(
+      (fv) => !fv.hidden_from_capture && (fv.self_filled === true || pairedIds.has(fv.id)),
+    );
+    if (belongs.length) rows.set(Number(rowPart), belongs);
+  }
+  return rows;
+}
+
+// Per-product-line fields the operator types (asked on Additional Details, "one value per
+// product line") that the Product Table also shows as a column, with a bulk update of their
+// own - matched by the field's own name, compared without case, spaces or underscores.
+// IGST_LevyNotnSrNo = ICEGATE ITEMS column AE (20 Dec 2026).
+const TABLE_LINE_FIELDS = ["igstlevynotnsrno"];
+const lineFieldKey = (label: string) => label.toLowerCase().replace(/[\s_]+/g, "");
+
+/** Those typed per-line fields of one invoice-set, by product number. */
+function askForSet(fieldValues: JobFieldValue[], setIndex: number): Map<number, JobFieldValue[]> {
+  const rows = new Map<number, JobFieldValue[]>();
+  for (const fv of fieldValues) {
+    if (!fv.custom_field_id || fv.row_index == null || fv.hidden_from_capture) continue;
+    if ((fv.set_index ?? 1) !== setIndex) continue;
+    if (!TABLE_LINE_FIELDS.includes(lineFieldKey(fv.label_name ?? ""))) continue;
+    rows.set(fv.row_index, [...(rows.get(fv.row_index) ?? []), fv]);
+  }
+  return rows;
+}
+
+/** Every invoice of the job - each file of the same document kind as `active` (never a packing
+ *  list next to an invoice) that has product lines - with its lines, for the bulk updates' "Apply
+ *  to" and the Product Table's invoice list. A set's looked-up / typed values belong to the
+ *  first file of that set only, so two files sharing a set are never changed twice. */
+function invoicesOf(fieldValues: JobFieldValue[], files: JobDocument[], active: JobDocument | undefined): BulkInvoice[] {
+  if (!active) return [];
+  const usedSets = new Set<number>();
+  const out: BulkInvoice[] = [];
+  for (const f of files) {
+    if (f.template_document_id !== active.template_document_id) continue;
+    const rows = lineRowsFor(fieldValues, f.id);
+    if (!rows.length || rows.every(([, cells]) => cells.every((fv) => fv.standalone_multi_value))) continue;
+    const set = f.set_index ?? 1;
+    const own = !usedSets.has(set);
+    usedSets.add(set);
+    const looked = own ? lookedUpForSet(fieldValues, set) : new Map<number, JobFieldValue[]>();
+    const ask = own ? askForSet(fieldValues, set) : new Map<number, JobFieldValue[]>();
+    out.push({
+      id: f.id,
+      label: `${out.length + 1}. ${f.original_name || f.name}`,
+      lines: rows.map(([n, cells]) => ({ n, cells, lookedUp: looked.get(n) ?? [], ask: ask.get(n) ?? [] })),
+    });
+  }
+  return out;
+}
+
 function ExtractionReview({
   job,
   jobId,
@@ -8206,19 +8308,10 @@ function ExtractionReview({
     return sections;
   }, [active, visibleFields, relocatedFields, activeLayout, job.field_values, isShown]);
 
-  const lineRows = useMemo(() => {
-    if (!active) return [];
-    const mine = job.field_values.filter(
-      (fv) => fv.row_index != null && fv.job_document_id === active.id && fv.mark_id,
-    );
-    const byRow = new Map<number, JobFieldValue[]>();
-    for (const fv of mine) {
-      const arr = byRow.get(fv.row_index!) ?? [];
-      arr.push(fv);
-      byRow.set(fv.row_index!, arr);
-    }
-    return [...byRow.entries()].sort((a, b) => a[0] - b[0]);
-  }, [job.field_values, active]);
+  const lineRows = useMemo(
+    () => (active ? lineRowsFor(job.field_values, active.id) : []),
+    [job.field_values, active],
+  );
 
   // A standalone-row document (e.g. container numbers off the Bill of Lading) is its own
   // table, not a line-item family like the Invoice's products - it has no CTH/RITC to look
@@ -8239,50 +8332,15 @@ function ExtractionReview({
   // has to be joined in here rather than by document. Shown alongside the line it was looked
   // up FOR instead of in a second, disconnected "Line 1" card further down the page under
   // Dump Data - a part code and the classification looked up for it belong on one card.
-  const lookedUpByRow = useMemo(() => {
-    const rows = new Map<number, JobFieldValue[]>();
+  const lookedUpByRow = useMemo(
     // A custom per-row field carries no job_document_id of its own (only set_index/row_index -
     // see the backend's own per-row write loop), so on a job with several invoices "row 1"
     // alone is ambiguous: set 1's row 1 and set 3's row 1 are two different products. Scoped
     // to the SAME invoice-set as the active document, the same normalization (blank = 1) the
     // backend itself uses when writing these rows.
-    const activeSet = active?.set_index ?? 1;
-    // Group every per-row custom field by (set, row) FIRST, so a pairing can be resolved
-    // within its own row before deciding what belongs on this card - "is this field the
-    // OTHER half of some other field's pairing" can't be answered by looking at one field
-    // alone.
-    const bySetRow = new Map<string, JobFieldValue[]>();
-    for (const fv of job.field_values) {
-      if (!fv.custom_field_id || fv.row_index == null) continue;
-      const key = `${fv.set_index ?? 1}:${fv.row_index}`;
-      const arr = bySetRow.get(key) ?? [];
-      arr.push(fv);
-      bySetRow.set(key, arr);
-    }
-    for (const [key, fvs] of bySetRow) {
-      const [setPart, rowPart] = key.split(":");
-      if (Number(setPart) !== activeSet) continue;
-      const byId = new Map(fvs.map((fv) => [fv.custom_field_id, fv]));
-      const pairedIds = new Set<string>();
-      for (const fv of fvs) {
-        if (!fv.paired_custom_field_id) continue;
-        pairedIds.add(fv.id);
-        const other = byId.get(fv.paired_custom_field_id);
-        if (other) pairedIds.add(other.id);
-      }
-      // A reference-sheet lookup (self_filled) or either half of a picker pairing belongs
-      // here. A plain "ask the operator" per-row field with no pairing of its own (a duty
-      // notification number, say) belongs ONLY on Additional Details' "One value per
-      // product line" - showing it here too is the same box in two places. A field marked
-      // hidden_from_capture (e.g. ContainerTypeCode, computed purely for an ERP script's own
-      // mapping) never belongs anywhere on this screen at all.
-      const belongs = fvs.filter(
-        (fv) => !fv.hidden_from_capture && (fv.self_filled === true || pairedIds.has(fv.id)),
-      );
-      if (belongs.length) rows.set(Number(rowPart), belongs);
-    }
-    return rows;
-  }, [job.field_values, active]);
+    () => lookedUpForSet(job.field_values, active?.set_index ?? 1),
+    [job.field_values, active],
+  );
 
   // A product card writes its OWN line and no other. Typing a CTH, and ticking Document or
   // Dump, both used to apply to every product line of the invoice, with an "only this line"
@@ -8427,46 +8485,27 @@ function ExtractionReview({
   const [cthOpen, setCthOpen] = useState(false);
   // Apply Country - the same, for the products' country of origin. See ApplyCountryModal.
   const [countryOpen, setCountryOpen] = useState(false);
-  const hasCountryBox = useMemo(() => lineRows.some(([, cells]) => !!findCountryField(cells)), [lineRows]);
-  // Per-product-line fields the operator types (asked on Additional Details, "one value per
-  // product line") that the Product Table also shows as a column, with a bulk update of their
-  // own - matched by the field's own name, compared without case, spaces or underscores.
-  // IGST_LevyNotnSrNo = ICEGATE ITEMS column AE (20 Dec 2026).
-  const TABLE_LINE_FIELDS = ["igstlevynotnsrno"];
-  const lineFieldKey = (label: string) => label.toLowerCase().replace(/[\s_]+/g, "");
-  const askByRow = useMemo(() => {
-    const rows = new Map<number, JobFieldValue[]>();
-    const activeSet = active?.set_index ?? 1;
-    for (const fv of job.field_values) {
-      if (!fv.custom_field_id || fv.row_index == null || fv.hidden_from_capture) continue;
-      if ((fv.set_index ?? 1) !== activeSet) continue;
-      if (!TABLE_LINE_FIELDS.includes(lineFieldKey(fv.label_name ?? ""))) continue;
-      rows.set(fv.row_index, [...(rows.get(fv.row_index) ?? []), fv]);
-    }
-    return rows;
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [job.field_values, active]);
+  // Every invoice of the job (the open document's kind) with its product lines: what the bulk
+  // updates reach ("Apply to", All invoices by default) and what the Product Table lists.
+  const invoices = useMemo(() => invoicesOf(job.field_values, files, active), [job.field_values, files, active]);
+  const invoiceLines = useMemo(() => invoices.flatMap((i) => i.lines), [invoices]);
+  const hasCountryBox = useMemo(() => invoiceLines.some((l) => !!findCountryField(l.cells)), [invoiceLines]);
+  // Where a bulk window opens: "all" from the job screen; the Product Table's own invoice
+  // choice from there.
+  const [bulkScope, setBulkScope] = useState("all");
+  const openBulk = (open: () => void) => (scope = "all") => { setBulkScope(scope); open(); };
   const tableLineColumns = useMemo(() => {
     const seen = new Map<string, string>();
-    for (const fvs of askByRow.values()) for (const fv of fvs) {
+    for (const l of invoiceLines) for (const fv of l.ask) {
       if (!seen.has(fv.label_name)) seen.set(fv.label_name, fieldLabelOverride(fv.display_label) ?? fv.label_name);
     }
     return [...seen.entries()].map(([label, name]) => ({ label, name }));
-  }, [askByRow]);
+  }, [invoiceLines]);
   // The bulk update window of one such field (only one today: IGST Levy Sr No).
   const [lineFieldOpen, setLineFieldOpen] = useState<string | null>(null);
-  const lineFieldBoxes = useMemo(() => {
-    const out = new Map<number, JobFieldValue>();
-    if (!lineFieldOpen) return out;
-    for (const [n, fvs] of askByRow) {
-      const fv = fvs.find((x) => x.label_name === lineFieldOpen);
-      if (fv) out.set(n, fv);
-    }
-    return out;
-  }, [askByRow, lineFieldOpen]);
   const hasCthBox = useMemo(
-    () => [...lookedUpByRow.values()].some((cells) => !!findCthField(cells)),
-    [lookedUpByRow],
+    () => invoiceLines.some((l) => !!findCthField(l.lookedUp)),
+    [invoiceLines],
   );
   // The key a Combined Description format is remembered under - the same field as the backend's
   // _CONSIGNEE_LABELS: the job's ERP party ("ERP Consignee Name" = the ERP importer on imports,
@@ -8506,7 +8545,7 @@ function ExtractionReview({
                       <div className="flex items-center gap-2">
                         <button
                           type="button"
-                          onClick={() => setUnitsOpen(true)}
+                          onClick={() => openBulk(() => setUnitsOpen(true))()}
                           className="rounded-md border border-teal-200 bg-teal-50 px-2.5 py-1 text-xs font-medium text-teal-700 hover:bg-teal-100 dark:border-teal-500/20 dark:bg-teal-500/10 dark:text-teal-300 dark:hover:bg-teal-500/20"
                         >
                           📏 Bulk Update PQU
@@ -8519,17 +8558,17 @@ function ExtractionReview({
                           🧩 Combined Description
                         </button>
                         {hasCthBox && (
-                          <Button size="sm" variant="secondary" onClick={() => setCthOpen(true)}>
+                          <Button size="sm" variant="secondary" onClick={() => openBulk(() => setCthOpen(true))()}>
                             Apply CTH
                           </Button>
                         )}
                         {hasCountryBox && (
-                          <Button size="sm" variant="secondary" onClick={() => setCountryOpen(true)}>
+                          <Button size="sm" variant="secondary" onClick={() => openBulk(() => setCountryOpen(true))()}>
                             Apply Country
                           </Button>
                         )}
                         {tableLineColumns.map((c) => (
-                          <Button key={c.label} size="sm" variant="secondary" onClick={() => setLineFieldOpen(c.label)}>
+                          <Button key={c.label} size="sm" variant="secondary" onClick={() => openBulk(() => setLineFieldOpen(c.label))()}>
                             Apply {c.name}
                           </Button>
                         ))}
@@ -9495,29 +9534,6 @@ function ExtractionReview({
                     </p>
                     {!readOnly && !docIsStandalone && productTools}
                   </div>
-                  {productTableOpen && lineRows.length > 1 && !docIsStandalone && active && (
-                    <ProductTableView
-                      jobRef={job.reference ?? "—"}
-                      documentName={active.original_name || active.name}
-                      onClose={onCloseProductTable}
-                      rows={lineRows}
-                      lookedUpByRow={lookedUpByRow}
-                      columns={compositeCardFields ?? []}
-                      readOnly={readOnly}
-                      isFlagged={(fv) => missingRequiredIds.has(fv.id) || !!erpFixIds?.has(fv.id)}
-                      renderCard={renderProductCard}
-                      extraByRow={askByRow}
-                      extraColumns={tableLineColumns}
-                      bulk={{
-                        pqu: () => setUnitsOpen(true),
-                        descriptions: () => setCompositeOpen(true),
-                        cth: hasCthBox ? () => setCthOpen(true) : undefined,
-                        country: hasCountryBox ? () => setCountryOpen(true) : undefined,
-                        lineFields: tableLineColumns.map((c) => ({ name: c.name, open: () => setLineFieldOpen(c.label) })),
-                      }}
-                      reload={reload}
-                    />
-                  )}
                   <div className="flex flex-col gap-2">
                     {lineRows.slice(0, shownProducts).map(renderProductCard)}
                     {/* Only when there is something left to show. The count is spelled out
@@ -9615,10 +9631,35 @@ function ExtractionReview({
         cardFields={compositeCardFields}
         onSaved={() => { void reload(); }}
       />
+      {/* Product Details: every invoice's products (All invoices, or one); a click on a product of
+          another invoice opens that invoice behind it, so its card is the job screen's own. */}
+      {productTableOpen && active && invoiceLines.length > 1 && invoices.some((i) => i.id === active.id) && (
+        <ProductTableView
+          jobRef={job.reference ?? "—"}
+          onClose={onCloseProductTable}
+          invoices={invoices}
+          activeInvoiceId={active.id}
+          onOpenInvoice={setActiveFileId}
+          columns={compositeCardFields ?? []}
+          readOnly={readOnly}
+          isFlagged={(fv) => missingRequiredIds.has(fv.id) || !!erpFixIds?.has(fv.id)}
+          renderCard={renderProductCard}
+          extraColumns={tableLineColumns}
+          bulk={{
+            pqu: openBulk(() => setUnitsOpen(true)),
+            descriptions: () => setCompositeOpen(true),
+            cth: hasCthBox ? openBulk(() => setCthOpen(true)) : undefined,
+            country: hasCountryBox ? openBulk(() => setCountryOpen(true)) : undefined,
+            lineFields: tableLineColumns.map((c) => ({ name: c.name, open: openBulk(() => setLineFieldOpen(c.label)) })),
+          }}
+          reload={reload}
+        />
+      )}
       <ProductQuantityUnitsModal
         open={unitsOpen}
         onClose={() => setUnitsOpen(false)}
-        lineRows={lineRows}
+        invoices={invoices}
+        defaultScope={bulkScope}
         onApplied={reload}
         jobRef={job.reference}
       />
@@ -9626,22 +9667,26 @@ function ExtractionReview({
         open={lineFieldOpen !== null}
         onClose={() => setLineFieldOpen(null)}
         fieldName={tableLineColumns.find((c) => c.label === lineFieldOpen)?.name ?? lineFieldOpen ?? ""}
+        fieldLabel={lineFieldOpen ?? ""}
         icon={<Hash className="h-6 w-6" />}
-        boxes={lineFieldBoxes}
+        invoices={invoices}
+        defaultScope={bulkScope}
         onApplied={reload}
         jobRef={job.reference}
       />
       <ApplyCountryModal
         open={countryOpen}
         onClose={() => setCountryOpen(false)}
-        lineRows={lineRows}
+        invoices={invoices}
+        defaultScope={bulkScope}
         onApplied={reload}
         jobRef={job.reference}
       />
       <ApplyCthModal
         open={cthOpen}
         onClose={() => setCthOpen(false)}
-        cthRows={lookedUpByRow}
+        invoices={invoices}
+        defaultScope={bulkScope}
         tariffOn={Boolean(job.customs_tariff_on)}
         onApplied={reload}
         jobRef={job.reference}

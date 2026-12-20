@@ -1,8 +1,55 @@
-import { useEffect, type ReactNode } from "react";
+import { useEffect, useMemo, useState, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import { Check, CheckCircle2, FileText, X } from "lucide-react";
 import { Alert } from "../../components/ui/Alert";
 import { Button } from "../../components/ui/Button";
+import type { JobFieldValue } from "../../types/jobs";
+
+/** One product line of one invoice, as the bulk windows see it: its own values (cells), its
+ *  reference / picker values (lookedUp: CTH, Dump CTH ...) and its typed per-line values (ask:
+ *  IGST Levy Sr No ...). */
+export interface BulkLine {
+  n: number;
+  cells: JobFieldValue[];
+  lookedUp: JobFieldValue[];
+  ask: JobFieldValue[];
+}
+/** One invoice of the job (every file of the open document's kind), with its product lines. */
+export interface BulkInvoice {
+  id: string;
+  label: string;
+  lines: BulkLine[];
+}
+
+/** Which invoices a bulk update reaches: "all" (the default) or one invoice's id. Back to the
+ *  given default each time the window opens. */
+export function useBulkScope(open: boolean, invoices: BulkInvoice[], defaultScope = "all") {
+  const [scope, setScope] = useState(defaultScope);
+  useEffect(() => {
+    if (open) setScope(invoices.some((i) => i.id === defaultScope) ? defaultScope : "all");
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [open, defaultScope]);
+  const inScope = useMemo(
+    () => (scope === "all" ? invoices : invoices.filter((i) => i.id === scope)),
+    [scope, invoices],
+  );
+  const multi = invoices.length > 1;
+  const total = (list: BulkInvoice[]) => list.reduce((n, i) => n + i.lines.length, 0);
+  const options = [
+    { value: "all", label: `All invoices${multi ? ` (${invoices.length} · ${total(invoices)} products)` : ""}` },
+    ...(multi ? invoices.map((i) => ({ value: i.id, label: `${i.label} (${i.lines.length} products)` })) : []),
+  ];
+  // A range names its invoice only when it could mean more than one.
+  const rangeNeedsInvoice = multi && scope === "all";
+  return { scope, setScope, inScope, multi, options, rangeNeedsInvoice };
+}
+
+/** "INV-1: 30, INV-2: 40" - how a change spread over the invoices. */
+export function perInvoice(labels: string[]): string {
+  const by = new Map<string, number>();
+  for (const l of labels) by.set(l, (by.get(l) ?? 0) + 1);
+  return by.size > 1 ? ` (${[...by.entries()].map(([l, n]) => `${l}: ${n}`).join(", ")})` : "";
+}
 
 /** The products' bulk-update window (Bulk Update PQU, Apply CTH, Apply Country): one window with
  *  a brand header (icon, title, what it does), the job and its product count, three tabs - All
@@ -23,6 +70,9 @@ export function BulkModal<K extends string>({
   subtitle,
   jobRef,
   total,
+  scopeOptions,
+  scope,
+  onScope,
   tabs,
   tab,
   onTab,
@@ -44,6 +94,10 @@ export function BulkModal<K extends string>({
   subtitle: string;
   jobRef?: string;
   total: number;
+  /** Apply to: All invoices / one invoice - shown when the job has more than one invoice. */
+  scopeOptions?: { value: string; label: string }[];
+  scope?: string;
+  onScope?: (v: string) => void;
   tabs: BulkTab<K>[];
   tab: K;
   onTab: (k: K) => void;
@@ -114,6 +168,21 @@ export function BulkModal<K extends string>({
               Total Products:
               <span className="rounded-full bg-brand-100 px-2.5 py-0.5 text-sm font-semibold text-brand-700">{total}</span>
             </span>
+            {scopeOptions && scopeOptions.length > 1 && onScope && (
+              <label className="ml-auto inline-flex items-center gap-2 text-slate-600">
+                Apply to:
+                <select
+                  value={scope}
+                  disabled={applying}
+                  onChange={(e) => onScope(e.target.value)}
+                  className="rounded-lg border border-brand-200 bg-white px-2.5 py-1.5 text-sm font-medium text-ink outline-none focus:border-brand-500"
+                >
+                  {scopeOptions.map((o) => (
+                    <option key={o.value} value={o.value}>{o.label}</option>
+                  ))}
+                </select>
+              </label>
+            )}
           </div>
 
           {/* Tabs */}

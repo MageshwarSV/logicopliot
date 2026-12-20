@@ -4,33 +4,40 @@ import { Box, Layers, Share2, Trash2 } from "lucide-react";
 import * as jobsApi from "../../api/jobs";
 import type { JobFieldValue } from "../../types/jobs";
 import { Button } from "../../components/ui/Button";
-import { Input } from "../../components/ui/Input";
+import { Input, Select } from "../../components/ui/Input";
 import { DataTable } from "../../components/ui/DataTable";
-import { BulkHint, BulkModal } from "./BulkUpdateParts";
+import { BulkHint, BulkModal, perInvoice, useBulkScope, type BulkInvoice } from "./BulkUpdateParts";
 
 interface RangeRow {
   id: string;
+  /** The invoice this range is on - only asked when the update reaches all invoices. */
+  inv: string;
   from: string;
   to: string;
   value: string;
 }
-function newRangeRow(from = ""): RangeRow {
-  return { id: Math.random().toString(36).slice(2), from, to: "", value: "" };
+function newRangeRow(from = "", inv = ""): RangeRow {
+  return { id: Math.random().toString(36).slice(2), inv, from, to: "", value: "" };
 }
 const shown = (fv: JobFieldValue) => (fv.corrected_value ?? fv.value ?? fv.extracted_value ?? "").trim();
 
 /** Bulk update of ONE per-product-line field typed by the operator (e.g. IGST Levy Sr No,
  *  ITEMS column AE): the same three tabs as Apply CTH - one value on every product, product
  *  number ranges, or change each value in use to another. Each change is an ordinary correction
- *  of that product's box, the same save the Product Table cell and Additional Details make. */
-export function ApplyLineFieldModal({ open, onClose, fieldName, icon, boxes, onApplied, jobRef, placeholder }: {
+ *  of that product's box, the same save the Product Table cell and Additional Details make.
+ *  Reaches every invoice of the job by default (Apply to: All invoices), or one of them. */
+export function ApplyLineFieldModal({ open, onClose, fieldName, fieldLabel, icon, invoices, defaultScope, onApplied, jobRef, placeholder }: {
   open: boolean;
   onClose: () => void;
   /** The field's screen name ("IGST Levy Sr No"). */
   fieldName: string;
+  /** The field's own name (label_name): its box on each product line is found by it. */
+  fieldLabel: string;
   icon: ReactNode;
-  /** The field's box on each product line, by product number. */
-  boxes: Map<number, JobFieldValue>;
+  /** Every invoice of the job, with its product lines. */
+  invoices: BulkInvoice[];
+  /** "all" (default) or the invoice to start on. */
+  defaultScope?: string;
   onApplied: () => Promise<void>;
   jobRef?: string;
   placeholder?: string;
@@ -43,7 +50,15 @@ export function ApplyLineFieldModal({ open, onClose, fieldName, icon, boxes, onA
   const [error, setError] = useState<string | null>(null);
   const [successMsg, setSuccessMsg] = useState<string | null>(null);
 
-  const numbered = useMemo(() => [...boxes.entries()].sort(([a], [b]) => a - b).map(([n, fv]) => ({ n, fv })), [boxes]);
+  const { scope, setScope, inScope, options, rangeNeedsInvoice } = useBulkScope(open, invoices, defaultScope);
+  const numbered = useMemo(
+    () => inScope.flatMap((inv) => inv.lines.flatMap((l) => {
+      const fv = [...l.ask, ...l.lookedUp, ...l.cells].find((x) => x.label_name === fieldLabel);
+      return fv ? [{ inv: inv.id, invLabel: inv.label, n: l.n, fv }] : [];
+    })),
+    [inScope, fieldLabel],
+  );
+  const labelOf = new Map(numbered.map((x) => [x.fv.id, x.invLabel]));
   const groups = useMemo(() => {
     const by = new Map<string, string[]>();
     for (const { fv } of numbered) by.set(shown(fv), [...(by.get(shown(fv)) ?? []), fv.id]);
@@ -79,7 +94,7 @@ export function ApplyLineFieldModal({ open, onClose, fieldName, icon, boxes, onA
       }
       await onApplied();
       setChangeTo({});
-      setSuccessMsg(`${fieldName} changed on ${done} product${done === 1 ? "" : "s"}.`);
+      setSuccessMsg(`${fieldName} changed on ${done} product${done === 1 ? "" : "s"}${perInvoice(updates.map((u) => labelOf.get(u.id) ?? ""))}.`);
     } catch (err) {
       const detail = axios.isAxiosError(err) ? (err.response?.data?.detail as string | undefined) : undefined;
       setError(`${detail ?? `Could not change ${fieldName}.`}${done ? ` ${done} product(s) were already changed.` : ""}`);
@@ -102,29 +117,32 @@ export function ApplyLineFieldModal({ open, onClose, fieldName, icon, boxes, onA
   }
   function addRange() {
     setRanges((arr) => {
-      const lastTo = Number(arr[arr.length - 1]?.to);
-      return [...arr, newRangeRow(arr[arr.length - 1]?.to.trim() && Number.isFinite(lastTo) ? String(lastTo + 1) : "")];
+      const last = arr[arr.length - 1];
+      const lastTo = Number(last?.to);
+      return [...arr, newRangeRow(last?.to.trim() && Number.isFinite(lastTo) ? String(lastTo + 1) : "", last?.inv ?? "")];
     });
   }
   async function applyRanges() {
-    const parsed: { from: number; to: number; value: string }[] = [];
+    const parsed: { inv: string; from: number; to: number; value: string }[] = [];
     for (let i = 0; i < ranges.length; i++) {
       const r = ranges[i];
       if (!r.from.trim() && !r.to.trim() && !r.value.trim()) continue;
+      const inv = rangeNeedsInvoice ? r.inv : scope === "all" ? invoices[0]?.id ?? "" : scope;
+      if (!inv) return setError(`Line ${i + 1}: pick the invoice.`);
       const from = Number(r.from);
       const to = Number(r.to);
       if (!r.from.trim() || !r.to.trim() || !r.value.trim()) return setError(`Line ${i + 1}: fill in From, To and ${fieldName}, or remove the line.`);
       if (!Number.isInteger(from) || !Number.isInteger(to) || from < 1 || from > to) return setError(`Line ${i + 1}: From and To are product numbers, From not greater than To.`);
-      parsed.push({ from, to, value: r.value.trim() });
+      parsed.push({ inv, from, to, value: r.value.trim() });
     }
     if (!parsed.length) return setError("Add at least one range.");
-    const sorted = [...parsed].sort((a, b) => a.from - b.from);
+    const sorted = [...parsed].sort((a, b) => a.inv.localeCompare(b.inv) || a.from - b.from);
     for (let i = 1; i < sorted.length; i++) {
-      if (sorted[i].from <= sorted[i - 1].to) return setError(`Ranges overlap: ${sorted[i - 1].from}-${sorted[i - 1].to} and ${sorted[i].from}-${sorted[i].to}.`);
+      if (sorted[i].inv === sorted[i - 1].inv && sorted[i].from <= sorted[i - 1].to) return setError(`Ranges overlap: ${sorted[i - 1].from}-${sorted[i - 1].to} and ${sorted[i].from}-${sorted[i].to}.`);
     }
     const updates: { id: string; value: string }[] = [];
-    for (const { n, fv } of numbered) {
-      const hit = parsed.find((r) => n >= r.from && n <= r.to);
+    for (const { inv, n, fv } of numbered) {
+      const hit = parsed.find((r) => r.inv === inv && n >= r.from && n <= r.to);
       if (hit && shown(fv) !== hit.value) updates.push({ id: fv.id, value: hit.value });
     }
     if (!updates.length) return setError("No product in these ranges needs a change.");
@@ -143,7 +161,7 @@ export function ApplyLineFieldModal({ open, onClose, fieldName, icon, boxes, onA
 
   const n = numbered.length;
   const panel = {
-    all: { icon: <Box className="h-5 w-5" />, title: "Apply for All Products", text: `Set one ${fieldName} for all ${n} products in this document.` },
+    all: { icon: <Box className="h-5 w-5" />, title: "Apply for All Products", text: `Set one ${fieldName} for all ${n} products${inScope.length > 1 ? ` of ${inScope.length} invoices` : " in this invoice"}.` },
     range: { icon: <Layers className="h-5 w-5" />, title: "Apply by Selection (Range)", text: `Give product number ranges their own ${fieldName} - e.g. 1-10 one value, 11-20 another.` },
     byValue: { icon: <Share2 className="h-5 w-5" />, title: `Change by Existing ${fieldName}`, text: `Each ${fieldName} in this document with its product count - type a new one beside any of them.` },
   }[mode];
@@ -157,6 +175,9 @@ export function ApplyLineFieldModal({ open, onClose, fieldName, icon, boxes, onA
       subtitle={`Update the ${fieldName} for products in this document.`}
       jobRef={jobRef}
       total={n}
+      scopeOptions={options}
+      scope={scope}
+      onScope={(v) => { setError(null); setSuccessMsg(null); setChangeTo({}); setScope(v); }}
       tabs={[
         { key: "all", label: "All Products", icon: <Box className="h-4 w-4" /> },
         { key: "range", label: "By Selection (Range)", icon: <Layers className="h-4 w-4" /> },
@@ -184,7 +205,13 @@ export function ApplyLineFieldModal({ open, onClose, fieldName, icon, boxes, onA
             touch: use 1-10 then 11-20.
           </BulkHint>
           {ranges.map((r) => (
-            <div key={r.id} className="grid grid-cols-1 items-end gap-2 sm:grid-cols-[1fr_1fr_3fr_auto]">
+            <div key={r.id} className={`grid grid-cols-1 items-end gap-2 ${rangeNeedsInvoice ? "sm:grid-cols-[3fr_1fr_1fr_3fr_auto]" : "sm:grid-cols-[1fr_1fr_3fr_auto]"}`}>
+              {rangeNeedsInvoice && (
+                <Select label="Invoice" id={`lf-inv-${r.id}`} value={r.inv} onChange={(e) => updateRange(r.id, { inv: e.target.value })}>
+                  <option value="">Pick invoice</option>
+                  {invoices.map((i) => <option key={i.id} value={i.id}>{i.label}</option>)}
+                </Select>
+              )}
               <Input label="From" id={`lf-from-${r.id}`} type="number" min={1} value={r.from}
                 onChange={(e) => updateRange(r.id, { from: e.target.value })} placeholder="1" />
               <Input label="To" id={`lf-to-${r.id}`} type="number" min={1} value={r.to}

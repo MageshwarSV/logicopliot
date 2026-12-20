@@ -7,7 +7,7 @@ import { Button } from "../../components/ui/Button";
 import { Input, Select } from "../../components/ui/Input";
 import { DataTable } from "../../components/ui/DataTable";
 import { Box, Layers, Search, Share2, Trash2 } from "lucide-react";
-import { BulkHint, BulkModal } from "./BulkUpdateParts";
+import { BulkHint, BulkModal, perInvoice, useBulkScope, type BulkInvoice } from "./BulkUpdateParts";
 
 // Apply CTH (approved 14 Dec 2026): set the CTH box of many product lines at once.
 //   - Apply for all products: one CTH on every product of this document.
@@ -50,9 +50,11 @@ function shown(fv: JobFieldValue): string {
 interface Props {
   open: boolean;
   onClose: () => void;
-  /** This document's looked-up per-line fields by product number (the product cards' own
-   *  lookedUpByRow), where the CTH box lives. */
-  cthRows: Map<number, JobFieldValue[]>;
+  /** Every invoice of the job, with its product lines (the CTH box lives in each line's
+   *  `lookedUp`, the product cards' own lookedUpByRow). */
+  invoices: BulkInvoice[];
+  /** "all" (default) or the invoice to start on. */
+  defaultScope?: string;
   /** The template takes only Indian Customs Tariff codes - a new code is checked against it
    *  before anything is saved. */
   tariffOn: boolean;
@@ -70,6 +72,8 @@ interface CthGroup {
 /** One "products From-To get this CTH" line - same idea as Bulk Update PQU's ranges. */
 interface RangeRow {
   id: string;
+  /** The invoice this range is on - only asked when the update reaches all invoices. */
+  inv: string;
   from: string;
   to: string;
   /** dump / document = each product takes its own Dump CTH or Document CTH; typed = `cth`. */
@@ -77,13 +81,13 @@ interface RangeRow {
   cth: string;
 }
 
-function newRangeRow(from = ""): RangeRow {
-  return { id: Math.random().toString(36).slice(2), from, to: "", source: "dump", cth: "" };
+function newRangeRow(from = "", inv = ""): RangeRow {
+  return { id: Math.random().toString(36).slice(2), inv, from, to: "", source: "dump", cth: "" };
 }
 
 const SOURCE_NAME = { dump: "Dump CTH", document: "Document CTH", typed: "typed CTH" } as const;
 
-export function ApplyCthModal({ open, onClose, cthRows, tariffOn, onApplied, jobRef }: Props) {
+export function ApplyCthModal({ open, onClose, invoices, defaultScope, tariffOn, onApplied, jobRef }: Props) {
   const [mode, setMode] = useState<"all" | "range" | "byCth">("all");
   const [allValue, setAllValue] = useState("");
   const [ranges, setRanges] = useState<RangeRow[]>([newRangeRow()]);
@@ -93,15 +97,16 @@ export function ApplyCthModal({ open, onClose, cthRows, tariffOn, onApplied, job
   const [successMsg, setSuccessMsg] = useState<string | null>(null);
 
   // Each product's number (its "Product N" card) with its CTH box.
+  const { scope, setScope, inScope, multi, options, rangeNeedsInvoice } = useBulkScope(open, invoices, defaultScope);
   const numbered = useMemo(
-    () => [...cthRows.entries()]
-      .sort(([a], [b]) => a - b)
-      .flatMap(([n, cells]) => {
-        const fv = findCthField(cells);
-        return fv ? [{ n, fv, ...sourcesOf(cells, fv) }] : [];
-      }),
-    [cthRows],
+    () => inScope.flatMap((inv) => inv.lines.flatMap((l) => {
+      const fv = findCthField(l.lookedUp);
+      return fv ? [{ inv: inv.id, invLabel: inv.label, n: l.n, fv, ...sourcesOf(l.lookedUp, fv) }] : [];
+    })),
+    [inScope],
   );
+  const labelOf = new Map(numbered.map((x) => [x.fv.id, x.invLabel]));
+  const productName = (id: string, n?: number) => `product ${n}${multi ? ` of ${labelOf.get(id)}` : ""}`;
   const boxes = useMemo(() => numbered.map((r) => r.fv), [numbered]);
   // Each CTH on this document once, most-used first; products with no CTH yet form their own row.
   const groups = useMemo(() => {
@@ -190,9 +195,9 @@ export function ApplyCthModal({ open, onClose, cthRows, tariffOn, onApplied, job
       if (done) await onApplied();
       setChangeTo({});
       const notes = [opts.note,
-        skipped.length ? `Left as they were (code not usable): ${skipped.map((u) => `product ${u.n} - ${bad.get(u.value)}`).join("; ")}.` : ""]
+        skipped.length ? `Left as they were (code not usable): ${skipped.map((u) => `${productName(u.id, u.n)} - ${bad.get(u.value)}`).join("; ")}.` : ""]
         .filter(Boolean).join(" ");
-      setSuccessMsg(`CTH changed on ${done} product${done === 1 ? "" : "s"}.${notes ? ` ${notes}` : ""}`);
+      setSuccessMsg(`CTH changed on ${done} product${done === 1 ? "" : "s"}${perInvoice(updates.filter((u) => !bad.has(u.value)).map((u) => labelOf.get(u.id) ?? ""))}.${notes ? ` ${notes}` : ""}`);
     } catch (err) {
       const detail = axios.isAxiosError(err) ? (err.response?.data?.detail as string | undefined) : undefined;
       setError(`${detail ?? "Could not change the CTH."}${done ? ` ${done} product(s) were already changed.` : ""}`);
@@ -222,16 +227,22 @@ export function ApplyCthModal({ open, onClose, cthRows, tariffOn, onApplied, job
   function addRange() {
     // the next line starts right after the last one's To (1-10 -> 11)
     setRanges((arr) => {
-      const lastTo = Number(arr[arr.length - 1]?.to);
-      return [...arr, newRangeRow(arr[arr.length - 1]?.to.trim() && Number.isFinite(lastTo) ? String(lastTo + 1) : "")];
+      const last = arr[arr.length - 1];
+      const lastTo = Number(last?.to);
+      return [...arr, newRangeRow(last?.to.trim() && Number.isFinite(lastTo) ? String(lastTo + 1) : "", last?.inv ?? "")];
     });
   }
 
   async function applyRanges() {
-    const parsed: { from: number; to: number; source: RangeRow["source"]; cth: string }[] = [];
+    const parsed: { inv: string; from: number; to: number; source: RangeRow["source"]; cth: string }[] = [];
     for (let i = 0; i < ranges.length; i++) {
       const r = ranges[i];
       if (!r.from.trim() && !r.to.trim() && !r.cth.trim()) continue;
+      const inv = rangeNeedsInvoice ? r.inv : scope === "all" ? invoices[0]?.id ?? "" : scope;
+      if (!inv) {
+        setError(`Line ${i + 1}: pick the invoice.`);
+        return;
+      }
       const from = Number(r.from);
       const to = Number(r.to);
       if (!r.from.trim() || !r.to.trim() || (r.source === "typed" && !r.cth.trim())) {
@@ -242,15 +253,15 @@ export function ApplyCthModal({ open, onClose, cthRows, tariffOn, onApplied, job
         setError(`Line ${i + 1}: From and To are product numbers, From not greater than To.`);
         return;
       }
-      parsed.push({ from, to, source: r.source, cth: r.cth.trim() });
+      parsed.push({ inv, from, to, source: r.source, cth: r.cth.trim() });
     }
     if (!parsed.length) {
       setError("Add at least one range.");
       return;
     }
-    const sorted = [...parsed].sort((a, b) => a.from - b.from);
+    const sorted = [...parsed].sort((a, b) => a.inv.localeCompare(b.inv) || a.from - b.from);
     for (let i = 1; i < sorted.length; i++) {
-      if (sorted[i].from <= sorted[i - 1].to) {
+      if (sorted[i].inv === sorted[i - 1].inv && sorted[i].from <= sorted[i - 1].to) {
         setError(`Ranges overlap: ${sorted[i - 1].from}-${sorted[i - 1].to} and ${sorted[i].from}-${sorted[i].to}.`);
         return;
       }
@@ -258,12 +269,12 @@ export function ApplyCthModal({ open, onClose, cthRows, tariffOn, onApplied, job
     const updates: { id: string; value: string; n: number; picked: boolean }[] = [];
     const empty: string[] = [];
     for (const p of numbered) {
-      const hit = parsed.find((r) => p.n >= r.from && p.n <= r.to);
+      const hit = parsed.find((r) => r.inv === p.inv && p.n >= r.from && p.n <= r.to);
       if (!hit) continue;
       // dump / document: this product's OWN box; nothing there = the product keeps its CTH
       const value = hit.source === "typed" ? hit.cth : hit.source === "dump" ? p.dump : p.document;
       if (!value) {
-        empty.push(`${p.n} (no ${SOURCE_NAME[hit.source]})`);
+        empty.push(`${p.n}${multi ? ` of ${p.invLabel}` : ""} (no ${SOURCE_NAME[hit.source]})`);
         continue;
       }
       if (shown(p.fv) !== value) updates.push({ id: p.fv.id, value, n: p.n, picked: hit.source !== "typed" });
@@ -297,7 +308,7 @@ export function ApplyCthModal({ open, onClose, cthRows, tariffOn, onApplied, job
 
   const n = boxes.length;
   const panel = {
-    all: { icon: <Box className="h-5 w-5" />, title: "Apply for All Products", text: `Set one CTH for all ${n} products in this document.` },
+    all: { icon: <Box className="h-5 w-5" />, title: "Apply for All Products", text: `Set one CTH for all ${n} products${inScope.length > 1 ? ` of ${inScope.length} invoices` : " in this invoice"}.` },
     range: { icon: <Layers className="h-5 w-5" />, title: "Apply by Selection (Range)", text: "Give product number ranges their own CTH - typed, or each product's own Dump or Document CTH." },
     byCth: { icon: <Share2 className="h-5 w-5" />, title: "Change by Existing CTH", text: "Each CTH in this document with its product count - type a new one beside any of them." },
   }[mode];
@@ -311,6 +322,9 @@ export function ApplyCthModal({ open, onClose, cthRows, tariffOn, onApplied, job
       subtitle={`Update the CTH for products in this document.${tariffOn ? " Only Indian Customs Tariff codes are accepted." : ""}`}
       jobRef={jobRef}
       total={n}
+      scopeOptions={options}
+      scope={scope}
+      onScope={(v) => { setError(null); setSuccessMsg(null); setChangeTo({}); setScope(v); }}
       tabs={[
         { key: "all", label: "All Products", icon: <Box className="h-4 w-4" /> },
         { key: "range", label: "By Selection (Range)", icon: <Layers className="h-4 w-4" /> },
@@ -343,7 +357,13 @@ export function ApplyCthModal({ open, onClose, cthRows, tariffOn, onApplied, job
             touch: use 1-10 then 11-20.
           </BulkHint>
           {ranges.map((r) => (
-            <div key={r.id} className="grid grid-cols-1 items-end gap-2 sm:grid-cols-[1fr_1fr_2fr_2fr_auto]">
+            <div key={r.id} className={`grid grid-cols-1 items-end gap-2 ${rangeNeedsInvoice ? "sm:grid-cols-[2fr_1fr_1fr_2fr_2fr_auto]" : "sm:grid-cols-[1fr_1fr_2fr_2fr_auto]"}`}>
+              {rangeNeedsInvoice && (
+                <Select label="Invoice" id={`cth-inv-${r.id}`} value={r.inv} onChange={(e) => updateRange(r.id, { inv: e.target.value })}>
+                  <option value="">Pick invoice</option>
+                  {invoices.map((i) => <option key={i.id} value={i.id}>{i.label}</option>)}
+                </Select>
+              )}
               <Input label="From" id={`cth-from-${r.id}`} type="number" min={1} value={r.from}
                 onChange={(e) => updateRange(r.id, { from: e.target.value })} placeholder="1" />
               <Input label="To" id={`cth-to-n-${r.id}`} type="number" min={1} value={r.to}
