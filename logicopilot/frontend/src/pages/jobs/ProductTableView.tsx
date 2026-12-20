@@ -1,7 +1,8 @@
 import { useEffect, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type ReactNode } from "react";
 import { createPortal } from "react-dom";
-import { Check, Filter, Layers, Pencil, Puzzle, Search, TableProperties } from "lucide-react";
+import { Check, Filter, Globe, Layers, Pencil, Puzzle, Search, TableProperties } from "lucide-react";
 import * as jobsApi from "../../api/jobs";
+import { getMasterList, type MasterEntry } from "../../api/erpRules";
 import { BrandLogo } from "../../components/BrandLogo";
 import { Button } from "../../components/ui/Button";
 import { Pagination } from "../../components/ui/Pagination";
@@ -11,12 +12,12 @@ import type { JobFieldValue } from "../../types/jobs";
  *  next to Print pages): a full-screen popup with the open document's products ONLY.
  *
  *  The list: Sr No, then the template's own Combined Description, Quantity, Unit, Unit Price,
- *  Amount, CTH, Dump CTH and Document CTH fields (each found by the field's own name, headed by
+ *  Amount, CTH, Dump CTH, Document CTH and Country of Origin fields (each found by the field's own name, headed by
  *  its display name; a column the template has no field for is left out). Every cell saves
  *  itself when it is left - there is no draft and no Save button - except Dump CTH and Document
  *  CTH, the two sources the CTH picker chooses between (picked on the product card). Enter saves
  *  and moves down the column. Search, a filter (needs a value / no CTH), 20-50-100 rows a page,
- *  and the job screen's own bulk updates (PQU, Descriptions, CTH) on the top bar. The tick boxes
+ *  and the job screen's own bulk updates (PQU, Descriptions, CTH, Country) on the top bar. The tick boxes
  *  mark rows for the operator's own checking; nothing acts on them.
  *
  *  A click on a Sr No opens that product's own card underneath - the very same card as on the
@@ -50,7 +51,7 @@ export function ProductTableView({
   /** The job screen's own product card for one line. */
   renderCard: (row: [number, JobFieldValue[]]) => ReactNode;
   /** The job screen's own bulk dialogs: Bulk Update PQU, Combined Description, Apply CTH. */
-  bulk?: { pqu: () => void; descriptions: () => void; cth?: () => void };
+  bulk?: { pqu: () => void; descriptions: () => void; cth?: () => void; country?: () => void };
   reload: () => Promise<void>;
 }) {
   const [selected, setSelected] = useState<number | null>(null);
@@ -108,6 +109,7 @@ export function ProductTableView({
     columnFor(["cth"]),
     columnFor(["dump cth number", "dump cth"]),
     columnFor(["document cth"]),
+    columnFor(["countryoforigincode", "country of origin code", "country of origin"]),
   ].filter((c): c is { label: string; name: string } => !!c);
   // The CTH picker's two sources: shown, but chosen on the product card, not typed over.
   const pickerSource = (label: string) => /^(dump cth( number)?|document cth)$/.test(norm(label));
@@ -185,6 +187,11 @@ export function ProductTableView({
               {bulk.cth && (
                 <button type="button" className={bulkButton} onClick={bulk.cth} title="Apply CTH - the CTH of all products, a range, or every product on one code">
                   <Layers className="h-4 w-4" /> CTH
+                </button>
+              )}
+              {bulk.country && (
+                <button type="button" className={bulkButton} onClick={bulk.country} title="Apply Country - the country of origin of all products, a range, or every product of one country">
+                  <Globe className="h-4 w-4" /> Country
                 </button>
               )}
             </>
@@ -457,6 +464,15 @@ function TableCell({
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState(false);
   const [typing, setTyping] = useState(false);
+  // A box feeding an ERP country / currency code (Country of Origin): the ERP's own list, as the
+  // card's box offers it - a code the ERP knows, never free text.
+  const [masterList, setMasterList] = useState<MasterEntry[] | null>(null);
+  useEffect(() => {
+    if (!editable || !fv.erp_master) return;
+    let live = true;
+    getMasterList(fv.erp_master).then((l) => { if (live) setMasterList(l); }).catch(() => undefined);
+    return () => { live = false; };
+  }, [editable, fv.erp_master]);
   // Esc puts the saved value back: the blur that follows must not save what was typed.
   const discard = useRef(false);
   // A reload (this cell's own save, the card, Apply CTH ...) brings the new value in.
@@ -495,8 +511,10 @@ function TableCell({
   const nav = { "data-pt-row": ptRow, "data-pt-col": ptCol };
   const box = `w-full rounded border px-2 py-1 outline-none hover:border-slate-300 focus:border-brand-500 focus:bg-white ${tone} ${align} ${size} ${saving ? "opacity-60" : ""}`;
 
-  if (fv.fixed_options?.length) {
-    const parsed = fv.fixed_options.map((o) => {
+  if (fv.fixed_options?.length || masterList) {
+    const parsed = masterList
+      ? masterList.map((m) => ({ value: m.code, label: `${m.code} - ${m.name}` }))
+      : (fv.fixed_options ?? []).map((o) => {
       const i = o.indexOf(":");
       return i === -1 ? { value: o, label: o } : { value: o.slice(0, i).trim(), label: o.slice(i + 1).trim() };
     });
