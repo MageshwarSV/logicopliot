@@ -80,7 +80,7 @@ def _exit_all(patches):
 def test_pull_inbox_reports_how_many_mailboxes_were_attempted_and_how_many_succeeded():
     sources = _sources(5)
 
-    def harvest(mail_email, mail_app_password, mail_host, max_messages, reexamine):
+    def harvest(mail_email, mail_app_password, mail_host, max_messages, reexamine, **_kw):
         if mail_email in ("op1@example.com", "op3@example.com"):
             return {"ok": False, "error": "bad credentials"}
         return {"ok": True, "messages": []}
@@ -114,7 +114,7 @@ def test_every_connected_mailbox_is_harvested_not_just_the_first_few():
 def test_results_from_every_mailbox_are_merged_including_errors_and_notes():
     sources = _sources(3)
 
-    def harvest(mail_email, mail_app_password, mail_host, max_messages, reexamine):
+    def harvest(mail_email, mail_app_password, mail_host, max_messages, reexamine, **_kw):
         if mail_email == "op0@example.com":
             return {"ok": True, "messages": [{"uid": b"1", "raw": b"raw-a"}]}
         if mail_email == "op1@example.com":
@@ -141,7 +141,7 @@ def test_results_from_every_mailbox_are_merged_including_errors_and_notes():
 def test_one_mailbox_raising_during_harvest_does_not_stop_the_others():
     sources = _sources(3)
 
-    def harvest(mail_email, mail_app_password, mail_host, max_messages, reexamine):
+    def harvest(mail_email, mail_app_password, mail_host, max_messages, reexamine, **_kw):
         if mail_email == "op1@example.com":
             raise RuntimeError("IMAP connection reset")
         return {"ok": True, "messages": [{"uid": b"1", "raw": b"raw"}]}
@@ -201,7 +201,7 @@ def test_mailboxes_are_harvested_concurrently_not_one_after_another():
     # ceiling well under the sequential time proves this is not a relabelled sequential loop.
     sources = _sources(10)
 
-    def harvest(mail_email, mail_app_password, mail_host, max_messages, reexamine):
+    def harvest(mail_email, mail_app_password, mail_host, max_messages, reexamine, **_kw):
         time.sleep(0.1)
         return {"ok": True, "messages": []}
 
@@ -235,7 +235,7 @@ def test_an_idle_mailboxs_worker_helps_a_busier_mailboxs_backlog():
         ]},
     }
 
-    def harvest(mail_email, mail_app_password, mail_host, max_messages, reexamine):
+    def harvest(mail_email, mail_app_password, mail_host, max_messages, reexamine, **_kw):
         return harvests[mail_email]
 
     def process(db, uid, raw, ctx, mail_email, mail_app_password, mail_host,

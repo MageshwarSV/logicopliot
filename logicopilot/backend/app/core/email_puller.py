@@ -1239,6 +1239,7 @@ def _pull_inbox(
                 "harvest": _harvest_mailbox(
                     src["email"], src["password"], src["host"], max_messages, reexamine,
                     **({"held_message_ids": held} if held else {}),
+                    examined=lambda mids: _already_examined(worker_db, mids),
                 ),
             }
         finally:
@@ -1655,9 +1656,19 @@ def _mailbox_setup(
     return ctx, None
 
 
+def _already_examined(db: Session, message_ids: list[str]) -> set[str]:
+    """The ids among these that Cargora has already dealt with: any outcome but "failed" (the same
+    rule as _queue_harvested_mail and _claim). Their mail is not downloaded again."""
+    if not message_ids:
+        return set()
+    rows = db.query(EmailSeen.message_id, EmailSeen.verdict).filter(EmailSeen.message_id.in_(message_ids)).all()
+    return {mid for mid, verdict in rows if verdict != FAILED_VERDICT}
+
+
 def _harvest_mailbox(
     mail_email: str | None, mail_app_password: str | None, mail_host: str | None,
     max_messages: int, reexamine: bool, held_message_ids: list[str] | None = None,
+    examined=None,
 ) -> dict:
     """Connect to ONE mailbox just long enough to list and fetch its candidate messages, then
     disconnect. Returns the raw material, not a verdict - deciding whose documents these are
@@ -1720,6 +1731,27 @@ def _harvest_mailbox(
             for uid in (found[0].split() if typ2 == "OK" and found and found[0] else []):
                 if uid not in uids:
                     uids.append(uid)
+        # Mail Cargora has already dealt with stays UNREAD (on purpose - see _process_one_message), so
+        # every poll finds it again. Downloading it again in full - every attachment, every poll, all
+        # day - cost the app server its whole monthly bandwidth (10 TB by 20 Dec 2026). Its four
+        # identity headers are a few hundred bytes: when they show a mail already examined, its body
+        # is not fetched at all. The skip rule is the queue's own (_queue_harvested_mail): any outcome
+        # except "failed". reexamine still fetches everything.
+        if examined is not None and not reexamine and uids:
+            ids: dict = {}
+            for uid in uids:
+                try:
+                    typ, head = conn.fetch(uid, "(BODY.PEEK[HEADER.FIELDS (MESSAGE-ID FROM SUBJECT DATE)])")
+                    if typ == "OK" and head and isinstance(head[0], tuple) and head[0][1]:
+                        ids[uid] = _message_id(email.message_from_bytes(head[0][1]))
+                except Exception:  # noqa: BLE001 - unknown -> fetched in full, as before
+                    pass
+            try:
+                done = examined(sorted(set(ids.values()))) if ids else set()
+            except Exception:  # noqa: BLE001 - the check failing must never cost a mail
+                logger.exception("could not check which mails are already examined - fetching all")
+                done = set()
+            uids = [u for u in uids if ids.get(u) not in done]
         messages: list[dict] = []
         for uid in uids:
             # PEEK, so looking does not mark it read. Only a message that becomes a job does.
