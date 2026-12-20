@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type ReactNode } from "react";
 import { createPortal } from "react-dom";
-import { Check, Filter, Globe, Layers, Pencil, Puzzle, Search, TableProperties } from "lucide-react";
+import { Check, Filter, Globe, Hash, Layers, Pencil, Puzzle, Search, TableProperties } from "lucide-react";
 import * as jobsApi from "../../api/jobs";
 import { getMasterList, type MasterEntry } from "../../api/erpRules";
 import { BrandLogo } from "../../components/BrandLogo";
@@ -35,6 +35,8 @@ export function ProductTableView({
   renderCard,
   bulk,
   reload,
+  extraByRow,
+  extraColumns,
 }: {
   jobRef: string;
   documentName: string;
@@ -51,7 +53,18 @@ export function ProductTableView({
   /** The job screen's own product card for one line. */
   renderCard: (row: [number, JobFieldValue[]]) => ReactNode;
   /** The job screen's own bulk dialogs: Bulk Update PQU, Combined Description, Apply CTH. */
-  bulk?: { pqu: () => void; descriptions: () => void; cth?: () => void; country?: () => void };
+  bulk?: {
+    pqu: () => void;
+    descriptions: () => void;
+    cth?: () => void;
+    country?: () => void;
+    /** Per-line typed fields with their own bulk update (IGST Levy Sr No). */
+    lineFields?: { name: string; open: () => void }[];
+  };
+  /** Per-line typed fields shown as extra columns (Additional Details' "one value per product
+   *  line" fields the table also carries - IGST Levy Sr No), by product number. */
+  extraByRow?: Map<number, JobFieldValue[]>;
+  extraColumns?: { label: string; name: string }[];
   reload: () => Promise<void>;
 }) {
   const [selected, setSelected] = useState<number | null>(null);
@@ -110,6 +123,7 @@ export function ProductTableView({
     columnFor(["dump cth number", "dump cth"]),
     columnFor(["document cth"]),
     columnFor(["countryoforigincode", "country of origin code", "country of origin"]),
+    ...(extraColumns ?? []),
   ].filter((c): c is { label: string; name: string } => !!c);
   // The CTH picker's two sources: shown, but chosen on the product card, not typed over.
   const pickerSource = (label: string) => /^(dump cth( number)?|document cth)$/.test(norm(label));
@@ -121,7 +135,8 @@ export function ProductTableView({
 
   const valueOf = (n: number, cells: JobFieldValue[], label: string) =>
     cells.find((fv) => fv.label_name === label) ??
-    (lookedUpByRow.get(n) ?? []).find((fv) => fv.label_name === label && !fv.standalone_multi_value);
+    (lookedUpByRow.get(n) ?? []).find((fv) => fv.label_name === label && !fv.standalone_multi_value) ??
+    (extraByRow?.get(n) ?? []).find((fv) => fv.label_name === label);
 
   const shown = useMemo(() => {
     const q = query.trim().toLowerCase();
@@ -194,6 +209,11 @@ export function ProductTableView({
                   <Globe className="h-4 w-4" /> Country
                 </button>
               )}
+              {(bulk.lineFields ?? []).map((f) => (
+                <button key={f.name} type="button" className={bulkButton} onClick={f.open} title={`Apply ${f.name} - all products, a range, or every product with one value`}>
+                  <Hash className="h-4 w-4" /> {f.name}
+                </button>
+              ))}
             </>
           )}
           <Button variant="secondary" onClick={onClose} className="ml-2">
