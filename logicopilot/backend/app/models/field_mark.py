@@ -77,6 +77,9 @@ class FieldMark(Base, UUIDPrimaryKeyMixin, TimestampMixin):
     # FIELD_LABEL_OVERRIDES_BY_DOC_TYPE/BY_GROUP maps already show, unchanged - this is a NEW,
     # higher-priority source on top of those, not a replacement for them.
     display_label: Mapped[str | None] = mapped_column(Text, nullable=True)
+    # What this field MEANS in the Cargora party standard (app/core/party_standard.py) -
+    # "party.name", "customer.branch" ... None = not part of it. label_name is unchanged.
+    standard_key: Mapped[str | None] = mapped_column(String(40), nullable=True)
 
     # Admin-settable format check, purely client-side (same enforcement point the earlier
     # hand-coded checks already used - ExtractedField's onBeforeSave, and the document-approval

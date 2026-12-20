@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { branchSlNo } from "../../utils/partyStandard";
 import { ExcelSheetModal, ExcelSheetViewer, UnclassifiedExcelFiles } from "./ExcelPanels";
 import { HeldPasswordPanel } from "./HeldPasswordPanel";
 import { PrintPagesModal } from "./PrintPagesModal";
@@ -617,7 +618,8 @@ const FIELD_GROUPS_BY_DOC_TYPE: Record<string, { heading: string; labels: string
       labels: ["Currency_type", "Product Value", "total_quantity", "unit", "Gross Wt", "Gross Wt Unit"],
     },
     {
-      heading: "Party Details",
+      // "Party" - the party standard's name for the importer / exporter (app/core/party_standard.py).
+      heading: "Party",
       labels: [
         "shipper", "Shipper Address", "Sold By / Buyer Name", "Sold By / Buyer Name Address", "Consignee",
         "ERP Consignee Country", "ERP Consignee Name", "ERP Importer Address / Branch Code",
@@ -660,9 +662,12 @@ const FIELD_GROUPS_BY_DOC_TYPE: Record<string, { heading: string; labels: string
 // (e.g. "ERP Reference Mapping" holds both a computed field and a manual one), replacing that
 // origin split entirely. A field not listed in any group still renders, under a final "Other"
 // card, so nothing silently disappears.
+const CUSTOMER_HEADING = "Customer";
 const ADDITIONAL_DETAILS_GROUPS: { heading: string; labels: string[] }[] = [
   {
-    heading: "ERP Reference Mapping",
+    // The Customer (who hires and bills the broker - its quotation), party standard 20 Dec 2026.
+    // Was "ERP Reference Mapping".
+    heading: CUSTOMER_HEADING,
     labels: ["Quotation Name", "Erp Entry Name", "branch_name"],
   },
   // "ERP Quotation Address" (below) is NOT listed here - unlike every other field in this
@@ -4603,7 +4608,7 @@ export function JobRunPage() {
                       })}
                     </div>
 
-                    {heading === "ERP Reference Mapping" && quotationAddressOptions?.length ? (
+                    {heading === CUSTOMER_HEADING && quotationAddressOptions?.length ? (
                       (() => {
                         // Live, pre-save drafts (see liveErpEntryName/liveBranchName above) -
                         // previews as the operator picks, not only once each is saved.
@@ -4624,7 +4629,8 @@ export function JobRunPage() {
                         return (
                           <div className="mt-3">
                             <label className="mb-1 block text-xs font-medium text-slate-500 dark:text-slate-400">
-                              ERP Quotation Address
+                              {(job?.field_values ?? []).find((f) => f.label_name === "quotation_address")?.display_label?.trim() ||
+                                "Customer Address"}
                             </label>
                             <textarea
                               readOnly
@@ -9516,7 +9522,19 @@ function ExtractionReview({
                                   ))}
                                 </select>
                               )
-                              : undefined
+                              : fv.label_name === "ERP Importer Address / Branch Code" &&
+                                  branchSlNo(fv.corrected_value ?? fv.extracted_value)
+                                ? (
+                                  // The customs Branch Sl. No. inside the picked branch name
+                                  // ("CHENGALPATTU (0)" -> 0) - what the BE / Shipping Bill files.
+                                  <span
+                                    className="rounded bg-brand-50 px-1.5 py-0.5 text-[11px] font-medium text-brand-700"
+                                    title="Branch Sl. No. - the number customs files for this branch"
+                                  >
+                                    Branch Sl No {branchSlNo(fv.corrected_value ?? fv.extracted_value)}
+                                  </span>
+                                )
+                                : undefined
                         }
                       />
                     </div>

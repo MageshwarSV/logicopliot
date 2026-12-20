@@ -196,6 +196,9 @@ class CustomField(Base, UUIDPrimaryKeyMixin, TimestampMixin):
     # None (every field before this existed) falls back to whatever JobRunPage.tsx's own
     # hardcoded label-override maps already show, unchanged.
     display_label: Mapped[str | None] = mapped_column(Text, nullable=True)
+    # What this field MEANS in the Cargora party standard (app/core/party_standard.py) -
+    # "party.name", "customer.branch" ... None = not part of it. label_name is unchanged.
+    standard_key: Mapped[str | None] = mapped_column(String(40), nullable=True)
 
     # Mirrors FieldMark.validation_pattern/validation_uppercase/validation_message - see those
     # columns' own docstrings. Purely client-side, same as every format check already hand-

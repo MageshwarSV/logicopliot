@@ -6401,6 +6401,16 @@ def entry_values_and_rows(db: Session, job: Job) -> tuple[dict, dict]:
             values.setdefault(label, val)
     except Exception:  # noqa: BLE001 - details are extra columns; never stop an Excel for them
         logger.warning("party details not added for %s", job.id, exc_info=True)
+    # Any tenant: the customs Branch Sl. No. inside the picked Party Branch ("CHENGALPATTU (0)" ->
+    # "0"), for a column that wants the number (Live IMPEX ANNEXURE_C1 BranchSrNo). Only a column
+    # naming "Party Branch Sl No" reads it; never overwrites a real field (app/core/party_standard.py).
+    try:
+        from app.core.party_standard import branch_sl_no_values
+
+        for label, val in branch_sl_no_values(values).items():
+            values.setdefault(label, val)
+    except Exception:  # noqa: BLE001
+        logger.warning("branch sl no not added for %s", job.id, exc_info=True)
     # Never an exchange rate into any ERP - the ERP's own automation takes the day's rate.
     from app.core.erp_never_sent import strip_values
 

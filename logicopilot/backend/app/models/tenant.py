@@ -98,7 +98,9 @@ class Tenant(Base, UUIDPrimaryKeyMixin, TimestampMixin):
     # "template" = one copy per template (the original design, kept for existing tenants until
     # they are moved); "tenant" = ONE list for the whole tenant, shared by every template
     # (app/core/party_master.py). Set by the SaaS Admin.
-    party_master_scope: Mapped[str] = mapped_column(String(10), nullable=False, default="template",
+    # A tenant created from 21 Dec 2026 starts on one shared list (the party standard,
+    # app/core/party_standard.py); existing tenants keep what they have (server_default).
+    party_master_scope: Mapped[str] = mapped_column(String(10), nullable=False, default="tenant",
                                                     server_default="template")
 
     users: Mapped[list["User"]] = relationship(back_populates="tenant")
