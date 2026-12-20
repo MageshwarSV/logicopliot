@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type ReactNode } from "react";
 import { createPortal } from "react-dom";
-import { Check, FileText, Filter, Search, TableProperties, TextPen } from "lucide-react";
+import { Check, FileText, Filter, ListPlus, Search, TableProperties, TextPen, Trash2 } from "lucide-react";
 import * as jobsApi from "../../api/jobs";
 import { getMasterList, type MasterEntry } from "../../api/erpRules";
 import { BrandLogo } from "../../components/BrandLogo";
@@ -47,6 +47,8 @@ export function ProductTableView({
   bulk,
   reload,
   extraColumns,
+  onDeleteRow,
+  onInsertBelow,
 }: {
   jobRef: string;
   onClose: () => void;
@@ -79,6 +81,10 @@ export function ProductTableView({
    *  line" fields the table also carries - IGST Levy Sr No). */
   extraColumns?: { label: string; name: string }[];
   reload: () => Promise<void>;
+  /** The product card's own Delete and + Insert below, for any invoice's line (invoice id,
+   *  product number). Left out when the job can't be changed. */
+  onDeleteRow?: (invoiceId: string, n: number) => void;
+  onInsertBelow?: (invoiceId: string, n: number) => void;
 }) {
   // Which invoices are listed: "all" (the default) or one invoice's id.
   const multi = invoices.length > 1;
@@ -380,6 +386,9 @@ export function ProductTableView({
                     </th>
                   );
                 })}
+                {(onDeleteRow || onInsertBelow) && (
+                  <th className="sticky top-0 z-10 border-b border-l border-slate-200 bg-slate-50 px-3 py-2.5 text-xs font-semibold text-ink">Actions</th>
+                )}
               </tr>
             </thead>
             <tbody>
@@ -444,12 +453,39 @@ export function ProductTableView({
                         </td>
                       );
                     })}
+                    {(onDeleteRow || onInsertBelow) && (
+                      <td className="whitespace-nowrap border-b border-l border-slate-100 px-2 py-1">
+                        {onDeleteRow && (
+                          <button
+                            type="button"
+                            onClick={() => { confirmTyping(); onDeleteRow(r.inv, n); }}
+                            disabled={(invoices.find((i) => i.id === r.inv)?.lines.length ?? 0) < 2}
+                            title={`Delete product ${n}${multi ? ` of ${r.invLabel}` : ""}`}
+                            aria-label={`Delete product ${n}`}
+                            className="rounded-md p-1.5 text-slate-400 hover:bg-rose-50 hover:text-rose-600 disabled:opacity-30"
+                          >
+                            <Trash2 className="h-4 w-4" />
+                          </button>
+                        )}
+                        {onInsertBelow && (
+                          <button
+                            type="button"
+                            onClick={() => { confirmTyping(); onInsertBelow(r.inv, n); }}
+                            title={`Insert product lines below product ${n}${multi ? ` of ${r.invLabel}` : ""}`}
+                            aria-label={`Insert below product ${n}`}
+                            className="rounded-md p-1.5 text-slate-400 hover:bg-brand-50 hover:text-brand-600"
+                          >
+                            <ListPlus className="h-4 w-4" />
+                          </button>
+                        )}
+                      </td>
+                    )}
                   </tr>
                 );
               })}
               {pageRows.length === 0 && (
                 <tr>
-                  <td colSpan={listColumns.length + (showInvoice ? 3 : 2)} className="px-6 py-10 text-center text-sm text-slate-500">
+                  <td colSpan={listColumns.length + (showInvoice ? 3 : 2) + (onDeleteRow || onInsertBelow ? 1 : 0)} className="px-6 py-10 text-center text-sm text-slate-500">
                     No product matches {query.trim() ? `"${query.trim()}"` : ""} {filter !== "all" ? `(${filterLabels[filter]})` : ""}
                   </td>
                 </tr>

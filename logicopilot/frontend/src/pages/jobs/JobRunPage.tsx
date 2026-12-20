@@ -2819,10 +2819,11 @@ export function JobRunPage() {
       actions={
         <div className="flex items-center gap-3">
           {activeTab === "extraction" && !isAdditionalDetailsActive && activeProductCount > 1 && (
-            <Button variant="secondary" onClick={() => setProductTableOpen(true)}
-              title="All products of this document in one table, to correct them quickly">
+            <Button variant="primary" onClick={() => setProductTableOpen(true)}
+              title="New: all products of every invoice in one table, to correct them quickly">
               <LayersIcon className="h-4 w-4" />
               Product Table
+              <span className="rounded-full bg-accent-500 px-1.5 py-0.5 text-[10px] font-bold uppercase leading-none tracking-wide text-white">New</span>
             </Button>
           )}
           {/* Print from any step - operators print while reviewing, not only on Document Capture. */}
@@ -8379,7 +8380,10 @@ function ExtractionReview({
   // null = at the end; a number = directly after that product. undefined = closed.
   const [addAfter, setAddAfter] = useState<number | null | undefined>(undefined);
   const [addCount, setAddCount] = useState("1");
-  const handleDeleteRow = async (rowIndex: number) => {
+  // The Product Table can delete / insert on any invoice of the job (docId); the card works on
+  // the open one.
+  const [addDocId, setAddDocId] = useState<string | null>(null);
+  const handleDeleteRow = async (rowIndex: number, docId?: string) => {
     if (!active) return;
     if (
       !window.confirm(
@@ -8392,7 +8396,7 @@ function ExtractionReview({
     }
     setDeletingRow(rowIndex);
     try {
-      await jobsApi.deleteJobDocumentRow(jobId, active.id, rowIndex);
+      await jobsApi.deleteJobDocumentRow(jobId, docId ?? active.id, rowIndex);
       await reload();
     } catch (err) {
       if (axios.isAxiosError(err)) {
@@ -8410,7 +8414,8 @@ function ExtractionReview({
   // the whole document to chase them costs a call, takes minutes, and may lose lines it found
   // the first time. The new line is added EMPTY at the end, with the same boxes the lines
   // already there carry, for the operator to type into.
-  const openAddRows = (afterRow?: number) => {
+  const openAddRows = (afterRow?: number, docId?: string) => {
+    setAddDocId(docId ?? null);
     setAddAfter(afterRow ?? null);
     setAddCount("1");
   };
@@ -8421,7 +8426,7 @@ function ExtractionReview({
     if (!Number.isFinite(count) || count < 1) return;
     setAddingRow(true);
     try {
-      await jobsApi.addJobDocumentRow(jobId, active.id, { afterRow: addAfter, count });
+      await jobsApi.addJobDocumentRow(jobId, addDocId ?? active.id, { afterRow: addAfter, count });
       await reload();
       // New lines are no use if the list is still cut off at "Show more".
       setShownProducts((n) => Math.max(n, lineRows.length + count));
@@ -8443,6 +8448,16 @@ function ExtractionReview({
   // "Combine fields" modal entirely (confirmed with the user) - saving there recomputes this
   // job immediately too, via the jobId passed below, so the change is visible right away.
   const [compositeOpen, setCompositeOpen] = useState(false);
+  // The open invoice's own products, for the Combined Description window's Live Preview: each
+  // line's values by field name (its own boxes and the looked-up ones - CTH, Dump CTH ...).
+  const previewLines = useMemo(
+    () => lineRows.map(([n, cells]) => {
+      const out: Record<string, string> = {};
+      for (const fv of [...(lookedUpByRow.get(n) ?? []), ...cells]) out[fv.label_name] = fv.value ?? "";
+      return out;
+    }),
+    [lineRows, lookedUpByRow],
+  );
   // The Combined Description builder offers EXACTLY the boxes of a product card - same fields,
   // same order, same names as the operator sees them (the document's line fields in the
   // template / Screen Designer order, then the looked-up ones like Customer Part Code and CTH).
@@ -9635,6 +9650,7 @@ function ExtractionReview({
         jobBranch={jobErpBranch}
         jobId={jobId}
         productCount={lineRows.length}
+        previewLines={previewLines}
         fieldName={compositeFieldNamer(job)}
         cardFields={compositeCardFields}
         onSaved={() => { void reload(); }}
@@ -9652,6 +9668,8 @@ function ExtractionReview({
           readOnly={readOnly}
           isFlagged={(fv) => missingRequiredIds.has(fv.id) || !!erpFixIds?.has(fv.id)}
           renderCard={renderProductCard}
+          onDeleteRow={readOnly ? undefined : (inv, n) => void handleDeleteRow(n, inv)}
+          onInsertBelow={readOnly ? undefined : (inv, n) => openAddRows(n, inv)}
           extraColumns={tableLineColumns}
           bulk={{
             pqu: openBulk(() => setUnitsOpen(true)),
