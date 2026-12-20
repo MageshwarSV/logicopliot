@@ -2,6 +2,8 @@ import { useMemo, useState } from "react";
 import axios from "axios";
 import * as jobsApi from "../../api/jobs";
 import type { JobFieldValue } from "../../types/jobs";
+import { ListOrdered, Ruler, Trash2 } from "lucide-react";
+import { BulkChoice, BulkHeader, BulkHint, BulkStep, BulkSuccess } from "./BulkUpdateParts";
 import { Modal } from "../../components/ui/Modal";
 import { Button } from "../../components/ui/Button";
 import { Input } from "../../components/ui/Input";
@@ -203,50 +205,23 @@ export function ProductQuantityUnitsModal({ open, onClose, lineRows, onApplied }
   return (
     <Modal open={open} onClose={handleClose} title="Bulk Update PQU" maxWidth="max-w-2xl">
       <div className="flex flex-col gap-5">
-        {unitFieldLabel && (
-          <p className="text-sm text-slate-500 dark:text-slate-400">
-            Sets <span className="font-medium text-slate-700 dark:text-slate-200">{unitFieldLabel}</span> across
-            this document's product lines.
-          </p>
-        )}
-        <p className="text-xs font-medium text-slate-500 dark:text-slate-400">
-          Job Product Detail · {totalProducts} product{totalProducts === 1 ? "" : "s"}
-        </p>
+        <BulkHeader icon={<Ruler className="h-5 w-5" />} field={unitFieldLabel ?? "Product Quantity Unit"} count={totalProducts} />
         {error && <Alert>{error}</Alert>}
-        {successMsg && (
-          <div className="flex items-center gap-2 rounded-lg border border-emerald-200 bg-emerald-50 px-3 py-2 text-sm text-emerald-700 dark:border-emerald-500/20 dark:bg-emerald-500/10 dark:text-emerald-300">
-            <span>✅</span> {successMsg}
-          </div>
-        )}
+        {successMsg && <BulkSuccess>{successMsg}</BulkSuccess>}
 
         {mode === "choice" && (
           <div className="grid gap-3 sm:grid-cols-2">
-            <button
-              type="button"
-              onClick={() => { setError(null); setSuccessMsg(null); setMode("all"); }}
-              className="flex flex-col items-start gap-1 rounded-lg border border-slate-200 p-4 text-left hover:border-teal-300 hover:bg-teal-50 dark:border-slate-700 dark:hover:border-teal-500/40 dark:hover:bg-teal-500/10"
-            >
-              <span className="font-medium text-slate-800 dark:text-slate-100">Apply for All Products</span>
-              <span className="text-xs text-slate-500 dark:text-slate-400">
-                One unit, set on every product line at once.
-              </span>
-            </button>
-            <button
-              type="button"
-              onClick={() => { setError(null); setSuccessMsg(null); setMode("selected"); }}
-              className="flex flex-col items-start gap-1 rounded-lg border border-slate-200 p-4 text-left hover:border-teal-300 hover:bg-teal-50 dark:border-slate-700 dark:hover:border-teal-500/40 dark:hover:bg-teal-500/10"
-            >
-              <span className="font-medium text-slate-800 dark:text-slate-100">Apply for Selected Products</span>
-              <span className="text-xs text-slate-500 dark:text-slate-400">
-                Different units for different product ranges, by their position (e.g. products
-                1-10 get PCS, 11-20 get BOX).
-              </span>
-            </button>
+            <BulkChoice icon={<Ruler className="h-4 w-4" />} title="All products" text="One unit, set on every product line at once."
+              onClick={() => { setError(null); setSuccessMsg(null); setMode("all"); }} />
+            <BulkChoice icon={<ListOrdered className="h-4 w-4" />} title="Selected products"
+              text="Different units for product ranges, by their number - e.g. 1-10 get PCS, 11-20 get BOX."
+              onClick={() => { setError(null); setSuccessMsg(null); setMode("selected"); }} />
           </div>
         )}
 
         {mode === "all" && (
           <div className="flex flex-col gap-4">
+            <BulkStep title="All products" onBack={() => setMode("choice")} disabled={saving} />
             <Input
               label="Unit"
               value={allValue}
@@ -254,8 +229,7 @@ export function ProductQuantityUnitsModal({ open, onClose, lineRows, onApplied }
               placeholder="e.g. PCS"
               autoFocus
             />
-            <div className="flex justify-between gap-2 border-t border-slate-100 pt-4 dark:border-slate-800">
-              <Button variant="secondary" onClick={() => setMode("choice")} disabled={saving}>← Back</Button>
+            <div className="flex justify-end gap-2 border-t border-slate-100 pt-4">
               <Button onClick={applyAll} isLoading={saving}>Apply</Button>
             </div>
           </div>
@@ -263,14 +237,15 @@ export function ProductQuantityUnitsModal({ open, onClose, lineRows, onApplied }
 
         {mode === "selected" && (
           <div className="flex flex-col gap-4">
-            <p className="text-xs text-slate-500 dark:text-slate-400">
+            <BulkStep title="Selected products" onBack={() => setMode("choice")} disabled={saving} />
+            <BulkHint>
               From Count / To Count is each product's own position - the same number on its
               "Product N" card - not its Item Quantity. Ranges can't touch: use 1-10 then 11-20,
               not 1-10 then 10-20.
-            </p>
-            <div className="overflow-x-auto rounded-lg border border-slate-200 dark:border-slate-700">
+            </BulkHint>
+            <div className="overflow-x-auto rounded-xl border border-slate-200">
               <table className="w-full text-sm">
-                <thead className="bg-slate-50 text-xs uppercase tracking-wide text-slate-500 dark:bg-slate-800/50 dark:text-slate-400">
+                <thead className="bg-brand-50 text-xs uppercase tracking-wide text-brand-700">
                   <tr>
                     <th className="px-3 py-2 text-left">From Count</th>
                     <th className="px-3 py-2 text-left">To Count</th>
@@ -278,7 +253,7 @@ export function ProductQuantityUnitsModal({ open, onClose, lineRows, onApplied }
                     <th className="px-3 py-2 text-left" />
                   </tr>
                 </thead>
-                <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
+                <tbody className="divide-y divide-slate-100">
                   {ranges.map((r) => (
                     <tr key={r.id}>
                       <td className="px-3 py-2">
@@ -287,7 +262,7 @@ export function ProductQuantityUnitsModal({ open, onClose, lineRows, onApplied }
                           value={r.from}
                           onChange={(e) => updateRange(r.id, { from: e.target.value })}
                           placeholder="1"
-                          className="w-24 rounded-lg border border-slate-200 bg-white px-2 py-1.5 text-sm dark:border-slate-700 dark:bg-slate-900"
+                          className="w-24 rounded-lg border border-slate-200 bg-white px-2 py-1.5 text-sm outline-none focus:border-brand-500 focus:ring-2 focus:ring-brand-100"
                         />
                       </td>
                       <td className="px-3 py-2">
@@ -296,7 +271,7 @@ export function ProductQuantityUnitsModal({ open, onClose, lineRows, onApplied }
                           value={r.to}
                           onChange={(e) => updateRange(r.id, { to: e.target.value })}
                           placeholder="10"
-                          className="w-24 rounded-lg border border-slate-200 bg-white px-2 py-1.5 text-sm dark:border-slate-700 dark:bg-slate-900"
+                          className="w-24 rounded-lg border border-slate-200 bg-white px-2 py-1.5 text-sm outline-none focus:border-brand-500 focus:ring-2 focus:ring-brand-100"
                         />
                       </td>
                       <td className="px-3 py-2">
@@ -305,7 +280,7 @@ export function ProductQuantityUnitsModal({ open, onClose, lineRows, onApplied }
                           value={r.unit}
                           onChange={(e) => updateRange(r.id, { unit: e.target.value })}
                           placeholder="PCS"
-                          className="w-28 rounded-lg border border-slate-200 bg-white px-2 py-1.5 text-sm dark:border-slate-700 dark:bg-slate-900"
+                          className="w-28 rounded-lg border border-slate-200 bg-white px-2 py-1.5 text-sm outline-none focus:border-brand-500 focus:ring-2 focus:ring-brand-100"
                         />
                       </td>
                       <td className="px-3 py-2">
@@ -313,10 +288,10 @@ export function ProductQuantityUnitsModal({ open, onClose, lineRows, onApplied }
                           type="button"
                           onClick={() => removeRange(r.id)}
                           disabled={ranges.length === 1}
-                          className="rounded p-1 text-red-500 hover:bg-red-50 disabled:opacity-30 dark:hover:bg-red-500/10"
+                          className="rounded-lg p-1.5 text-slate-400 hover:bg-rose-50 hover:text-rose-600 disabled:opacity-30"
                           title="Remove row"
                         >
-                          🗑
+                          <Trash2 className="h-4 w-4" />
                         </button>
                       </td>
                     </tr>
@@ -325,8 +300,7 @@ export function ProductQuantityUnitsModal({ open, onClose, lineRows, onApplied }
               </table>
             </div>
             <Button variant="secondary" size="sm" onClick={addRange} className="self-start">+ Add Row</Button>
-            <div className="flex justify-between gap-2 border-t border-slate-100 pt-4 dark:border-slate-800">
-              <Button variant="secondary" onClick={() => setMode("choice")} disabled={saving}>← Back</Button>
+            <div className="flex justify-end gap-2 border-t border-slate-100 pt-4">
               <Button onClick={applySelected} isLoading={saving}>Apply</Button>
             </div>
           </div>
