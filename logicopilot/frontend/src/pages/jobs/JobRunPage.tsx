@@ -9574,12 +9574,14 @@ function ExtractionReview({
         onClose={() => setUnitsOpen(false)}
         lineRows={lineRows}
         onApplied={reload}
+        jobRef={job.reference}
       />
       <ApplyCountryModal
         open={countryOpen}
         onClose={() => setCountryOpen(false)}
         lineRows={lineRows}
         onApplied={reload}
+        jobRef={job.reference}
       />
       <ApplyCthModal
         open={cthOpen}
@@ -9587,6 +9589,7 @@ function ExtractionReview({
         cthRows={lookedUpByRow}
         tariffOn={Boolean(job.customs_tariff_on)}
         onApplied={reload}
+        jobRef={job.reference}
       />
       {insurancePopup && (
         <InsuranceCertificatePopup

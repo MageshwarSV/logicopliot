@@ -2,12 +2,11 @@ import { useMemo, useState } from "react";
 import axios from "axios";
 import * as jobsApi from "../../api/jobs";
 import type { JobFieldValue } from "../../types/jobs";
-import { ListOrdered, Ruler, Trash2 } from "lucide-react";
-import { BulkChoice, BulkHeader, BulkHint, BulkStep, BulkSuccess } from "./BulkUpdateParts";
-import { Modal } from "../../components/ui/Modal";
+import { Box, Layers, Ruler, Share2, Trash2 } from "lucide-react";
+import { BulkHint, BulkModal } from "./BulkUpdateParts";
+import { DataTable } from "../../components/ui/DataTable";
 import { Button } from "../../components/ui/Button";
-import { Input } from "../../components/ui/Input";
-import { Alert } from "../../components/ui/Alert";
+import { Input, Select } from "../../components/ui/Input";
 
 // Bulk-set a per-row "unit" field (PCS/BOX/KG/...) across some or all of a document's product
 // lines in one go, instead of typing it 36 times. Reuses correctFieldValue - the exact same
@@ -43,10 +42,14 @@ interface Props {
   lineRows: [number, JobFieldValue[]][];
   /** Parent's own full-job refetch, called once after a successful apply. */
   onApplied: () => Promise<void>;
+  /** The job's number, shown as the document line. */
+  jobRef?: string;
 }
 
-export function ProductQuantityUnitsModal({ open, onClose, lineRows, onApplied }: Props) {
-  const [mode, setMode] = useState<"choice" | "all" | "selected">("choice");
+export function ProductQuantityUnitsModal({ open, onClose, lineRows, onApplied, jobRef }: Props) {
+  const [mode, setMode] = useState<"all" | "selected" | "byUnit">("all");
+  // By Existing Unit: each unit on this document -> the unit it should become.
+  const [changeTo, setChangeTo] = useState<Record<string, string>>({});
   const [allValue, setAllValue] = useState("");
   const [ranges, setRanges] = useState<RangeRow[]>([newRangeRow()]);
   const [saving, setSaving] = useState(false);
@@ -66,7 +69,8 @@ export function ProductQuantityUnitsModal({ open, onClose, lineRows, onApplied }
   const totalProducts = lineRows.length;
 
   function reset() {
-    setMode("choice");
+    setMode("all");
+    setChangeTo({});
     setAllValue("");
     setRanges([newRangeRow()]);
     setError(null);
@@ -202,110 +206,137 @@ export function ProductQuantityUnitsModal({ open, onClose, lineRows, onApplied }
     );
   }
 
+  // The unit field's own list of choices, when the template gives one ("PCS: Pieces" or "PCS").
+  const unitOptions = useMemo(() => {
+    for (const [, cells] of lineRows) {
+      const fv = findUnitField(cells);
+      if (fv?.fixed_options?.length) {
+        return fv.fixed_options.map((o) => {
+          const k = o.indexOf(":");
+          return k === -1 ? { value: o.trim(), label: o.trim() } : { value: o.slice(0, k).trim(), label: `${o.slice(0, k).trim()} - ${o.slice(k + 1).trim()}` };
+        });
+      }
+    }
+    return null;
+  }, [lineRows]);
+  const unitBoxes = useMemo(
+    () => lineRows.map(([, cells]) => findUnitField(cells)).filter((fv): fv is JobFieldValue => !!fv),
+    [lineRows],
+  );
+  const unitGroups = useMemo(() => {
+    const by = new Map<string, string[]>();
+    for (const fv of unitBoxes) {
+      const k = (fv.value ?? "").trim();
+      by.set(k, [...(by.get(k) ?? []), fv.id]);
+    }
+    return [...by.entries()]
+      .map(([unit, ids]) => ({ unit, ids }))
+      .sort((a, b) => b.ids.length - a.ids.length || a.unit.localeCompare(b.unit));
+  }, [unitBoxes]);
+  const pending = unitGroups.reduce((n, g) => {
+    const v = (changeTo[g.unit] ?? "").trim();
+    return v && v !== g.unit ? n + g.ids.length : n;
+  }, 0);
+  async function applyByUnit() {
+    const updates: { id: string; value: string }[] = [];
+    for (const g of unitGroups) {
+      const value = (changeTo[g.unit] ?? "").trim();
+      if (!value || value === g.unit) continue;
+      for (const id of g.ids) updates.push({ id, value });
+    }
+    if (!updates.length) {
+      setError("Give a new unit beside at least one unit.");
+      return;
+    }
+    await runApply(updates, `Unit changed on ${updates.length} product${updates.length === 1 ? "" : "s"}.`);
+    setChangeTo({});
+  }
+
+  const unitInput = (id: string, label: string, value: string, onChange: (v: string) => void, placeholder: string) =>
+    unitOptions ? (
+      <Select label={label} id={id} value={value} onChange={(e) => onChange(e.target.value)}>
+        <option value="">{placeholder}</option>
+        {unitOptions.map((o) => (
+          <option key={o.value} value={o.value}>{o.label}</option>
+        ))}
+      </Select>
+    ) : (
+      <Input label={label} id={id} value={value} onChange={(e) => onChange(e.target.value)} placeholder={placeholder} />
+    );
+
+  const panel = {
+    all: { icon: <Box className="h-5 w-5" />, title: "Apply for All Products", text: `Set one unit for all ${totalProducts} products in this document.` },
+    selected: { icon: <Layers className="h-5 w-5" />, title: "Apply by Selection (Range)", text: "Give product number ranges their own unit - e.g. 1-10 get PCS, 11-20 get BOX." },
+    byUnit: { icon: <Share2 className="h-5 w-5" />, title: "Change by Existing Unit", text: "Each unit in this document with its product count - give a new one beside any of them." },
+  }[mode];
+
   return (
-    <Modal open={open} onClose={handleClose} title="Bulk Update PQU" maxWidth="max-w-2xl">
-      <div className="flex flex-col gap-5">
-        <BulkHeader icon={<Ruler className="h-5 w-5" />} field={unitFieldLabel ?? "Product Quantity Unit"} count={totalProducts} />
-        {error && <Alert>{error}</Alert>}
-        {successMsg && <BulkSuccess>{successMsg}</BulkSuccess>}
+    <BulkModal
+      open={open}
+      onClose={handleClose}
+      icon={<Ruler className="h-6 w-6" />}
+      title="Bulk Update PQU (Unit)"
+      subtitle={`Update the ${unitFieldLabel ?? "unit"} for products in this document.`}
+      jobRef={jobRef}
+      total={totalProducts}
+      tabs={[
+        { key: "all", label: "All Products", icon: <Box className="h-4 w-4" /> },
+        { key: "selected", label: "By Selection (Range)", icon: <Layers className="h-4 w-4" /> },
+        { key: "byUnit", label: "By Existing Unit", icon: <Share2 className="h-4 w-4" /> },
+      ]}
+      tab={mode}
+      onTab={(k) => { setError(null); setSuccessMsg(null); setMode(k); }}
+      panelIcon={panel.icon}
+      panelTitle={panel.title}
+      panelText={panel.text}
+      error={error}
+      success={successMsg}
+      applyLabel={mode === "byUnit" && pending ? `Apply Unit to ${pending}` : "Apply Unit"}
+      onApply={() => void (mode === "all" ? applyAll() : mode === "selected" ? applySelected() : applyByUnit())}
+      applying={saving}
+      applyDisabled={mode === "byUnit" && !pending}
+    >
+      {mode === "all" && unitInput("pqu-all", "Unit (PQU) *", allValue, setAllValue, "Select unit (e.g. PCS)")}
 
-        {mode === "choice" && (
-          <div className="grid gap-3 sm:grid-cols-2">
-            <BulkChoice icon={<Ruler className="h-4 w-4" />} title="All products" text="One unit, set on every product line at once."
-              onClick={() => { setError(null); setSuccessMsg(null); setMode("all"); }} />
-            <BulkChoice icon={<ListOrdered className="h-4 w-4" />} title="Selected products"
-              text="Different units for product ranges, by their number - e.g. 1-10 get PCS, 11-20 get BOX."
-              onClick={() => { setError(null); setSuccessMsg(null); setMode("selected"); }} />
-          </div>
-        )}
+      {mode === "selected" && (
+        <div className="flex flex-col gap-3">
+          <BulkHint>
+            From / To is each product's own number - the same as on its "Product N" card - not its
+            Item Quantity. Ranges can't touch: use 1-10 then 11-20, not 1-10 then 10-20.
+          </BulkHint>
+          {ranges.map((r) => (
+            <div key={r.id} className="grid grid-cols-1 items-end gap-2 sm:grid-cols-[1fr_1fr_3fr_auto]">
+              <Input label="From" id={`pqu-from-${r.id}`} type="number" value={r.from}
+                onChange={(e) => updateRange(r.id, { from: e.target.value })} placeholder="1" />
+              <Input label="To" id={`pqu-to-${r.id}`} type="number" value={r.to}
+                onChange={(e) => updateRange(r.id, { to: e.target.value })} placeholder="10" />
+              {unitInput(`pqu-unit-${r.id}`, "Unit", r.unit, (unit) => updateRange(r.id, { unit }), "PCS")}
+              <button type="button" onClick={() => removeRange(r.id)} disabled={ranges.length === 1} title="Remove this range"
+                className="mb-1 rounded-lg p-2 text-slate-400 hover:bg-rose-50 hover:text-rose-600 disabled:opacity-30">
+                <Trash2 className="h-4 w-4" />
+              </button>
+            </div>
+          ))}
+          <Button variant="secondary" size="sm" onClick={addRange} className="self-start">+ Add range</Button>
+        </div>
+      )}
 
-        {mode === "all" && (
-          <div className="flex flex-col gap-4">
-            <BulkStep title="All products" onBack={() => setMode("choice")} disabled={saving} />
-            <Input
-              label="Unit"
-              value={allValue}
-              onChange={(e) => setAllValue(e.target.value)}
-              placeholder="e.g. PCS"
-              autoFocus
-            />
-            <div className="flex justify-end gap-2 border-t border-slate-100 pt-4">
-              <Button onClick={applyAll} isLoading={saving}>Apply</Button>
-            </div>
-          </div>
-        )}
-
-        {mode === "selected" && (
-          <div className="flex flex-col gap-4">
-            <BulkStep title="Selected products" onBack={() => setMode("choice")} disabled={saving} />
-            <BulkHint>
-              From Count / To Count is each product's own position - the same number on its
-              "Product N" card - not its Item Quantity. Ranges can't touch: use 1-10 then 11-20,
-              not 1-10 then 10-20.
-            </BulkHint>
-            <div className="overflow-x-auto rounded-xl border border-slate-200">
-              <table className="w-full text-sm">
-                <thead className="bg-brand-50 text-xs uppercase tracking-wide text-brand-700">
-                  <tr>
-                    <th className="px-3 py-2 text-left">From Count</th>
-                    <th className="px-3 py-2 text-left">To Count</th>
-                    <th className="px-3 py-2 text-left">Unit</th>
-                    <th className="px-3 py-2 text-left" />
-                  </tr>
-                </thead>
-                <tbody className="divide-y divide-slate-100">
-                  {ranges.map((r) => (
-                    <tr key={r.id}>
-                      <td className="px-3 py-2">
-                        <input
-                          type="number"
-                          value={r.from}
-                          onChange={(e) => updateRange(r.id, { from: e.target.value })}
-                          placeholder="1"
-                          className="w-24 rounded-lg border border-slate-200 bg-white px-2 py-1.5 text-sm outline-none focus:border-brand-500 focus:ring-2 focus:ring-brand-100"
-                        />
-                      </td>
-                      <td className="px-3 py-2">
-                        <input
-                          type="number"
-                          value={r.to}
-                          onChange={(e) => updateRange(r.id, { to: e.target.value })}
-                          placeholder="10"
-                          className="w-24 rounded-lg border border-slate-200 bg-white px-2 py-1.5 text-sm outline-none focus:border-brand-500 focus:ring-2 focus:ring-brand-100"
-                        />
-                      </td>
-                      <td className="px-3 py-2">
-                        <input
-                          type="text"
-                          value={r.unit}
-                          onChange={(e) => updateRange(r.id, { unit: e.target.value })}
-                          placeholder="PCS"
-                          className="w-28 rounded-lg border border-slate-200 bg-white px-2 py-1.5 text-sm outline-none focus:border-brand-500 focus:ring-2 focus:ring-brand-100"
-                        />
-                      </td>
-                      <td className="px-3 py-2">
-                        <button
-                          type="button"
-                          onClick={() => removeRange(r.id)}
-                          disabled={ranges.length === 1}
-                          className="rounded-lg p-1.5 text-slate-400 hover:bg-rose-50 hover:text-rose-600 disabled:opacity-30"
-                          title="Remove row"
-                        >
-                          <Trash2 className="h-4 w-4" />
-                        </button>
-                      </td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            </div>
-            <Button variant="secondary" size="sm" onClick={addRange} className="self-start">+ Add Row</Button>
-            <div className="flex justify-end gap-2 border-t border-slate-100 pt-4">
-              <Button onClick={applySelected} isLoading={saving}>Apply</Button>
-            </div>
-          </div>
-        )}
-      </div>
-    </Modal>
+      {mode === "byUnit" && (
+        <DataTable<{ unit: string; ids: string[] }>
+          rows={unitGroups}
+          keyFor={(g) => g.unit || "(none)"}
+          emptyMessage="No product on this document has a unit box."
+          columns={[
+            { header: "Unit in this document", render: (g) => g.unit || <span className="text-slate-400">No unit yet</span> },
+            { header: "Products", render: (g) => g.ids.length },
+            {
+              header: "Change to",
+              render: (g) => unitInput(`pqu-to-${g.unit || "none"}`, "New unit", changeTo[g.unit] ?? "",
+                (v) => setChangeTo((m) => ({ ...m, [g.unit]: v })), "keep as it is"),
+            },
+          ]}
+        />
+      )}
+    </BulkModal>
   );
 }

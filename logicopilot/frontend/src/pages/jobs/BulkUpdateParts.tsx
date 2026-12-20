@@ -1,88 +1,184 @@
-import type { ReactNode } from "react";
-import { ArrowLeft, CheckCircle2, ChevronRight } from "lucide-react";
+import { useEffect, type ReactNode } from "react";
+import { createPortal } from "react-dom";
+import { Check, CheckCircle2, FileText, X } from "lucide-react";
+import { Alert } from "../../components/ui/Alert";
+import { Button } from "../../components/ui/Button";
 
-/** The shared look of the products' bulk-update windows (Bulk Update PQU, Apply CTH, Apply
- *  Country): a brand strip saying what changes and on how many products, the ways to do it as
- *  cards, a titled step with Back, and a success note. Look only - each window keeps its own
- *  rules for what it saves. */
-
-export function BulkHeader({ icon, field, count, note }: {
+/** The products' bulk-update window (Bulk Update PQU, Apply CTH, Apply Country): one window with
+ *  a brand header (icon, title, what it does), the job and its product count, three tabs - All
+ *  Products | By Selection (Range) | By Existing <value> - the picked tab's panel, and Cancel /
+ *  Apply. Look only: each window keeps its own rules for what it saves; Apply runs the open
+ *  tab's own apply. Drawn over everything, the Product Table popup included. */
+export interface BulkTab<K extends string> {
+  key: K;
+  label: string;
   icon: ReactNode;
-  /** The field being changed, as the screen names it. */
-  field: string;
-  count: number;
-  /** An extra rule worth knowing before applying (e.g. only tariff codes accepted). */
-  note?: string;
-}) {
-  return (
-    <div className="flex items-center gap-4 rounded-xl border border-brand-100 bg-gradient-to-r from-brand-50 to-white px-4 py-3">
-      <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-lg bg-brand-600 text-white shadow-sm">
-        {icon}
-      </span>
-      <div className="min-w-0 flex-1">
-        <p className="text-sm text-slate-600">
-          Updates <span className="font-semibold text-brand-700">{field}</span> on this invoice's products
-        </p>
-        {note && <p className="mt-0.5 text-xs text-slate-500">{note}</p>}
-      </div>
-      <span className="shrink-0 rounded-full bg-white px-3 py-1 text-xs font-semibold text-brand-700 ring-1 ring-brand-200">
-        {count} product{count === 1 ? "" : "s"}
-      </span>
-    </div>
-  );
 }
 
-export function BulkChoice({ icon, title, text, onClick }: {
+export function BulkModal<K extends string>({
+  open,
+  onClose,
+  icon,
+  title,
+  subtitle,
+  jobRef,
+  total,
+  tabs,
+  tab,
+  onTab,
+  panelIcon,
+  panelTitle,
+  panelText,
+  error,
+  success,
+  applyLabel,
+  onApply,
+  applying,
+  applyDisabled,
+  children,
+}: {
+  open: boolean;
+  onClose: () => void;
   icon: ReactNode;
   title: string;
-  text: string;
-  onClick: () => void;
+  subtitle: string;
+  jobRef?: string;
+  total: number;
+  tabs: BulkTab<K>[];
+  tab: K;
+  onTab: (k: K) => void;
+  panelIcon: ReactNode;
+  panelTitle: string;
+  panelText: string;
+  error?: string | null;
+  success?: string | null;
+  applyLabel: string;
+  onApply: () => void;
+  applying?: boolean;
+  applyDisabled?: boolean;
+  children: ReactNode;
 }) {
-  return (
-    <button
-      type="button"
-      onClick={onClick}
-      className="group flex h-full flex-col items-start gap-3 rounded-xl border border-slate-200 bg-white p-4 text-left shadow-sm transition-all hover:-translate-y-0.5 hover:border-brand-300 hover:bg-brand-50/60 hover:shadow-md"
-    >
-      <span className="flex h-9 w-9 items-center justify-center rounded-lg bg-brand-100 text-brand-600 transition-colors group-hover:bg-brand-600 group-hover:text-white">
-        {icon}
-      </span>
-      <span className="flex w-full items-center justify-between gap-2 text-sm font-semibold text-ink">
-        {title}
-        <ChevronRight className="h-4 w-4 text-slate-300 transition-colors group-hover:text-brand-600" />
-      </span>
-      <span className="text-xs leading-relaxed text-slate-500">{text}</span>
-    </button>
-  );
-}
+  useEffect(() => {
+    if (!open) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape" && !applying) {
+        e.stopPropagation();
+        onClose();
+      }
+    };
+    window.addEventListener("keydown", onKey, true);
+    return () => window.removeEventListener("keydown", onKey, true);
+  }, [open, applying, onClose]);
+  if (!open) return null;
 
-/** The top of a step: Back to the choices, and which way was picked. */
-export function BulkStep({ title, onBack, disabled }: { title: string; onBack: () => void; disabled?: boolean }) {
-  return (
-    <div className="flex items-center gap-3">
-      <button
-        type="button"
-        onClick={onBack}
-        disabled={disabled}
-        className="inline-flex items-center gap-1 rounded-lg px-2 py-1 text-xs font-medium text-slate-500 hover:bg-slate-100 hover:text-ink disabled:opacity-50"
+  return createPortal(
+    <div className="fixed inset-0 z-50 flex items-start justify-center p-4 sm:items-center">
+      <div className="absolute inset-0 bg-slate-900/50 backdrop-blur-sm" onClick={applying ? undefined : onClose} aria-hidden="true" />
+      <div
+        role="dialog"
+        aria-modal="true"
+        aria-label={title}
+        className="relative flex max-h-[calc(100vh-2rem)] w-full max-w-3xl flex-col overflow-hidden rounded-2xl bg-white shadow-xl"
       >
-        <ArrowLeft className="h-3.5 w-3.5" /> Back
-      </button>
-      <span className="text-sm font-semibold text-brand-700">{title}</span>
-    </div>
+        {/* Header */}
+        <div className="flex shrink-0 items-center gap-4 border-b border-slate-100 bg-gradient-to-r from-white via-white to-brand-50 px-6 py-5">
+          <span className="flex h-12 w-12 shrink-0 items-center justify-center rounded-xl bg-brand-100 text-brand-600">{icon}</span>
+          <div className="min-w-0 flex-1">
+            <h2 className="text-xl font-semibold text-ink">{title}</h2>
+            <p className="text-sm text-slate-500">{subtitle}</p>
+          </div>
+          <button
+            type="button"
+            onClick={onClose}
+            disabled={applying}
+            aria-label="Close"
+            className="rounded-lg p-2 text-slate-500 hover:bg-slate-100 hover:text-ink disabled:opacity-50"
+          >
+            <X className="h-5 w-5" />
+          </button>
+        </div>
+
+        <div className="flex min-h-0 flex-1 flex-col gap-5 overflow-y-auto px-6 py-5">
+          {/* Which job, how many products */}
+          <div className="flex flex-wrap items-center gap-4 rounded-xl bg-brand-50/70 px-4 py-2.5 text-sm">
+            {jobRef && (
+              <>
+                <span className="inline-flex items-center gap-2 text-slate-600">
+                  <FileText className="h-4 w-4 text-brand-600" />
+                  Document: <span className="font-semibold text-ink">{jobRef}</span>
+                </span>
+                <span className="h-5 w-px bg-brand-200" />
+              </>
+            )}
+            <span className="inline-flex items-center gap-2 text-slate-600">
+              Total Products:
+              <span className="rounded-full bg-brand-100 px-2.5 py-0.5 text-sm font-semibold text-brand-700">{total}</span>
+            </span>
+          </div>
+
+          {/* Tabs */}
+          <div role="tablist" className="grid gap-2 sm:grid-cols-3">
+            {tabs.map((t) => {
+              const on = t.key === tab;
+              return (
+                <button
+                  key={t.key}
+                  type="button"
+                  role="tab"
+                  aria-selected={on}
+                  disabled={applying}
+                  onClick={() => onTab(t.key)}
+                  className={`flex items-center justify-center gap-2 rounded-t-xl border-x border-t px-3 py-3 text-sm font-semibold transition-colors ${
+                    on
+                      ? "border-brand-200 border-b-2 border-b-brand-600 bg-brand-50 text-brand-700"
+                      : "border-slate-200 border-b-2 border-b-transparent bg-white text-slate-600 hover:bg-slate-50 hover:text-ink"
+                  }`}
+                >
+                  <span className={on ? "text-brand-600" : "text-slate-500"}>{t.icon}</span>
+                  {t.label}
+                </button>
+              );
+            })}
+          </div>
+
+          {error && <Alert>{error}</Alert>}
+          {success && (
+            <div className="flex items-start gap-2 rounded-lg border border-emerald-200 bg-emerald-50 px-3 py-2 text-sm text-emerald-700">
+              <CheckCircle2 className="mt-0.5 h-4 w-4 shrink-0" />
+              <span>{success}</span>
+            </div>
+          )}
+
+          {/* The open tab */}
+          <div className="flex flex-col gap-4 rounded-2xl border border-brand-100 bg-gradient-to-b from-brand-50/60 to-white p-5">
+            <div className="flex items-start gap-4">
+              <span className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl bg-brand-100 text-brand-600">{panelIcon}</span>
+              <div>
+                <p className="text-base font-semibold text-ink">{panelTitle}</p>
+                <p className="text-sm text-slate-500">{panelText}</p>
+              </div>
+            </div>
+            {children}
+          </div>
+        </div>
+
+        {/* Footer */}
+        <div className="flex shrink-0 items-center justify-between gap-3 border-t border-slate-100 px-6 py-4">
+          <Button variant="secondary" onClick={onClose} disabled={applying}>
+            Cancel
+          </Button>
+          <Button onClick={onApply} isLoading={applying} disabled={applyDisabled}>
+            <Check className="h-4 w-4" />
+            {applyLabel}
+          </Button>
+        </div>
+      </div>
+    </div>,
+    document.body,
   );
 }
 
-export function BulkSuccess({ children }: { children: ReactNode }) {
-  return (
-    <div className="flex items-start gap-2 rounded-lg border border-emerald-200 bg-emerald-50 px-3 py-2 text-sm text-emerald-700">
-      <CheckCircle2 className="mt-0.5 h-4 w-4 shrink-0" />
-      <span>{children}</span>
-    </div>
-  );
-}
-
-/** A hint line under a step's title. */
+/** A hint line inside a tab. */
 export function BulkHint({ children }: { children: ReactNode }) {
-  return <p className="rounded-lg bg-slate-50 px-3 py-2 text-xs text-slate-500">{children}</p>;
+  return <p className="rounded-lg bg-white/70 px-3 py-2 text-xs text-slate-500 ring-1 ring-slate-100">{children}</p>;
 }
