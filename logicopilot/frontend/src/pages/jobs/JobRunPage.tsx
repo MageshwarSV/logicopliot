@@ -7317,9 +7317,17 @@ function invoicesOf(fieldValues: JobFieldValue[], files: JobDocument[], active: 
     usedSets.add(set);
     const looked = own ? lookedUpForSet(fieldValues, set) : new Map<number, JobFieldValue[]>();
     const ask = own ? askForSet(fieldValues, set) : new Map<number, JobFieldValue[]>();
+    // Shown by its invoice number (the document's own Invoice No box); the file name, without
+    // its extension, when that is still empty.
+    const noFv = fieldValues.find(
+      (fv) => fv.job_document_id === f.id && fv.row_index == null && /^inv(oice)?\s*(no|number)$/i.test((fv.label_name ?? "").trim()),
+    );
+    let label = (noFv?.corrected_value ?? noFv?.extracted_value ?? "").trim()
+      || (f.original_name || f.name).replace(/\.[a-z0-9]{2,5}$/i, "");
+    if (out.some((i) => i.label === label)) label = `${label} (${out.length + 1})`;
     out.push({
       id: f.id,
-      label: `${out.length + 1}. ${f.original_name || f.name}`,
+      label,
       lines: rows.map(([n, cells]) => ({ n, cells, lookedUp: looked.get(n) ?? [], ask: ask.get(n) ?? [] })),
     });
   }
@@ -9650,7 +9658,7 @@ function ExtractionReview({
             descriptions: () => setCompositeOpen(true),
             cth: hasCthBox ? openBulk(() => setCthOpen(true)) : undefined,
             country: hasCountryBox ? openBulk(() => setCountryOpen(true)) : undefined,
-            lineFields: tableLineColumns.map((c) => ({ name: c.name, open: openBulk(() => setLineFieldOpen(c.label)) })),
+            lineFields: tableLineColumns.map((c) => ({ label: c.label, name: c.name, open: openBulk(() => setLineFieldOpen(c.label)) })),
           }}
           reload={reload}
         />
