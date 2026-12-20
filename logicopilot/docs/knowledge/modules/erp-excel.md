@@ -80,6 +80,13 @@ Each column in a sheet plan can carry:
   screen sync is only for a column with a fixed value; a column that just sends a field when the
   condition holds (Buyer_Name / Buyer_Address / Buyer_City only when Buyer Other Than Consignee
   = Y) leaves the field on the job untouched.
+  `{"field": ..., "filled": true}` instead fills the column only on rows where that field has any
+  value (5WAY eRoyal: BASIC_DUTY_NOTIFICATION only on the lines that carry a basic-duty serial no).
+- **`first_row_only`** - the value goes on the sheet's first row only, blank on the rest: freight
+  on invoice 1 of a several-invoice job, so the ERP does not count it once per invoice (5WAY).
+- **`job_date`** - a field every layout can use: the day the workbook is made (India time,
+  dd/mm/yyyy), for an ERP's own job date (eRoyal GENERAL.JOBDATE). `job_reference` is the job's
+  number the same way.
 - **`required_if`** - the column's field is mandatory on the job screen only on rows where another
   field has one of the listed values (DBK Sr No only where the line's Scheme Code is 19), and
   optional on every other row. It follows the deciding field as the operator changes it.

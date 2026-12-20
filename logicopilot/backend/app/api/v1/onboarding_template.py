@@ -46,7 +46,7 @@ router = APIRouter(prefix="/onboarding/template", tags=["onboarding: live templa
 
 # Every per-column key app.core.excel_entry reads.
 RULE_KEYS = ("field", "value", "values", "pick_by", "from_document", "fallback_fields", "transform", "max_len",
-             "ai_map", "only_if", "required_if", "country_from", "default_by", "fill_from")
+             "ai_map", "only_if", "required_if", "country_from", "default_by", "fill_from", "first_row_only")
 SCOPES = ("job", "line", "invoice", "fixed")
 
 
@@ -265,6 +265,13 @@ def _clean_rule(db: Session, group: TemplateGroup, rule: dict) -> dict:
             out[key] = [label_ok(str(v), "Fallback") for v in val if str(v).strip()]
         elif key == "ai_map":
             out[key] = _clean_ai_map(val)
+        elif key == "first_row_only":
+            out[key] = bool(val)   # the value on the sheet's first row only (freight on invoice 1)
+        elif key == "only_if" and isinstance(val, dict) and val.get("filled"):
+            # {"field": ..., "filled": true}: only on rows where that field has a value
+            if not str(val.get("field") or "").strip():
+                raise HTTPException(status_code=422, detail="Only if needs the field to check.")
+            out[key] = {"field": label_ok(str(val["field"]), "Only if"), "filled": True}
         elif key in ("only_if", "required_if"):
             if not isinstance(val, dict) or not str(val.get("field") or "").strip():
                 raise HTTPException(status_code=422, detail="Only if needs the field to check.")

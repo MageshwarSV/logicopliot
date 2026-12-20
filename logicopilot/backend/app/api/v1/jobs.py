@@ -6256,6 +6256,11 @@ def entry_values_and_rows(db: Session, job: Job) -> tuple[dict, dict]:
             continue
         values.setdefault(label, vals[0] if vals else "")
     values.setdefault("job_reference", job.reference or "")
+    # The day the workbook is made (India time), dd/mm/yyyy - an ERP job's own "job date" is
+    # the day it is entered (eRoyal GENERAL.JOBDATE, 5WAY 21 Dec 2026). A transform reshapes it.
+    from datetime import datetime, timedelta, timezone
+
+    values.setdefault("job_date", (datetime.now(timezone.utc) + timedelta(hours=5, minutes=30)).strftime("%d/%m/%Y"))
 
     # Each document's OWN reading of a job-level label, under "<label>@@<document name>" - for an
     # Excel column set to "from_document" (see excel_entry._picked_field). The plain label above
