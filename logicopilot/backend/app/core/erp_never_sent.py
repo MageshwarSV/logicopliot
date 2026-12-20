@@ -29,6 +29,13 @@ def is_exchange_rate(name: object) -> bool:
 
 
 def _column_is_rate(col: dict) -> bool:
+    # The one way through: an ERP whose upload refuses an empty rate (eRoyal Impex's Job Bulk Excel
+    # Upload, INVOICE_EXRATE - 20 Dec 2026, 5WAY). The layout column says so itself, and its value is
+    # set in the layout (a strict currency -> rate map), never typed on a job and never a field
+    # called "exchange rate". Every other column and every other customer stays blank.
+    if col.get("erp_needs_rate") is True and not any(
+            is_exchange_rate(t) for t in [col.get("field")] + list(col.get("fallback_fields") or []) if isinstance(t, str)):
+        return False
     if is_exchange_rate(col.get("header")) or is_exchange_rate(col.get("field")):
         return True
     # a literal like "[[Exchange Rate]]" in a value / values list
