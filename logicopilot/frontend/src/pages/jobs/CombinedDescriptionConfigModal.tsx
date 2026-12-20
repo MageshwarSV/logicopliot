@@ -243,6 +243,7 @@ export function CombinedDescriptionConfigModal({
   const [error, setError] = useState<string | null>(null);
   const [savedNote, setSavedNote] = useState<string | null>(null);
   const [copied, setCopied] = useState(false);
+  const [closing, setClosing] = useState(false);
   const [view, setView] = useState<"wrap" | "row">("wrap");
   const [dragFrom, setDragFrom] = useState<number | null>(null);
   // The left panel's "Add to Description".
@@ -461,14 +462,14 @@ export function CombinedDescriptionConfigModal({
     return out;
   }
 
-  async function handleSave() {
+  async function handleSave(): Promise<boolean> {
     if (!consignee.trim()) {
       setError(`Pick an ${partyLabel} first.`);
-      return;
+      return false;
     }
     if (sets.length === 0 || sets[0].rows.length === 0) {
       setError("Add at least one field to set 1.");
-      return;
+      return false;
     }
     // Everything is checked BEFORE anything is sent: a job left half-reformatted, some lines
     // in the new shape and some in the old, is worse than a save that was refused.
@@ -476,16 +477,16 @@ export function CombinedDescriptionConfigModal({
       const s = sets[n];
       if (s.rows.length === 0) {
         setError(`Set ${n + 1} has nothing in it.`);
-        return;
+        return false;
       }
       for (const row of s.rows) {
         if (row.kind === "fixed" && !row.text.trim()) {
           setError(`Set ${n + 1}: a fixed-text row cannot be empty.`);
-          return;
+          return false;
         }
         if (row.kind === "field" && !row.field) {
           setError(`Set ${n + 1}: choose a field for every row, or remove it.`);
-          return;
+          return false;
         }
       }
     }
@@ -496,7 +497,7 @@ export function CombinedDescriptionConfigModal({
         const r = rangeOf(sets[n], n + 1, n > 0);
         if (typeof r === "string") {
           setError(r);
-          return;
+          return false;
         }
         ranges.push(r);
       }
@@ -507,7 +508,7 @@ export function CombinedDescriptionConfigModal({
           const owner = claimed.get(line);
           if (owner !== undefined && owner !== n) {
             setError(`Set ${owner + 1} and set ${n + 1} both cover product ${line}. Give each set its own products.`);
-            return;
+            return false;
           }
           claimed.set(line, n);
         }
@@ -546,12 +547,14 @@ export function CombinedDescriptionConfigModal({
       onSaved?.(result.field_values);
       setConfigured((arr) => (arr.includes(consignee.trim()) ? arr : [...arr, consignee.trim()].sort()));
       setBranchConfigured((arr) => (arr.includes(branch) ? arr : [...arr, branch]));
+      return true;
     } catch (err) {
       setError(
         axios.isAxiosError(err)
           ? (err.response?.data?.detail as string | undefined) ?? "Could not save this format."
           : "Could not save this format.",
       );
+      return false;
     } finally {
       setSaving(false);
     }
@@ -934,8 +937,14 @@ export function CombinedDescriptionConfigModal({
             </p>
             <div className="flex gap-2">
               <Button variant="secondary" onClick={onClose}>Cancel</Button>
-              <Button onClick={handleSave} isLoading={saving} disabled={loadingConfig || !consignee}>
+              <Button variant="secondary" onClick={() => { setClosing(false); void handleSave(); }} isLoading={saving && !closing} disabled={loadingConfig || !consignee || saving}
+                title="Save, apply to this job and keep the window open">
                 <Check className="h-4 w-4" /> Save &amp; Apply
+              </Button>
+              <Button onClick={() => { setClosing(true); void handleSave().then((ok) => { if (ok) onClose(); }); }}
+                isLoading={saving && closing} disabled={loadingConfig || !consignee || saving}
+                title="Save, apply to this job and close the window">
+                <CheckCircle2 className="h-4 w-4" /> Save, Apply &amp; Close
               </Button>
             </div>
           </div>
