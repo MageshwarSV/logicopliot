@@ -1983,9 +1983,32 @@ export function JobRunPage() {
   // Entry" out loud; that name is internal only, this is what the operator sees) instead of
   // one document's extracted values.
   const isAdditionalDetailsActive = activeFileId === ADDITIONAL_DETAILS_ID;
+  // Document View (preview beside the fields, products as cards) or Table View (preview
+  // hidden, every product a row and every product field a column, full width) - see
+  // ProductTableView. In the header next to Print pages, offered on Required Details Review
+  // while the open document has more than one product; kept for the operator's next job.
+  const [productView, setProductView] = useState<"document" | "table">(() =>
+    localStorage.getItem("cargora.productView") === "table" ? "table" : "document",
+  );
+  const pickProductView = (v: "document" | "table") => {
+    setProductView(v);
+    localStorage.setItem("cargora.productView", v);
+  };
   const activeFile = isAdditionalDetailsActive
     ? undefined
     : reviewFiles.find((f) => f.id === activeFileId) ?? reviewFiles[0];
+  // The open document's product lines (not a standalone table like Container Detail) - the
+  // header's Document View / Table View switch is offered only when there is more than one.
+  const activeProductCount = (() => {
+    if (!activeFile || !job) return 0;
+    const rows = new Set<number>();
+    for (const fv of job.field_values) {
+      if (fv.row_index != null && fv.mark_id && fv.job_document_id === activeFile.id && !fv.standalone_multi_value) {
+        rows.add(fv.row_index);
+      }
+    }
+    return rows.size;
+  })();
   // GK2 re-reviews every document independently, on its own column — never GK1's.
   const isFileApproved = (d: JobDocument) => (user?.role === "gk2" ? d.gk2_approved : d.approved);
   // Ready when every MANDATORY slot has at least one file — an optional one is never waited
@@ -2795,6 +2818,16 @@ export function JobRunPage() {
       sidebar={stageNav}
       actions={
         <div className="flex items-center gap-3">
+          {activeTab === "extraction" && !isAdditionalDetailsActive && activeProductCount > 1 && (
+            <Tabs
+              items={[
+                { key: "document", label: "Document View" },
+                { key: "table", label: "Table View" },
+              ]}
+              value={productView}
+              onChange={(k) => pickProductView(k === "table" ? "table" : "document")}
+            />
+          )}
           {/* Print from any step - operators print while reviewing, not only on Document Capture. */}
           <button
             type="button"
@@ -4426,6 +4459,7 @@ export function JobRunPage() {
               insuranceMode={insuranceMode}
               onToggleInsuranceMode={switchInsuranceMode}
               erpFixIds={outlinedIds}
+              productView={productView}
             />
           )}
 
@@ -7207,6 +7241,7 @@ function ExtractionReview({
   insuranceMode,
   onToggleInsuranceMode,
   erpFixIds,
+  productView,
 }: {
   job: JobDetail;
   jobId: string;
@@ -7226,6 +7261,8 @@ function ExtractionReview({
   onToggleInsuranceMode: (toAmount: boolean) => void;
   // Boxes the ERP refused, from the ERP Submission card's Fix button - outlined in red.
   erpFixIds?: Set<string>;
+  // Document View / Table View - picked in the page header, next to Print pages.
+  productView: "document" | "table";
 }) {
   // The hidden "Supplier Source" field (see SupplierSourceCheckbox) - present only on a template
   // set up for it. Its saved value is the label of the ticked name field; none yet = Shipper.
@@ -8275,17 +8312,7 @@ function ExtractionReview({
   // lines are a different list, and carrying the previous document's count over would build
   // a hundred cards of a document nobody has looked at yet.
   useEffect(() => setShownProducts(PRODUCTS_PER_PAGE), [activeFileId]);
-  // Document View (preview beside the fields, products as cards) or Table View (preview
-  // hidden, every product a row and every product field a column, full width) - see
-  // ProductTableView. Only offered for a document with more than one product; the choice
-  // is kept for the operator's next job.
-  const [productView, setProductView] = useState<"document" | "table">(() =>
-    localStorage.getItem("cargora.productView") === "table" ? "table" : "document",
-  );
-  const pickProductView = (v: "document" | "table") => {
-    setProductView(v);
-    localStorage.setItem("cargora.productView", v);
-  };
+  // Document View / Table View: picked in the page header (JobRunPage), next to Print pages.
   const productTableOffered = lineRows.length > 1 && !docIsStandalone;
   const tableView = productTableOffered && productView === "table";
 
@@ -9053,16 +9080,6 @@ function ExtractionReview({
                       {lineRows.length}
                     </p>
                     <div className="flex items-center gap-3">
-                    {productTableOffered && (
-                      <Tabs
-                        items={[
-                          { key: "document", label: "Document View" },
-                          { key: "table", label: "Table View" },
-                        ]}
-                        value={productView}
-                        onChange={(k) => pickProductView(k === "table" ? "table" : "document")}
-                      />
-                    )}
                     {!readOnly && !docIsStandalone && (
                       <div className="flex items-center gap-2">
                         <button
