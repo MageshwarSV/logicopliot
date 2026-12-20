@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState, type ReactNode } from "react";
+import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import { Check, CheckCircle2, FileText, X } from "lucide-react";
 import { Alert } from "../../components/ui/Alert";
@@ -112,6 +112,31 @@ export function BulkModal<K extends string>({
   applyDisabled?: boolean;
   children: ReactNode;
 }) {
+  // Apply & Close: the window closes once the apply reports success; an error keeps it open
+  // (the window says what went wrong). A plain Apply never closes.
+  const closeAfter = useRef(false);
+  const [which, setWhich] = useState<"apply" | "close" | null>(null);
+  useEffect(() => {
+    if (!open) closeAfter.current = false;
+  }, [open]);
+  useEffect(() => {
+    if (success && closeAfter.current) {
+      closeAfter.current = false;
+      onClose();
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [success]);
+  useEffect(() => {
+    if (error) closeAfter.current = false;
+  }, [error]);
+  useEffect(() => {
+    if (!applying) setWhich(null);
+  }, [applying]);
+  const run = (close: boolean) => {
+    closeAfter.current = close;
+    setWhich(close ? "close" : "apply");
+    onApply();
+  };
   useEffect(() => {
     if (!open) return;
     const onKey = (e: KeyboardEvent) => {
@@ -236,10 +261,18 @@ export function BulkModal<K extends string>({
           <Button variant="secondary" onClick={onClose} disabled={applying}>
             Cancel
           </Button>
-          <Button onClick={onApply} isLoading={applying} disabled={applyDisabled}>
-            <Check className="h-4 w-4" />
-            {applyLabel}
-          </Button>
+          <div className="flex items-center gap-2">
+            <Button variant="secondary" onClick={() => run(false)} isLoading={applying && which === "apply"} disabled={applyDisabled || applying}
+              title="Apply and keep this window open for another change">
+              <Check className="h-4 w-4" />
+              {applyLabel}
+            </Button>
+            <Button onClick={() => run(true)} isLoading={applying && which !== "apply"} disabled={applyDisabled || applying}
+              title="Apply and close this window">
+              <CheckCircle2 className="h-4 w-4" />
+              Apply &amp; Close
+            </Button>
+          </div>
         </div>
       </div>
     </div>,
