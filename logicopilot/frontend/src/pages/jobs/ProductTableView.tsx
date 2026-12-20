@@ -1,27 +1,30 @@
-import { useEffect, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type ReactNode } from "react";
+import { useEffect, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type ReactNode } from "react";
 import { createPortal } from "react-dom";
+import { Check, Filter, Layers, Pencil, Puzzle, Search, TableProperties } from "lucide-react";
 import * as jobsApi from "../../api/jobs";
+import { BrandLogo } from "../../components/BrandLogo";
 import { Button } from "../../components/ui/Button";
+import { Pagination } from "../../components/ui/Pagination";
 import type { JobFieldValue } from "../../types/jobs";
 
-/** Product Table (job screen, Required Details Review; opened from the header next to Print
- *  pages): a full-screen popup with the open document's products ONLY, laid out like the ERP's
- *  own product grid - a list of every product with its key columns, and under it the product
- *  being edited.
+/** Product Details (job screen, Required Details Review; the header's Product Table button,
+ *  next to Print pages): a full-screen popup with the open document's products ONLY.
  *
  *  The list: Sr No, then the template's own Combined Description, Quantity, Unit, Unit Price,
  *  Amount, CTH, Dump CTH and Document CTH fields (each found by the field's own name, headed by
- *  its display name; a column the template has no field for is left out). Its cells are edited
- *  in place - saved when the cell is left, Enter saves and moves down the column - except Dump
- *  CTH and Document CTH, the two sources the CTH picker chooses between (picked on the card).
- *  The top bar carries the job screen's Bulk Update PQU, Combined Description and Apply CTH.
+ *  its display name; a column the template has no field for is left out). Every cell saves
+ *  itself when it is left - there is no draft and no Save button - except Dump CTH and Document
+ *  CTH, the two sources the CTH picker chooses between (picked on the product card). Enter saves
+ *  and moves down the column. Search, a filter (needs a value / no CTH), 20-50-100 rows a page,
+ *  and the job screen's own bulk updates (PQU, Descriptions, CTH) on the top bar. The tick boxes
+ *  mark rows for the operator's own checking; nothing acts on them.
  *
  *  A click on a Sr No opens that product's own card underneath - the very same card as on the
  *  job screen (renderCard), with every field and everything it can do there: the CTH picker,
- *  tariff search, dropdowns, Delete, Insert below. Update / Update & Next confirm the box being
- *  typed in and move on. */
+ *  tariff search, dropdowns, Delete, Insert below. */
 export function ProductTableView({
-  title,
+  jobRef,
+  documentName,
   onClose,
   rows,
   lookedUpByRow,
@@ -29,11 +32,11 @@ export function ProductTableView({
   readOnly,
   isFlagged,
   renderCard,
-  tools,
+  bulk,
   reload,
 }: {
-  /** Job No and document, for the popup's top bar. */
-  title: string;
+  jobRef: string;
+  documentName: string;
   onClose: () => void;
   /** The document's product lines, [product number, the values read for it]. */
   rows: [number, JobFieldValue[]][];
@@ -46,20 +49,26 @@ export function ProductTableView({
   isFlagged: (fv: JobFieldValue) => boolean;
   /** The job screen's own product card for one line. */
   renderCard: (row: [number, JobFieldValue[]]) => ReactNode;
-  /** Bulk Update PQU / Combined Description / Apply CTH - the job screen's own buttons. */
-  tools?: ReactNode;
+  /** The job screen's own bulk dialogs: Bulk Update PQU, Combined Description, Apply CTH. */
+  bulk?: { pqu: () => void; descriptions: () => void; cth?: () => void };
   reload: () => Promise<void>;
 }) {
   const [selected, setSelected] = useState<number | null>(null);
   const selectedIdx = selected == null ? -1 : rows.findIndex(([n]) => n === selected);
-  // A product deleted from its card (lines renumber) closes the editor rather than show another.
+  // A product deleted from its card (lines renumber) closes the card rather than show another.
   useEffect(() => {
     if (selected != null && selectedIdx === -1) setSelected(null);
   }, [selected, selectedIdx]);
+  const [ticked, setTicked] = useState<Set<number>>(new Set());
+  const [query, setQuery] = useState("");
+  const [filter, setFilter] = useState<"all" | "attention" | "nocth">("all");
+  const [filterOpen, setFilterOpen] = useState(false);
+  const [pageSize, setPageSize] = useState(20);
+  const [page, setPage] = useState(1);
   const listRef = useRef<HTMLDivElement>(null);
 
-  // Esc closes the editor first, then the popup - never while a box is being typed in, and
-  // never while one of the card's own dialogs (Insert below) is open on top.
+  // Esc closes the card first, then the popup - never while a box is being typed in, and
+  // never while one of the bulk dialogs is open on top.
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if (e.key !== "Escape") return;
@@ -68,7 +77,8 @@ export function ProductTableView({
       // Another popup (a Modal is drawn at the body's top level too) opened over this one.
       const popups = Array.from(document.body.children).filter((el) => el.classList.contains("fixed") && el.classList.contains("inset-0"));
       if (popups.length > 1) return;
-      if (selected != null) setSelected(null);
+      if (filterOpen) setFilterOpen(false);
+      else if (selected != null) setSelected(null);
       else onClose();
     };
     window.addEventListener("keydown", onKey);
@@ -78,7 +88,7 @@ export function ProductTableView({
       window.removeEventListener("keydown", onKey);
       document.body.style.overflow = overflow;
     };
-  }, [onClose, selected]);
+  }, [onClose, selected, filterOpen]);
 
   // The list's columns, in the ERP's order, each found by the template field's own name.
   const norm = (x: string) => x.toLowerCase().replace(/[_\s]+/g, " ").trim();
@@ -111,6 +121,26 @@ export function ProductTableView({
     cells.find((fv) => fv.label_name === label) ??
     (lookedUpByRow.get(n) ?? []).find((fv) => fv.label_name === label && !fv.standalone_multi_value);
 
+  const shown = useMemo(() => {
+    const q = query.trim().toLowerCase();
+    const cthCol = listColumns.find((c) => isCth(c.label));
+    return rows.filter(([n, cells]) => {
+      const vals = listColumns.map((c) => valueOf(n, cells, c.label));
+      if (q && !String(n).startsWith(q) && !vals.some((fv) => (fv?.value ?? "").toLowerCase().includes(q))) return false;
+      if (filter === "attention" && !vals.some((fv) => fv && isFlagged(fv))) return false;
+      if (filter === "nocth" && cthCol && (valueOf(n, cells, cthCol.label)?.value ?? "").trim()) return false;
+      return true;
+    });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [rows, lookedUpByRow, query, filter, columns, isFlagged]);
+  const lastPage = Math.max(1, Math.ceil(shown.length / pageSize));
+  useEffect(() => setPage(1), [query, filter, pageSize]);
+  useEffect(() => {
+    if (page > lastPage) setPage(lastPage);
+  }, [page, lastPage]);
+  const pageRows = shown.slice((page - 1) * pageSize, page * pageSize);
+  const allTicked = pageRows.length > 0 && pageRows.every(([n]) => ticked.has(n));
+
   // Update: the box being typed in saves when it is left - leave it, then move on.
   const confirmTyping = () => (document.activeElement as HTMLElement | null)?.blur?.();
   const go = (idx: number) => {
@@ -118,101 +148,242 @@ export function ProductTableView({
     const row = rows[idx];
     if (!row) return;
     setSelected(row[0]);
-    listRef.current?.querySelector(`[data-pt-row="${row[0]}"]`)?.scrollIntoView({ block: "nearest" });
+    const at = shown.findIndex(([n]) => n === row[0]);
+    if (at !== -1) setPage(Math.floor(at / pageSize) + 1);
+    setTimeout(() => listRef.current?.querySelector(`[data-pt-row="${row[0]}"]`)?.scrollIntoView({ block: "nearest" }), 0);
   };
 
+  const filterLabels = { all: "All products", attention: "Needs a value", nocth: "No CTH yet" } as const;
+  const bulkButton = "inline-flex items-center gap-1.5 rounded-lg border border-cyan-200 bg-cyan-50 px-3 py-1.5 text-sm font-medium text-cyan-700 shadow-sm transition-colors hover:bg-cyan-100";
+
   return createPortal(
-    <div className="fixed inset-0 z-50 flex flex-col bg-white" role="dialog" aria-modal="true" aria-label="Product Table">
-      <div className="flex items-center justify-between gap-4 border-b border-slate-200 px-5 py-3">
-        <div className="min-w-0">
-          <p className="text-sm font-semibold text-ink">Product Table · {rows.length} products</p>
-          <p className="truncate text-xs text-slate-500">
-            {title} · {readOnly
-              ? "view only"
-              : "type in a cell; it saves when you leave it · Enter = next product · click a Sr No for the full product"}
-          </p>
+    <div className="fixed inset-0 z-50 flex flex-col bg-slate-50" role="dialog" aria-modal="true" aria-label="Product Details">
+      {/* Top bar: brand, what this is, the bulk updates, Close. */}
+      <div className="flex items-center justify-between gap-4 border-b border-slate-200 bg-white px-6 py-3">
+        <div className="flex min-w-0 items-center gap-5">
+          <BrandLogo size={30} />
+          <div className="h-10 w-px bg-slate-200" />
+          <div className="min-w-0">
+            <p className="text-lg font-semibold text-ink">Product Details</p>
+            <p className="truncate text-xs text-slate-500">
+              Job: {jobRef}
+              <span className="mx-2 text-slate-300">|</span>
+              Invoice: {documentName}
+            </p>
+          </div>
         </div>
-        <div className="flex items-center gap-3">
-          {tools}
-          <Button variant="secondary" onClick={onClose}>
+        <div className="flex shrink-0 items-center gap-2">
+          {!readOnly && bulk && (
+            <>
+              <span className="mr-1 text-sm font-semibold text-ink">Bulk Update:</span>
+              <button type="button" className={bulkButton} onClick={bulk.pqu} title="Bulk Update PQU - the quantity unit of many products at once">
+                <Pencil className="h-4 w-4" /> PQU
+              </button>
+              <button type="button" className={bulkButton} onClick={bulk.descriptions} title="Combined Description - how each product's description is put together">
+                <Puzzle className="h-4 w-4" /> Descriptions
+              </button>
+              {bulk.cth && (
+                <button type="button" className={bulkButton} onClick={bulk.cth} title="Apply CTH - the CTH of all products, a range, or every product on one code">
+                  <Layers className="h-4 w-4" /> CTH
+                </button>
+              )}
+            </>
+          )}
+          <Button variant="secondary" onClick={onClose} className="ml-2">
             Close
           </Button>
         </div>
       </div>
 
-      <div
-        ref={listRef}
-        className={`min-h-0 overflow-auto border-b border-slate-200 ${selected == null ? "flex-1" : ""}`}
-        style={selected == null ? undefined : { maxHeight: "38vh" }}
-      >
-        <table className="min-w-full border-separate border-spacing-0 text-left text-sm">
-          <thead>
-            <tr>
-              <th className="sticky top-0 z-10 border-b border-slate-200 bg-slate-50 px-3 py-2 text-xs font-semibold text-slate-500">
-                Sr No
-              </th>
-              {listColumns.map((c) => (
-                <th
-                  key={c.label}
-                  className={`sticky top-0 z-10 whitespace-nowrap border-b border-slate-200 bg-slate-50 px-3 py-2 text-xs font-semibold text-slate-500 ${numeric(c.label) ? "text-right" : ""}`}
+      {/* Count, how-to, search, filter. */}
+      <div className="flex flex-wrap items-center justify-between gap-3 px-6 py-3">
+        <div className="flex flex-wrap items-center gap-4">
+          <span className="inline-flex items-center gap-2 rounded-lg bg-brand-50 px-3 py-1.5 text-sm font-semibold text-ink">
+            <TableProperties className="h-4 w-4 text-brand-600" />
+            Products
+            <span className="rounded-md bg-brand-100 px-1.5 text-brand-700">{rows.length}</span>
+          </span>
+          {ticked.size > 0 && (
+            <span className="text-xs text-slate-500">
+              {ticked.size} ticked ·{" "}
+              <button type="button" className="text-brand-600 hover:underline" onClick={() => setTicked(new Set())}>
+                clear
+              </button>
+            </span>
+          )}
+          <p className="text-xs text-slate-500">
+            {readOnly ? "View only" : "Type in a cell to edit"}
+            <span className="mx-2 text-slate-300">|</span>
+            Enter to next product
+            <span className="mx-2 text-slate-300">|</span>
+            Click Sr No. to view full product
+          </p>
+        </div>
+        <div className="relative flex items-center gap-2">
+          <label className="flex w-72 items-center gap-2 rounded-lg border border-slate-200 bg-white px-3 py-1.5 focus-within:border-brand-500">
+            <Search className="h-4 w-4 text-slate-400" />
+            <input
+              value={query}
+              onChange={(e) => setQuery(e.target.value)}
+              placeholder="Search description, CTH..."
+              className="w-full bg-transparent text-sm outline-none placeholder:text-slate-400"
+            />
+          </label>
+          <button
+            type="button"
+            onClick={() => setFilterOpen((o) => !o)}
+            title={`Filter: ${filterLabels[filter]}`}
+            className={`rounded-lg border p-2 ${filter === "all" ? "border-slate-200 bg-white text-slate-500" : "border-brand-300 bg-brand-50 text-brand-700"} hover:bg-slate-50`}
+          >
+            <Filter className="h-4 w-4" />
+          </button>
+          {filterOpen && (
+            <div className="absolute right-0 top-full z-30 mt-1 w-48 rounded-lg border border-slate-200 bg-white py-1 shadow-lg">
+              {(Object.keys(filterLabels) as (keyof typeof filterLabels)[]).map((k) => (
+                <button
+                  key={k}
+                  type="button"
+                  onClick={() => {
+                    setFilter(k);
+                    setFilterOpen(false);
+                  }}
+                  className="flex w-full items-center justify-between px-3 py-1.5 text-left text-sm text-slate-700 hover:bg-slate-50"
                 >
-                  {c.name}
-                </th>
+                  {filterLabels[k]}
+                  {filter === k && <Check className="h-4 w-4 text-brand-600" />}
+                </button>
               ))}
-            </tr>
-          </thead>
-          <tbody>
-            {rows.map(([n, cells], rowIdx) => {
-              const on = n === selected;
-              return (
-                <tr key={n} data-pt-row={n} className={on ? "bg-brand-50" : "hover:bg-slate-50"}>
-                  <td className="border-b border-slate-100 px-2 py-1">
-                    <button
-                      type="button"
-                      onClick={() => {
-                        confirmTyping();
-                        setSelected(n);
-                      }}
-                      title={`Open product ${n} - every field`}
-                      className={`rounded px-2 py-1 font-semibold hover:bg-brand-100 ${on ? "text-brand-700" : "text-brand-600"}`}
-                    >
-                      {n} ›
-                    </button>
+            </div>
+          )}
+        </div>
+      </div>
+
+      <div className={`mx-6 flex min-h-0 flex-col rounded-xl border border-slate-200 bg-white shadow-sm ${selected == null ? "flex-1" : ""}`}>
+        <div ref={listRef} className="min-h-0 flex-1 overflow-auto rounded-t-xl" style={selected == null ? undefined : { maxHeight: "34vh" }}>
+          <table className="min-w-full border-separate border-spacing-0 text-left text-sm">
+            <thead>
+              <tr>
+                <th className="sticky top-0 z-10 w-10 border-b border-slate-200 bg-slate-50 px-3 py-2.5">
+                  <input
+                    type="checkbox"
+                    aria-label="Tick every product on this page"
+                    checked={allTicked}
+                    onChange={() =>
+                      setTicked((t) => {
+                        const next = new Set(t);
+                        pageRows.forEach(([n]) => (allTicked ? next.delete(n) : next.add(n)));
+                        return next;
+                      })
+                    }
+                    className="h-4 w-4 rounded border-slate-300 accent-brand-600"
+                  />
+                </th>
+                <th className="sticky top-0 z-10 border-b border-slate-200 bg-slate-50 px-3 py-2.5 text-xs font-semibold text-ink">Sr No</th>
+                {listColumns.map((c) => (
+                  <th
+                    key={c.label}
+                    className={`sticky top-0 z-10 whitespace-nowrap border-b border-l border-slate-200 bg-slate-50 px-3 py-2.5 text-xs font-semibold text-ink ${numeric(c.label) ? "text-right" : ""}`}
+                  >
+                    {c.name}
+                  </th>
+                ))}
+              </tr>
+            </thead>
+            <tbody>
+              {pageRows.map(([n, cells], rowIdx) => {
+                const on = n === selected || ticked.has(n);
+                return (
+                  <tr key={n} data-pt-row={n} className={on ? "bg-brand-50" : "hover:bg-slate-50"}>
+                    <td className="border-b border-slate-100 px-3 py-1">
+                      <input
+                        type="checkbox"
+                        aria-label={`Tick product ${n}`}
+                        checked={ticked.has(n)}
+                        onChange={() =>
+                          setTicked((t) => {
+                            const next = new Set(t);
+                            if (next.has(n)) next.delete(n);
+                            else next.add(n);
+                            return next;
+                          })
+                        }
+                        className="h-4 w-4 rounded border-slate-300 accent-brand-600"
+                      />
+                    </td>
+                    <td className="border-b border-slate-100 px-1 py-1">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          confirmTyping();
+                          setSelected(n === selected ? null : n);
+                        }}
+                        title={`Open product ${n} - every field`}
+                        className={`rounded px-2 py-1 font-semibold hover:bg-brand-100 hover:underline ${n === selected ? "text-brand-700" : "text-brand-600"}`}
+                      >
+                        {n}
+                      </button>
+                    </td>
+                    {listColumns.map((c, colIdx) => {
+                      const fv = valueOf(n, cells, c.label);
+                      return (
+                        <td key={c.label} className="border-b border-l border-slate-100 px-1.5 py-1">
+                          {fv ? (
+                            <TableCell
+                              key={fv.id}
+                              fv={fv}
+                              editable={!readOnly && !pickerSource(c.label)}
+                              flagged={isFlagged(fv)}
+                              numeric={numeric(c.label)}
+                              digitsOnly={isCth(c.label)}
+                              wide={colIdx === 0}
+                              cellId={`${rowIdx}:${colIdx}`}
+                              reload={reload}
+                            />
+                          ) : (
+                            <span className="block px-2 text-center text-slate-300">—</span>
+                          )}
+                        </td>
+                      );
+                    })}
+                  </tr>
+                );
+              })}
+              {pageRows.length === 0 && (
+                <tr>
+                  <td colSpan={listColumns.length + 2} className="px-6 py-10 text-center text-sm text-slate-500">
+                    No product matches {query.trim() ? `"${query.trim()}"` : ""} {filter !== "all" ? `(${filterLabels[filter]})` : ""}
                   </td>
-                  {listColumns.map((c, colIdx) => {
-                    const fv = valueOf(n, cells, c.label);
-                    return (
-                      <td key={c.label} className="border-b border-slate-100 px-1.5 py-1">
-                        {fv ? (
-                          <TableCell
-                            key={fv.id}
-                            fv={fv}
-                            editable={!readOnly && !pickerSource(c.label)}
-                            flagged={isFlagged(fv)}
-                            numeric={numeric(c.label)}
-                            digitsOnly={isCth(c.label)}
-                            wide={colIdx === 0}
-                            cellId={`${rowIdx}:${colIdx}`}
-                            reload={reload}
-                          />
-                        ) : (
-                          <span className="px-1.5 text-slate-300">—</span>
-                        )}
-                      </td>
-                    );
-                  })}
                 </tr>
-              );
-            })}
-          </tbody>
-        </table>
+              )}
+            </tbody>
+          </table>
+        </div>
+        <div className="flex items-center gap-4 rounded-b-xl border-t border-slate-100 px-4 py-3">
+          <label className="flex shrink-0 items-center gap-2 text-sm text-slate-500">
+            Rows per page:
+            <select
+              value={pageSize}
+              onChange={(e) => setPageSize(Number(e.target.value))}
+              className="rounded-lg border border-slate-200 bg-white px-2 py-1 text-sm text-ink"
+            >
+              {[20, 50, 100].map((k) => (
+                <option key={k} value={k}>
+                  {k}
+                </option>
+              ))}
+            </select>
+          </label>
+          <div className="min-w-0 flex-1 [&>div]:border-t-0 [&>div]:pt-0">
+            <Pagination page={page} pageSize={pageSize} total={shown.length} onPageChange={setPage} noun="products" />
+          </div>
+        </div>
       </div>
 
       {selected != null && selectedIdx !== -1 && (
-        <div className="flex min-h-0 flex-1 flex-col bg-slate-50">
-          <div className="flex items-center justify-between gap-3 border-b border-slate-200 bg-white px-5 py-2">
+        <div className="mt-3 flex min-h-0 flex-1 flex-col border-t border-slate-200 bg-white">
+          <div className="flex items-center justify-between gap-3 border-b border-slate-200 px-6 py-2">
             <p className="text-sm font-semibold text-ink">
-              Product {selected} <span className="font-normal text-slate-500">of {rows.length}</span>
+              Product {selected} <span className="font-normal text-slate-500">of {rows.length} · every field · saves as you go</span>
             </p>
             <div className="flex items-center gap-2">
               <Button size="sm" variant="secondary" disabled={selectedIdx === 0} onClick={() => go(selectedIdx - 1)}>
@@ -221,30 +392,24 @@ export function ProductTableView({
               <Button size="sm" variant="secondary" disabled={selectedIdx === rows.length - 1} onClick={() => go(selectedIdx + 1)}>
                 Next
               </Button>
-              {!readOnly && (
-                <>
-                  <Button
-                    size="sm"
-                    variant="secondary"
-                    onClick={() => {
-                      confirmTyping();
-                      setSelected(null);
-                    }}
-                  >
-                    Update
-                  </Button>
-                  <Button size="sm" disabled={selectedIdx === rows.length - 1} onClick={() => go(selectedIdx + 1)}>
-                    Update &amp; Next
-                  </Button>
-                </>
-              )}
+              <Button
+                size="sm"
+                variant="secondary"
+                onClick={() => {
+                  confirmTyping();
+                  setSelected(null);
+                }}
+              >
+                Close product
+              </Button>
             </div>
           </div>
-          <div className="min-h-0 flex-1 overflow-auto p-4">
+          <div className="min-h-0 flex-1 overflow-auto bg-slate-50 p-4">
             <div className="mx-auto max-w-5xl rounded-lg bg-white">{renderCard(rows[selectedIdx])}</div>
           </div>
         </div>
       )}
+      {selected == null && <div className="h-4 shrink-0" />}
     </div>,
     document.body,
   );
@@ -291,6 +456,7 @@ function TableCell({
   const [draft, setDraft] = useState(saved);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState(false);
+  const [typing, setTyping] = useState(false);
   // Esc puts the saved value back: the blur that follows must not save what was typed.
   const discard = useRef(false);
   // A reload (this cell's own save, the card, Apply CTH ...) brings the new value in.
@@ -366,12 +532,14 @@ function TableCell({
     <input
       {...nav}
       className={box}
-      value={draft}
+      value={numeric && !typing ? grouped(draft) : draft}
       disabled={saving}
+      onFocus={() => setTyping(true)}
       inputMode={digitsOnly ? "numeric" : undefined}
       title={error ? "Could not save - try again" : flagged ? "Mandatory - needs a value" : draft || undefined}
       onChange={(e) => setDraft(digitsOnly ? e.target.value.replace(/\D/g, "").slice(0, 8) : e.target.value)}
       onBlur={() => {
+        setTyping(false);
         if (discard.current) {
           discard.current = false;
           return;
@@ -392,4 +560,12 @@ function TableCell({
       }}
     />
   );
+}
+
+/** 223112.60 -> 223,112.60 for reading; only while the cell is not being typed in, and never
+ *  saved that way - the value itself is untouched. Anything that is not a plain number stays. */
+function grouped(v: string): string {
+  const m = /^(-?)(\d+)(\.\d+)?$/.exec(v.trim());
+  if (!m) return v;
+  return `${m[1]}${m[2].replace(/\B(?=(\d{3})+(?!\d))/g, ",")}${m[3] ?? ""}`;
 }
