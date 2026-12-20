@@ -290,8 +290,11 @@ class Job(Base, UUIDPrimaryKeyMixin, TimestampMixin):
     # Deleting a job deletes its history. The column's ondelete="CASCADE" only fires where the
     # database enforces foreign keys, which SQLite does not by default - so a deleted job left
     # its history behind as orphan rows. Say it at the ORM too, and it holds everywhere.
+    # Loaded only when used (the dashboard's time reports ask for it in one batch, selectinload).
+    # lazy="selectin" loaded every job's whole history with EVERY job query - lists, counts, robots -
+    # ~3,000 history rows a call, 4 GB of database traffic in two days (20 Dec 2026).
     events: Mapped[list["JobEvent"]] = relationship(
-        JobEvent, cascade="all, delete-orphan", lazy="selectin",
+        JobEvent, cascade="all, delete-orphan",
     )
     erp_log: Mapped[list | None] = mapped_column(JSON, nullable=True)
 

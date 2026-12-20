@@ -27,7 +27,7 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 from datetime import date as Date, datetime, time, timedelta, timezone
 
-from sqlalchemy.orm import Session
+from sqlalchemy.orm import Session, selectinload
 
 from app.models.field_mark import FieldMark
 from app.models.job import Job, JobDocument, JobFieldValue
@@ -469,7 +469,7 @@ def compute_processing_time_metrics(
     returns None for a stage a job hasn't reached, which _avg() silently skips.
     """
     start_utc, end_utc = range_bounds(start, end)
-    jobs = _completed_jobs_query(db, tenant_id, start_utc, end_utc, modes).all()
+    jobs = _completed_jobs_query(db, tenant_id, start_utc, end_utc, modes).options(selectinload(Job.events)).all()
 
     out = ProcessingTimeMetrics(total_jobs=len(jobs))
     if not jobs:
@@ -569,7 +569,7 @@ def compute_workforce_metrics(
     Accuracy/Job Processing Time.
     """
     start_utc, end_utc = range_bounds(start, end)
-    jobs = _completed_jobs_query(db, tenant_id, start_utc, end_utc, modes).all()
+    jobs = _completed_jobs_query(db, tenant_id, start_utc, end_utc, modes).options(selectinload(Job.events)).all()
 
     out = WorkforceMetrics(total_jobs=len(jobs))
     if not jobs:

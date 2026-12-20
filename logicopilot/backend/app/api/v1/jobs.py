@@ -5346,7 +5346,13 @@ def _reference_options_payload(db: Session, custom_field_id: str, *, key: str | 
     from app.core.reference_cache import normalize_key
     from app.models.custom_field_reference import CustomFieldReferenceValue
 
-    query = db.query(CustomFieldReferenceValue).filter(
+    from sqlalchemy.orm import load_only
+
+    R_ = CustomFieldReferenceValue
+    # Only what the options are built from: up to ~10,000 rows a call, every time a job screen opens
+    # a dropdown - the full rows were ~2.7 GB of database traffic in two days (20 Dec 2026).
+    query = db.query(R_).options(load_only(R_.id, R_.resolved_value, R_.match_value_1, R_.match_value_2,
+                                           R_.match_value_3, R_.match_value_4, R_.gstin)).filter(
         *party_owner_filter(db, custom_field_id),
         CustomFieldReferenceValue.is_active.is_(True),
     )
