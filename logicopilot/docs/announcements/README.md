@@ -41,7 +41,7 @@ Two to four short lines in plain words: what changed, where it is, why it helps.
 | link | no | A screen path for the popup's "Show me" button. |
 | image | no | A picture in `frontend/public/whats-new/`. Only SIT data or cropped screenshots - never real customer documents. |
 
-The text is plain lines and `- ` bullets - no other Markdown. Keep it short; the Knowledge Hub
+The text is plain lines, `- ` bullets and `**bold**` - no other Markdown. Keep it short; the Knowledge Hub
 (updated weekly) holds the full how-to.
 
 Who has seen each announcement is in the `announcement_seen` table (kind `seen` / `used`).

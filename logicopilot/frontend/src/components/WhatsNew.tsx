@@ -19,7 +19,19 @@ function when(d: string): string {
   return Number.isNaN(dt.getTime()) ? d : dt.toLocaleDateString("en-IN", { day: "numeric", month: "short" });
 }
 
-/** An announcement's text: plain lines, and "- " lines as bullets. */
+/** **bold** inside a line; everything else stays plain text. */
+function Inline({ text }: { text: string }) {
+  const parts = text.split(/(\*\*[^*]+\*\*)/g);
+  return (
+    <>
+      {parts.map((p, i) =>
+        /^\*\*[^*]+\*\*$/.test(p) ? <strong key={i} className="font-semibold text-slate-800">{p.slice(2, -2)}</strong> : p,
+      )}
+    </>
+  );
+}
+
+/** An announcement's text: plain lines, "- " lines as bullets, **bold** inside a line. */
 function Body({ text }: { text: string }) {
   const blocks: { bullets: boolean; lines: string[] }[] = [];
   for (const raw of text.split("\n")) {
@@ -36,10 +48,10 @@ function Body({ text }: { text: string }) {
       {blocks.map((b, i) =>
         b.bullets ? (
           <ul key={i} className="list-disc space-y-1 pl-5">
-            {b.lines.map((l, j) => <li key={j}>{l}</li>)}
+            {b.lines.map((l, j) => <li key={j}><Inline text={l} /></li>)}
           </ul>
         ) : (
-          b.lines.map((l, j) => <p key={`${i}-${j}`}>{l}</p>)
+          b.lines.map((l, j) => <p key={`${i}-${j}`}><Inline text={l} /></p>)
         ),
       )}
     </div>
