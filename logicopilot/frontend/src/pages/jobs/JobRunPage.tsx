@@ -24,7 +24,6 @@ import { pickedDateToFieldValue, toInputDate } from "../../utils/fieldDates";
 import { isNumberPattern, sanitizeNumericInput } from "../../utils/fieldNumbers";
 import { Input } from "../../components/ui/Input";
 import { Modal } from "../../components/ui/Modal";
-import { Tabs } from "../../components/ui/Tabs";
 import { FloatingPanel } from "../../components/ui/FloatingPanel";
 import * as jobsApi from "../../api/jobs";
 import { searchTariff, type TariffCode } from "../../api/customsTariff";
@@ -1983,17 +1982,10 @@ export function JobRunPage() {
   // Entry" out loud; that name is internal only, this is what the operator sees) instead of
   // one document's extracted values.
   const isAdditionalDetailsActive = activeFileId === ADDITIONAL_DETAILS_ID;
-  // Document View (preview beside the fields, products as cards) or Table View (preview
-  // hidden, every product a row and every product field a column, full width) - see
-  // ProductTableView. In the header next to Print pages, offered on Required Details Review
-  // while the open document has more than one product; kept for the operator's next job.
-  const [productView, setProductView] = useState<"document" | "table">(() =>
-    localStorage.getItem("cargora.productView") === "table" ? "table" : "document",
-  );
-  const pickProductView = (v: "document" | "table") => {
-    setProductView(v);
-    localStorage.setItem("cargora.productView", v);
-  };
+  // Product Table: a full-screen popup of the open document's products only - every product
+  // a row, every product field a column - for correcting product data quickly. Opened from
+  // the header, next to Print pages; drawn by ExtractionReview (see ProductTableView).
+  const [productTableOpen, setProductTableOpen] = useState(false);
   const activeFile = isAdditionalDetailsActive
     ? undefined
     : reviewFiles.find((f) => f.id === activeFileId) ?? reviewFiles[0];
@@ -2819,14 +2811,11 @@ export function JobRunPage() {
       actions={
         <div className="flex items-center gap-3">
           {activeTab === "extraction" && !isAdditionalDetailsActive && activeProductCount > 1 && (
-            <Tabs
-              items={[
-                { key: "document", label: "Document View" },
-                { key: "table", label: "Table View" },
-              ]}
-              value={productView}
-              onChange={(k) => pickProductView(k === "table" ? "table" : "document")}
-            />
+            <Button variant="secondary" onClick={() => setProductTableOpen(true)}
+              title="All products of this document in one table, to correct them quickly">
+              <LayersIcon className="h-4 w-4" />
+              Product Table
+            </Button>
           )}
           {/* Print from any step - operators print while reviewing, not only on Document Capture. */}
           <button
@@ -4459,7 +4448,8 @@ export function JobRunPage() {
               insuranceMode={insuranceMode}
               onToggleInsuranceMode={switchInsuranceMode}
               erpFixIds={outlinedIds}
-              productView={productView}
+              productTableOpen={productTableOpen}
+              onCloseProductTable={() => setProductTableOpen(false)}
             />
           )}
 
@@ -7241,7 +7231,8 @@ function ExtractionReview({
   insuranceMode,
   onToggleInsuranceMode,
   erpFixIds,
-  productView,
+  productTableOpen,
+  onCloseProductTable,
 }: {
   job: JobDetail;
   jobId: string;
@@ -7261,8 +7252,9 @@ function ExtractionReview({
   onToggleInsuranceMode: (toAmount: boolean) => void;
   // Boxes the ERP refused, from the ERP Submission card's Fix button - outlined in red.
   erpFixIds?: Set<string>;
-  // Document View / Table View - picked in the page header, next to Print pages.
-  productView: "document" | "table";
+  // The header's Product Table popup (next to Print pages) - drawn here, where the lines are.
+  productTableOpen: boolean;
+  onCloseProductTable: () => void;
 }) {
   // The hidden "Supplier Source" field (see SupplierSourceCheckbox) - present only on a template
   // set up for it. Its saved value is the label of the ticked name field; none yet = Shipper.
@@ -8312,9 +8304,6 @@ function ExtractionReview({
   // lines are a different list, and carrying the previous document's count over would build
   // a hundred cards of a document nobody has looked at yet.
   useEffect(() => setShownProducts(PRODUCTS_PER_PAGE), [activeFileId]);
-  // Document View / Table View: picked in the page header (JobRunPage), next to Print pages.
-  const productTableOffered = lineRows.length > 1 && !docIsStandalone;
-  const tableView = productTableOffered && productView === "table";
 
   const [deletingRow, setDeletingRow] = useState<number | null>(null);
   const [addingRow, setAddingRow] = useState(false);
@@ -8544,13 +8533,11 @@ function ExtractionReview({
           under "Required Details Review" now (see stageNav in JobRunPage), so picking a
           document and seeing which ones are approved happens in one place, not two. */}
 
-      <div className={`grid items-start gap-4 ${tableView ? "" : "lg:grid-cols-2"}`}>
+      <div className="grid items-start gap-4 lg:grid-cols-2">
         {/* Sticky: the fields column is longer than the page image, and checking a value
             against the document is impossible if the document scrolls away while you read
             the twentieth field. */}
-        {/* Hidden, not removed, in Table View: switching back shows the same page again
-            without reloading the document. */}
-        <Card className={`p-5 lg:sticky lg:top-4 ${tableView ? "hidden" : ""}`}>
+        <Card className="p-5 lg:sticky lg:top-4">
           <div className="mb-3 flex items-center justify-between gap-3">
             <h2 className="font-semibold text-brand-600 dark:text-brand-400">
               Document Preview
@@ -9079,7 +9066,6 @@ function ExtractionReview({
                       {" · "}
                       {lineRows.length}
                     </p>
-                    <div className="flex items-center gap-3">
                     {!readOnly && !docIsStandalone && (
                       <div className="flex items-center gap-2">
                         <button
@@ -9103,10 +9089,11 @@ function ExtractionReview({
                         )}
                       </div>
                     )}
-                    </div>
                   </div>
-                  {tableView && (
+                  {productTableOpen && lineRows.length > 1 && !docIsStandalone && active && (
                     <ProductTableView
+                      title={`${job.reference ?? "Job"} · ${active.name}${active.original_name ? ` · ${active.original_name}` : ""}`}
+                      onClose={onCloseProductTable}
                       rows={lineRows}
                       lookedUpByRow={lookedUpByRow}
                       columns={compositeCardFields ?? []}
@@ -9116,7 +9103,7 @@ function ExtractionReview({
                       isFlagged={(fv) => missingRequiredIds.has(fv.id) || !!erpFixIds?.has(fv.id)}
                     />
                   )}
-                  <div className={`flex flex-col gap-2 ${tableView ? "hidden" : ""}`}>
+                  <div className="flex flex-col gap-2">
                     {lineRows.slice(0, shownProducts).map(([n, cells]) => {
                       // A field keyed on a standalone mark (ContainerTypeCode, keyed on
                       // container_type) belongs on THAT mark's own card (Container Detail),
