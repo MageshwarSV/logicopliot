@@ -254,3 +254,12 @@ body {
 .sb-mini nav a > :not(svg):not(:has(svg)), .sb-mini nav button > :not(svg):not(:has(svg)) { display: none; }
 .sb-mini nav a:not(:has(svg)), .sb-mini nav button:not(:has(svg)) { display: none; }
 .sb-mini nav .uppercase, .sb-mini nav .border-l { display: none; }
+
+/* What's New (components/WhatsNew.tsx): the ring on a button an announcement points at
+   (data-whatsnew="<key>"), until the user clicks it or the announcement ends. */
+@keyframes whatsnew-ring {
+  0% { box-shadow: 0 0 0 0 color-mix(in srgb, var(--color-accent-500) 60%, transparent); }
+  100% { box-shadow: 0 0 0 10px color-mix(in srgb, var(--color-accent-500) 0%, transparent); }
+}
+.whatsnew-pulse { outline: 2px solid var(--color-accent-500); outline-offset: 2px; animation: whatsnew-ring 1.6s ease-out infinite; }
+@media (prefers-reduced-motion: reduce) { .whatsnew-pulse { animation: none; } }

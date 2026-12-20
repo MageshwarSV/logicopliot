@@ -3,8 +3,9 @@
 This file is committed: it is the TEAM's rule book. Personal rules (deploy commands, server
 access) stay in each person's own, uncommitted notes - never put servers, passwords or keys here.
 
-## Rule 1 - Docs change in the same commit as the code (Knowledge Hub)
-Every change to the application updates its Knowledge Hub page in **the same commit**.
+## Rule 1 - Knowledge Hub: updated weekly, in one batch
+The application changes daily; the Knowledge Hub is updated **once a week**, in one commit that
+covers the week's changes - not in each code commit. Keep a note of what changed for that update.
 
 - Pages live in `logicopilot/docs/knowledge/<category>/<name>.md` and show in
   Super Admin > Knowledge Hub (header book icon). How to write one:
@@ -17,7 +18,12 @@ Every change to the application updates its Knowledge Hub page in **the same com
   feature on its page is good. Write a clear docstring on the model / endpoint instead.
 - Never put passwords, keys, tokens, server addresses or personal contact details in a page.
 - `deploy.sh` lists incoming commits that changed the app without a docs page (a warning,
-  not a block) - keep that list empty.
+  not a block) - expected between weekly updates; use it as the list for the next one.
+
+## Rule 1a - What's New announcements (only when Senthil asks)
+A change users will notice on a screen can get a What's New announcement: one file in
+`logicopilot/docs/announcements/`, format in its `README.md`. Write one only when Senthil asks,
+show Senthil the text first, and keep it to a title and 2-4 plain lines.
 
 ## Rule 2 - Configurable, not hardcoded
 Cargora is one document-to-system engine configured per customer, document type, rules and
