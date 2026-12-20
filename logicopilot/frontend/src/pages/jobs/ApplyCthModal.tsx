@@ -3,13 +3,11 @@ import axios from "axios";
 import * as jobsApi from "../../api/jobs";
 import { searchTariff } from "../../api/customsTariff";
 import type { JobFieldValue } from "../../types/jobs";
-import { Modal } from "../../components/ui/Modal";
 import { Button } from "../../components/ui/Button";
 import { Input, Select } from "../../components/ui/Input";
-import { Alert } from "../../components/ui/Alert";
 import { DataTable } from "../../components/ui/DataTable";
-import { Layers, ListOrdered, Replace } from "lucide-react";
-import { BulkChoice, BulkHeader, BulkHint, BulkStep, BulkSuccess } from "./BulkUpdateParts";
+import { Box, Layers, Search, Share2, Trash2 } from "lucide-react";
+import { BulkHint, BulkModal } from "./BulkUpdateParts";
 
 // Apply CTH (approved 14 Dec 2026): set the CTH box of many product lines at once.
 //   - Apply for all products: one CTH on every product of this document.
@@ -60,6 +58,8 @@ interface Props {
   tariffOn: boolean;
   /** Parent's own full-job refetch, called once after a successful apply. */
   onApplied: () => Promise<void>;
+  /** The job's number, shown as the document line. */
+  jobRef?: string;
 }
 
 interface CthGroup {
@@ -83,8 +83,8 @@ function newRangeRow(from = ""): RangeRow {
 
 const SOURCE_NAME = { dump: "Dump CTH", document: "Document CTH", typed: "typed CTH" } as const;
 
-export function ApplyCthModal({ open, onClose, cthRows, tariffOn, onApplied }: Props) {
-  const [mode, setMode] = useState<"choice" | "all" | "range" | "byCth">("choice");
+export function ApplyCthModal({ open, onClose, cthRows, tariffOn, onApplied, jobRef }: Props) {
+  const [mode, setMode] = useState<"all" | "range" | "byCth">("all");
   const [allValue, setAllValue] = useState("");
   const [ranges, setRanges] = useState<RangeRow[]>([newRangeRow()]);
   const [changeTo, setChangeTo] = useState<Record<string, string>>({});
@@ -139,7 +139,7 @@ export function ApplyCthModal({ open, onClose, cthRows, tariffOn, onApplied }: P
   );
 
   function reset() {
-    setMode("choice");
+    setMode("all");
     setAllValue("");
     setRanges([newRangeRow()]);
     setChangeTo({});
@@ -295,118 +295,115 @@ export function ApplyCthModal({ open, onClose, cthRows, tariffOn, onApplied }: P
     return v && v !== g.cth ? n + g.ids.length : n;
   }, 0);
 
+  const n = boxes.length;
+  const panel = {
+    all: { icon: <Box className="h-5 w-5" />, title: "Apply for All Products", text: `Set one CTH for all ${n} products in this document.` },
+    range: { icon: <Layers className="h-5 w-5" />, title: "Apply by Selection (Range)", text: "Give product number ranges their own CTH - typed, or each product's own Dump or Document CTH." },
+    byCth: { icon: <Share2 className="h-5 w-5" />, title: "Change by Existing CTH", text: "Each CTH in this document with its product count - type a new one beside any of them." },
+  }[mode];
+
   return (
-    <Modal open={open} onClose={handleClose} title="Apply CTH" maxWidth="max-w-2xl">
-      <div className="flex flex-col gap-5">
-        <BulkHeader icon={<Layers className="h-5 w-5" />} field="CTH" count={boxes.length}
-          note={tariffOn ? "Only Indian Customs Tariff codes are accepted." : undefined} />
-        {error && <Alert>{error}</Alert>}
-        {successMsg && <BulkSuccess>{successMsg}</BulkSuccess>}
+    <BulkModal
+      open={open}
+      onClose={handleClose}
+      icon={<Layers className="h-6 w-6" />}
+      title="Apply CTH"
+      subtitle={`Update the CTH for products in this document.${tariffOn ? " Only Indian Customs Tariff codes are accepted." : ""}`}
+      jobRef={jobRef}
+      total={n}
+      tabs={[
+        { key: "all", label: "All Products", icon: <Box className="h-4 w-4" /> },
+        { key: "range", label: "By Selection (Range)", icon: <Layers className="h-4 w-4" /> },
+        { key: "byCth", label: "By Existing CTH", icon: <Share2 className="h-4 w-4" /> },
+      ]}
+      tab={mode}
+      onTab={(k) => { setError(null); setSuccessMsg(null); setMode(k); }}
+      panelIcon={panel.icon}
+      panelTitle={panel.title}
+      panelText={panel.text}
+      error={error}
+      success={successMsg}
+      applyLabel={mode === "byCth" && pending ? `Apply CTH to ${pending}` : "Apply CTH"}
+      onApply={() => void (mode === "all" ? applyAll() : mode === "range" ? applyRanges() : applySelected())}
+      applying={saving}
+      applyDisabled={mode === "byCth" && !pending}
+    >
+      {mode === "all" && (
+        <div className="relative">
+          <Input label="CTH Code *" value={allValue} inputMode="numeric" maxLength={CTH_LENGTH}
+            onChange={(e) => setAllValue(e.target.value.replace(/\D/g, ""))} placeholder="e.g. 85177990" autoFocus />
+          <Search className="pointer-events-none absolute bottom-3 right-3 h-4 w-4 text-slate-400" />
+        </div>
+      )}
 
-        {mode === "choice" && (
-          <div className="grid gap-3 sm:grid-cols-3">
-            <BulkChoice icon={<Layers className="h-4 w-4" />} title="All products" text="One CTH on every product."
-              onClick={() => { setError(null); setSuccessMsg(null); setMode("all"); }} />
-            <BulkChoice icon={<ListOrdered className="h-4 w-4" />} title="Selected products"
-              text="By product number ranges - e.g. 1-10 one CTH, 11-20 another."
-              onClick={() => { setError(null); setSuccessMsg(null); setMode("range"); }} />
-            <BulkChoice icon={<Replace className="h-4 w-4" />} title="Change by CTH"
-              text="Each CTH in this invoice with its product count - change any of them."
-              onClick={() => { setError(null); setSuccessMsg(null); setMode("byCth"); }} />
-          </div>
-        )}
-
-        {mode === "range" && (
-          <div className="flex flex-col gap-4">
-            <BulkStep title="Selected products" onBack={() => setMode("choice")} disabled={saving} />
-            <BulkHint>
-              From / To is the product's number - the same as on its "Product N" card. Ranges
-              can't touch: use 1-10 then 11-20.
-            </BulkHint>
-            {ranges.map((r) => (
-              <div key={r.id} className="grid grid-cols-1 items-end gap-2 sm:grid-cols-[1fr_1fr_2fr_2fr_auto]">
-                <Input label="From" id={`cth-from-${r.id}`} type="number" min={1} value={r.from}
-                  onChange={(e) => updateRange(r.id, { from: e.target.value })} placeholder="1" />
-                <Input label="To" id={`cth-to-n-${r.id}`} type="number" min={1} value={r.to}
-                  onChange={(e) => updateRange(r.id, { to: e.target.value })} placeholder="10" />
-                <Select label="Take CTH from" id={`cth-src-${r.id}`} value={r.source}
-                  onChange={(e) => updateRange(r.id, { source: e.target.value as RangeRow["source"] })}>
-                  <option value="dump">Dump CTH</option>
-                  <option value="document">Document CTH</option>
-                  <option value="typed">Type a CTH</option>
-                </Select>
-                {r.source === "typed" ? (
-                  <Input label="CTH" id={`cth-range-${r.id}`} value={r.cth} inputMode="numeric" maxLength={CTH_LENGTH}
-                    onChange={(e) => updateRange(r.id, { cth: e.target.value.replace(/\D/g, "") })} placeholder="e.g. 85177990" />
-                ) : (
-                  <p className="pb-2.5 text-xs text-slate-500">
-                    Each product takes its own {SOURCE_NAME[r.source]}.
-                  </p>
-                )}
-                <Button size="sm" variant="ghost" disabled={ranges.length === 1}
-                  onClick={() => setRanges((arr) => arr.filter((x) => x.id !== r.id))}>
-                  Remove
-                </Button>
-              </div>
-            ))}
-            <Button variant="secondary" size="sm" onClick={addRange} className="self-start">+ Add range</Button>
-            <div className="flex justify-end gap-2 border-t border-slate-100 pt-4">
-              <Button onClick={applyRanges} isLoading={saving}>Apply</Button>
+      {mode === "range" && (
+        <div className="flex flex-col gap-3">
+          <BulkHint>
+            From / To is the product's number - the same as on its "Product N" card. Ranges can't
+            touch: use 1-10 then 11-20.
+          </BulkHint>
+          {ranges.map((r) => (
+            <div key={r.id} className="grid grid-cols-1 items-end gap-2 sm:grid-cols-[1fr_1fr_2fr_2fr_auto]">
+              <Input label="From" id={`cth-from-${r.id}`} type="number" min={1} value={r.from}
+                onChange={(e) => updateRange(r.id, { from: e.target.value })} placeholder="1" />
+              <Input label="To" id={`cth-to-n-${r.id}`} type="number" min={1} value={r.to}
+                onChange={(e) => updateRange(r.id, { to: e.target.value })} placeholder="10" />
+              <Select label="Take CTH from" id={`cth-src-${r.id}`} value={r.source}
+                onChange={(e) => updateRange(r.id, { source: e.target.value as RangeRow["source"] })}>
+                <option value="dump">Dump CTH</option>
+                <option value="document">Document CTH</option>
+                <option value="typed">Type a CTH</option>
+              </Select>
+              {r.source === "typed" ? (
+                <Input label="CTH" id={`cth-range-${r.id}`} value={r.cth} inputMode="numeric" maxLength={CTH_LENGTH}
+                  onChange={(e) => updateRange(r.id, { cth: e.target.value.replace(/\D/g, "") })} placeholder="e.g. 85177990" />
+              ) : (
+                <p className="pb-2.5 text-xs text-slate-500">
+                  Each product takes its own {SOURCE_NAME[r.source]}.
+                </p>
+              )}
+              <button type="button" disabled={ranges.length === 1} title="Remove this range"
+                onClick={() => setRanges((arr) => arr.filter((x) => x.id !== r.id))}
+                className="mb-1 rounded-lg p-2 text-slate-400 hover:bg-rose-50 hover:text-rose-600 disabled:opacity-30">
+                <Trash2 className="h-4 w-4" />
+              </button>
             </div>
-          </div>
-        )}
+          ))}
+          <Button variant="secondary" size="sm" onClick={addRange} className="self-start">+ Add range</Button>
+        </div>
+      )}
 
-        {mode === "all" && (
-          <div className="flex flex-col gap-4">
-            <BulkStep title="All products" onBack={() => setMode("choice")} disabled={saving} />
-            <Input label="CTH for every product" value={allValue} inputMode="numeric" maxLength={CTH_LENGTH}
-              onChange={(e) => setAllValue(e.target.value.replace(/\D/g, ""))} placeholder="e.g. 85177990" autoFocus />
-            <div className="flex justify-end gap-2 border-t border-slate-100 pt-4">
-              <Button onClick={applyAll} isLoading={saving}>Apply</Button>
-            </div>
-          </div>
-        )}
-
-        {mode === "byCth" && (
-          <div className="flex flex-col gap-4">
-            <BulkStep title="Change by CTH" onBack={() => setMode("choice")} disabled={saving} />
-            <DataTable<CthGroup>
-              rows={shownGroups}
-              keyFor={(g) => g.cth || "(none)"}
-              emptyMessage="No product on this document has a CTH box."
-              columns={[
-                {
-                  header: "CTH in this document",
-                  render: (g) => (
-                    <div className="flex flex-col gap-0.5">
-                      <span>{g.cth || <span className="text-slate-400">No CTH yet</span>}</span>
-                      {notInTariff.has(g.cth) && (
-                        <span className="text-xs font-medium text-rose-600">
-                          Not in the Indian Customs Tariff - change it, or the job cannot be submitted.
-                        </span>
-                      )}
-                    </div>
-                  ),
-                },
-                { header: "Products", render: (g) => g.ids.length },
-                {
-                  header: "Change to",
-                  render: (g) => (
-                    <Input label="New CTH" id={`cth-to-${g.cth || "none"}`}
-                      value={changeTo[g.cth] ?? ""} inputMode="numeric" maxLength={CTH_LENGTH} placeholder="leave blank to keep"
-                      onChange={(e) => setChangeTo((m) => ({ ...m, [g.cth]: e.target.value.replace(/\D/g, "") }))} />
-                  ),
-                },
-              ]}
-            />
-            <div className="flex items-center justify-end gap-2 border-t border-slate-100 pt-4">
-              <Button onClick={applySelected} isLoading={saving} disabled={!pending}>
-                Apply{pending ? ` to ${pending} product${pending === 1 ? "" : "s"}` : ""}
-              </Button>
-            </div>
-          </div>
-        )}
-      </div>
-    </Modal>
+      {mode === "byCth" && (
+        <DataTable<CthGroup>
+          rows={shownGroups}
+          keyFor={(g) => g.cth || "(none)"}
+          emptyMessage="No product on this document has a CTH box."
+          columns={[
+            {
+              header: "CTH in this document",
+              render: (g) => (
+                <div className="flex flex-col gap-0.5">
+                  <span>{g.cth || <span className="text-slate-400">No CTH yet</span>}</span>
+                  {notInTariff.has(g.cth) && (
+                    <span className="text-xs font-medium text-rose-600">
+                      Not in the Indian Customs Tariff - change it, or the job cannot be submitted.
+                    </span>
+                  )}
+                </div>
+              ),
+            },
+            { header: "Products", render: (g) => g.ids.length },
+            {
+              header: "Change to",
+              render: (g) => (
+                <Input label="New CTH" id={`cth-to-${g.cth || "none"}`}
+                  value={changeTo[g.cth] ?? ""} inputMode="numeric" maxLength={CTH_LENGTH} placeholder="leave blank to keep"
+                  onChange={(e) => setChangeTo((m) => ({ ...m, [g.cth]: e.target.value.replace(/\D/g, "") }))} />
+              ),
+            },
+          ]}
+        />
+      )}
+    </BulkModal>
   );
 }
