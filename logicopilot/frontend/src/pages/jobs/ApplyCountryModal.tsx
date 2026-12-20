@@ -7,7 +7,7 @@ import { Button } from "../../components/ui/Button";
 import { Input, Select } from "../../components/ui/Input";
 import { DataTable } from "../../components/ui/DataTable";
 import { Box, Globe, Layers, Share2, Trash2 } from "lucide-react";
-import { BulkHint, BulkModal } from "./BulkUpdateParts";
+import { BulkHint, BulkModal, perInvoice, useBulkScope, type BulkInvoice } from "./BulkUpdateParts";
 
 /** The product line's country of origin box (CountryOfOriginCode / "Country of Origin Code"),
  *  found by the field's own name - its screen name can be anything ("Country"). */
@@ -23,8 +23,10 @@ function shown(fv: JobFieldValue): string {
 interface Props {
   open: boolean;
   onClose: () => void;
-  /** This document's product lines, [product number, its values] (the product cards' lineRows). */
-  lineRows: [number, JobFieldValue[]][];
+  /** Every invoice of the job, with its product lines. */
+  invoices: BulkInvoice[];
+  /** "all" (default) or the invoice to start on. */
+  defaultScope?: string;
   /** Parent's own full-job refetch, called once after a successful apply. */
   onApplied: () => Promise<void>;
   /** The job's number, shown as the document line. */
@@ -38,20 +40,22 @@ interface CountryGroup {
 
 interface RangeRow {
   id: string;
+  /** The invoice this range is on - only asked when the update reaches all invoices. */
+  inv: string;
   from: string;
   to: string;
   code: string;
 }
 
-function newRangeRow(from = ""): RangeRow {
-  return { id: Math.random().toString(36).slice(2), from, to: "", code: "" };
+function newRangeRow(from = "", inv = ""): RangeRow {
+  return { id: Math.random().toString(36).slice(2), inv, from, to: "", code: "" };
 }
 
 /** Apply Country - set the country of origin of all products, of product number ranges, or
  *  change each country in use to another, at once. The same three ways as Apply CTH; the
  *  country is picked from the ERP's own country list (the list the card's Country box offers),
  *  so only a code the ERP knows is saved. Each change is an ordinary correction of that box. */
-export function ApplyCountryModal({ open, onClose, lineRows, onApplied, jobRef }: Props) {
+export function ApplyCountryModal({ open, onClose, invoices, defaultScope, onApplied, jobRef }: Props) {
   const [mode, setMode] = useState<"all" | "range" | "byCountry">("all");
   const [allValue, setAllValue] = useState("");
   const [ranges, setRanges] = useState<RangeRow[]>([newRangeRow()]);
@@ -68,15 +72,15 @@ export function ApplyCountryModal({ open, onClose, lineRows, onApplied, jobRef }
   const nameOf = useMemo(() => new Map((countries ?? []).map((c) => [c.code, c.name])), [countries]);
   const label = (code: string) => (nameOf.get(code) ? `${code} - ${nameOf.get(code)}` : code);
 
+  const { scope, setScope, inScope, options, rangeNeedsInvoice } = useBulkScope(open, invoices, defaultScope);
   const numbered = useMemo(
-    () => [...lineRows]
-      .sort(([a], [b]) => a - b)
-      .flatMap(([n, cells]) => {
-        const fv = findCountryField(cells);
-        return fv ? [{ n, fv }] : [];
-      }),
-    [lineRows],
+    () => inScope.flatMap((inv) => inv.lines.flatMap((l) => {
+      const fv = findCountryField(l.cells);
+      return fv ? [{ inv: inv.id, invLabel: inv.label, n: l.n, fv }] : [];
+    })),
+    [inScope],
   );
+  const labelOf = new Map(numbered.map((x) => [x.fv.id, x.invLabel]));
   const boxes = useMemo(() => numbered.map((r) => r.fv), [numbered]);
   const groups = useMemo(() => {
     const by = new Map<string, string[]>();
@@ -115,7 +119,7 @@ export function ApplyCountryModal({ open, onClose, lineRows, onApplied, jobRef }
       }
       if (done) await onApplied();
       setChangeTo({});
-      setSuccessMsg(`Country changed on ${done} product${done === 1 ? "" : "s"}.`);
+      setSuccessMsg(`Country changed on ${done} product${done === 1 ? "" : "s"}${perInvoice(updates.map((u) => labelOf.get(u.id) ?? ""))}.`);
     } catch (err) {
       const detail = axios.isAxiosError(err) ? (err.response?.data?.detail as string | undefined) : undefined;
       setError(`${detail ?? "Could not change the country."}${done ? ` ${done} product(s) were already changed.` : ""}`);
@@ -144,16 +148,22 @@ export function ApplyCountryModal({ open, onClose, lineRows, onApplied, jobRef }
   }
   function addRange() {
     setRanges((arr) => {
-      const lastTo = Number(arr[arr.length - 1]?.to);
-      return [...arr, newRangeRow(arr[arr.length - 1]?.to.trim() && Number.isFinite(lastTo) ? String(lastTo + 1) : "")];
+      const last = arr[arr.length - 1];
+      const lastTo = Number(last?.to);
+      return [...arr, newRangeRow(last?.to.trim() && Number.isFinite(lastTo) ? String(lastTo + 1) : "", last?.inv ?? "")];
     });
   }
 
   async function applyRanges() {
-    const parsed: { from: number; to: number; code: string }[] = [];
+    const parsed: { inv: string; from: number; to: number; code: string }[] = [];
     for (let i = 0; i < ranges.length; i++) {
       const r = ranges[i];
       if (!r.from.trim() && !r.to.trim() && !r.code) continue;
+      const inv = rangeNeedsInvoice ? r.inv : scope === "all" ? invoices[0]?.id ?? "" : scope;
+      if (!inv) {
+        setError(`Line ${i + 1}: pick the invoice.`);
+        return;
+      }
       const from = Number(r.from);
       const to = Number(r.to);
       if (!r.from.trim() || !r.to.trim() || !r.code) {
@@ -164,22 +174,22 @@ export function ApplyCountryModal({ open, onClose, lineRows, onApplied, jobRef }
         setError(`Line ${i + 1}: From and To are product numbers, From not greater than To.`);
         return;
       }
-      parsed.push({ from, to, code: r.code });
+      parsed.push({ inv, from, to, code: r.code });
     }
     if (!parsed.length) {
       setError("Add at least one range.");
       return;
     }
-    const sorted = [...parsed].sort((a, b) => a.from - b.from);
+    const sorted = [...parsed].sort((a, b) => a.inv.localeCompare(b.inv) || a.from - b.from);
     for (let i = 1; i < sorted.length; i++) {
-      if (sorted[i].from <= sorted[i - 1].to) {
+      if (sorted[i].inv === sorted[i - 1].inv && sorted[i].from <= sorted[i - 1].to) {
         setError(`Ranges overlap: ${sorted[i - 1].from}-${sorted[i - 1].to} and ${sorted[i].from}-${sorted[i].to}.`);
         return;
       }
     }
     const updates: { id: string; value: string }[] = [];
     for (const p of numbered) {
-      const hit = parsed.find((r) => p.n >= r.from && p.n <= r.to);
+      const hit = parsed.find((r) => r.inv === p.inv && p.n >= r.from && p.n <= r.to);
       if (hit && shown(p.fv) !== hit.code) updates.push({ id: p.fv.id, value: hit.code });
     }
     if (!updates.length) {
@@ -221,7 +231,7 @@ export function ApplyCountryModal({ open, onClose, lineRows, onApplied, jobRef }
 
   const n = boxes.length;
   const panel = {
-    all: { icon: <Box className="h-5 w-5" />, title: "Apply for All Products", text: `Set one country for all ${n} products in this document.` },
+    all: { icon: <Box className="h-5 w-5" />, title: "Apply for All Products", text: `Set one country for all ${n} products${inScope.length > 1 ? ` of ${inScope.length} invoices` : " in this invoice"}.` },
     range: { icon: <Layers className="h-5 w-5" />, title: "Apply by Selection (Range)", text: "Give product number ranges their own country - e.g. 1-10 one country, 11-20 another." },
     byCountry: { icon: <Share2 className="h-5 w-5" />, title: "Change by Country", text: "Each country in this document with its product count - pick a new one beside any of them." },
   }[mode];
@@ -235,6 +245,9 @@ export function ApplyCountryModal({ open, onClose, lineRows, onApplied, jobRef }
       subtitle="Update the country of origin for products in this document."
       jobRef={jobRef}
       total={n}
+      scopeOptions={options}
+      scope={scope}
+      onScope={(v) => { setError(null); setSuccessMsg(null); setChangeTo({}); setScope(v); }}
       tabs={[
         { key: "all", label: "All Products", icon: <Box className="h-4 w-4" /> },
         { key: "range", label: "By Selection (Range)", icon: <Layers className="h-4 w-4" /> },
@@ -261,7 +274,13 @@ export function ApplyCountryModal({ open, onClose, lineRows, onApplied, jobRef }
             touch: use 1-10 then 11-20.
           </BulkHint>
           {ranges.map((r) => (
-            <div key={r.id} className="grid grid-cols-1 items-end gap-2 sm:grid-cols-[1fr_1fr_3fr_auto]">
+            <div key={r.id} className={`grid grid-cols-1 items-end gap-2 ${rangeNeedsInvoice ? "sm:grid-cols-[3fr_1fr_1fr_3fr_auto]" : "sm:grid-cols-[1fr_1fr_3fr_auto]"}`}>
+              {rangeNeedsInvoice && (
+                <Select label="Invoice" id={`cty-inv-${r.id}`} value={r.inv} onChange={(e) => updateRange(r.id, { inv: e.target.value })}>
+                  <option value="">Pick invoice</option>
+                  {invoices.map((i) => <option key={i.id} value={i.id}>{i.label}</option>)}
+                </Select>
+              )}
               <Input label="From" id={`cty-from-${r.id}`} type="number" min={1} value={r.from}
                 onChange={(e) => updateRange(r.id, { from: e.target.value })} placeholder="1" />
               <Input label="To" id={`cty-to-${r.id}`} type="number" min={1} value={r.to}

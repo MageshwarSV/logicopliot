@@ -1,15 +1,25 @@
 import { useEffect, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type ReactNode } from "react";
 import { createPortal } from "react-dom";
-import { Check, Filter, Globe, Hash, Layers, Pencil, Puzzle, Search, TableProperties } from "lucide-react";
+import { Check, FileText, Filter, Globe, Hash, Layers, Pencil, Puzzle, Search, TableProperties } from "lucide-react";
 import * as jobsApi from "../../api/jobs";
 import { getMasterList, type MasterEntry } from "../../api/erpRules";
 import { BrandLogo } from "../../components/BrandLogo";
 import { Button } from "../../components/ui/Button";
 import { Pagination } from "../../components/ui/Pagination";
 import type { JobFieldValue } from "../../types/jobs";
+import type { BulkInvoice, BulkLine } from "./BulkUpdateParts";
+
+/** One row of the list: a product line and the invoice it is on. */
+interface Row extends BulkLine {
+  key: string;
+  inv: string;
+  invLabel: string;
+}
 
 /** Product Details (job screen, Required Details Review; the header's Product Table button,
- *  next to Print pages): a full-screen popup with the open document's products ONLY.
+ *  next to Print pages): a full-screen popup with the products of every invoice of the job
+ *  (All invoices, the default, with an Invoice column) or of one invoice, picked at the top.
+ *  The bulk updates start on the same choice.
  *
  *  The list: Sr No, then the template's own Combined Description, Quantity, Unit, Unit Price,
  *  Amount, CTH, Dump CTH, Document CTH and Country of Origin fields (each found by the field's own name, headed by
@@ -25,55 +35,77 @@ import type { JobFieldValue } from "../../types/jobs";
  *  tariff search, dropdowns, Delete, Insert below. */
 export function ProductTableView({
   jobRef,
-  documentName,
   onClose,
-  rows,
-  lookedUpByRow,
+  invoices,
+  activeInvoiceId,
+  onOpenInvoice,
   columns,
   readOnly,
   isFlagged,
   renderCard,
   bulk,
   reload,
-  extraByRow,
   extraColumns,
 }: {
   jobRef: string;
-  documentName: string;
   onClose: () => void;
-  /** The document's product lines, [product number, the values read for it]. */
-  rows: [number, JobFieldValue[]][];
-  /** The reference-sheet / picker values of each line (CTH, Dump CTH ...), by product number. */
-  lookedUpByRow: Map<number, JobFieldValue[]>;
+  /** Every invoice of the job with its product lines (own values, looked-up CTH values, typed
+   *  per-line values). */
+  invoices: BulkInvoice[];
+  /** The invoice open on the job screen - the only one whose product card can be drawn. */
+  activeInvoiceId: string;
+  /** Open another invoice on the job screen (behind the popup), for its product card. */
+  onOpenInvoice: (id: string) => void;
   /** The product card's fields: label_name and the name shown for it. */
   columns: { label: string; name: string }[];
   readOnly: boolean;
   /** Mandatory and blank, or named by an ERP failure - red, as on a card. */
   isFlagged: (fv: JobFieldValue) => boolean;
-  /** The job screen's own product card for one line. */
+  /** The job screen's own product card for one line of the open invoice. */
   renderCard: (row: [number, JobFieldValue[]]) => ReactNode;
-  /** The job screen's own bulk dialogs: Bulk Update PQU, Combined Description, Apply CTH. */
+  /** The job screen's own bulk dialogs, opened on an invoice choice ("all" or an invoice id):
+   *  Bulk Update PQU, Apply CTH, Apply Country, a per-line field; Combined Description is the
+   *  open invoice's own. */
   bulk?: {
-    pqu: () => void;
+    pqu: (scope: string) => void;
     descriptions: () => void;
-    cth?: () => void;
-    country?: () => void;
+    cth?: (scope: string) => void;
+    country?: (scope: string) => void;
     /** Per-line typed fields with their own bulk update (IGST Levy Sr No). */
-    lineFields?: { name: string; open: () => void }[];
+    lineFields?: { name: string; open: (scope: string) => void }[];
   };
   /** Per-line typed fields shown as extra columns (Additional Details' "one value per product
-   *  line" fields the table also carries - IGST Levy Sr No), by product number. */
-  extraByRow?: Map<number, JobFieldValue[]>;
+   *  line" fields the table also carries - IGST Levy Sr No). */
   extraColumns?: { label: string; name: string }[];
   reload: () => Promise<void>;
 }) {
-  const [selected, setSelected] = useState<number | null>(null);
-  const selectedIdx = selected == null ? -1 : rows.findIndex(([n]) => n === selected);
+  // Which invoices are listed: "all" (the default) or one invoice's id.
+  const multi = invoices.length > 1;
+  const [scope, setScope] = useState("all");
+  useEffect(() => {
+    if (scope !== "all" && !invoices.some((i) => i.id === scope)) setScope("all");
+  }, [scope, invoices]);
+  const showInvoice = multi && scope === "all";
+  const rows = useMemo<Row[]>(
+    () => (scope === "all" ? invoices : invoices.filter((i) => i.id === scope)).flatMap((i) =>
+      i.lines.map((l) => ({ ...l, key: `${i.id}:${l.n}`, inv: i.id, invLabel: i.label }))),
+    [invoices, scope],
+  );
+  const [selected, setSelected] = useState<string | null>(null);
+  const selectedIdx = selected == null ? -1 : rows.findIndex((r) => r.key === selected);
+  const selectedRow = selectedIdx === -1 ? undefined : rows[selectedIdx];
   // A product deleted from its card (lines renumber) closes the card rather than show another.
   useEffect(() => {
     if (selected != null && selectedIdx === -1) setSelected(null);
   }, [selected, selectedIdx]);
-  const [ticked, setTicked] = useState<Set<number>>(new Set());
+  // A product of another invoice: that invoice opens on the job screen behind the popup, so its
+  // card below is the job screen's own.
+  const select = (r: Row | undefined) => {
+    if (!r) return setSelected(null);
+    if (r.inv !== activeInvoiceId) onOpenInvoice(r.inv);
+    setSelected(r.key);
+  };
+  const [ticked, setTicked] = useState<Set<string>>(new Set());
   const [query, setQuery] = useState("");
   const [filter, setFilter] = useState<"all" | "attention" | "nocth">("all");
   const [filterOpen, setFilterOpen] = useState(false);
@@ -133,30 +165,31 @@ export function ProductTableView({
     return /quantity|price|amount|rate/.test(l) && !/(unit|type)$/.test(l);
   };
 
-  const valueOf = (n: number, cells: JobFieldValue[], label: string) =>
-    cells.find((fv) => fv.label_name === label) ??
-    (lookedUpByRow.get(n) ?? []).find((fv) => fv.label_name === label && !fv.standalone_multi_value) ??
-    (extraByRow?.get(n) ?? []).find((fv) => fv.label_name === label);
+  const valueOf = (r: BulkLine, label: string) =>
+    r.cells.find((fv) => fv.label_name === label) ??
+    r.lookedUp.find((fv) => fv.label_name === label && !fv.standalone_multi_value) ??
+    r.ask.find((fv) => fv.label_name === label);
 
   const shown = useMemo(() => {
     const q = query.trim().toLowerCase();
     const cthCol = listColumns.find((c) => isCth(c.label));
-    return rows.filter(([n, cells]) => {
-      const vals = listColumns.map((c) => valueOf(n, cells, c.label));
-      if (q && !String(n).startsWith(q) && !vals.some((fv) => (fv?.value ?? "").toLowerCase().includes(q))) return false;
+    return rows.filter((r) => {
+      const vals = listColumns.map((c) => valueOf(r, c.label));
+      if (q && !String(r.n).startsWith(q) && !(showInvoice && r.invLabel.toLowerCase().includes(q))
+        && !vals.some((fv) => (fv?.value ?? "").toLowerCase().includes(q))) return false;
       if (filter === "attention" && !vals.some((fv) => fv && isFlagged(fv))) return false;
-      if (filter === "nocth" && cthCol && (valueOf(n, cells, cthCol.label)?.value ?? "").trim()) return false;
+      if (filter === "nocth" && cthCol && (valueOf(r, cthCol.label)?.value ?? "").trim()) return false;
       return true;
     });
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [rows, lookedUpByRow, query, filter, columns, isFlagged]);
+  }, [rows, query, filter, columns, isFlagged, showInvoice]);
   const lastPage = Math.max(1, Math.ceil(shown.length / pageSize));
-  useEffect(() => setPage(1), [query, filter, pageSize]);
+  useEffect(() => setPage(1), [query, filter, pageSize, scope]);
   useEffect(() => {
     if (page > lastPage) setPage(lastPage);
   }, [page, lastPage]);
   const pageRows = shown.slice((page - 1) * pageSize, page * pageSize);
-  const allTicked = pageRows.length > 0 && pageRows.every(([n]) => ticked.has(n));
+  const allTicked = pageRows.length > 0 && pageRows.every((r) => ticked.has(r.key));
 
   // Update: the box being typed in saves when it is left - leave it, then move on.
   const confirmTyping = () => (document.activeElement as HTMLElement | null)?.blur?.();
@@ -164,10 +197,10 @@ export function ProductTableView({
     confirmTyping();
     const row = rows[idx];
     if (!row) return;
-    setSelected(row[0]);
-    const at = shown.findIndex(([n]) => n === row[0]);
+    select(row);
+    const at = shown.findIndex((r) => r.key === row.key);
     if (at !== -1) setPage(Math.floor(at / pageSize) + 1);
-    setTimeout(() => listRef.current?.querySelector(`[data-pt-row="${row[0]}"]`)?.scrollIntoView({ block: "nearest" }), 0);
+    setTimeout(() => listRef.current?.querySelector(`[data-pt-row="${row.key}"]`)?.scrollIntoView({ block: "nearest" }), 0);
   };
 
   const filterLabels = { all: "All products", attention: "Needs a value", nocth: "No CTH yet" } as const;
@@ -185,7 +218,9 @@ export function ProductTableView({
             <p className="truncate text-xs text-slate-500">
               Job: {jobRef}
               <span className="mx-2 text-slate-300">|</span>
-              Invoice: {documentName}
+              {scope === "all"
+                ? (multi ? `All ${invoices.length} invoices` : `Invoice: ${invoices[0]?.label.replace(/^1\. /, "") ?? ""}`)
+                : `Invoice: ${invoices.find((i) => i.id === scope)?.label ?? ""}`}
             </p>
           </div>
         </div>
@@ -193,24 +228,24 @@ export function ProductTableView({
           {!readOnly && bulk && (
             <>
               <span className="mr-1 text-sm font-semibold text-ink">Bulk Update:</span>
-              <button type="button" className={bulkButton} onClick={bulk.pqu} title="Bulk Update PQU - the quantity unit of many products at once">
+              <button type="button" className={bulkButton} onClick={() => bulk.pqu(scope)} title="Bulk Update PQU - the quantity unit of many products at once">
                 <Pencil className="h-4 w-4" /> PQU
               </button>
               <button type="button" className={bulkButton} onClick={bulk.descriptions} title="Combined Description - how each product's description is put together">
                 <Puzzle className="h-4 w-4" /> Descriptions
               </button>
               {bulk.cth && (
-                <button type="button" className={bulkButton} onClick={bulk.cth} title="Apply CTH - the CTH of all products, a range, or every product on one code">
+                <button type="button" className={bulkButton} onClick={() => bulk.cth?.(scope)} title="Apply CTH - the CTH of all products, a range, or every product on one code">
                   <Layers className="h-4 w-4" /> CTH
                 </button>
               )}
               {bulk.country && (
-                <button type="button" className={bulkButton} onClick={bulk.country} title="Apply Country - the country of origin of all products, a range, or every product of one country">
+                <button type="button" className={bulkButton} onClick={() => bulk.country?.(scope)} title="Apply Country - the country of origin of all products, a range, or every product of one country">
                   <Globe className="h-4 w-4" /> Country
                 </button>
               )}
               {(bulk.lineFields ?? []).map((f) => (
-                <button key={f.name} type="button" className={bulkButton} onClick={f.open} title={`Apply ${f.name} - all products, a range, or every product with one value`}>
+                <button key={f.name} type="button" className={bulkButton} onClick={() => f.open(scope)} title={`Apply ${f.name} - all products, a range, or every product with one value`}>
                   <Hash className="h-4 w-4" /> {f.name}
                 </button>
               ))}
@@ -225,6 +260,26 @@ export function ProductTableView({
       {/* Count, how-to, search, filter. */}
       <div className="flex flex-wrap items-center justify-between gap-3 px-6 py-3">
         <div className="flex flex-wrap items-center gap-4">
+          {multi && (
+            <label className="inline-flex items-center gap-2 text-sm font-semibold text-ink">
+              <FileText className="h-4 w-4 text-brand-600" />
+              Invoice:
+              <select
+                value={scope}
+                onChange={(e) => {
+                  confirmTyping();
+                  setSelected(null);
+                  setScope(e.target.value);
+                }}
+                className="rounded-lg border border-brand-200 bg-white px-2.5 py-1.5 text-sm font-medium text-ink outline-none focus:border-brand-500"
+              >
+                <option value="all">All invoices ({invoices.length})</option>
+                {invoices.map((i) => (
+                  <option key={i.id} value={i.id}>{i.label} ({i.lines.length})</option>
+                ))}
+              </select>
+            </label>
+          )}
           <span className="inline-flex items-center gap-2 rounded-lg bg-brand-50 px-3 py-1.5 text-sm font-semibold text-ink">
             <TableProperties className="h-4 w-4 text-brand-600" />
             Products
@@ -298,13 +353,16 @@ export function ProductTableView({
                     onChange={() =>
                       setTicked((t) => {
                         const next = new Set(t);
-                        pageRows.forEach(([n]) => (allTicked ? next.delete(n) : next.add(n)));
+                        pageRows.forEach((r) => (allTicked ? next.delete(r.key) : next.add(r.key)));
                         return next;
                       })
                     }
                     className="h-4 w-4 rounded border-slate-300 accent-brand-600"
                   />
                 </th>
+                {showInvoice && (
+                  <th className="sticky top-0 z-10 whitespace-nowrap border-b border-slate-200 bg-slate-50 px-3 py-2.5 text-xs font-semibold text-ink">Invoice</th>
+                )}
                 <th className="sticky top-0 z-10 border-b border-slate-200 bg-slate-50 px-3 py-2.5 text-xs font-semibold text-ink">Sr No</th>
                 {listColumns.map((c) => (
                   <th
@@ -317,41 +375,47 @@ export function ProductTableView({
               </tr>
             </thead>
             <tbody>
-              {pageRows.map(([n, cells], rowIdx) => {
-                const on = n === selected || ticked.has(n);
+              {pageRows.map((r, rowIdx) => {
+                const { n, key } = r;
+                const on = key === selected || ticked.has(key);
                 return (
-                  <tr key={n} data-pt-row={n} className={on ? "bg-brand-50" : "hover:bg-slate-50"}>
+                  <tr key={key} data-pt-row={key} className={on ? "bg-brand-50" : "hover:bg-slate-50"}>
                     <td className="border-b border-slate-100 px-3 py-1">
                       <input
                         type="checkbox"
                         aria-label={`Tick product ${n}`}
-                        checked={ticked.has(n)}
+                        checked={ticked.has(key)}
                         onChange={() =>
                           setTicked((t) => {
                             const next = new Set(t);
-                            if (next.has(n)) next.delete(n);
-                            else next.add(n);
+                            if (next.has(key)) next.delete(key);
+                            else next.add(key);
                             return next;
                           })
                         }
                         className="h-4 w-4 rounded border-slate-300 accent-brand-600"
                       />
                     </td>
+                    {showInvoice && (
+                      <td className="max-w-[12rem] truncate whitespace-nowrap border-b border-slate-100 px-3 py-1 text-xs text-slate-600" title={r.invLabel}>
+                        {r.invLabel}
+                      </td>
+                    )}
                     <td className="border-b border-slate-100 px-1 py-1">
                       <button
                         type="button"
                         onClick={() => {
                           confirmTyping();
-                          setSelected(n === selected ? null : n);
+                          select(key === selected ? undefined : r);
                         }}
                         title={`Open product ${n} - every field`}
-                        className={`rounded px-2 py-1 font-semibold hover:bg-brand-100 hover:underline ${n === selected ? "text-brand-700" : "text-brand-600"}`}
+                        className={`rounded px-2 py-1 font-semibold hover:bg-brand-100 hover:underline ${key === selected ? "text-brand-700" : "text-brand-600"}`}
                       >
                         {n}
                       </button>
                     </td>
                     {listColumns.map((c, colIdx) => {
-                      const fv = valueOf(n, cells, c.label);
+                      const fv = valueOf(r, c.label);
                       return (
                         <td key={c.label} className="border-b border-l border-slate-100 px-1.5 py-1">
                           {fv ? (
@@ -377,7 +441,7 @@ export function ProductTableView({
               })}
               {pageRows.length === 0 && (
                 <tr>
-                  <td colSpan={listColumns.length + 2} className="px-6 py-10 text-center text-sm text-slate-500">
+                  <td colSpan={listColumns.length + (showInvoice ? 3 : 2)} className="px-6 py-10 text-center text-sm text-slate-500">
                     No product matches {query.trim() ? `"${query.trim()}"` : ""} {filter !== "all" ? `(${filterLabels[filter]})` : ""}
                   </td>
                 </tr>
@@ -406,11 +470,13 @@ export function ProductTableView({
         </div>
       </div>
 
-      {selected != null && selectedIdx !== -1 && (
+      {selectedRow && (
         <div className="mt-3 flex min-h-0 flex-1 flex-col border-t border-slate-200 bg-white">
           <div className="flex items-center justify-between gap-3 border-b border-slate-200 px-6 py-2">
             <p className="text-sm font-semibold text-ink">
-              Product {selected} <span className="font-normal text-slate-500">of {rows.length} · every field · saves as you go</span>
+              Product {selectedRow.n}
+              {multi && <span className="font-normal text-slate-500"> · {selectedRow.invLabel}</span>}
+              <span className="font-normal text-slate-500"> · {selectedIdx + 1} of {rows.length} · every field · saves as you go</span>
             </p>
             <div className="flex items-center gap-2">
               <Button size="sm" variant="secondary" disabled={selectedIdx === 0} onClick={() => go(selectedIdx - 1)}>
@@ -432,7 +498,13 @@ export function ProductTableView({
             </div>
           </div>
           <div className="min-h-0 flex-1 overflow-auto bg-slate-50 p-4">
-            <div className="mx-auto max-w-5xl rounded-lg bg-white">{renderCard(rows[selectedIdx])}</div>
+            <div className="mx-auto max-w-5xl rounded-lg bg-white">
+              {selectedRow.inv === activeInvoiceId ? (
+                renderCard([selectedRow.n, selectedRow.cells])
+              ) : (
+                <p className="px-6 py-10 text-center text-sm text-slate-500">Opening {selectedRow.invLabel}...</p>
+              )}
+            </div>
           </div>
         </div>
       )}

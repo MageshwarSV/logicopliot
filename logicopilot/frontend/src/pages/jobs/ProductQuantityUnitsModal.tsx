@@ -3,7 +3,7 @@ import axios from "axios";
 import * as jobsApi from "../../api/jobs";
 import type { JobFieldValue } from "../../types/jobs";
 import { Box, Layers, Ruler, Share2, Trash2 } from "lucide-react";
-import { BulkHint, BulkModal } from "./BulkUpdateParts";
+import { BulkHint, BulkModal, perInvoice, useBulkScope, type BulkInvoice } from "./BulkUpdateParts";
 import { DataTable } from "../../components/ui/DataTable";
 import { Button } from "../../components/ui/Button";
 import { Input, Select } from "../../components/ui/Input";
@@ -25,28 +25,31 @@ function findUnitField(cells: JobFieldValue[]): JobFieldValue | undefined {
 
 interface RangeRow {
   id: string;
+  /** The invoice this range is on - only asked when the update reaches all invoices. */
+  inv: string;
   from: string;
   to: string;
   unit: string;
 }
 
 function newRangeRow(): RangeRow {
-  return { id: Math.random().toString(36).slice(2), from: "", to: "", unit: "" };
+  return { id: Math.random().toString(36).slice(2), inv: "", from: "", to: "", unit: "" };
 }
 
 interface Props {
   open: boolean;
   onClose: () => void;
-  /** This document's own per-row field values, grouped by row - same shape ExtractionReview
-   *  already builds for its product cards (lineRows). */
-  lineRows: [number, JobFieldValue[]][];
+  /** Every invoice of the job, with its product lines (each line's own values in `cells`). */
+  invoices: BulkInvoice[];
+  /** "all" (default) or the invoice to start on. */
+  defaultScope?: string;
   /** Parent's own full-job refetch, called once after a successful apply. */
   onApplied: () => Promise<void>;
   /** The job's number, shown as the document line. */
   jobRef?: string;
 }
 
-export function ProductQuantityUnitsModal({ open, onClose, lineRows, onApplied, jobRef }: Props) {
+export function ProductQuantityUnitsModal({ open, onClose, invoices, defaultScope, onApplied, jobRef }: Props) {
   const [mode, setMode] = useState<"all" | "selected" | "byUnit">("all");
   // By Existing Unit: each unit on this document -> the unit it should become.
   const [changeTo, setChangeTo] = useState<Record<string, string>>({});
@@ -56,17 +59,30 @@ export function ProductQuantityUnitsModal({ open, onClose, lineRows, onApplied, 
   const [error, setError] = useState<string | null>(null);
   const [successMsg, setSuccessMsg] = useState<string | null>(null);
 
+  const { scope, setScope, inScope, options, rangeNeedsInvoice } = useBulkScope(open, invoices, defaultScope);
+  // Every product line the update reaches: [invoice, product number, its values].
+  const scopedRows = useMemo(
+    () => inScope.flatMap((inv) => inv.lines.map((l) => ({ inv: inv.id, invLabel: inv.label, n: l.n, cells: l.cells }))),
+    [inScope],
+  );
+  const allCells = useMemo(() => invoices.flatMap((i) => i.lines.map((l) => l.cells)), [invoices]);
+  const labelOf = useMemo(() => {
+    const m = new Map<string, string>();
+    for (const r of scopedRows) { const fv = findUnitField(r.cells); if (fv) m.set(fv.id, r.invLabel); }
+    return m;
+  }, [scopedRows]);
+  const spread = (ids: { id: string }[]) => perInvoice(ids.map((u) => labelOf.get(u.id) ?? ""));
   const unitFieldLabel = useMemo(() => {
-    for (const [, cells] of lineRows) {
+    for (const cells of allCells) {
       const fv = findUnitField(cells);
       if (fv) return fv.display_label?.trim() || fv.label_name;
     }
     return null;
-  }, [lineRows]);
+  }, [allCells]);
   // How many products are actually on this document - shown so the operator knows the total
   // before picking a range (e.g. whether "1-10, 11-20" already covers everything, or there is
   // a 21st product still left out).
-  const totalProducts = lineRows.length;
+  const totalProducts = scopedRows.length;
 
   function reset() {
     setMode("all");
@@ -98,7 +114,7 @@ export function ProductQuantityUnitsModal({ open, onClose, lineRows, onApplied, 
       const last = arr[arr.length - 1];
       const lastTo = last ? Number(last.to) : NaN;
       const nextFrom = last && last.to.trim() !== "" && Number.isFinite(lastTo) ? String(lastTo + 1) : "";
-      return [...arr, { ...newRangeRow(), from: nextFrom }];
+      return [...arr, { ...newRangeRow(), from: nextFrom, inv: last?.inv ?? "" }];
     });
   }
 
@@ -129,22 +145,27 @@ export function ProductQuantityUnitsModal({ open, onClose, lineRows, onApplied, 
       setError("Enter a unit first.");
       return;
     }
-    const updates = lineRows
-      .map(([, cells]) => findUnitField(cells))
+    const updates = scopedRows
+      .map((r) => findUnitField(r.cells))
       .filter((fv): fv is JobFieldValue => !!fv)
       .map((fv) => ({ id: fv.id, value }));
     if (!updates.length) {
       setError("No product rows have a quantity-unit field on this document.");
       return;
     }
-    await runApply(updates, `Applied "${value}" to ${updates.length} product${updates.length === 1 ? "" : "s"}.`);
+    await runApply(updates, `Applied "${value}" to ${updates.length} product${updates.length === 1 ? "" : "s"}${spread(updates)}.`);
   }
 
-  function validateRanges(): { from: number; to: number; unit: string }[] | null {
-    const parsed: { from: number; to: number; unit: string }[] = [];
+  function validateRanges(): { inv: string; from: number; to: number; unit: string }[] | null {
+    const parsed: { inv: string; from: number; to: number; unit: string }[] = [];
     for (let i = 0; i < ranges.length; i++) {
       const r = ranges[i];
       if (!r.from.trim() && !r.to.trim() && !r.unit.trim()) continue; // a wholly untouched extra row is just ignored
+      const inv = rangeNeedsInvoice ? r.inv : scope === "all" ? invoices[0]?.id ?? "" : scope;
+      if (!inv) {
+        setError(`Row ${i + 1}: pick the invoice.`);
+        return null;
+      }
       if (!r.from.trim() || !r.to.trim() || !r.unit.trim()) {
         setError(`Row ${i + 1}: fill in From Count, To Count and Unit, or remove the row.`);
         return null;
@@ -159,19 +180,19 @@ export function ProductQuantityUnitsModal({ open, onClose, lineRows, onApplied, 
         setError(`Row ${i + 1}: From Count must not be greater than To Count.`);
         return null;
       }
-      parsed.push({ from, to, unit: r.unit.trim() });
+      parsed.push({ inv, from, to, unit: r.unit.trim() });
     }
     if (!parsed.length) {
       setError("Add at least one range.");
       return null;
     }
-    const sorted = [...parsed].sort((a, b) => a.from - b.from);
+    const sorted = [...parsed].sort((a, b) => a.inv.localeCompare(b.inv) || a.from - b.from);
     for (let i = 1; i < sorted.length; i++) {
       // Both ends inclusive (1-10 means products 1 through 10, 10 products) - so the next
       // range has to start strictly after this one ends, e.g. 11-20 right after 1-10. A
       // touching boundary (1-10 then 10-20) is treated as a real overlap, not allowed - "10"
       // would otherwise match two rows at once with no way to say which one wins.
-      if (sorted[i].from <= sorted[i - 1].to) {
+      if (sorted[i].inv === sorted[i - 1].inv && sorted[i].from <= sorted[i - 1].to) {
         setError(
           `Ranges overlap: ${sorted[i - 1].from}-${sorted[i - 1].to} and ${sorted[i].from}-${sorted[i].to}.`,
         );
@@ -189,10 +210,10 @@ export function ProductQuantityUnitsModal({ open, onClose, lineRows, onApplied, 
     // card (FieldMark.row_index) - not its Item Quantity value. Confirmed live: a 144-line
     // invoice with real quantities in the thousands matched nothing when this used to read
     // the quantity value instead.
-    for (const [rowIndex, cells] of lineRows) {
-      const unitFv = findUnitField(cells);
+    for (const row of scopedRows) {
+      const unitFv = findUnitField(row.cells);
       if (!unitFv) continue;
-      const match = parsed.find((r) => rowIndex >= r.from && rowIndex <= r.to);
+      const match = parsed.find((r) => r.inv === row.inv && row.n >= r.from && row.n <= r.to);
       if (!match) continue;
       updates.push({ id: unitFv.id, value: match.unit });
     }
@@ -202,13 +223,13 @@ export function ProductQuantityUnitsModal({ open, onClose, lineRows, onApplied, 
     }
     await runApply(
       updates,
-      `Applied a unit to ${updates.length} product${updates.length === 1 ? "" : "s"} matching a range.`,
+      `Applied a unit to ${updates.length} product${updates.length === 1 ? "" : "s"} matching a range${spread(updates)}.`,
     );
   }
 
   // The unit field's own list of choices, when the template gives one ("PCS: Pieces" or "PCS").
   const unitOptions = useMemo(() => {
-    for (const [, cells] of lineRows) {
+    for (const cells of allCells) {
       const fv = findUnitField(cells);
       if (fv?.fixed_options?.length) {
         return fv.fixed_options.map((o) => {
@@ -218,10 +239,10 @@ export function ProductQuantityUnitsModal({ open, onClose, lineRows, onApplied, 
       }
     }
     return null;
-  }, [lineRows]);
+  }, [allCells]);
   const unitBoxes = useMemo(
-    () => lineRows.map(([, cells]) => findUnitField(cells)).filter((fv): fv is JobFieldValue => !!fv),
-    [lineRows],
+    () => scopedRows.map((r) => findUnitField(r.cells)).filter((fv): fv is JobFieldValue => !!fv),
+    [scopedRows],
   );
   const unitGroups = useMemo(() => {
     const by = new Map<string, string[]>();
@@ -248,7 +269,7 @@ export function ProductQuantityUnitsModal({ open, onClose, lineRows, onApplied, 
       setError("Give a new unit beside at least one unit.");
       return;
     }
-    await runApply(updates, `Unit changed on ${updates.length} product${updates.length === 1 ? "" : "s"}.`);
+    await runApply(updates, `Unit changed on ${updates.length} product${updates.length === 1 ? "" : "s"}${spread(updates)}.`);
     setChangeTo({});
   }
 
@@ -265,7 +286,7 @@ export function ProductQuantityUnitsModal({ open, onClose, lineRows, onApplied, 
     );
 
   const panel = {
-    all: { icon: <Box className="h-5 w-5" />, title: "Apply for All Products", text: `Set one unit for all ${totalProducts} products in this document.` },
+    all: { icon: <Box className="h-5 w-5" />, title: "Apply for All Products", text: `Set one unit for all ${totalProducts} products${inScope.length > 1 ? ` of ${inScope.length} invoices` : " in this invoice"}.` },
     selected: { icon: <Layers className="h-5 w-5" />, title: "Apply by Selection (Range)", text: "Give product number ranges their own unit - e.g. 1-10 get PCS, 11-20 get BOX." },
     byUnit: { icon: <Share2 className="h-5 w-5" />, title: "Change by Existing Unit", text: "Each unit in this document with its product count - give a new one beside any of them." },
   }[mode];
@@ -279,6 +300,9 @@ export function ProductQuantityUnitsModal({ open, onClose, lineRows, onApplied, 
       subtitle={`Update the ${unitFieldLabel ?? "unit"} for products in this document.`}
       jobRef={jobRef}
       total={totalProducts}
+      scopeOptions={options}
+      scope={scope}
+      onScope={(v) => { setError(null); setSuccessMsg(null); setChangeTo({}); setScope(v); }}
       tabs={[
         { key: "all", label: "All Products", icon: <Box className="h-4 w-4" /> },
         { key: "selected", label: "By Selection (Range)", icon: <Layers className="h-4 w-4" /> },
@@ -305,7 +329,13 @@ export function ProductQuantityUnitsModal({ open, onClose, lineRows, onApplied, 
             Item Quantity. Ranges can't touch: use 1-10 then 11-20, not 1-10 then 10-20.
           </BulkHint>
           {ranges.map((r) => (
-            <div key={r.id} className="grid grid-cols-1 items-end gap-2 sm:grid-cols-[1fr_1fr_3fr_auto]">
+            <div key={r.id} className={`grid grid-cols-1 items-end gap-2 ${rangeNeedsInvoice ? "sm:grid-cols-[3fr_1fr_1fr_3fr_auto]" : "sm:grid-cols-[1fr_1fr_3fr_auto]"}`}>
+              {rangeNeedsInvoice && (
+                <Select label="Invoice" id={`pqu-inv-${r.id}`} value={r.inv} onChange={(e) => updateRange(r.id, { inv: e.target.value })}>
+                  <option value="">Pick invoice</option>
+                  {invoices.map((i) => <option key={i.id} value={i.id}>{i.label}</option>)}
+                </Select>
+              )}
               <Input label="From" id={`pqu-from-${r.id}`} type="number" value={r.from}
                 onChange={(e) => updateRange(r.id, { from: e.target.value })} placeholder="1" />
               <Input label="To" id={`pqu-to-${r.id}`} type="number" value={r.to}
