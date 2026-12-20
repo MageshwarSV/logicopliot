@@ -8456,6 +8456,356 @@ function ExtractionReview({
     );
   }
 
+  // One product card - the Product Detail list below, and the Product Table popup's editor
+  // (ProductTableView), draw the very same card, so a product is edited the same way in both.
+  const renderProductCard = ([n, cells]: [number, JobFieldValue[]]) => {
+                      // A field keyed on a standalone mark (ContainerTypeCode, keyed on
+                      // container_type) belongs on THAT mark's own card (Container Detail),
+                      // never a product card and vice versa - see standalone_multi_value's
+                      // own derivation (job-detail serialization, cf_standalone).
+                      const lookedUp = (lookedUpByRow.get(n) ?? []).filter(isShown).filter((fv) =>
+                        docIsStandalone ? fv.standalone_multi_value === true : !fv.standalone_multi_value,
+                      );
+                      // Any field whose own config names a pairing (primary) gets matched, on
+                      // THIS row, to the field it names (other) and whatever it lists as sync
+                      // targets - by custom_field_id, never by label text, since a Super Admin
+                      // can name these fields however they like.
+                      const byCustomFieldId = new Map(lookedUp.map((fv) => [fv.custom_field_id, fv]));
+                      const pairs = lookedUp
+                        .filter((fv) => fv.paired_custom_field_id)
+                        .map((primary) => ({
+                          primary,
+                          other: byCustomFieldId.get(primary.paired_custom_field_id!),
+                          syncTargets: (primary.sync_field_ids ?? [])
+                            .map((id) => byCustomFieldId.get(id))
+                            .filter((fv): fv is JobFieldValue => !!fv),
+                        }));
+                      // A pair whose `other` half genuinely exists on this row always goes
+                      // through the picker below (DualSourcePicker renders it regardless of
+                      // whether either side has a value yet - see its own comment) rather than
+                      // falling back to a plain box here: typing a correction only reaches
+                      // syncTargets (RITC No., etc.) through the picker's own commit handlers,
+                      // so a plain box would silently drop that sync. `other` missing entirely
+                      // (no such field on this row at all) is the one real case with nothing to
+                      // pair against - that falls through to `rest` as an ordinary field.
+                      const pairedIds = new Set<string>();
+                      pairs.forEach(({ primary, other }) => {
+                        if (!other) return;
+                        pairedIds.add(primary.id);
+                        pairedIds.add(other.id);
+                        // The CTH itself stays VISIBLE, as its own box among the other fields,
+                        // exactly as RITC No. is on the template whose pairing feeds that
+                        // instead. It is what the picker WRITES: the operator ticks a source and
+                        // watches the real customs code land in it, so hiding it took away the
+                        // only confirmation that ticking had done anything at all.
+                        //
+                        // It was hidden while the picker was a single box that WAS the CTH,
+                        // where showing it again really would have been the same value twice.
+                        // With two tick-boxes above it that no longer holds - neither of them is
+                        // the CTH, they are the two candidates for it.
+                      });
+                      // Sorted, because the order these arrive in is not stable from one row
+                      // to the next: CTH sat left of Combined Product Description on product 2
+                      // and right of it on product 3, so a column an operator had just learned
+                      // to look at moved under them on every card. Nothing here carries a
+                      // configured display order to honour, so any FIXED order beats an
+                      // incidental one; the id is only a tie-break so two fields sharing a
+                      // label can never swap either.
+                      const rest = lookedUp
+                        .filter((fv) => !pairedIds.has(fv.id))
+                        .slice()
+                        .sort(
+                          (a, b) =>
+                            (a.label_name ?? "").localeCompare(b.label_name ?? "", undefined, {
+                              sensitivity: "base",
+                            }) || a.id.localeCompare(b.id),
+                        );
+                      // Everything a Dump/Document pick WRITES - the CTH itself and whatever
+                      // else the pairing syncs (RITC No.). Picking is the normal way these get
+                      // their value, so a "corrected" flag on them says nothing about whether a
+                      // human disagreed with a reading, which is the only thing the badge is
+                      // for.
+                      const pickerWrittenIds = new Set<string>(
+                        pairs.flatMap(({ other, syncTargets }) =>
+                          other ? syncTargets.map((t) => t.id) : [],
+                        ),
+                      );
+                      // "Product Description Language" is still extracted (product_description's
+                      // own prompt now refuses to translate and looks for an English column on
+                      // the same row instead - see that prompt's own LANGUAGE paragraph), but it
+                      // no longer drives a UI flag of its own: a translated-and-flagged value
+                      // used to be the thing wrong with this field, and there is nothing left to
+                      // warn about once nothing is ever translated. Still never shown as its own
+                      // box on screen.
+                      const visibleCells = cells.filter((fv) => fv.label_name !== "Product Description Language" && isShown(fv));
+                      // A product card follows the template's own order (FieldMark.field_order)
+                      // when EVERY field on it has one - otherwise the order values were saved in,
+                      // which an edit changes: a corrected field was saved again and jumped to the
+                      // end of the card (Scheme Code below its own DBK fields, Sea Export,
+                      // 24 Nov 2026). Cards with no configured order are unchanged.
+                      //
+                      // A field with a heading of its own (standalone_group_heading - on a product
+                      // line it names a group, e.g. "Scheme Details") sits in a box of its own
+                      // under the card's other fields. Standalone tables (Container Detail) use
+                      // that heading as the table's own name, so they are left exactly as before.
+                      const orderedCells =
+                        !docIsStandalone && visibleCells.length > 0 && visibleCells.every((fv) => fv.field_order != null)
+                          ? [...visibleCells].sort((a, b) => (a.field_order as number) - (b.field_order as number))
+                          : visibleCells;
+                      let plainCells = docIsStandalone
+                        ? orderedCells
+                        : orderedCells.filter((fv) => !(fv.standalone_group_heading ?? "").trim());
+                      const cellGroups: { heading: string; items: JobFieldValue[]; addRow?: string[] }[] = [];
+                      // A Screen Designer layout (only documents that have one) decides the card:
+                      // its fields in order, then its groups. A line field it does not place still
+                      // shows, at the end of the main grid - never hidden.
+                      const cardLayout = !docIsStandalone ? activeLayout?.product_card : undefined;
+                      if (cardLayout) {
+                        const byRef = new Map<string, JobFieldValue>();
+                        for (const fv of visibleCells) {
+                          const ref = screenLayoutRef(fv);
+                          if (ref) byRef.set(ref, fv);
+                        }
+                        const used = new Set<string>();
+                        const pick = (refs: string[]) =>
+                          refs.flatMap((ref) => {
+                            const fv = byRef.get(ref);
+                            if (!fv || used.has(ref)) return [];
+                            used.add(ref);
+                            return [fv];
+                          });
+                        plainCells = pick(cardLayout.fields);
+                        for (const group of cardLayout.groups) {
+                          const items = pick(group.fields);
+                          if (items.length) cellGroups.push({ heading: group.title, items, addRow: group.add_row_fields });
+                        }
+                        const hiddenRefs = new Set<string>(activeLayout?.hidden ?? []);
+                        plainCells = plainCells.concat(
+                          visibleCells.filter((fv) => {
+                            const ref = screenLayoutRef(fv);
+                            return !ref || (!used.has(ref) && !hiddenRefs.has(ref));
+                          }),
+                        );
+                      } else if (!docIsStandalone) {
+                        for (const fv of orderedCells) {
+                          const heading = (fv.standalone_group_heading ?? "").trim();
+                          if (!heading) continue;
+                          let group = cellGroups.find((g) => g.heading === heading);
+                          if (!group) {
+                            group = { heading, items: [] };
+                            cellGroups.push(group);
+                          }
+                          group.items.push(fv);
+                        }
+                      }
+                      const renderCell = (fv: JobFieldValue) => (
+                        <ExtractedField
+                          key={fv.id}
+                          id={`field-${fv.id}`}
+                          fv={fv}
+                          readOnly={readOnly}
+                          reload={reload}
+                          small
+                          tone="document"
+                          onFocusField={setFocusedFv}
+                          labelOverride={active ? fieldLabelOverride(fv.display_label, job?.group_id, active.doc_type, fv.label_name) : undefined}
+                          // A product-line field with its own list of choices (a
+                          // quantity unit) is picked, not typed - see fixedChoiceProps.
+                          {...fixedChoiceProps(fv)}
+                          flagged={missingRequiredIds.has(fv.id) || !!erpFixIds?.has(fv.id)}
+                          flagNote={
+                            missingRequiredIds.has(fv.id)
+                              ? "Mandatory — needs a value before this document can be approved."
+                              : erpFixIds?.has(fv.id)
+                                ? ERP_FIX_NOTE
+                                : undefined
+                          }
+                        />
+                      );
+                      return (
+                        <div
+                          key={n}
+                          className="rounded-lg border border-slate-200 p-3 dark:border-slate-700"
+                        >
+                          <div className="mb-2 flex items-center justify-between gap-2">
+                            <p className="text-xs font-semibold text-slate-500">
+                              {docIsStandalone
+                                ? `${standaloneHeading} ${n} — ${cells[0].value || "not found"}`
+                                : `Product ${n}`}
+                            </p>
+                            {/* Only while the job is still editable, and only when there is
+                                more than one line - the server refuses to empty the table,
+                                so offering the button on a single line would be a button
+                                that only ever produces an error. */}
+                            {!readOnly && lineRows.length > 1 && (
+                              <button
+                                type="button"
+                                onClick={() => void handleDeleteRow(n)}
+                                disabled={deletingRow !== null}
+                                title={`Delete ${docIsStandalone ? (standaloneHeading ?? "row").toLowerCase() : "product"} ${n}`}
+                                className="shrink-0 rounded-md px-2 py-0.5 text-xs font-medium text-slate-400 hover:bg-rose-50 hover:text-rose-600 disabled:opacity-50 dark:hover:bg-rose-500/10 dark:hover:text-rose-400"
+                              >
+                                {deletingRow === n ? "Deleting…" : "Delete"}
+                              </button>
+                            )}
+                            {/* Insert HERE rather than only at the end: a reader that drops
+                                a line usually drops it in the middle, and the operator knows
+                                which product it belongs after. */}
+                            {!readOnly && (
+                              <button
+                                type="button"
+                                onClick={() => openAddRows(n)}
+                                disabled={addingRow}
+                                title={`Insert after ${docIsStandalone ? (standaloneHeading ?? "row").toLowerCase() : "product"} ${n}`}
+                                className="shrink-0 rounded-md px-2 py-0.5 text-xs font-medium text-slate-400 hover:bg-slate-100 hover:text-slate-700 disabled:opacity-50 dark:hover:bg-slate-700 dark:hover:text-slate-200"
+                              >
+                                + Insert below
+                              </button>
+                            )}
+                          </div>
+                          <div className="grid gap-x-4 gap-y-3 sm:grid-cols-2">
+                            {plainCells.map(renderCell)}
+                            {/* Looked up in the customer's own reference sheet by the part
+                                code on this same line - left blank rather than guessed when
+                                the sheet does not carry it, same as everywhere else this
+                                colour appears. */}
+                            {rest.map((fv) => (
+                              <ExtractedField
+                                key={fv.id}
+                                id={`field-${fv.id}`}
+                                fv={fv}
+                                readOnly={readOnly}
+                                reload={reload}
+                                neverEdited={pickerWrittenIds.has(fv.id)}
+                                digitsOnly={
+                                  (fv.label_name ?? "").trim().toUpperCase() === "CTH"
+                                    ? CTH_LENGTH
+                                    : undefined
+                                }
+                                // The tariff search lives on the CTH box - that is where the
+                                // tariff's code goes (Dump CTH Number only shows the dump).
+                                tariffSearch={
+                                  Boolean(job.customs_tariff_on)
+                                    && (fv.label_name ?? "").trim().toUpperCase() === "CTH"
+                                }
+                                flagged={missingRequiredIds.has(fv.id) || !!erpFixIds?.has(fv.id)}
+                                flagNote={
+                                  missingRequiredIds.has(fv.id)
+                                    ? "Mandatory — needs a value before this document can be approved."
+                                    : erpFixIds?.has(fv.id)
+                                      ? ERP_FIX_NOTE
+                                      : undefined
+                                }
+                                small
+                                tone="reference"
+                                labelOverride={active ? fieldLabelOverride(fv.display_label, job?.group_id, active.doc_type, fv.label_name) : undefined}
+                                options={FIELD_SELECT_OPTIONS[fv.label_name]}
+                                multiline={MULTILINE_FIELD_LABELS.has(fv.label_name) || !!fv.multiline}
+                              />
+                            ))}
+                          </div>
+                          {/* The Document / Dump picker sits right under the main fields, next
+                              to the CTH (HS Code) box it fills - not below the card's group
+                              boxes (Item Details, Scheme Details), where it was out of sight. */}
+                          {pairs.length > 0 && (
+                            <div className="mt-3 flex flex-col gap-3">
+                              {pairs.map(({ primary, other, syncTargets }) => (
+                                <DualSourcePicker
+                                  key={primary.id}
+                                  primary={primary}
+                                  other={other}
+                                  syncTargets={syncTargets}
+                                  readOnly={readOnly}
+                                  reload={reload}
+                                  tariffOn={Boolean(job.customs_tariff_on)}
+                                  // The CTH field is hidden above when this pairing feeds
+                                  // one, so its "mandatory and still blank" state has to
+                                  // travel with it - otherwise a job is blocked from
+                                  // approval by a red field nobody can see.
+                                  flagged={syncTargets.some(
+                                    (t) =>
+                                      (t.label_name ?? "").trim().toUpperCase() === "CTH" &&
+                                      (missingRequiredIds.has(t.id) || !!erpFixIds?.has(t.id)),
+                                  )}
+                                />
+                              ))}
+                            </div>
+                          )}
+                          {cellGroups.map((group) => (
+                            <div
+                              key={group.heading}
+                              className="mt-3 rounded-md border border-brand-100 bg-brand-50/40 p-3 dark:border-brand-500/20 dark:bg-brand-500/5"
+                            >
+                              <p className="mb-2 text-[11px] font-semibold uppercase tracking-wider text-brand-700 dark:text-brand-300">
+                                {group.heading}
+                              </p>
+                              {/* With "Add row", the fields filled once per line (DEEC Regn No,
+                                  Date, Export Item SNo, Export Qty) sit on top, and the repeating
+                                  ones in a "Set 1" box shaped like Set 2, 3, ... under it. */}
+                              {(() => {
+                                const repeat = new Set(group.addRow ?? []);
+                                const isRepeat = (fv: JobFieldValue) => repeat.has(screenLayoutRef(fv) ?? "");
+                                const once = group.items.filter((fv) => !isRepeat(fv));
+                                const set1 = group.items.filter(isRepeat);
+                                if (!set1.length) {
+                                  return (
+                                    <div className="grid gap-x-4 gap-y-3 sm:grid-cols-2">
+                                      {group.items.map(renderCell)}
+                                    </div>
+                                  );
+                                }
+                                return (
+                                  <>
+                                    {once.length > 0 && (
+                                      <div className="grid gap-x-4 gap-y-3 sm:grid-cols-2">
+                                        {once.map(renderCell)}
+                                      </div>
+                                    )}
+                                    <div className="mt-3 rounded-md border border-brand-100 bg-white/60 p-3 dark:border-brand-500/20 dark:bg-slate-900/40">
+                                      <p className="mb-2 text-[11px] font-semibold uppercase tracking-wider text-brand-700 dark:text-brand-300">
+                                        Set 1
+                                      </p>
+                                      <div className="grid gap-x-4 gap-y-3 sm:grid-cols-2">
+                                        {set1.map(renderCell)}
+                                      </div>
+                                    </div>
+                                  </>
+                                );
+                              })()}
+                              {/* "Add row" (Screen Designer add_row_fields - DEEC Details): the
+                                  group's repeating fields again as Set 2, 3, ...; each set is its
+                                  own row on the Excel sheet. */}
+                              {(() => {
+                                const repeat = new Set(group.addRow ?? []);
+                                const fields = group.items.filter((fv) => repeat.has(screenLayoutRef(fv) ?? ""));
+                                if (!fields.length) return null;
+                                const first = fields[0];
+                                const setIndex = first.set_index ?? 1;
+                                const rowIndex = first.row_index ?? n;
+                                return (
+                                  <LineExtraSets
+                                    jobId={jobId}
+                                    group={group.heading}
+                                    setIndex={setIndex}
+                                    rowIndex={rowIndex}
+                                    fields={fields.map((fv) => ({
+                                      label: fv.label_name,
+                                      title: (active ? fieldLabelOverride(fv.display_label, job?.group_id, active.doc_type, fv.label_name) : undefined)
+                                        || fv.display_label || fv.label_name,
+                                      options: fv.fixed_options ?? null,
+                                    }))}
+                                    sets={job.line_extra_sets?.[group.heading]?.[`${setIndex}|${rowIndex}`] ?? []}
+                                    readOnly={readOnly}
+                                    reload={reload}
+                                  />
+                                );
+                              })()}
+                            </div>
+                          ))}
+                        </div>
+                      );
+  };
+
   return (
     <div className="flex flex-col gap-4">
       <div className="flex items-center justify-between rounded-lg border border-slate-200 bg-slate-50 px-4 py-2 text-xs dark:border-slate-700 dark:bg-slate-800/50">
@@ -9098,359 +9448,12 @@ function ExtractionReview({
                       lookedUpByRow={lookedUpByRow}
                       columns={compositeCardFields ?? []}
                       readOnly={readOnly}
-                      reload={reload}
-                      isShown={isShown}
                       isFlagged={(fv) => missingRequiredIds.has(fv.id) || !!erpFixIds?.has(fv.id)}
+                      renderCard={renderProductCard}
                     />
                   )}
                   <div className="flex flex-col gap-2">
-                    {lineRows.slice(0, shownProducts).map(([n, cells]) => {
-                      // A field keyed on a standalone mark (ContainerTypeCode, keyed on
-                      // container_type) belongs on THAT mark's own card (Container Detail),
-                      // never a product card and vice versa - see standalone_multi_value's
-                      // own derivation (job-detail serialization, cf_standalone).
-                      const lookedUp = (lookedUpByRow.get(n) ?? []).filter(isShown).filter((fv) =>
-                        docIsStandalone ? fv.standalone_multi_value === true : !fv.standalone_multi_value,
-                      );
-                      // Any field whose own config names a pairing (primary) gets matched, on
-                      // THIS row, to the field it names (other) and whatever it lists as sync
-                      // targets - by custom_field_id, never by label text, since a Super Admin
-                      // can name these fields however they like.
-                      const byCustomFieldId = new Map(lookedUp.map((fv) => [fv.custom_field_id, fv]));
-                      const pairs = lookedUp
-                        .filter((fv) => fv.paired_custom_field_id)
-                        .map((primary) => ({
-                          primary,
-                          other: byCustomFieldId.get(primary.paired_custom_field_id!),
-                          syncTargets: (primary.sync_field_ids ?? [])
-                            .map((id) => byCustomFieldId.get(id))
-                            .filter((fv): fv is JobFieldValue => !!fv),
-                        }));
-                      // A pair whose `other` half genuinely exists on this row always goes
-                      // through the picker below (DualSourcePicker renders it regardless of
-                      // whether either side has a value yet - see its own comment) rather than
-                      // falling back to a plain box here: typing a correction only reaches
-                      // syncTargets (RITC No., etc.) through the picker's own commit handlers,
-                      // so a plain box would silently drop that sync. `other` missing entirely
-                      // (no such field on this row at all) is the one real case with nothing to
-                      // pair against - that falls through to `rest` as an ordinary field.
-                      const pairedIds = new Set<string>();
-                      pairs.forEach(({ primary, other }) => {
-                        if (!other) return;
-                        pairedIds.add(primary.id);
-                        pairedIds.add(other.id);
-                        // The CTH itself stays VISIBLE, as its own box among the other fields,
-                        // exactly as RITC No. is on the template whose pairing feeds that
-                        // instead. It is what the picker WRITES: the operator ticks a source and
-                        // watches the real customs code land in it, so hiding it took away the
-                        // only confirmation that ticking had done anything at all.
-                        //
-                        // It was hidden while the picker was a single box that WAS the CTH,
-                        // where showing it again really would have been the same value twice.
-                        // With two tick-boxes above it that no longer holds - neither of them is
-                        // the CTH, they are the two candidates for it.
-                      });
-                      // Sorted, because the order these arrive in is not stable from one row
-                      // to the next: CTH sat left of Combined Product Description on product 2
-                      // and right of it on product 3, so a column an operator had just learned
-                      // to look at moved under them on every card. Nothing here carries a
-                      // configured display order to honour, so any FIXED order beats an
-                      // incidental one; the id is only a tie-break so two fields sharing a
-                      // label can never swap either.
-                      const rest = lookedUp
-                        .filter((fv) => !pairedIds.has(fv.id))
-                        .slice()
-                        .sort(
-                          (a, b) =>
-                            (a.label_name ?? "").localeCompare(b.label_name ?? "", undefined, {
-                              sensitivity: "base",
-                            }) || a.id.localeCompare(b.id),
-                        );
-                      // Everything a Dump/Document pick WRITES - the CTH itself and whatever
-                      // else the pairing syncs (RITC No.). Picking is the normal way these get
-                      // their value, so a "corrected" flag on them says nothing about whether a
-                      // human disagreed with a reading, which is the only thing the badge is
-                      // for.
-                      const pickerWrittenIds = new Set<string>(
-                        pairs.flatMap(({ other, syncTargets }) =>
-                          other ? syncTargets.map((t) => t.id) : [],
-                        ),
-                      );
-                      // "Product Description Language" is still extracted (product_description's
-                      // own prompt now refuses to translate and looks for an English column on
-                      // the same row instead - see that prompt's own LANGUAGE paragraph), but it
-                      // no longer drives a UI flag of its own: a translated-and-flagged value
-                      // used to be the thing wrong with this field, and there is nothing left to
-                      // warn about once nothing is ever translated. Still never shown as its own
-                      // box on screen.
-                      const visibleCells = cells.filter((fv) => fv.label_name !== "Product Description Language" && isShown(fv));
-                      // A product card follows the template's own order (FieldMark.field_order)
-                      // when EVERY field on it has one - otherwise the order values were saved in,
-                      // which an edit changes: a corrected field was saved again and jumped to the
-                      // end of the card (Scheme Code below its own DBK fields, Sea Export,
-                      // 24 Nov 2026). Cards with no configured order are unchanged.
-                      //
-                      // A field with a heading of its own (standalone_group_heading - on a product
-                      // line it names a group, e.g. "Scheme Details") sits in a box of its own
-                      // under the card's other fields. Standalone tables (Container Detail) use
-                      // that heading as the table's own name, so they are left exactly as before.
-                      const orderedCells =
-                        !docIsStandalone && visibleCells.length > 0 && visibleCells.every((fv) => fv.field_order != null)
-                          ? [...visibleCells].sort((a, b) => (a.field_order as number) - (b.field_order as number))
-                          : visibleCells;
-                      let plainCells = docIsStandalone
-                        ? orderedCells
-                        : orderedCells.filter((fv) => !(fv.standalone_group_heading ?? "").trim());
-                      const cellGroups: { heading: string; items: JobFieldValue[]; addRow?: string[] }[] = [];
-                      // A Screen Designer layout (only documents that have one) decides the card:
-                      // its fields in order, then its groups. A line field it does not place still
-                      // shows, at the end of the main grid - never hidden.
-                      const cardLayout = !docIsStandalone ? activeLayout?.product_card : undefined;
-                      if (cardLayout) {
-                        const byRef = new Map<string, JobFieldValue>();
-                        for (const fv of visibleCells) {
-                          const ref = screenLayoutRef(fv);
-                          if (ref) byRef.set(ref, fv);
-                        }
-                        const used = new Set<string>();
-                        const pick = (refs: string[]) =>
-                          refs.flatMap((ref) => {
-                            const fv = byRef.get(ref);
-                            if (!fv || used.has(ref)) return [];
-                            used.add(ref);
-                            return [fv];
-                          });
-                        plainCells = pick(cardLayout.fields);
-                        for (const group of cardLayout.groups) {
-                          const items = pick(group.fields);
-                          if (items.length) cellGroups.push({ heading: group.title, items, addRow: group.add_row_fields });
-                        }
-                        const hiddenRefs = new Set<string>(activeLayout?.hidden ?? []);
-                        plainCells = plainCells.concat(
-                          visibleCells.filter((fv) => {
-                            const ref = screenLayoutRef(fv);
-                            return !ref || (!used.has(ref) && !hiddenRefs.has(ref));
-                          }),
-                        );
-                      } else if (!docIsStandalone) {
-                        for (const fv of orderedCells) {
-                          const heading = (fv.standalone_group_heading ?? "").trim();
-                          if (!heading) continue;
-                          let group = cellGroups.find((g) => g.heading === heading);
-                          if (!group) {
-                            group = { heading, items: [] };
-                            cellGroups.push(group);
-                          }
-                          group.items.push(fv);
-                        }
-                      }
-                      const renderCell = (fv: JobFieldValue) => (
-                        <ExtractedField
-                          key={fv.id}
-                          id={`field-${fv.id}`}
-                          fv={fv}
-                          readOnly={readOnly}
-                          reload={reload}
-                          small
-                          tone="document"
-                          onFocusField={setFocusedFv}
-                          labelOverride={active ? fieldLabelOverride(fv.display_label, job?.group_id, active.doc_type, fv.label_name) : undefined}
-                          // A product-line field with its own list of choices (a
-                          // quantity unit) is picked, not typed - see fixedChoiceProps.
-                          {...fixedChoiceProps(fv)}
-                          flagged={missingRequiredIds.has(fv.id) || !!erpFixIds?.has(fv.id)}
-                          flagNote={
-                            missingRequiredIds.has(fv.id)
-                              ? "Mandatory — needs a value before this document can be approved."
-                              : erpFixIds?.has(fv.id)
-                                ? ERP_FIX_NOTE
-                                : undefined
-                          }
-                        />
-                      );
-                      return (
-                        <div
-                          key={n}
-                          className="rounded-lg border border-slate-200 p-3 dark:border-slate-700"
-                        >
-                          <div className="mb-2 flex items-center justify-between gap-2">
-                            <p className="text-xs font-semibold text-slate-500">
-                              {docIsStandalone
-                                ? `${standaloneHeading} ${n} — ${cells[0].value || "not found"}`
-                                : `Product ${n}`}
-                            </p>
-                            {/* Only while the job is still editable, and only when there is
-                                more than one line - the server refuses to empty the table,
-                                so offering the button on a single line would be a button
-                                that only ever produces an error. */}
-                            {!readOnly && lineRows.length > 1 && (
-                              <button
-                                type="button"
-                                onClick={() => void handleDeleteRow(n)}
-                                disabled={deletingRow !== null}
-                                title={`Delete ${docIsStandalone ? (standaloneHeading ?? "row").toLowerCase() : "product"} ${n}`}
-                                className="shrink-0 rounded-md px-2 py-0.5 text-xs font-medium text-slate-400 hover:bg-rose-50 hover:text-rose-600 disabled:opacity-50 dark:hover:bg-rose-500/10 dark:hover:text-rose-400"
-                              >
-                                {deletingRow === n ? "Deleting…" : "Delete"}
-                              </button>
-                            )}
-                            {/* Insert HERE rather than only at the end: a reader that drops
-                                a line usually drops it in the middle, and the operator knows
-                                which product it belongs after. */}
-                            {!readOnly && (
-                              <button
-                                type="button"
-                                onClick={() => openAddRows(n)}
-                                disabled={addingRow}
-                                title={`Insert after ${docIsStandalone ? (standaloneHeading ?? "row").toLowerCase() : "product"} ${n}`}
-                                className="shrink-0 rounded-md px-2 py-0.5 text-xs font-medium text-slate-400 hover:bg-slate-100 hover:text-slate-700 disabled:opacity-50 dark:hover:bg-slate-700 dark:hover:text-slate-200"
-                              >
-                                + Insert below
-                              </button>
-                            )}
-                          </div>
-                          <div className="grid gap-x-4 gap-y-3 sm:grid-cols-2">
-                            {plainCells.map(renderCell)}
-                            {/* Looked up in the customer's own reference sheet by the part
-                                code on this same line - left blank rather than guessed when
-                                the sheet does not carry it, same as everywhere else this
-                                colour appears. */}
-                            {rest.map((fv) => (
-                              <ExtractedField
-                                key={fv.id}
-                                id={`field-${fv.id}`}
-                                fv={fv}
-                                readOnly={readOnly}
-                                reload={reload}
-                                neverEdited={pickerWrittenIds.has(fv.id)}
-                                digitsOnly={
-                                  (fv.label_name ?? "").trim().toUpperCase() === "CTH"
-                                    ? CTH_LENGTH
-                                    : undefined
-                                }
-                                // The tariff search lives on the CTH box - that is where the
-                                // tariff's code goes (Dump CTH Number only shows the dump).
-                                tariffSearch={
-                                  Boolean(job.customs_tariff_on)
-                                    && (fv.label_name ?? "").trim().toUpperCase() === "CTH"
-                                }
-                                flagged={missingRequiredIds.has(fv.id) || !!erpFixIds?.has(fv.id)}
-                                flagNote={
-                                  missingRequiredIds.has(fv.id)
-                                    ? "Mandatory — needs a value before this document can be approved."
-                                    : erpFixIds?.has(fv.id)
-                                      ? ERP_FIX_NOTE
-                                      : undefined
-                                }
-                                small
-                                tone="reference"
-                                labelOverride={active ? fieldLabelOverride(fv.display_label, job?.group_id, active.doc_type, fv.label_name) : undefined}
-                                options={FIELD_SELECT_OPTIONS[fv.label_name]}
-                                multiline={MULTILINE_FIELD_LABELS.has(fv.label_name) || !!fv.multiline}
-                              />
-                            ))}
-                          </div>
-                          {/* The Document / Dump picker sits right under the main fields, next
-                              to the CTH (HS Code) box it fills - not below the card's group
-                              boxes (Item Details, Scheme Details), where it was out of sight. */}
-                          {pairs.length > 0 && (
-                            <div className="mt-3 flex flex-col gap-3">
-                              {pairs.map(({ primary, other, syncTargets }) => (
-                                <DualSourcePicker
-                                  key={primary.id}
-                                  primary={primary}
-                                  other={other}
-                                  syncTargets={syncTargets}
-                                  readOnly={readOnly}
-                                  reload={reload}
-                                  tariffOn={Boolean(job.customs_tariff_on)}
-                                  // The CTH field is hidden above when this pairing feeds
-                                  // one, so its "mandatory and still blank" state has to
-                                  // travel with it - otherwise a job is blocked from
-                                  // approval by a red field nobody can see.
-                                  flagged={syncTargets.some(
-                                    (t) =>
-                                      (t.label_name ?? "").trim().toUpperCase() === "CTH" &&
-                                      (missingRequiredIds.has(t.id) || !!erpFixIds?.has(t.id)),
-                                  )}
-                                />
-                              ))}
-                            </div>
-                          )}
-                          {cellGroups.map((group) => (
-                            <div
-                              key={group.heading}
-                              className="mt-3 rounded-md border border-brand-100 bg-brand-50/40 p-3 dark:border-brand-500/20 dark:bg-brand-500/5"
-                            >
-                              <p className="mb-2 text-[11px] font-semibold uppercase tracking-wider text-brand-700 dark:text-brand-300">
-                                {group.heading}
-                              </p>
-                              {/* With "Add row", the fields filled once per line (DEEC Regn No,
-                                  Date, Export Item SNo, Export Qty) sit on top, and the repeating
-                                  ones in a "Set 1" box shaped like Set 2, 3, ... under it. */}
-                              {(() => {
-                                const repeat = new Set(group.addRow ?? []);
-                                const isRepeat = (fv: JobFieldValue) => repeat.has(screenLayoutRef(fv) ?? "");
-                                const once = group.items.filter((fv) => !isRepeat(fv));
-                                const set1 = group.items.filter(isRepeat);
-                                if (!set1.length) {
-                                  return (
-                                    <div className="grid gap-x-4 gap-y-3 sm:grid-cols-2">
-                                      {group.items.map(renderCell)}
-                                    </div>
-                                  );
-                                }
-                                return (
-                                  <>
-                                    {once.length > 0 && (
-                                      <div className="grid gap-x-4 gap-y-3 sm:grid-cols-2">
-                                        {once.map(renderCell)}
-                                      </div>
-                                    )}
-                                    <div className="mt-3 rounded-md border border-brand-100 bg-white/60 p-3 dark:border-brand-500/20 dark:bg-slate-900/40">
-                                      <p className="mb-2 text-[11px] font-semibold uppercase tracking-wider text-brand-700 dark:text-brand-300">
-                                        Set 1
-                                      </p>
-                                      <div className="grid gap-x-4 gap-y-3 sm:grid-cols-2">
-                                        {set1.map(renderCell)}
-                                      </div>
-                                    </div>
-                                  </>
-                                );
-                              })()}
-                              {/* "Add row" (Screen Designer add_row_fields - DEEC Details): the
-                                  group's repeating fields again as Set 2, 3, ...; each set is its
-                                  own row on the Excel sheet. */}
-                              {(() => {
-                                const repeat = new Set(group.addRow ?? []);
-                                const fields = group.items.filter((fv) => repeat.has(screenLayoutRef(fv) ?? ""));
-                                if (!fields.length) return null;
-                                const first = fields[0];
-                                const setIndex = first.set_index ?? 1;
-                                const rowIndex = first.row_index ?? n;
-                                return (
-                                  <LineExtraSets
-                                    jobId={jobId}
-                                    group={group.heading}
-                                    setIndex={setIndex}
-                                    rowIndex={rowIndex}
-                                    fields={fields.map((fv) => ({
-                                      label: fv.label_name,
-                                      title: (active ? fieldLabelOverride(fv.display_label, job?.group_id, active.doc_type, fv.label_name) : undefined)
-                                        || fv.display_label || fv.label_name,
-                                      options: fv.fixed_options ?? null,
-                                    }))}
-                                    sets={job.line_extra_sets?.[group.heading]?.[`${setIndex}|${rowIndex}`] ?? []}
-                                    readOnly={readOnly}
-                                    reload={reload}
-                                  />
-                                );
-                              })()}
-                            </div>
-                          ))}
-                        </div>
-                      );
-                    })}
+                    {lineRows.slice(0, shownProducts).map(renderProductCard)}
                     {/* Only when there is something left to show. The count is spelled out
                         because "Show more" alone gives no sense of whether that is two more
                         cards or another hundred. */}
