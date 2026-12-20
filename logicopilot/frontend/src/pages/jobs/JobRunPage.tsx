@@ -9445,7 +9445,8 @@ function ExtractionReview({
                   </div>
                   {productTableOpen && lineRows.length > 1 && !docIsStandalone && active && (
                     <ProductTableView
-                      title={`${job.reference ?? "Job"} · ${active.name}${active.original_name ? ` · ${active.original_name}` : ""}`}
+                      jobRef={job.reference ?? "—"}
+                      documentName={active.original_name || active.name}
                       onClose={onCloseProductTable}
                       rows={lineRows}
                       lookedUpByRow={lookedUpByRow}
@@ -9453,7 +9454,11 @@ function ExtractionReview({
                       readOnly={readOnly}
                       isFlagged={(fv) => missingRequiredIds.has(fv.id) || !!erpFixIds?.has(fv.id)}
                       renderCard={renderProductCard}
-                      tools={!readOnly ? productTools : undefined}
+                      bulk={{
+                        pqu: () => setUnitsOpen(true),
+                        descriptions: () => setCompositeOpen(true),
+                        cth: hasCthBox ? () => setCthOpen(true) : undefined,
+                      }}
                       reload={reload}
                     />
                   )}
