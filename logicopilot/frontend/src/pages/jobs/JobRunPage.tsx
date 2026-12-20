@@ -6948,7 +6948,7 @@ function DualSourcePicker({
             onChange={() => void choose("other")}
           />
           <span className="w-28 shrink-0 truncate text-[11px] font-medium text-slate-500 dark:text-slate-400">
-            {other.label_name}
+            {fieldLabelOverride(other.display_label) ?? other.label_name}
           </span>
           <input
             type="text"
@@ -6972,7 +6972,7 @@ function DualSourcePicker({
             onChange={() => void choose("primary")}
           />
           <span className="w-28 shrink-0 truncate text-[11px] font-medium text-slate-500 dark:text-slate-400">
-            {primary.label_name}
+            {fieldLabelOverride(primary.display_label) ?? primary.label_name}
           </span>
           <input
             type="text"
