@@ -5,7 +5,7 @@ import { BarChart3, IndianRupee, Percent, Trophy, TrendingUp, Users } from "luci
 import { presetRange } from "../../utils/dateRanges";
 import { Plus } from "lucide-react";
 import { Button } from "../../components/ui/Button";
-import { LeadPickerModal, WonModal } from "./modals";
+import { LeadPickerModal, TARGET_FIELDS, TargetsModal, WonModal } from "./modals";
 import * as S from "../../api/sales";
 import { Card, StatCard } from "../../components/ui/Card";
 import { DataTable } from "../../components/ui/DataTable";
@@ -192,6 +192,7 @@ function Bars({ rows, max, empty, tone = "bg-brand-500" }: { rows: [string, numb
 export function TeamPage() {
   const { me, team, reloadTeam } = useSales();
   const [msg, setMsg] = useState<string | null>(null);
+  const [editing, setEditing] = useState<S.Member | null>(null);
   const change = async (m: S.Member, level: S.Level) => {
     setMsg(null);
     try { await S.setLevel(m.id, level); reloadTeam(); } catch (e) { setMsg(apiError(e, "Could not save.")); }
@@ -213,8 +214,15 @@ export function TeamPage() {
                 {(["admin", "manager", "executive"] as const).map((l) => <option key={l} value={l}>{LEVEL_LABEL[l]}</option>)}
               </FilterSelect></div>)
             : <Pill>{LEVEL_LABEL[m.level]}</Pill> },
+          { header: "Targets", render: (m) => (
+            <div className="flex items-center gap-3">
+              <span className="text-sm text-slate-600">{TARGET_FIELDS.map((f) => `${f.label}: ${m.targets[f.key]}`).join(" · ")}</span>
+              {me?.level === "admin" && <Button variant="secondary" size="sm" onClick={() => setEditing(m)}>Set</Button>}
+            </div>
+          ) },
         ]} />
       </Card>
+      {editing && <TargetsModal member={editing} onClose={() => setEditing(null)} onDone={() => { setEditing(null); reloadTeam(); }} />}
     </div>
   );
 }

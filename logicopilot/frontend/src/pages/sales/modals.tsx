@@ -353,3 +353,39 @@ export function LeadPickerModal({ title, onClose, onPick }: { title: string; onC
     </Modal>
   );
 }
+
+
+/** What the Sales admin sets per person (Sales > Team). */
+export const TARGET_FIELDS: { key: keyof S.Targets; label: string; hint: string; max: number }[] = [
+  { key: "daily_new", label: "New leads a day", hint: "Never-called New leads the phone's Today hands them each day (Ready ERP first).", max: 50 },
+];
+
+export function TargetsModal({ member, onClose, onDone }: { member: S.Member; onClose: () => void; onDone: () => void }) {
+  const [v, setV] = useState<Record<string, string>>(() =>
+    Object.fromEntries(TARGET_FIELDS.map((f) => [f.key, String(member.targets[f.key])])));
+  const { busy, error, setError, run } = useSubmit();
+  const submit = (e: React.FormEvent) => {
+    e.preventDefault();
+    const body: Partial<S.Targets> = {};
+    for (const f of TARGET_FIELDS) {
+      const n = Number(v[f.key]);
+      if (!Number.isInteger(n) || n < 0 || n > f.max) { setError(`${f.label}: a whole number from 0 to ${f.max}.`); return; }
+      body[f.key] = n;
+    }
+    void run(async () => { await S.setTargets(member.id, body); onDone(); });
+  };
+  return (
+    <Modal open onClose={onClose} title={`Targets for ${member.name}`} maxWidth="max-w-lg">
+      <form onSubmit={submit} className="space-y-4">
+        {TARGET_FIELDS.map((f) => (
+          <div key={f.key}>
+            <Input label={f.label} type="number" min={0} max={f.max} value={v[f.key]} onChange={(e) => setV((x) => ({ ...x, [f.key]: e.target.value }))} />
+            <p className="mt-1 text-xs text-slate-500">{f.hint}</p>
+          </div>
+        ))}
+        <ErrorText msg={error} />
+        <Footer onClose={onClose} busy={busy} label="Save" />
+      </form>
+    </Modal>
+  );
+}

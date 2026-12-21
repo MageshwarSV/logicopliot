@@ -36,7 +36,7 @@ from app.models.wa_cloud import WaCloudMessage, WaCloudStatusEvent  # noqa: F401
 from app.models.ooc_copies import OocCharge, OocCopy, OocMailbox, OocQuotationEmail, OocSendLog  # noqa: F401
 from app.models.dsr import DsrProfile, ErpJobDetail  # noqa: F401
 from app.models.erp_extension import ErpObservation, ExtDevice, ExtSettings  # noqa: F401
-from app.models.sales import SalesActivity, SalesAppointment, SalesContact, SalesCollectRun, SalesCustomer, SalesErp, SalesFollowUp, SalesGoal, SalesLead, SalesMember, SalesProposal, SalesPushLog, SalesPushSubscription  # noqa: F401
+from app.models.sales import SalesActivity, SalesAppointment, SalesContact, SalesCollectRun, SalesCustomer, SalesDailyPick, SalesErp, SalesFollowUp, SalesGoal, SalesLead, SalesMember, SalesProposal, SalesPushLog, SalesPushSubscription, SalesTarget  # noqa: F401
 import app.core.sales_erp  # noqa: F401,E402 - its save hook files every lead's ERP under the ERP list
 from app.models.support_app import SupportDevice, SupportKnownIssue  # noqa: F401
 from app.models.support_item import SupportItem, SupportItemFile, SupportItemNote  # noqa: F401

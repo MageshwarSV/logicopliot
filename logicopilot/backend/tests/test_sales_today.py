@@ -55,5 +55,5 @@ def test_today_sorts_by_score_splits_meetings_and_finds_cold_leads(client, db_se
     if late_enough:                                           # 30 min from now is still today (not just before midnight)
         assert [m["company"] for m in t["meetings"]] == ["Demo Co"] and "Demo Co" not in names
     assert [c["company"] for c in t["cold"]] == ["Cold Co"] and t["cold"][0]["cold_days"] == 23
-    assert t["counts"] == {"due": len(t["due"]), "meetings": len(t["meetings"]), "cold": 1}
+    assert t["counts"] == {"due": len(t["due"]), "meetings": len(t["meetings"]), "cold": 1, "new": len(t["new_leads"])}
     assert plain["id"] and demo["id"]

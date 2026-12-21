@@ -86,9 +86,12 @@ export type Meeting = {
   lead_id: string; company: string; at: string; place: string; what: string; contact_name: string; phone: string;
   erp: string; erp_fit: ErpFit; followup_id: string | null;
 };
+/** One never-called New lead in today's batch (2026-12-22): Call or Skip (back to the pool). */
+export type NewLead = Lead & { pick_id: string };
 export type TodayData = {
   call_first: DueLead | null; due: DueLead[]; meetings: Meeting[]; cold: (Lead & { cold_days: number | null })[];
-  counts: { due: number; meetings: number; cold: number };
+  new_leads: NewLead[]; new_batch: { done: number; target: number };
+  counts: { due: number; meetings: number; cold: number; new: number };
 };
 export const INTEREST_LABEL = { hot: "Hot", warm: "Warm", cold: "Cold" } as const;
 export const INTEREST_TONE = { hot: "red", warm: "amber", cold: "blue" } as const;

@@ -12,6 +12,8 @@ SalesFollowUp     one planned contact with a lead: who, when, call / WhatsApp / 
 SalesProposal     one version of the commercial offer (plan, platform fee, price a page, pages a month)
 SalesCustomer     a won lead: the agreed deal and the onboarding handover (one per lead)
 SalesMember       a sales user's level in the CRM: admin / manager / executive
+SalesTarget       a salesperson's daily New-leads batch size (and weekly targets), set by the Sales admin
+SalesDailyPick    one New lead handed to one salesperson to call on one day (the phone's Today batch)
 
 The CRM (2026-12-11): a SalesAppointment is a demo (online or in person, its outcome and feedback);
 SalesLead.next_action_at is a copy of the lead's earliest open follow-up, kept for lists and phone
@@ -20,7 +22,7 @@ from __future__ import annotations
 
 from datetime import date, datetime
 
-from sqlalchemy import JSON, Boolean, Date, DateTime, ForeignKey, Integer, Numeric, String, Text, UniqueConstraint
+from sqlalchemy import JSON, Boolean, Date, DateTime, ForeignKey, Index, Integer, Numeric, String, Text, UniqueConstraint, text
 from sqlalchemy.orm import Mapped, mapped_column
 
 from app.db.base_class import Base
@@ -330,3 +332,36 @@ class SalesMember(Base, TimestampMixin):
 
     user_id: Mapped[str] = mapped_column(String(36), ForeignKey("users.id", ondelete="CASCADE"), primary_key=True)
     level: Mapped[str] = mapped_column(String(20), nullable=False, default="executive")
+
+
+
+DAILY_NEW = 10                            # New leads to call a day, when the Sales admin has set nothing
+PICK_LIVE = ("open", "called")            # a pick in these holds its lead for that day; skipped / gone free it
+
+
+class SalesTarget(Base, TimestampMixin):
+    """A salesperson's numbers, set by the Sales admin on the website (Sales > Team). No row = the defaults.
+    daily_new: how many never-called New leads the phone's Today hands them each day (2026-12-22)."""
+
+    __tablename__ = "sales_targets"
+
+    user_id: Mapped[str] = mapped_column(String(36), ForeignKey("users.id", ondelete="CASCADE"), primary_key=True)
+    daily_new: Mapped[int] = mapped_column(Integer, nullable=False, default=DAILY_NEW, server_default=str(DAILY_NEW))
+
+
+class SalesDailyPick(Base, UUIDPrimaryKeyMixin, TimestampMixin):
+    """One never-called New lead handed to one person to call on one day (India date) - the phone's
+    "New leads to call today" (2026-12-22). status: open (to call) | called (done) | skipped (back to the pool;
+    not handed to the same person again that day) | gone (taken by someone else, or no longer New).
+    A lead is held by one person a day: the partial unique index allows one open / called pick per lead and day."""
+
+    __tablename__ = "sales_daily_picks"
+    __table_args__ = (
+        Index("uq_sales_daily_pick_live", "day", "lead_id", unique=True,
+              postgresql_where=text("status IN ('open', 'called')"), sqlite_where=text("status IN ('open', 'called')")),
+    )
+
+    day: Mapped[date] = mapped_column(Date, nullable=False, index=True)
+    user_id: Mapped[str] = mapped_column(String(36), nullable=False, index=True)
+    lead_id: Mapped[str] = mapped_column(String(36), ForeignKey("sales_leads.id", ondelete="CASCADE"), nullable=False, index=True)
+    status: Mapped[str] = mapped_column(String(10), nullable=False, default="open")

@@ -1,0 +1,74 @@
+"""2026-12-22 the phone app drives the pipeline: New leads to call on Today, demo booking from the after-call
+sheet, demo feedback, the hand-over to Support at Implementation Pending, weekly targets, stuck flags."""
+from datetime import datetime, timedelta, timezone
+
+from app.models.sales import SalesDailyPick, SalesErp, SalesLead
+from tests.conftest import make_user
+from tests.test_sales import _as, _sales
+from app.models.user import SALES
+
+BASE = "/api/v1/sales"
+
+
+def _new_leads(db, n, erp_ready=0):
+    """n imported New leads (no follow-up, never called); the first erp_ready of them on a Ready ERP."""
+    db.add(SalesErp(name="Live IMPEX", fit="ready"))
+    db.commit()
+    ids = []
+    for i in range(n):
+        l = SalesLead(company=f"Lead {i:02d}", company_key=f"lead{i:02d}", phone=f"98400{i:05d}", source="import",
+                      stage="new", erp="Live IMPEX" if i < erp_ready else "", erp_fit="ready" if i < erp_ready else "unknown")
+        db.add(l)
+        db.flush()
+        ids.append(l.id)
+    db.commit()
+    return ids
+
+
+def _soon(hours=2):
+    return (datetime.now(timezone.utc) + timedelta(hours=hours)).isoformat()
+
+
+def test_today_hands_out_a_daily_batch_of_new_leads_best_first_one_person_each(client, db_session):
+    _new_leads(db_session, 14, erp_ready=3)
+    _sales(client, db_session)
+    make_user(db_session, role=SALES, email="viswa@axiora-sales.com", full_name="Viswa")
+
+    t = client.get(f"{BASE}/today").json()
+    assert t["counts"]["new"] == 10 and t["new_batch"] == {"done": 0, "target": 10}
+    names = [l["company"] for l in t["new_leads"]]
+    assert names[:3] == ["Lead 00", "Lead 01", "Lead 02"]             # Ready ERP first
+    assert client.get(f"{BASE}/today").json()["new_leads"] == t["new_leads"]   # the same batch all day
+
+    # a call from the batch: done, and the caller owns the lead
+    first = t["new_leads"][0]
+    r = client.post(f"{BASE}/leads/{first['id']}/after-call", json={"result": "no_answer", "next_step": "call", "when": _soon()})
+    assert r.status_code == 200, r.text
+    t2 = client.get(f"{BASE}/today").json()
+    assert t2["new_batch"]["done"] == 1 and t2["counts"]["new"] == 9
+    assert db_session.get(SalesLead, first["id"]).owner_name == "Visha"
+
+    # skip: back to the pool, and the batch is topped up from the rest
+    skip = t2["new_leads"][0]
+    t3 = client.post(f"{BASE}/today/picks/{skip['pick_id']}/skip").json()
+    assert skip["id"] not in [l["id"] for l in t3["new_leads"]] and t3["counts"]["new"] == 9
+    mine = {l["id"] for l in t3["new_leads"]} | {first["id"]}
+
+    # the other person never gets my leads today, but may get the one I skipped
+    _as(client, "viswa@axiora-sales.com")
+    other = {l["id"] for l in client.get(f"{BASE}/today").json()["new_leads"]}
+    assert not (other & mine) and skip["id"] in other
+    assert db_session.query(SalesDailyPick).filter(SalesDailyPick.status.in_(("open", "called"))).count() == 14
+
+
+def test_the_sales_admin_sets_new_leads_a_day(client, db_session):
+    _new_leads(db_session, 6)
+    viswa = make_user(db_session, role=SALES, email="viswa@axiora-sales.com", full_name="Viswa")
+    _sales(client, db_session, email="boss@axiora-sales.com", name="Boss", level="admin")
+    r = client.put(f"{BASE}/team/{viswa.id}/targets", json={"daily_new": 4})
+    assert r.status_code == 200, r.text
+    assert next(m for m in r.json()["team"] if m["id"] == viswa.id)["targets"]["daily_new"] == 4
+    assert client.put(f"{BASE}/team/{viswa.id}/targets", json={"daily_new": 99}).status_code == 400
+    _as(client, "viswa@axiora-sales.com")
+    assert client.put(f"{BASE}/team/{viswa.id}/targets", json={"daily_new": 8}).status_code == 403
+    assert client.get(f"{BASE}/today").json()["counts"]["new"] == 4

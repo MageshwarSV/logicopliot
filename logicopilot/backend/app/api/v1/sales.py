@@ -16,7 +16,9 @@ Levels are enforced here, on every call - never only on the screen.
   GET|PATCH /sales/leads/{id}             one lead with activities, demos, follow-ups, proposals, customer
   POST /sales/leads/{id}/activity         a call / WhatsApp / email / meeting / note happened
   POST /sales/leads/{id}/after-call       the phone app's after-call sheet: what happened + next step (required)
-  GET  /sales/today                       the phone app's Today: due now (best to call first), meetings, going cold
+  GET  /sales/today                       the phone app's Today: due now (best to call first), meetings, going cold,
+                                          and today's batch of New leads to call (POST /sales/today/picks/{id}/skip)
+  PUT  /sales/team/{id}/targets           the Sales admin sets a person's New leads a day
   POST /sales/leads/{id}/contacts         a person at the lead; PUT / DELETE /sales/contacts/{id}
   GET  /sales/pipeline, /sales/me/week    the phone app's Pipeline and Me
   GET  /sales/lead-check                  Add lead: is this company / mobile already in the CRM
@@ -42,6 +44,7 @@ from zoneinfo import ZoneInfo
 from fastapi import APIRouter, BackgroundTasks, Depends, File, HTTPException, UploadFile
 from pydantic import BaseModel
 from sqlalchemy import and_, func, or_
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session, sessionmaker
 
 from app.core.deps import get_db, require_role
@@ -49,7 +52,8 @@ from app.core import sales_collector, sales_push
 from app.core.config import get_settings
 from app.models.sales import (CALL_RESULTS, KIND_STEP, NEXT_STEPS, STEP_KIND, BUSINESS_TYPES, DEMO_OUTCOMES, FOLLOWUP_KINDS, LEVELS, LOST_REASONS, ONBOARDING, OPEN_STAGES, ACTIVE_STAGES,
                               ERP_FITS, SOURCES, STAGES, STREAMS, SalesActivity, SalesAppointment, SalesCollectRun, SalesCustomer,
-                              SalesContact, SalesErp, SalesFollowUp, SalesLead, SalesMember, SalesProposal, SalesPushSubscription)
+                              DAILY_NEW, PICK_LIVE, SalesContact, SalesDailyPick, SalesErp, SalesFollowUp, SalesLead, SalesMember,
+                              SalesProposal, SalesPushSubscription, SalesTarget)
 from app.core import sales_erp
 from app.models.user import SALES, SUPER_ADMIN, User
 
@@ -512,7 +516,40 @@ def me(ctx: Ctx = Depends(_ctx)) -> dict:
 @router.get("/team")
 def team(db: Session = Depends(get_db), _c: Ctx = Depends(_ctx)) -> dict:
     rows = db.query(User).filter(User.role.in_((SALES, SUPER_ADMIN)), User.is_active.is_(True)).order_by(User.full_name).all()
-    return {"team": [{"id": u.id, "name": _name(u), "email": u.email, "role": u.role, "level": level_of(db, u)} for u in rows]}
+    targets = {t.user_id: t for t in db.query(SalesTarget).all()}
+    return {"team": [{"id": u.id, "name": _name(u), "email": u.email, "role": u.role, "level": level_of(db, u),
+                      "targets": targets_out(targets.get(u.id))} for u in rows]}
+
+
+def targets_out(t: SalesTarget | None) -> dict:
+    return {"daily_new": t.daily_new if t is not None else DAILY_NEW}
+
+
+def _targets(db: Session, user_id: str) -> dict:
+    return targets_out(db.get(SalesTarget, user_id))
+
+
+class TargetsIn(BaseModel):
+    daily_new: int | None = None
+
+
+@router.put("/team/{user_id}/targets")
+def set_targets(user_id: str, payload: TargetsIn, db: Session = Depends(get_db), ctx: Ctx = Depends(_ctx)) -> dict:
+    """The Sales admin sets a person's numbers: New leads to call a day (0-50)."""
+    if ctx.level != "admin":
+        raise HTTPException(status_code=403, detail="Only the Sales admin sets targets.")
+    if _member(db, user_id) is None:
+        raise HTTPException(status_code=400, detail="Targets are for active sales users.")
+    t = db.get(SalesTarget, user_id) or SalesTarget(user_id=user_id)
+    for k, v in payload.model_dump(exclude_unset=True).items():
+        if v is None or not 0 <= v <= 500:
+            raise HTTPException(status_code=400, detail="A target is a number from 0 to 500.")
+        if k == "daily_new" and v > 50:
+            raise HTTPException(status_code=400, detail="New leads a day is at most 50.")
+        setattr(t, k, v)
+    db.add(t)
+    db.commit()
+    return team(db, ctx)
 
 
 class LevelIn(BaseModel):
@@ -1123,7 +1160,8 @@ def after_call(lead_id: str, payload: AfterCallIn, db: Session = Depends(get_db)
     if payload.erp.strip() and not (lead.erp or "").strip():
         lead.erp = payload.erp.strip()[:100]
         _log(db, lead, ctx.user, "edit", "Changed: ERP")
-    if lead.owner_id is None and not ctx.sees_all:
+    picked = _pick_called(db, lead, ctx.user, now)
+    if lead.owner_id is None and (picked or not ctx.sees_all):     # calling a lead from my batch makes it mine
         lead.owner_id, lead.owner_name = ctx.user.id, ctx.name
     outcome = " - ".join(x for x in (said or KIND_LABEL_DONE.get(payload.kind, ""), payload.note.strip()) if x)
     q = db.query(SalesFollowUp).filter(SalesFollowUp.lead_id == lead.id, SalesFollowUp.status == "open")
@@ -1686,6 +1724,77 @@ def _mine(q, ctx: Ctx):
     return q.filter(or_(SalesLead.owner_id == ctx.user.id, SalesLead.owner_id.is_(None)))
 
 
+def _ist_today(now: datetime) -> date:
+    return now.astimezone(IST).date()
+
+
+def _new_batch(db: Session, ctx: Ctx, now: datetime) -> tuple[list[tuple[SalesDailyPick, SalesLead]], int, int]:
+    """Today's batch of never-called New leads for this person (2026-12-22): topped up to their daily_new
+    (SalesTarget, default 10) from their own and unassigned New leads nobody has called, best score first (so
+    Ready-ERP leads come first). A lead is held by one person a day (the partial unique index - two phones
+    loading at once cannot both get it); one they skipped is not handed to them again that day. A pick whose
+    lead was taken by someone else or moved on is let go (gone) and replaced. Returns (open picks with their
+    leads, done today, the day's number)."""
+    day = _ist_today(now)
+    want = _targets(db, ctx.user.id)["daily_new"]
+    mine = db.query(SalesDailyPick).filter(SalesDailyPick.day == day, SalesDailyPick.user_id == ctx.user.id).all()
+    leads = {l.id: l for l in db.query(SalesLead).filter(SalesLead.id.in_({p.lead_id for p in mine})).all()} if mine else {}
+    for p in mine:
+        l = leads.get(p.lead_id)
+        if p.status == "open" and (l is None or l.stage != "new" or l.do_not_call or l.owner_id not in (None, ctx.user.id)):
+            p.status = "gone"
+    live = [p for p in mine if p.status in PICK_LIVE]
+    need = want - len(live)
+    if need > 0:
+        held = {r[0] for r in db.query(SalesDailyPick.lead_id).filter(SalesDailyPick.day == day,
+                                                                      SalesDailyPick.status.in_(PICK_LIVE)).all()}
+        held |= {p.lead_id for p in mine}
+        _, end = _day_bounds(now)
+        cands = (_mine(db.query(SalesLead), ctx)
+                 .filter(SalesLead.stage == "new", SalesLead.do_not_call.is_(False), SalesLead.last_contact_at.is_(None),
+                         SalesLead.no_answer_count == 0,
+                         or_(SalesLead.next_action_at.is_(None), SalesLead.next_action_at >= end))   # not already due today
+                 .all())
+        cands = sorted((l for l in cands if l.id not in held), key=lambda l: (-call_score(l, now)[0], l.company.lower()))
+        for l in cands:
+            if need <= 0:
+                break
+            p = SalesDailyPick(day=day, user_id=ctx.user.id, lead_id=l.id, status="open")
+            try:
+                with db.begin_nested():
+                    db.add(p)
+            except IntegrityError:          # another phone took it a moment ago
+                continue
+            leads[l.id] = l
+            live.append(p)
+            need -= 1
+    db.commit()
+    opened = [(p, leads[p.lead_id]) for p in live if p.status == "open" and p.lead_id in leads]
+    opened.sort(key=lambda x: (-call_score(x[1], now)[0], x[1].company.lower()))
+    return opened, sum(1 for p in live if p.status == "called"), want
+
+
+def _pick_called(db: Session, lead: SalesLead, user: User, now: datetime) -> bool:
+    """The lead was called / contacted from the batch: its pick is done. True if it was in today's batch."""
+    n = (db.query(SalesDailyPick).filter(SalesDailyPick.day == _ist_today(now), SalesDailyPick.user_id == user.id,
+                                         SalesDailyPick.lead_id == lead.id, SalesDailyPick.status == "open")
+         .update({"status": "called"}, synchronize_session=False))
+    return n > 0
+
+
+@router.post("/today/picks/{pick_id}/skip")
+def skip_pick(pick_id: str, db: Session = Depends(get_db), ctx: Ctx = Depends(_ctx)) -> dict:
+    """Skip a New lead in today's batch: it goes back to the pool (someone else may get it today, not me) and
+    the batch is topped up with the next best."""
+    p = db.get(SalesDailyPick, pick_id)
+    if p is None or p.user_id != ctx.user.id:
+        raise HTTPException(status_code=404, detail="Not in your list today.")
+    if p.status == "open":
+        p.status = "skipped"
+        db.commit()
+    return today(db, ctx)
+
+
 @router.get("/today")
 def today(db: Session = Depends(get_db), ctx: Ctx = Depends(_ctx)) -> dict:
     """The phone app's Today (2026-12-22): calls due now (late + today, one per lead, best to call first -
@@ -1749,8 +1858,11 @@ def today(db: Session = Depends(get_db), ctx: Ctx = Depends(_ctx)) -> dict:
         since = _aware(l.last_contact_at) if l.last_contact_at else None
         cold_out.append({**lead_out(l), "cold_days": (now - since).days if since else None})
     cold_out.sort(key=lambda r: -r["score"])
+    batch, done, want = _new_batch(db, ctx, now)
     return {"call_first": rows[0] if rows else None, "due": rows, "meetings": meetings, "cold": cold_out[:5],
-            "counts": {"due": len(rows), "meetings": len(meetings), "cold": len(cold_out)}}
+            "new_leads": [{**lead_out(l), "pick_id": p.id} for p, l in batch],
+            "new_batch": {"done": done, "target": want},
+            "counts": {"due": len(rows), "meetings": len(meetings), "cold": len(cold_out), "new": len(batch)}}
 
 
 class FollowUpPatch(BaseModel):

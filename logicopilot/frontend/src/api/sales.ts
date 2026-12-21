@@ -60,7 +60,9 @@ export type LeadFull = Lead & {
   contacts: Contact[]; erp_info: SalesErp | null;
 };
 export interface Me { id: string; name: string; role: string; level: Level; sees_all: boolean }
-export interface Member { id: string; name: string; email: string; role: string; level: Level }
+/** Set by the Sales admin per person (Sales > Team): New leads the phone hands them a day. */
+export interface Targets { daily_new: number }
+export interface Member { id: string; name: string; email: string; role: string; level: Level; targets: Targets }
 
 export interface LeadIn {
   company: string; phone: string; website?: string; city?: string; business_type?: string; contact_name?: string; contact_role?: string;
@@ -136,6 +138,7 @@ const d = <T,>(p: Promise<{ data: T }>) => p.then((r) => r.data);
 
 export const getMe = () => d(apiClient.get<Me>(`${base}/me`));
 export const getTeam = () => d(apiClient.get<{ team: Member[] }>(`${base}/team`)).then((r) => r.team);
+export const setTargets = (userId: string, t: Partial<Targets>) => d(apiClient.put<{ team: Member[] }>(`${base}/team/${userId}/targets`, t)).then((r) => r.team);
 export const setLevel = (userId: string, level: Level) => d(apiClient.put<{ team: Member[] }>(`${base}/team/${userId}`, { level })).then((r) => r.team);
 export const getDashboard = () => d(apiClient.get<Dashboard>(`${base}/dashboard`));
 

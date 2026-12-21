@@ -1,18 +1,21 @@
-// Sales > Today (2026-12-22, redesign spec section 2): what to do now. Three counters (Due now / Meetings /
-// Going cold - tap to jump), the one lead to call first and why, the rest due today best-to-call first,
-// hot / warm leads going cold, and today's meetings with a map. All from GET /sales/today.
+// Sales > Today (2026-12-22, redesign spec section 2): what to do now. Four counters (Due now / Meetings /
+// New to call / Going cold - tap to jump), the one lead to call first and why, the rest due today best-to-call
+// first, today's batch of never-called New leads (Call / WhatsApp / Skip - Ready ERP first, set per person by
+// the Sales admin), hot / warm leads going cold, and today's meetings with a map. All from GET /sales/today.
 import { router } from "expo-router";
 import { useRef, useState } from "react";
 import { Linking, Pressable, RefreshControl, ScrollView, Text, View } from "react-native";
 
+import { api } from "../../lib/api";
 import { useAuth } from "../../lib/auth";
 import { usePortalColour } from "../../lib/portalColour";
-import { callLead, isPast, openMap, whatsapp, type DueLead, type Lead, type Meeting, type TodayData } from "../../lib/sales";
+import { callLead, isPast, openMap, whatsapp, type DueLead, type Lead, type Meeting, type NewLead, type TodayData } from "../../lib/sales";
 import { Band, ErpBadge, WhyTags, nextLine, openLead } from "../../lib/salesUi";
 import { Button, Card, Empty, ErrorLine, Icon, type IconName, Section, T, s, useColors } from "../../lib/ui";
 import { useLoad } from "../../lib/useLoad";
 
-type Part = "due" | "meetings" | "cold";
+type Part = "due" | "meetings" | "cold" | "new";
+const NEW_SHOWN = 5;
 
 function greeting(): string {
   const h = Number(new Date().toLocaleString("en-IN", { timeZone: "Asia/Kolkata", hour: "numeric", hour12: false }));
@@ -96,11 +99,32 @@ function MeetingRow({ m }: { m: Meeting }) {
   );
 }
 
-function Tile({ onPress, value, label, icon, tone }: { onPress: () => void; value?: number; label: string; icon: IconName; tone?: "blue" }) {
+/** A never-called New lead from today's batch: who, ERP, why it is here; Call, WhatsApp, Skip. */
+function NewLeadCard({ l, onSkip, skipping }: { l: NewLead; onSkip: () => void; skipping: boolean }) {
+  const c = useColors();
+  const who = [l.contact_name, l.contact_role, l.area || l.city, l.jobs_month ? `${l.jobs_month} jobs/mo` : ""].filter(Boolean).join(" · ");
+  return (
+    <Card onPress={() => openLead(l.id)} tone="green">
+      <View style={[s.row, { justifyContent: "space-between", alignItems: "flex-start" }]}>
+        <Text style={{ color: c.text, fontSize: T.title, fontWeight: "700", flex: 1 }} numberOfLines={2}>{l.company}</Text>
+        <ErpBadge erp={l.erp} fit={l.erp_fit} />
+      </View>
+      <Text style={{ color: c.sub, fontSize: T.caption, marginTop: 4 }} numberOfLines={1}>{who || l.phone || "—"}</Text>
+      <WhyTags why={[...l.why, "Never called"]} />
+      <View style={[s.row, { marginTop: 12 }]}>
+        <Button icon="call" label="Call" onPress={() => callLead(l.id, l.phone)} disabled={!l.phone} />
+        <Button kind="secondary" icon="logo-whatsapp" label="WhatsApp" onPress={() => whatsapp(l.phone)} disabled={!l.phone} />
+        <Button kind="secondary" icon="play-skip-forward" label="Skip" onPress={onSkip} busy={skipping} />
+      </View>
+    </Card>
+  );
+}
+
+function Tile({ onPress, value, label, icon, tone }: { onPress: () => void; value?: number; label: string; icon: IconName; tone?: "blue" | "green" }) {
   const c = useColors();
   const hue = tone && value ? c[tone] : undefined;
   return (
-    <Pressable onPress={onPress} style={({ pressed }) => ({ flex: 1, backgroundColor: c.card, borderRadius: 16, padding: 16,
+    <Pressable onPress={onPress} style={({ pressed }) => ({ flex: 1, backgroundColor: c.card, borderRadius: 16, padding: 12,
       borderWidth: 1, borderColor: c.line, opacity: pressed ? 0.85 : 1,
       shadowColor: c.shadow, shadowOpacity: 0.08, shadowRadius: 12, shadowOffset: { width: 0, height: 4 }, elevation: 2 })}>
       <Icon name={icon} size={16} color={hue ?? c.brand} />
@@ -115,7 +139,16 @@ export default function Today() {
   const { email, pushProblem, pushDenied, retryPush } = useAuth();
   const { data, error, refreshing, reload } = useLoad<TodayData>("/sales/today");
   const scroll = useRef<ScrollView>(null);
-  const [at, setAt] = useState<Record<Part, number>>({ due: 0, meetings: 0, cold: 0 });
+  const [at, setAt] = useState<Record<Part, number>>({ due: 0, meetings: 0, cold: 0, new: 0 });
+  const [skipping, setSkipping] = useState<string | null>(null);
+  const [skipErr, setSkipErr] = useState<string | null>(null);
+  const [allNew, setAllNew] = useState(false);
+  const skip = async (pickId: string) => {
+    setSkipping(pickId); setSkipErr(null);
+    try { await api(`/sales/today/picks/${pickId}/skip`, { method: "POST" }); reload(); }
+    catch (e) { setSkipErr((e as Error).message); }
+    finally { setSkipping(null); }
+  };
   const mark = (p: Part) => (e: { nativeEvent: { layout: { y: number } } }) => {
     const y = e.nativeEvent.layout.y;
     setAt((a) => (a[p] === y ? a : { ...a, [p]: y }));
@@ -124,6 +157,8 @@ export default function Today() {
   const jump = (p: Part) => scroll.current?.scrollTo({ y: Math.max(at[p] + 120, 0), animated: true });
   const n = data?.counts;
   const rest = (data?.due ?? []).slice(1);
+  const fresh = data?.new_leads ?? [];
+  const shownNew = allNew ? fresh : fresh.slice(0, NEW_SHOWN);
 
   return (
     <ScrollView ref={scroll} style={{ backgroundColor: c.bg }} contentContainerStyle={{ paddingBottom: 32 }}
@@ -133,6 +168,7 @@ export default function Today() {
         <View style={[s.row, { gap: 8, alignItems: "stretch" }]}>
           <Tile onPress={() => jump("due")} value={n?.due} label="Due now" icon="call" />
           <Tile onPress={() => jump("meetings")} value={n?.meetings} label="Meetings" icon="people" />
+          <Tile onPress={() => jump("new")} value={n?.new} label="New to call" icon="sparkles" tone="green" />
           <Tile onPress={() => jump("cold")} value={n?.cold} label="Going cold" icon="snow" tone="blue" />
         </View>
         <ErrorLine text={error} />
@@ -158,6 +194,26 @@ export default function Today() {
           {data && !data.due.length && (
             <Empty text="Nothing due now" hint="Every lead's next step shows here on its day. Add a lead with ＋." />
           )}
+        </View>
+
+        <View onLayout={mark("new")}>
+          {data && (fresh.length || data.new_batch.done) ? (
+            <Section title={`New leads to call today · ${data.new_batch.done} of ${data.new_batch.target} done`} />
+          ) : null}
+          <ErrorLine text={skipErr} />
+          {shownNew.map((l) => (
+            <NewLeadCard key={l.pick_id} l={l} onSkip={() => void skip(l.pick_id)} skipping={skipping === l.pick_id} />
+          ))}
+          {fresh.length > shownNew.length ? (
+            <View style={[s.row, { justifyContent: "center", marginTop: 4 }]}>
+              <Button kind="secondary" icon="chevron-down" label={`${fresh.length - shownNew.length} more today`} onPress={() => setAllNew(true)} />
+            </View>
+          ) : null}
+          {fresh.length ? (
+            <Text style={{ color: c.sub, fontSize: T.caption, textAlign: "center", marginTop: 8 }}>Ready-ERP leads come first. Skip puts a lead back for the team.</Text>
+          ) : data && data.new_batch.done && data.new_batch.done >= data.new_batch.target ? (
+            <Empty icon="trophy-outline" text={`All ${data.new_batch.target} new leads called today`} hint="A fresh batch comes tomorrow." />
+          ) : null}
         </View>
 
         <View onLayout={mark("cold")}>
