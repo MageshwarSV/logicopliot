@@ -1,125 +1,428 @@
-// One lead: who, one-tap Call / WhatsApp / Email, Log what happened, the next follow-up, the stage
-// (tap to move; Won / Lost stay on the website - they need the deal or the reason), and the history.
+// One lead (2026-12-22, redesign spec section 4). A fixed header (company, ERP, stage, interest; Call /
+// WhatsApp / Email / Map), "Ask which ERP" when it is not known, the next step box (Done / Change), the stage
+// bar (tap a stage to move; On hold and Lost under "…"; Won is closed on the website - it needs the deal),
+// and three tabs: Activity (+ note), Details (people with the decision maker, the facts, Edit) and Pitch
+// (what to say for this lead's ERP, from the admin's ERP list, with WhatsApp share).
 import { Stack, router, useLocalSearchParams } from "expo-router";
 import { useState } from "react";
-import { Alert, Linking, RefreshControl, ScrollView, Text, View } from "react-native";
+import { Alert, Linking, Pressable, RefreshControl, ScrollView, Text, TextInput, View } from "react-native";
 
 import { api } from "../../../lib/api";
-import { KIND_LABEL, OPEN_STAGES, STAGE_LABEL, STAGE_TONE, STEP_LABEL, callLead, whatsapp, type LeadFull, type Stage } from "../../../lib/sales";
-import { agoOrIn } from "../../../lib/salesUi";
-import { Button, Card, Chip, ErrorLine, Label, Section, T, Timeline, s, useColors, when } from "../../../lib/ui";
+import {
+  FIT_LABEL, INTEREST_LABEL, INTEREST_TONE, KIND_LABEL, LOST_REASONS, OPEN_STAGES, SOURCE_LABEL, STAGE_LABEL, STAGE_TONE,
+  STEP_LABEL, callLead, openMap, whatsapp, type Contact, type LeadFull, type Stage,
+} from "../../../lib/sales";
+import { ErpBadge, ErpChips, Field, NextStepPicker, Segments, Sheet, agoOrIn, type NextPick } from "../../../lib/salesUi";
+import { Button, Card, Chip, ErrorLine, Icon, type IconName, Label, Section, T, Timeline, s, useColors, when } from "../../../lib/ui";
 import { useLoad } from "../../../lib/useLoad";
+
+type Tab = "activity" | "details" | "pitch";
+const BAR: { stage: Stage; label: string }[] = [
+  { stage: "new", label: "New" }, { stage: "discussion", label: "Discussion" }, { stage: "demo_scheduled", label: "Demo" },
+  { stage: "decision_pending", label: "Decision" }, { stage: "implementation_pending", label: "Implementation" }, { stage: "won", label: "Won" },
+];
+const EDIT_SOURCES = ["reference", "whatsapp", "event", "website", "cold_call", "linkedin", "other"];
+const rupees = (n: number) => `₹${n.toLocaleString("en-IN")}`;
 
 export default function LeadScreen() {
   const c = useColors();
   const { id } = useLocalSearchParams<{ id: string }>();
   const { data: l, error, refreshing, reload } = useLoad<LeadFull>(`/sales/leads/${id}`);
+  const [tab, setTab] = useState<Tab>("activity");
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState<string | null>(null);
+  const [sheet, setSheet] = useState<null | "next" | "more" | "edit" | "erp" | { person: Contact | null }>(null);
+
+  const run = async (fn: () => Promise<unknown>, close = true) => {
+    setBusy(true); setErr(null);
+    try { await fn(); if (close) setSheet(null); reload(); return true; }
+    catch (e) { setErr((e as Error).message); return false; }
+    finally { setBusy(false); }
+  };
+
+  if (!l) {
+    return (
+      <View style={{ flex: 1, backgroundColor: c.bg, padding: 16 }}>
+        <Stack.Screen options={{ title: "Lead" }} />
+        <ErrorLine text={error} />
+      </View>
+    );
+  }
+
+  const open = OPEN_STAGES.includes(l.stage);
+  const nf = l.next_followup;
+  const late = !!nf && new Date(nf.due_at).getTime() < Date.now();
+  const place = l.address || [l.company, l.area, l.city].filter(Boolean).join(", ");
 
   const move = (stage: Stage) => {
-    if (!l || stage === l.stage) return;
-    Alert.alert("Move the lead", `${l.company}: ${STAGE_LABEL[l.stage]} → ${STAGE_LABEL[stage]}?`, [
+    if (stage === l.stage || !open) return;
+    if (stage === "won") {
+      Alert.alert("Close as Won on the website", "Won needs the deal (plan and price), so it is closed in the website's Sales portal.");
+      return;
+    }
+    Alert.alert("Move the lead", `${STAGE_LABEL[l.stage]} → ${STAGE_LABEL[stage]}?`, [
       { text: "Cancel", style: "cancel" },
-      { text: "Move", onPress: async () => {
-        setBusy(true); setErr(null);
-        try { await api(`/sales/leads/${l.id}/stage`, { method: "POST", body: { stage } }); reload(); }
-        catch (e) { setErr((e as Error).message); }
-        finally { setBusy(false); }
-      } },
+      { text: "Move", onPress: () => void run(() => api(`/sales/leads/${l.id}/stage`, { method: "POST", body: { stage } })) },
     ]);
   };
 
-  const Line = ({ label, value }: { label: string; value?: string | null }) => value ? (
-    <View style={{ marginTop: 12 }}><Label text={label} /><Text style={{ color: c.text, fontSize: T.body }}>{value}</Text></View>
-  ) : null;
-  const nf = l?.next_followup;
-  const open = l ? OPEN_STAGES.includes(l.stage) : false;
+  const HeadButton = ({ icon, label, onPress, disabled }: { icon: IconName; label: string; onPress: () => void; disabled?: boolean }) => (
+    <Pressable onPress={onPress} disabled={disabled} accessibilityRole="button" accessibilityLabel={label}
+      style={({ pressed }) => ({ flex: 1, alignItems: "center", gap: 4, paddingVertical: 8, borderRadius: 12,
+        backgroundColor: c.brandSoft, opacity: disabled ? 0.4 : pressed ? 0.8 : 1 })}>
+      <Icon name={icon} size={20} color={c.brand} />
+      <Text style={{ color: c.brand, fontSize: T.caption, fontWeight: "700" }}>{label}</Text>
+    </Pressable>
+  );
 
   return (
-    <ScrollView style={{ backgroundColor: c.bg }} contentContainerStyle={{ padding: 16, paddingBottom: 48 }}
-      refreshControl={<RefreshControl refreshing={refreshing} onRefresh={reload} tintColor={c.brand} />}>
-      <Stack.Screen options={{ title: l?.company ?? "Lead" }} />
-      <ErrorLine text={error || err} />
-      {l && (
-        <>
-          <Card>
-            <Text style={{ color: c.text, fontSize: T.display, fontWeight: "700" }}>{l.company}</Text>
-            <Text style={{ color: c.sub, fontSize: T.body, marginTop: 4 }}>
-              {[l.contact_name, l.contact_role].filter(Boolean).join(", ") || "No contact person yet"}
-            </Text>
-            <View style={[s.row, { flexWrap: "wrap", marginTop: 12 }]}>
-              <Chip label={STAGE_LABEL[l.stage]} tone={STAGE_TONE[l.stage] ?? "brand"} />
-              {l.owner_name ? <Chip icon="person" label={l.owner_name} /> : null}
+    <View style={{ flex: 1, backgroundColor: c.bg }}>
+      <Stack.Screen options={{ title: l.company }} />
+      {/* fixed header */}
+      <View style={{ backgroundColor: c.card, padding: 16, borderBottomWidth: 1, borderColor: c.line }}>
+        <Text style={{ color: c.text, fontSize: T.display, fontWeight: "700" }} numberOfLines={2}>{l.company}</Text>
+        <View style={[s.row, { flexWrap: "wrap", marginTop: 8 }]}>
+          <ErpBadge erp={l.erp} fit={l.erp_fit} />
+          <Chip label={STAGE_LABEL[l.stage]} tone={STAGE_TONE[l.stage] ?? "brand"} />
+          {l.interest ? <Chip label={INTEREST_LABEL[l.interest]} tone={INTEREST_TONE[l.interest]} /> : null}
+        </View>
+        <View style={[s.row, { marginTop: 12, gap: 8 }]}>
+          <HeadButton icon="call" label="Call" onPress={() => callLead(l.id, l.phone, late ? nf?.id : undefined)} disabled={!l.phone} />
+          <HeadButton icon="logo-whatsapp" label="WhatsApp" onPress={() => whatsapp(l.phone)} disabled={!l.phone} />
+          <HeadButton icon="mail" label="Email" onPress={() => Linking.openURL(`mailto:${l.email}`).catch(() => undefined)} disabled={!l.email} />
+          <HeadButton icon="map" label="Map" onPress={() => openMap(place)} />
+        </View>
+      </View>
+
+      <ScrollView contentContainerStyle={{ padding: 16, paddingBottom: 48 }} keyboardShouldPersistTaps="handled"
+        refreshControl={<RefreshControl refreshing={refreshing} onRefresh={reload} tintColor={c.brand} />}>
+        <ErrorLine text={error || err} />
+
+        {!l.erp.trim() && open ? (
+          <Card tone="amber">
+            <View style={s.row}>
+              <Icon name="help-circle" size={20} color={c.amber} />
+              <Text style={{ color: c.text, fontSize: T.body, fontWeight: "700", flex: 1 }}>Ask which ERP they use</Text>
             </View>
-            <View style={[s.row, { marginTop: 16 }]}>
-              <Button kind="secondary" icon="call" label="Call" onPress={() => callLead(l.id, l.phone, nf && new Date(nf.due_at).getTime() <= Date.now() ? nf.id : undefined)} disabled={!l.phone} />
-              <Button kind="secondary" icon="logo-whatsapp" label="WhatsApp" onPress={() => whatsapp(l.phone)} disabled={!l.phone} />
-            </View>
-            <View style={[s.row, { marginTop: 8 }]}>
-              <Button icon="create" label="Log" onPress={() => router.push(`/sales/log/${l.id}`)} disabled={!open} />
+            <Text style={{ color: c.sub, fontSize: T.body, marginTop: 4 }}>The first question on the first call - it decides how fast they go live.</Text>
+            <View style={[s.row, { marginTop: 12 }]}><Button kind="secondary" icon="create" label="Set the ERP" onPress={() => setSheet("erp")} /></View>
+          </Card>
+        ) : null}
+
+        {open ? (
+          <Card tone={late ? "amber" : nf ? undefined : "red"}>
+            <Label text="Next step" />
+            {nf ? (
+              <>
+                <Text style={{ color: c.text, fontSize: T.title, fontWeight: "700" }}>
+                  {STEP_LABEL[nf.step] ?? KIND_LABEL[nf.kind] ?? nf.kind} · {when(nf.due_at)}
+                </Text>
+                <Text style={{ color: late ? c.amber : c.sub, fontSize: T.caption, marginTop: 4 }}>{late ? `Late, ${agoOrIn(nf.due_at)}` : agoOrIn(nf.due_at)}</Text>
+              </>
+            ) : (
+              <Text style={{ color: c.text, fontSize: T.body }}>None planned{l.no_followup_reason ? `: ${l.no_followup_reason}` : " - plan one."}</Text>
+            )}
+            <View style={[s.row, { marginTop: 12 }]}>
+              {nf ? <Button icon="checkmark" label="Done" onPress={() => router.push(`/sales/log/${l.id}?fu=${nf.id}`)} /> : null}
+              <Button kind="secondary" icon="calendar" label={nf ? "Change" : "Plan next step"} onPress={() => setSheet("next")} />
             </View>
           </Card>
+        ) : null}
 
-          {nf ? (
-            <Card tone={new Date(nf.due_at).getTime() < Date.now() ? "amber" : undefined}>
-              <Label text="Next step" />
-              <Text style={{ color: c.text, fontSize: T.title, fontWeight: "700" }}>
-                {STEP_LABEL[nf.step] ?? KIND_LABEL[nf.kind] ?? nf.kind} · {when(nf.due_at)} ({agoOrIn(nf.due_at)})
-              </Text>
-              {nf.note ? <Text style={{ color: c.sub, fontSize: T.body, marginTop: 4 }}>{nf.note}</Text> : null}
-              <View style={[s.row, { marginTop: 12 }]}>
-                <Button icon="checkmark" label="Done" onPress={() => router.push(`/sales/log/${l.id}?fu=${nf.id}`)} />
-              </View>
-            </Card>
-          ) : open ? (
-            <Card tone="amber">
-              <Text style={{ color: c.text, fontSize: T.body }}>No next step{l.no_followup_reason ? `: ${l.no_followup_reason}` : "."}</Text>
-            </Card>
-          ) : null}
+        <Section title="Stage" right={open ? (
+          <Pressable onPress={() => setSheet("more")} hitSlop={12} accessibilityLabel="On hold or Lost"><Icon name="ellipsis-horizontal" size={20} color={c.brand} /></Pressable>
+        ) : undefined} />
+        <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: 4 }}>
+          {BAR.map((b, i) => {
+            const at = BAR.findIndex((x) => x.stage === l.stage);
+            const done = at >= 0 && i <= at;
+            return (
+              <Pressable key={b.stage} onPress={busy ? undefined : () => move(b.stage)} accessibilityRole="button"
+                style={{ alignItems: "center", paddingVertical: 8, paddingHorizontal: 12, borderRadius: 12,
+                  backgroundColor: l.stage === b.stage ? c.brand : done ? c.brandSoft : c.card, borderWidth: 1, borderColor: done ? c.brand : c.line }}>
+                <Text style={{ color: l.stage === b.stage ? "#FFFFFF" : done ? c.brand : c.sub, fontSize: T.caption, fontWeight: "700" }}>{b.label}</Text>
+              </Pressable>
+            );
+          })}
+        </ScrollView>
+        {l.stage === "on_hold" || l.stage === "lost" ? (
+          <Text style={{ color: c.sub, fontSize: T.caption, marginTop: 8 }}>{STAGE_LABEL[l.stage]}{l.stage === "on_hold" ? " - tap a stage to move it again." : " - a manager reopens it on the website."}</Text>
+        ) : null}
 
-          {open && (
-            <>
-              <Section title="Stage" />
-              <View style={[s.row, { flexWrap: "wrap" }]}>
-                {OPEN_STAGES.map((st) => (
-                  <Chip key={st} tone="brand" active={l.stage === st} label={STAGE_LABEL[st]} onPress={busy ? undefined : () => move(st)} />
-                ))}
-              </View>
-              <Text style={{ color: c.sub, fontSize: T.caption, marginTop: 8 }}>Won and Lost are closed on the website (the deal or the reason).</Text>
-            </>
-          )}
+        <Segments<Tab> value={tab} onChange={setTab}
+          items={[{ key: "activity", label: "Activity" }, { key: "details", label: "Details" }, { key: "pitch", label: "Pitch" }]} />
+        {tab === "activity" ? <ActivityTab l={l} run={run} busy={busy} /> : null}
+        {tab === "details" ? <DetailsTab l={l} onEdit={() => setSheet("edit")} onPerson={(p) => setSheet({ person: p })} /> : null}
+        {tab === "pitch" ? <PitchTab l={l} /> : null}
+      </ScrollView>
 
-          <Section title="Details" />
-          <Card>
-            <Line label="Mobile" value={l.phone} />
-            <Line label="Other phone" value={l.alt_phone} />
-            <Line label="Email" value={l.email} />
-            <Line label="City" value={[l.area, l.city].filter(Boolean).join(", ")} />
-            <Line label="Address" value={l.address} />
-            <Line label="ERP" value={l.erp} />
-            <Line label="Shipment Types" value={l.streams.join(", ")} />
-            <Line label="Notes" value={l.notes} />
-            {l.email ? (
-              <View style={[s.row, { marginTop: 12 }]}>
-                <Button kind="secondary" icon="mail" label="Email" onPress={() => Linking.openURL(`mailto:${l.email}`).catch(() => undefined)} />
-              </View>
+      {sheet === "next" ? <NextSheet l={l} busy={busy} onClose={() => setSheet(null)} run={run} /> : null}
+      {sheet === "more" ? <MoreSheet l={l} busy={busy} onClose={() => setSheet(null)} run={run} /> : null}
+      {sheet === "edit" ? <EditSheet l={l} busy={busy} onClose={() => setSheet(null)} run={run} /> : null}
+      {sheet === "erp" ? <ErpSheet l={l} busy={busy} onClose={() => setSheet(null)} run={run} /> : null}
+      {sheet && typeof sheet === "object" ? <PersonSheet person={sheet.person} l={l} busy={busy} onClose={() => setSheet(null)} run={run} /> : null}
+    </View>
+  );
+}
+
+type Run = (fn: () => Promise<unknown>, close?: boolean) => Promise<boolean>;
+type SheetProps = { l: LeadFull; busy: boolean; onClose: () => void; run: Run };
+
+function ActivityTab({ l, run, busy }: { l: LeadFull; run: Run; busy: boolean }) {
+  const c = useColors();
+  const [note, setNote] = useState("");
+  const add = async () => {
+    if (!note.trim()) return;
+    if (await run(() => api(`/sales/leads/${l.id}/activity`, { method: "POST", body: { kind: "note", note: note.trim() } }), false)) setNote("");
+  };
+  return (
+    <View style={{ marginTop: 16 }}>
+      <View style={[s.row, { gap: 8, marginBottom: 12 }]}>
+        <TextInput value={note} onChangeText={setNote} placeholder="+ Add a note" placeholderTextColor={c.sub} multiline
+          style={{ flex: 1, borderWidth: 1, borderColor: c.line, backgroundColor: c.card, color: c.text, borderRadius: 12,
+            paddingHorizontal: 14, paddingVertical: 12, fontSize: T.body }} />
+        {note.trim() ? <Button icon="checkmark" label="Add" onPress={add} busy={busy} /> : null}
+      </View>
+      <Card>
+        {l.activities.length ? (
+          <Timeline items={l.activities.slice(0, 50).map((a) => ({
+            key: a.id,
+            title: `${KIND_LABEL[a.kind] ?? a.kind.replace(/_/g, " ")}${a.outcome && a.outcome !== "done" ? ` · ${a.outcome}` : ""}`,
+            body: a.note || undefined,
+            sub: `${a.by} · ${when(a.at)}`,
+          }))} />
+        ) : <Text style={{ color: c.sub, fontSize: T.body }}>Nothing yet.</Text>}
+      </Card>
+    </View>
+  );
+}
+
+function DetailsTab({ l, onEdit, onPerson }: { l: LeadFull; onEdit: () => void; onPerson: (p: Contact | null) => void }) {
+  const c = useColors();
+  const Line = ({ label, value }: { label: string; value?: string | number | null }) => (value || value === 0) ? (
+    <View style={{ marginTop: 12 }}><Label text={label} /><Text style={{ color: c.text, fontSize: T.body }}>{value}</Text></View>
+  ) : null;
+  return (
+    <View style={{ marginTop: 8 }}>
+      <Section title={`People · ${l.contacts.length}`} right={
+        <Pressable onPress={() => onPerson(null)} hitSlop={8}><Text style={{ color: c.brand, fontSize: T.body, fontWeight: "700" }}>+ Add</Text></Pressable>
+      } />
+      {l.contacts.map((p) => (
+        <Card key={p.id} onPress={() => onPerson(p)}>
+          <View style={[s.row, { justifyContent: "space-between" }]}>
+            <View style={{ flex: 1 }}>
+              <Text style={{ color: c.text, fontSize: T.title, fontWeight: "700" }}>{p.name}</Text>
+              <Text style={{ color: c.sub, fontSize: T.caption, marginTop: 4 }}>{[p.role, p.phone].filter(Boolean).join(" · ") || "—"}</Text>
+            </View>
+            {p.is_decision_maker ? <Chip icon="star" label="Decision maker" tone="green" /> : null}
+            {p.phone ? (
+              <Pressable onPress={() => callLead(l.id, p.phone)} hitSlop={8} accessibilityLabel={`Call ${p.name}`} style={{ marginLeft: 8 }}>
+                <Icon name="call" size={20} color={c.brand} />
+              </Pressable>
             ) : null}
-          </Card>
+          </View>
+        </Card>
+      ))}
+      {!l.contacts.length ? <Text style={{ color: c.sub, fontSize: T.body }}>No people yet - add who you speak to and who decides.</Text> : null}
 
-          <Section title="History" />
-          <Card>
-            {l.activities.length ? (
-              <Timeline items={l.activities.slice(0, 30).map((a) => ({
-                key: a.id,
-                title: `${KIND_LABEL[a.kind] ?? a.kind.replace(/_/g, " ")}${a.outcome && a.outcome !== "done" ? ` · ${a.outcome}` : ""}`,
-                body: a.note || undefined,
-                sub: `${a.by} · ${when(a.at)}`,
-              }))} />
-            ) : <Text style={{ color: c.sub, fontSize: T.body }}>Nothing yet.</Text>}
-          </Card>
-        </>
-      )}
-    </ScrollView>
+      <Section title="Company" right={
+        <Pressable onPress={onEdit} hitSlop={8}><Text style={{ color: c.brand, fontSize: T.body, fontWeight: "700" }}>Edit</Text></Pressable>
+      } />
+      <Card>
+        <Line label="Mobile" value={l.phone} />
+        <Line label="Other phone" value={l.alt_phone} />
+        <Line label="Email" value={l.email} />
+        <Line label="Website" value={l.website} />
+        <Line label="Area" value={[l.area, l.city].filter(Boolean).join(", ")} />
+        <Line label="Address" value={l.address} />
+        <Line label="ERP" value={l.erp ? `${l.erp} · ${FIT_LABEL[l.erp_fit]}` : "Not known"} />
+        <Line label="Jobs a month" value={l.jobs_month} />
+        <Line label="Data entry staff" value={l.data_entry_staff} />
+        <Line label="Branches" value={l.branches} />
+        <Line label="Shipment Types" value={l.streams.join(", ")} />
+        <Line label="Source" value={[SOURCE_LABEL[l.source] ?? l.source, l.referred_by].filter(Boolean).join(" · ")} />
+        <Line label="Salesperson" value={l.owner_name} />
+        <Line label="Notes" value={l.notes} />
+      </Card>
+    </View>
+  );
+}
+
+function PitchTab({ l }: { l: LeadFull }) {
+  const c = useColors();
+  const e = l.erp_info;
+  const p = l.pricing;
+  const fee = p.plans.length ? Math.min(...p.plans.map((x) => x.platform_fee)) : 0;
+  const share = (what: string, url: string) => whatsapp(l.phone, `${what} - Cargora${e ? ` for ${e.name}` : ""}: ${url}`);
+  if (!e) {
+    return (
+      <Card>
+        <Text style={{ color: c.text, fontSize: T.title, fontWeight: "700" }}>{l.erp ? `${l.erp} is not on our ERP list` : "ERP not known yet"}</Text>
+        <Text style={{ color: c.sub, fontSize: T.body, marginTop: 4 }}>
+          {l.erp ? "Use the general pitch: Cargora reads the documents and fills the ERP; we set up their ERP in a few weeks."
+            : "Ask which ERP they use first - the pitch depends on it."}
+        </Text>
+      </Card>
+    );
+  }
+  return (
+    <View style={{ marginTop: 16 }}>
+      <Card tone={e.fit === "ready" ? "green" : e.fit === "coming" ? "amber" : undefined}>
+        <Label text={`${e.name} · ${FIT_LABEL[e.fit]}`} />
+        {e.reference_customer ? <Text style={{ color: c.text, fontSize: T.title, fontWeight: "700" }}>Reference: {e.reference_customer}</Text> : null}
+        {e.golive_days != null ? <Text style={{ color: c.sub, fontSize: T.body, marginTop: 4 }}>Go-live in about {e.golive_days} days</Text> : null}
+      </Card>
+      {e.pitch.trim() ? (
+        <Card>
+          <Label text="What to say" />
+          {e.pitch.split("\n").map((x) => x.trim()).filter(Boolean).map((x, i) => (
+            <View key={i} style={[s.row, { alignItems: "flex-start", marginTop: 4 }]}>
+              <Icon name="checkmark-circle" size={16} color={c.green} />
+              <Text style={{ color: c.text, fontSize: T.body, flex: 1 }}>{x}</Text>
+            </View>
+          ))}
+        </Card>
+      ) : null}
+      <Card>
+        <Label text="Price" />
+        <Text style={{ color: c.text, fontSize: T.body }}>
+          Platform fee from {rupees(fee)} · {rupees(p.price_page)} a page ({rupees(p.price_page_above)} above {p.tier_pages.toLocaleString("en-IN")} pages)
+        </Text>
+      </Card>
+      <View style={[s.row, { flexWrap: "wrap", marginTop: 8 }]}>
+        <Button kind="secondary" icon="logo-whatsapp" label="Share demo video" onPress={() => share("Demo video", e.demo_url)} disabled={!e.demo_url || !l.phone} />
+        <Button kind="secondary" icon="logo-whatsapp" label="Share brochure" onPress={() => share("Brochure", e.brochure_url)} disabled={!e.brochure_url || !l.phone} />
+      </View>
+      {!e.demo_url || !e.brochure_url ? (
+        <Text style={{ color: c.sub, fontSize: T.caption, marginTop: 8 }}>The Sales admin adds the links on the website (Sales &gt; ERP list).</Text>
+      ) : null}
+    </View>
+  );
+}
+
+function NextSheet({ l, busy, onClose, run }: SheetProps) {
+  const nf = l.next_followup;
+  const [v, setV] = useState<NextPick>({ step: nf?.step ?? "", when: "" });
+  const [err, setErr] = useState<string | null>(null);
+  const save = () => {
+    if (!v.step || !v.when) { setErr("Pick the next step and when."); return; }
+    setErr(null);
+    void run(() => nf
+      ? api(`/sales/followups/${nf.id}`, { method: "PATCH", body: { step: v.step, due_at: v.when } })
+      : api(`/sales/leads/${l.id}/followups`, { method: "POST", body: { step: v.step, due_at: v.when, note: "" } }));
+  };
+  return (
+    <Sheet open title={nf ? "Change the next step" : "Plan the next step"} onClose={onClose}>
+      <NextStepPicker value={v} onChange={setV} />
+      <ErrorLine text={err} />
+      <View style={s.row}><Button icon="checkmark" label="Save" onPress={save} busy={busy} /></View>
+    </Sheet>
+  );
+}
+
+function MoreSheet({ l, busy, onClose, run }: SheetProps) {
+  const c = useColors();
+  const [reason, setReason] = useState("");
+  const [remarks, setRemarks] = useState("");
+  return (
+    <Sheet open title="On hold or Lost" onClose={onClose}>
+      <View style={s.row}>
+        <Button kind="secondary" icon="pause" label="Put On Hold" disabled={l.stage === "on_hold"}
+          onPress={() => void run(() => api(`/sales/leads/${l.id}/stage`, { method: "POST", body: { stage: "on_hold" } }))} />
+      </View>
+      <Text style={{ color: c.text, fontSize: T.title, fontWeight: "700", marginTop: 24, marginBottom: 8 }}>Lost - why?</Text>
+      <View style={[s.row, { flexWrap: "wrap", marginBottom: 12 }]}>
+        {LOST_REASONS.map((r) => <Chip key={r.key} tone="brand" active={reason === r.key} label={r.label} onPress={() => setReason(r.key)} />)}
+      </View>
+      <Field label="Remarks" value={remarks} onChangeText={setRemarks} placeholder="What they said" />
+      <View style={s.row}>
+        <Button kind="danger" icon="close-circle" label="Mark Lost" disabled={!reason} busy={busy}
+          onPress={() => void run(() => api(`/sales/leads/${l.id}/lost`, { method: "POST", body: { reason, remarks: remarks.trim() } }))} />
+      </View>
+    </Sheet>
+  );
+}
+
+function EditSheet({ l, busy, onClose, run }: SheetProps) {
+  const num = (n: number | null) => (n == null ? "" : String(n));
+  const [f, setF] = useState({
+    website: l.website, area: l.area, city: l.city, address: l.address, alt_phone: l.alt_phone, email: l.email,
+    jobs_month: num(l.jobs_month), data_entry_staff: num(l.data_entry_staff), branches: num(l.branches),
+    interest: l.interest as string, source: l.source, referred_by: l.referred_by, notes: l.notes,
+  });
+  const set = (k: keyof typeof f) => (v: string) => setF((x) => ({ ...x, [k]: v }));
+  const toNum = (v: string) => (v.trim() ? Number(v.replace(/\D/g, "")) || 0 : null);
+  const save = () => void run(() => api(`/sales/leads/${l.id}`, { method: "PATCH", body: {
+    ...f, jobs_month: toNum(f.jobs_month), data_entry_staff: toNum(f.data_entry_staff), branches: toNum(f.branches),
+  } }));
+  return (
+    <Sheet open title="Edit company" onClose={onClose}>
+      <Label text="Interest" />
+      <View style={[s.row, { flexWrap: "wrap", marginBottom: 12 }]}>
+        {(["hot", "warm", "cold"] as const).map((k) => (
+          <Chip key={k} tone={INTEREST_TONE[k]} active={f.interest === k} label={INTEREST_LABEL[k]} onPress={() => set("interest")(f.interest === k ? "" : k)} />
+        ))}
+      </View>
+      <Label text="Source" />
+      <View style={[s.row, { flexWrap: "wrap", marginBottom: 12 }]}>
+        {[...new Set([...EDIT_SOURCES, l.source])].filter((k) => SOURCE_LABEL[k]).map((k) => (
+          <Chip key={k} tone="brand" active={f.source === k} label={SOURCE_LABEL[k]} onPress={() => set("source")(k)} />
+        ))}
+      </View>
+      {f.source === "reference" ? <Field label="Referred by" value={f.referred_by} onChangeText={set("referred_by")} /> : null}
+      <Field label="Jobs a month" value={f.jobs_month} onChangeText={set("jobs_month")} keyboardType="number-pad" />
+      <Field label="Data entry staff" value={f.data_entry_staff} onChangeText={set("data_entry_staff")} keyboardType="number-pad" />
+      <Field label="Branches" value={f.branches} onChangeText={set("branches")} keyboardType="number-pad" />
+      <Field label="Area" value={f.area} onChangeText={set("area")} />
+      <Field label="City" value={f.city} onChangeText={set("city")} />
+      <Field label="Address" value={f.address} onChangeText={set("address")} multiline />
+      <Field label="Email" value={f.email} onChangeText={set("email")} keyboardType="email-address" autoCapitalize="none" />
+      <Field label="Other phone" value={f.alt_phone} onChangeText={set("alt_phone")} keyboardType="phone-pad" />
+      <Field label="Website" value={f.website} onChangeText={set("website")} autoCapitalize="none" />
+      <Field label="Notes" value={f.notes} onChangeText={set("notes")} multiline />
+      <View style={s.row}><Button icon="checkmark" label="Save" onPress={save} busy={busy} /></View>
+    </Sheet>
+  );
+}
+
+function ErpSheet({ l, busy, onClose, run }: SheetProps) {
+  const [erp, setErp] = useState(l.erp);
+  return (
+    <Sheet open title="Which ERP do they use?" onClose={onClose}>
+      <ErpChips value={erp} onChange={setErp} />
+      <View style={s.row}>
+        <Button icon="checkmark" label="Save" busy={busy} disabled={!erp.trim()}
+          onPress={() => void run(() => api(`/sales/leads/${l.id}`, { method: "PATCH", body: { erp: erp.trim() } }))} />
+      </View>
+    </Sheet>
+  );
+}
+
+function PersonSheet({ person, l, busy, onClose, run }: SheetProps & { person: Contact | null }) {
+  const [f, setF] = useState({ name: person?.name ?? "", role: person?.role ?? "", phone: person?.phone ?? "", email: person?.email ?? "",
+    is_decision_maker: person?.is_decision_maker ?? false });
+  const set = (k: "name" | "role" | "phone" | "email") => (v: string) => setF((x) => ({ ...x, [k]: v }));
+  const save = () => void run(() => person
+    ? api(`/sales/contacts/${person.id}`, { method: "PUT", body: f })
+    : api(`/sales/leads/${l.id}/contacts`, { method: "POST", body: f }));
+  const remove = () => person && Alert.alert("Remove this person?", person.name, [
+    { text: "Cancel", style: "cancel" },
+    { text: "Remove", style: "destructive", onPress: () => void run(() => api(`/sales/contacts/${person.id}`, { method: "DELETE" })) },
+  ]);
+  return (
+    <Sheet open title={person ? person.name : "Add a person"} onClose={onClose}>
+      <Field label="Name" required value={f.name} onChangeText={set("name")} />
+      <Field label="Role" value={f.role} onChangeText={set("role")} placeholder="MD, Ops head, Accounts…" />
+      <Field label="Phone" value={f.phone} onChangeText={set("phone")} keyboardType="phone-pad" />
+      <Field label="Email" value={f.email} onChangeText={set("email")} keyboardType="email-address" autoCapitalize="none" />
+      <View style={[s.row, { marginBottom: 16 }]}>
+        <Chip tone="brand" icon={f.is_decision_maker ? "star" : "star-outline"} active={f.is_decision_maker} label="Decision maker"
+          onPress={() => setF((x) => ({ ...x, is_decision_maker: !x.is_decision_maker }))} />
+      </View>
+      <View style={s.row}>
+        <Button icon="checkmark" label="Save" onPress={save} busy={busy} disabled={!f.name.trim()} />
+        {person ? <Button kind="secondary" icon="trash-outline" label="Remove" onPress={remove} /> : null}
+      </View>
+    </Sheet>
   );
 }

@@ -64,6 +64,9 @@ class SalesErp(Base, UUIDPrimaryKeyMixin, TimestampMixin):
     pitch: Mapped[str] = mapped_column(Text, nullable=False, default="")
     reference_customer: Mapped[str] = mapped_column(String(255), nullable=False, default="")
     golive_days: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    # 2026-12-22 links the salesperson shares on WhatsApp from the app's Pitch tab
+    demo_url: Mapped[str] = mapped_column(String(500), nullable=False, default="")
+    brochure_url: Mapped[str] = mapped_column(String(500), nullable=False, default="")
     sort_order: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
     updated_by_name: Mapped[str] = mapped_column(String(255), nullable=False, default="")
 
@@ -101,6 +104,7 @@ class SalesLead(Base, UUIDPrimaryKeyMixin, TimestampMixin):
     erp_id: Mapped[str | None] = mapped_column(String(36), nullable=True, index=True)
     erp_fit: Mapped[str] = mapped_column(String(10), nullable=False, default="unknown", index=True)
     data_entry_staff: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    branches: Mapped[int | None] = mapped_column(Integer, nullable=True)                 # 2026-12-22 offices they run
     decision_maker: Mapped[str] = mapped_column(String(255), nullable=False, default="")
     interest: Mapped[str] = mapped_column(String(10), nullable=False, default="")       # hot | warm | cold
     next_action_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True, index=True)
@@ -127,6 +131,21 @@ class SalesLead(Base, UUIDPrimaryKeyMixin, TimestampMixin):
     no_answer_count: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
     created_by_id: Mapped[str | None] = mapped_column(String(36), nullable=True)
     updated_by_name: Mapped[str] = mapped_column(String(255), nullable=False, default="")
+
+
+class SalesContact(Base, UUIDPrimaryKeyMixin, TimestampMixin):
+    """The people at a lead (2026-12-22) - RCI has five. One may be the decision maker (copied to the lead's
+    decision_maker). The lead's own contact_name / phone stay the main contact the website shows."""
+
+    __tablename__ = "sales_contacts"
+
+    lead_id: Mapped[str] = mapped_column(String(36), nullable=False, index=True)
+    name: Mapped[str] = mapped_column(String(255), nullable=False)
+    role: Mapped[str] = mapped_column(String(100), nullable=False, default="")
+    phone: Mapped[str] = mapped_column(String(50), nullable=False, default="")
+    email: Mapped[str] = mapped_column(String(255), nullable=False, default="")
+    is_decision_maker: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
+    added_by_name: Mapped[str] = mapped_column(String(255), nullable=False, default="")
 
 
 class SalesActivity(Base, UUIDPrimaryKeyMixin, TimestampMixin):

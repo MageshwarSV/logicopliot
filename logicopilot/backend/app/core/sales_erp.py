@@ -79,6 +79,7 @@ def resolve_all(db: Session) -> int:
 def erp_out(e: SalesErp, leads: int = 0) -> dict:
     return {"id": e.id, "name": e.name, "aliases": list(e.aliases or []), "fit": e.fit, "pitch": e.pitch,
             "reference_customer": e.reference_customer, "golive_days": e.golive_days, "sort_order": e.sort_order,
+            "demo_url": e.demo_url or "", "brochure_url": e.brochure_url or "",
             "updated_by_name": e.updated_by_name, "leads": leads}
 
 

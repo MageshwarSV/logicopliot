@@ -2,7 +2,7 @@
 // Sales switch), a labelled text field, and the lead picker the Log tab opens.
 import { router } from "expo-router";
 import { ReactNode, useEffect, useState } from "react";
-import { AppState, FlatList, Image, Pressable, RefreshControl, Text, TextInput, View, type TextInputProps } from "react-native";
+import { AppState, FlatList, KeyboardAvoidingView, Modal, Platform, ScrollView, Image, Pressable, RefreshControl, Text, TextInput, View, type TextInputProps } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 import { useAuth } from "./auth";
@@ -248,4 +248,40 @@ export function nextLine(step: string, at: string | null | undefined): string {
   const label = STEP_LABEL[step as NextStep] ?? "Next step";
   if (!at) return `${label} · not planned`;
   return new Date(at).getTime() < Date.now() ? `${label} · late, ${agoOrIn(at)}` : `${label} · ${whenText(at)}`;
+}
+
+/** A sheet from the bottom (the phone's own Modal) - a small form or a choice without leaving the screen. */
+export function Sheet({ open, title, onClose, children }: { open: boolean; title: string; onClose: () => void; children: ReactNode }) {
+  const c = useColors();
+  const insets = useSafeAreaInsets();
+  return (
+    <Modal visible={open} transparent animationType="slide" onRequestClose={onClose}>
+      <KeyboardAvoidingView style={{ flex: 1 }} behavior={Platform.OS === "ios" ? "padding" : undefined}>
+        <Pressable style={{ flex: 1, backgroundColor: "rgba(0,0,0,0.35)" }} onPress={onClose} />
+        <View style={{ backgroundColor: c.bg, borderTopLeftRadius: 24, borderTopRightRadius: 24, maxHeight: "85%",
+          paddingBottom: insets.bottom + 16 }}>
+          <View style={[s.row, { justifyContent: "space-between", padding: 16, paddingBottom: 8 }]}>
+            <Text style={{ color: c.text, fontSize: T.title, fontWeight: "700", flex: 1 }}>{title}</Text>
+            <Pressable onPress={onClose} hitSlop={12} accessibilityLabel="Close"><Icon name="close" size={24} /></Pressable>
+          </View>
+          <ScrollView contentContainerStyle={{ padding: 16, paddingTop: 8 }} keyboardShouldPersistTaps="handled">{children}</ScrollView>
+        </View>
+      </KeyboardAvoidingView>
+    </Modal>
+  );
+}
+
+/** Segmented tabs inside a screen (Activity / Details / Pitch). */
+export function Segments<K extends string>({ items, value, onChange }: { items: { key: K; label: string }[]; value: K; onChange: (k: K) => void }) {
+  const c = useColors();
+  return (
+    <View style={[s.row, { backgroundColor: c.card, borderRadius: 12, padding: 4, borderWidth: 1, borderColor: c.line, marginTop: 16 }]}>
+      {items.map((i) => (
+        <Pressable key={i.key} onPress={() => onChange(i.key)} accessibilityRole="tab" accessibilityState={{ selected: value === i.key }}
+          style={{ flex: 1, alignItems: "center", paddingVertical: 8, borderRadius: 8, backgroundColor: value === i.key ? c.brand : "transparent" }}>
+          <Text style={{ color: value === i.key ? "#FFFFFF" : c.sub, fontSize: T.body, fontWeight: "700" }}>{i.label}</Text>
+        </Pressable>
+      ))}
+    </View>
+  );
 }

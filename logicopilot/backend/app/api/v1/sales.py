@@ -16,6 +16,8 @@ Levels are enforced here, on every call - never only on the screen.
   GET|PATCH /sales/leads/{id}             one lead with activities, demos, follow-ups, proposals, customer
   POST /sales/leads/{id}/activity         a call / WhatsApp / email / meeting / note happened
   POST /sales/leads/{id}/after-call       the phone app's after-call sheet: what happened + next step (required)
+  GET  /sales/today                       the phone app's Today: due now (best to call first), meetings, going cold
+  POST /sales/leads/{id}/contacts         a person at the lead; PUT / DELETE /sales/contacts/{id}
   POST /sales/leads/{id}/stage            move along the pipeline (not won / lost)
   POST /sales/leads/{id}/won | lost       close it (won: the deal -> a SalesCustomer; lost: a reason)
   POST /sales/leads/{id}/reopen           a lost lead back to Contacted (manager / admin)
@@ -45,7 +47,7 @@ from app.core import sales_collector, sales_push
 from app.core.config import get_settings
 from app.models.sales import (CALL_RESULTS, KIND_STEP, NEXT_STEPS, STEP_KIND, BUSINESS_TYPES, DEMO_OUTCOMES, FOLLOWUP_KINDS, LEVELS, LOST_REASONS, ONBOARDING, OPEN_STAGES, ACTIVE_STAGES,
                               ERP_FITS, SOURCES, STAGES, STREAMS, SalesActivity, SalesAppointment, SalesCollectRun, SalesCustomer,
-                              SalesErp, SalesFollowUp, SalesLead, SalesMember, SalesProposal, SalesPushSubscription)
+                              SalesContact, SalesErp, SalesFollowUp, SalesLead, SalesMember, SalesProposal, SalesPushSubscription)
 from app.core import sales_erp
 from app.models.user import SALES, SUPER_ADMIN, User
 
@@ -342,7 +344,7 @@ def lead_out(lead: SalesLead, nxt: SalesFollowUp | None = None) -> dict:
         "business_type": lead.business_type, "source": lead.source, "source_ref": lead.source_ref, "stage": lead.stage,
         "owner_id": lead.owner_id, "owner_name": lead.owner_name, "streams": _streams_list(lead.streams),
         "jobs_month": jobs_total(lead) or None, "erp": lead.erp, "erp_id": lead.erp_id, "erp_fit": lead.erp_fit or "unknown",
-        "data_entry_staff": lead.data_entry_staff,
+        "data_entry_staff": lead.data_entry_staff, "branches": lead.branches,
         "decision_maker": lead.decision_maker, "pain_points": lead.pain_points, "interest": lead.interest,
         "referred_by": lead.referred_by or "", "notes": lead.notes, "do_not_call": lead.do_not_call,
         "lost_reason": lead.lost_reason, "lost_competitor": lead.lost_competitor, "lost_remarks": lead.lost_remarks,
@@ -426,6 +428,8 @@ class ErpIn(BaseModel):
     reference_customer: str = ""
     golive_days: int | None = None
     sort_order: int = 0
+    demo_url: str = ""
+    brochure_url: str = ""
 
 
 @router.get("/erps")
@@ -456,6 +460,7 @@ def _erp_save(db: Session, e: SalesErp, p: ErpIn, ctx: Ctx) -> dict:
             raise HTTPException(status_code=400, detail=f"That name is already used by {other.name}.")
     e.name, e.aliases, e.fit, e.pitch = name, aliases, p.fit, p.pitch.strip()
     e.reference_customer, e.golive_days, e.sort_order = p.reference_customer.strip()[:255], p.golive_days, p.sort_order
+    e.demo_url, e.brochure_url = p.demo_url.strip()[:500], p.brochure_url.strip()[:500]
     e.updated_by_name = ctx.name
     db.add(e)
     db.flush()
@@ -761,12 +766,16 @@ def get_lead(lead_id: str, db: Session = Depends(get_db), ctx: Ctx = Depends(_ct
     fus = db.query(SalesFollowUp).filter(SalesFollowUp.lead_id == lead.id).order_by(SalesFollowUp.due_at.desc()).all()
     props = db.query(SalesProposal).filter(SalesProposal.lead_id == lead.id).order_by(SalesProposal.version.desc()).all()
     cust = db.query(SalesCustomer).filter(SalesCustomer.lead_id == lead.id).first()
+    people = db.query(SalesContact).filter(SalesContact.lead_id == lead.id).order_by(SalesContact.created_at).all()
+    erp = db.get(SalesErp, lead.erp_id) if lead.erp_id else None
     nxt = min((f for f in fus if f.status == "open"), key=lambda f: _aware(f.due_at), default=None)
     return {**lead_out(lead, nxt),
             "activities": [{"id": a.id, "kind": a.kind, "outcome": a.outcome, "note": a.note, "by": a.by_name,
                             "at": _iso(a.created_at)} for a in acts],
             "demos": [demo_out(a) for a in demos], "followups": [followup_out(f) for f in fus],
-            "proposals": [proposal_out(p) for p in props], "customer": customer_out(cust) if cust else None}
+            "proposals": [proposal_out(p) for p in props], "customer": customer_out(cust) if cust else None,
+            "contacts": [contact_out(p) for p in people], "erp_info": sales_erp.erp_out(erp) if erp else None,
+            "pricing": PRICING}
 
 
 class LeadPatch(BaseModel):
@@ -786,6 +795,7 @@ class LeadPatch(BaseModel):
     erp: str | None = None
     data_entry_staff: int | None = None
     jobs_month: int | None = None
+    branches: int | None = None
     streams: list[str] | None = None
     pain_points: str | None = None
     source: str | None = None
@@ -799,7 +809,7 @@ class LeadPatch(BaseModel):
 
 _LABELS = {"company": "company", "phone": "mobile", "contact_name": "contact", "contact_role": "designation",
            "business_type": "business type", "jobs_month": "jobs a month", "streams": "shipment types",
-           "data_entry_staff": "operators", "pain_points": "pain points", "no_followup_reason": "no follow-up reason"}
+           "data_entry_staff": "operators", "branches": "branches", "pain_points": "pain points", "no_followup_reason": "no follow-up reason"}
 
 
 @router.patch("/leads/{lead_id}")
@@ -842,7 +852,7 @@ def patch_lead(lead_id: str, payload: LeadPatch, background: BackgroundTasks, db
         changed = ["shipment types"]
     else:
         changed = []
-    for k in ("jobs_month", "data_entry_staff"):
+    for k in ("jobs_month", "data_entry_staff", "branches"):
         if k in data:
             v = data.pop(k)
             if v is not None and v < 0:
@@ -969,6 +979,74 @@ def after_call(lead_id: str, payload: AfterCallIn, db: Session = Depends(get_db)
     out = get_lead(lead.id, db, ctx)
     out["suggest_whatsapp"] = is_call and payload.result == "no_answer" and lead.no_answer_count >= NO_ANSWER_WHATSAPP
     return out
+
+
+def contact_out(p: SalesContact) -> dict:
+    return {"id": p.id, "lead_id": p.lead_id, "name": p.name, "role": p.role, "phone": p.phone, "email": p.email,
+            "is_decision_maker": p.is_decision_maker, "added_by_name": p.added_by_name}
+
+
+class ContactIn(BaseModel):
+    name: str
+    role: str = ""
+    phone: str = ""
+    email: str = ""
+    is_decision_maker: bool = False
+
+
+def _contact_save(db: Session, lead: SalesLead, p: SalesContact, data: ContactIn, ctx: Ctx, what: str) -> dict:
+    """One decision maker per lead: marking one unmarks the others and copies the name to the lead. The lead's
+    main contact is filled from the first person when it is blank."""
+    if not data.name.strip():
+        raise HTTPException(status_code=400, detail="Give the person's name.")
+    p.name, p.role, p.phone, p.email = data.name.strip()[:255], data.role.strip()[:100], data.phone.strip()[:50], data.email.strip()[:255]
+    p.is_decision_maker = data.is_decision_maker
+    db.add(p)
+    db.flush()
+    if p.is_decision_maker:
+        for o in db.query(SalesContact).filter(SalesContact.lead_id == lead.id, SalesContact.id != p.id,
+                                               SalesContact.is_decision_maker.is_(True)).all():
+            o.is_decision_maker = False
+        lead.decision_maker = p.name
+    elif (lead.decision_maker or "").strip().lower() == p.name.lower():
+        lead.decision_maker = ""
+    if not (lead.contact_name or "").strip():
+        lead.contact_name, lead.contact_role = p.name, p.role
+    _log(db, lead, ctx.user, "edit", f"{what}: {p.name}" + (" (decision maker)" if p.is_decision_maker else ""))
+    lead.updated_by_name = ctx.name
+    db.commit()
+    return contact_out(p)
+
+
+@router.post("/leads/{lead_id}/contacts")
+def add_contact(lead_id: str, payload: ContactIn, db: Session = Depends(get_db), ctx: Ctx = Depends(_ctx)) -> dict:
+    """A person at the lead (name, role, phone, email, decision maker)."""
+    lead = _lead_for(db, lead_id, ctx, write=True)
+    return _contact_save(db, lead, SalesContact(lead_id=lead.id, name="", added_by_name=ctx.name), payload, ctx, "Person added")
+
+
+def _contact_for(db: Session, contact_id: str, ctx: Ctx) -> tuple[SalesContact, SalesLead]:
+    p = db.get(SalesContact, contact_id)
+    if p is None:
+        raise HTTPException(status_code=404, detail="Person not found.")
+    return p, _lead_for(db, p.lead_id, ctx, write=True)
+
+
+@router.put("/contacts/{contact_id}")
+def edit_contact(contact_id: str, payload: ContactIn, db: Session = Depends(get_db), ctx: Ctx = Depends(_ctx)) -> dict:
+    p, lead = _contact_for(db, contact_id, ctx)
+    return _contact_save(db, lead, p, payload, ctx, "Person changed")
+
+
+@router.delete("/contacts/{contact_id}")
+def delete_contact(contact_id: str, db: Session = Depends(get_db), ctx: Ctx = Depends(_ctx)) -> dict:
+    p, lead = _contact_for(db, contact_id, ctx)
+    if p.is_decision_maker and (lead.decision_maker or "").strip().lower() == p.name.lower():
+        lead.decision_maker = ""
+    _log(db, lead, ctx.user, "edit", f"Person removed: {p.name}")
+    db.delete(p)
+    db.commit()
+    return {"ok": True}
 
 
 class StageIn(BaseModel):
@@ -1241,6 +1319,7 @@ class FollowUpIn(BaseModel):
     due_at: datetime
     note: str = ""
     owner_id: str | None = None
+    step: str = ""                      # NEXT_STEPS (the phone app); sets kind
 
 
 @router.post("/leads/{lead_id}/followups")
@@ -1257,7 +1336,11 @@ def plan_followup(lead_id: str, payload: FollowUpIn, background: BackgroundTasks
         if owner is None:
             raise HTTPException(status_code=400, detail="Pick someone from the team.")
     owner = owner or (ctx.user if not ctx.sees_all or lead.owner_id is None else _member(db, lead.owner_id) or ctx.user)
-    f = add_followup(db, lead, ctx.user, payload.kind, payload.due_at, payload.note, owner)
+    if payload.step:
+        if payload.step not in NEXT_STEPS:
+            raise HTTPException(status_code=400, detail="Pick the next step.")
+        payload.kind = STEP_KIND[payload.step]
+    f = add_followup(db, lead, ctx.user, payload.kind, payload.due_at, payload.note, owner, step=payload.step)
     _log(db, lead, ctx.user, "followup", f"{payload.kind.title()} planned for {_when(payload.due_at)} ({_name(owner)})"
          + (f" - {f.note}" if f.note else ""))
     db.commit()
@@ -1369,6 +1452,7 @@ def today(db: Session = Depends(get_db), ctx: Ctx = Depends(_ctx)) -> dict:
 
 class FollowUpPatch(BaseModel):
     kind: str | None = None
+    step: str | None = None             # NEXT_STEPS (the phone app's "Change"); sets kind
     due_at: datetime | None = None
     note: str | None = None
     owner_id: str | None = None
@@ -1401,6 +1485,13 @@ def edit_followup(followup_id: str, payload: FollowUpPatch, db: Session = Depend
         f.owner_id, f.owner_name = o.id, _name(o)
     if data.get("kind"):
         f.kind = data["kind"]
+    if data.get("step"):
+        if data["step"] not in NEXT_STEPS:
+            raise HTTPException(status_code=400, detail="Pick the next step.")
+        f.step, f.kind = data["step"], STEP_KIND[data["step"]]
+    if data.get("step") or data.get("due_at"):
+        _log(db, lead, ctx.user, "followup", f"Next step changed: {STEP_LABEL.get(f.step, f.kind.title())} on "
+             f"{_when(data.get('due_at') or f.due_at)}")
     if data.get("due_at"):
         f.due_at = data["due_at"]
     if "note" in data and data["note"] is not None:

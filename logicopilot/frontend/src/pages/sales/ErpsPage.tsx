@@ -11,7 +11,7 @@ import { Input, Select } from "../../components/ui/Input";
 import { Modal } from "../../components/ui/Modal";
 import { ErpPill, ErrorText, FIT_LABEL, TextArea, apiError, useSales } from "./crm";
 
-const EMPTY: S.ErpIn = { name: "", aliases: [], fit: "other", pitch: "", reference_customer: "", golive_days: null, sort_order: 0 };
+const EMPTY: S.ErpIn = { name: "", aliases: [], fit: "other", pitch: "", reference_customer: "", golive_days: null, sort_order: 0, demo_url: "", brochure_url: "" };
 
 export function ErpsPage() {
   const { me, erps, reloadErps } = useSales();
@@ -84,6 +84,10 @@ function ErpModal({ erp, onClose, onDone }: { erp: S.SalesErp | null; onClose: (
         </div>
         <TextArea label="Pitch (what to say - one point a line; the phone app's Pitch tab)" rows={5} value={f.pitch}
           onChange={(e) => setF({ ...f, pitch: e.target.value })} />
+        <div className="grid gap-4 sm:grid-cols-2">
+          <Input label="Demo video link" value={f.demo_url} onChange={(e) => setF({ ...f, demo_url: e.target.value })} placeholder="https://" />
+          <Input label="Brochure link" value={f.brochure_url} onChange={(e) => setF({ ...f, brochure_url: e.target.value })} placeholder="https://" />
+        </div>
         <Input label="Order in lists" inputMode="numeric" value={String(f.sort_order)}
           onChange={(e) => setF({ ...f, sort_order: Number(e.target.value.replace(/\D/g, "")) || 0 })} />
         <ErrorText msg={error} />

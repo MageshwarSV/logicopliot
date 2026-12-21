@@ -101,9 +101,9 @@ export interface LeadFilters { q?: string; stage?: string; owner?: string; city?
 export type ErpFit = "ready" | "coming" | "other" | "unknown";
 export interface SalesErp {
   id: string; name: string; aliases: string[]; fit: Exclude<ErpFit, "unknown">; pitch: string; reference_customer: string;
-  golive_days: number | null; sort_order: number; updated_by_name: string; leads: number;
+  golive_days: number | null; sort_order: number; demo_url: string; brochure_url: string; updated_by_name: string; leads: number;
 }
-export type ErpIn = Pick<SalesErp, "name" | "aliases" | "fit" | "pitch" | "reference_customer" | "golive_days" | "sort_order">;
+export type ErpIn = Pick<SalesErp, "name" | "aliases" | "fit" | "pitch" | "reference_customer" | "golive_days" | "sort_order" | "demo_url" | "brochure_url">;
 
 const base = "/sales";
 const d = <T,>(p: Promise<{ data: T }>) => p.then((r) => r.data);

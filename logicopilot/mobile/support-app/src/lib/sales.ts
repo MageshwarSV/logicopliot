@@ -48,7 +48,7 @@ export const FIT_LABEL: Record<ErpFit, string> = { ready: "Ready", coming: "Comi
 export const FIT_TONE: Record<ErpFit, Tone | undefined> = { ready: "green", coming: "amber", other: undefined, unknown: undefined };
 export type SalesErp = {
   id: string; name: string; aliases: string[]; fit: Exclude<ErpFit, "unknown">; pitch: string; reference_customer: string;
-  golive_days: number | null; leads: number;
+  golive_days: number | null; leads: number; demo_url: string; brochure_url: string;
 };
 
 export type FollowUp = {
@@ -62,11 +62,24 @@ export type Lead = {
   erp: string; erp_fit: ErpFit; streams: string[]; notes: string; next_followup: FollowUp | null; no_followup_reason: string;
   next_step_type: NextStep | ""; next_step_at: string | null; last_contact_at: string | null; no_answer_count: number;
   score: number; why: string[]; interest: "" | "hot" | "warm" | "cold"; source: string; referred_by: string;
-  jobs_month: number | null; data_entry_staff: number | null;
+  jobs_month: number | null; data_entry_staff: number | null; branches: number | null; decision_maker: string;
   created_at: string; updated_at: string;
 };
 export type Activity = { id: string; kind: string; outcome: string; note: string; by: string; at: string };
-export type LeadFull = Lead & { activities: Activity[]; followups: FollowUp[] };
+export type Contact = { id: string; name: string; role: string; phone: string; email: string; is_decision_maker: boolean };
+export type Pricing = { plans: { key: string; label: string; platform_fee: number }[]; price_page: number; price_page_above: number; tier_pages: number };
+export type LeadFull = Lead & {
+  activities: Activity[]; followups: FollowUp[]; contacts: Contact[]; erp_info: SalesErp | null; pricing: Pricing;
+};
+export const LOST_REASONS: { key: string; label: string }[] = [
+  { key: "not_interested", label: "Not interested" }, { key: "existing_solution", label: "Has a solution" },
+  { key: "pricing", label: "Price" }, { key: "no_budget", label: "No budget" },
+  { key: "requirements_not_met", label: "Needs not met" }, { key: "no_response", label: "No response" }, { key: "other", label: "Other" },
+];
+export const SOURCE_LABEL: Record<string, string> = {
+  reference: "Referral", whatsapp: "WhatsApp group", import: "Imported list", website: "Website", cold_call: "Cold call",
+  event: "Walk-in / event", linkedin: "LinkedIn", agent: "Found online", other: "Other", manual: "Added by hand",
+};
 /** GET /sales/today: due now (best to call first), meetings today, hot / warm leads going cold. */
 export type DueLead = Lead & { last_note: string };
 export type Meeting = {
@@ -112,9 +125,10 @@ export function openMap(place: string) {
   if (place.trim()) Linking.openURL(`https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(place.trim())}`).catch(() => undefined);
 }
 /** WhatsApp chat with the number (India: 91 in front of a 10-digit mobile). */
-export function whatsapp(phone: string) {
+export function whatsapp(phone: string, text?: string) {
   const d = digits(phone);
-  if (d) Linking.openURL(`https://wa.me/${d.length === 10 ? `91${d}` : d}`).catch(() => undefined);
+  const msg = text ? `?text=${encodeURIComponent(text)}` : "";
+  if (d) Linking.openURL(`https://wa.me/${d.length === 10 ? `91${d}` : d}${msg}`).catch(() => undefined);
 }
 
 /** A day `days` from today (India time) at `hour`:00, as ISO - never in the past (15 min from now at the earliest). */
