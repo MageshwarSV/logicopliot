@@ -94,3 +94,31 @@ def test_after_call_books_a_demo_which_becomes_the_next_step(client, db_session)
     other = client.post(f"{BASE}/leads", json={"company": "Old App Co", "phone": "9840000102"}).json()
     r = client.post(f"{BASE}/leads/{other['id']}/after-call", json={"result": "spoke", "next_step": "demo", "when": at})
     assert r.json()["stage"] == "discussion" and r.json()["next_followup"]["step"] == "demo"
+
+
+def test_a_past_demo_asks_how_it_went_and_feedback_moves_to_decision(client, db_session):
+    from app.models.sales import SalesAppointment
+    _sales(client, db_session)
+    lead = client.post(f"{BASE}/leads", json={"company": "Professional Impex", "phone": "9840000201"}).json()
+    at = (datetime.now(timezone.utc) + timedelta(days=1)).isoformat()
+    client.post(f"{BASE}/leads/{lead['id']}/after-call", json={"result": "spoke", "next_step": "demo",
+                                                              "demo": {"at": at, "demo_type": "in_person"}})
+    assert client.get(f"{BASE}/today").json()["demo_results"] == []
+    a = db_session.query(SalesAppointment).filter_by(lead_id=lead["id"]).one()
+    a.at = datetime.now(timezone.utc) - timedelta(hours=3)
+    db_session.commit()
+    t = client.get(f"{BASE}/today").json()
+    assert [d["company"] for d in t["demo_results"]] == ["Professional Impex"] and t["counts"]["demo_results"] == 1
+
+    r = client.patch(f"{BASE}/demos/{a.id}", json={
+        "action": "feedback", "outcome": "very_interested", "feedback": "Whole team impressed",
+        "needs": ["proposal", "md_approval"], "decider": "P.V. Nagaraj (MD)",
+        "next": {"step": "proposal", "due_at": (datetime.now(timezone.utc) + timedelta(days=1)).isoformat()}})
+    assert r.status_code == 200, r.text
+    assert "Needs: Price / proposal, MD approval" in r.json()["outcome_note"]
+    full = client.get(f"{BASE}/leads/{lead['id']}").json()
+    assert full["stage"] == "decision_pending" and full["decision_maker"] == "P.V. Nagaraj (MD)"
+    assert full["next_step_type"] == "proposal" and full["next_followup"]["kind"] == "email"
+    assert client.get(f"{BASE}/today").json()["demo_results"] == []
+    bad = client.patch(f"{BASE}/demos/{a.id}", json={"action": "feedback", "outcome": "interested", "needs": ["coffee"]})
+    assert bad.status_code == 400

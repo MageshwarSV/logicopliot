@@ -40,8 +40,10 @@ LEVELS = ("admin", "manager", "executive")
 FOLLOWUP_KINDS = ("call", "whatsapp", "email", "meeting")
 # 2026-12-22 the after-call sheet: what happened on a call, and the next step (a lead always has one).
 CALL_RESULTS = ("spoke", "no_answer", "busy", "wrong_number", "not_interested")
-NEXT_STEPS = ("call", "demo", "meeting", "send_details", "wait")
-STEP_KIND = {"call": "call", "demo": "meeting", "meeting": "meeting", "send_details": "whatsapp", "wait": "call"}
+NEXT_STEPS = ("call", "demo", "meeting", "send_details", "wait", "proposal")       # proposal: 2026-12-22, after a demo
+STEP_KIND = {"call": "call", "demo": "meeting", "meeting": "meeting", "send_details": "whatsapp", "wait": "call", "proposal": "email"}
+# After a demo (2026-12-22): what the lead needs before deciding (the phone's "How did the demo go?")
+DEMO_NEEDS = {"proposal": "Price / proposal", "trial": "Trial", "reference": "Talk to a customer", "md_approval": "MD approval"}
 KIND_STEP = {"call": "call", "meeting": "meeting", "whatsapp": "send_details", "email": "send_details"}
 DEMO_OUTCOMES = ("very_interested", "interested", "another_demo", "technical_discussion", "not_interested", "no_show")
 LOST_REASONS = ("pricing", "existing_solution", "no_budget", "not_interested", "requirements_not_met", "no_response", "other")

@@ -143,7 +143,7 @@ export function LeadPage() {
 
       {dialog?.k === "edit" && <LeadFormModal lead={lead} onClose={() => setDialog(null)} onSaved={done} />}
       {dialog?.k === "demo" && <DemoModal lead={lead} demo={dialog.demo} onClose={() => setDialog(null)} onDone={done} />}
-      {dialog?.k === "feedback" && <DemoFeedbackModal demo={{ ...dialog.demo, company: lead.company }} onClose={() => setDialog(null)} onDone={done} />}
+      {dialog?.k === "feedback" && <DemoFeedbackModal demo={{ ...dialog.demo, company: lead.company }} decider={lead.decision_maker} onClose={() => setDialog(null)} onDone={done} />}
       {dialog?.k === "move" && <DemoMoveModal demo={dialog.demo} cancel={dialog.cancel} onClose={() => setDialog(null)} onDone={done} />}
       {dialog?.k === "fu" && <FollowUpModal leadId={lead.id} followup={dialog.fu} onClose={() => setDialog(null)} onDone={done} />}
       {dialog?.k === "fuDone" && <FollowUpDoneModal followup={dialog.fu} onClose={() => setDialog(null)} onDone={done} />}

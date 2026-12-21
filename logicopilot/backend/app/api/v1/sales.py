@@ -50,7 +50,7 @@ from sqlalchemy.orm import Session, sessionmaker
 from app.core.deps import get_db, require_role
 from app.core import sales_collector, sales_push
 from app.core.config import get_settings
-from app.models.sales import (CALL_RESULTS, KIND_STEP, NEXT_STEPS, STEP_KIND, BUSINESS_TYPES, DEMO_OUTCOMES, FOLLOWUP_KINDS, LEVELS, LOST_REASONS, ONBOARDING, OPEN_STAGES, ACTIVE_STAGES,
+from app.models.sales import (CALL_RESULTS, DEMO_NEEDS, KIND_STEP, NEXT_STEPS, STEP_KIND, BUSINESS_TYPES, DEMO_OUTCOMES, FOLLOWUP_KINDS, LEVELS, LOST_REASONS, ONBOARDING, OPEN_STAGES, ACTIVE_STAGES,
                               ERP_FITS, SOURCES, STAGES, STREAMS, SalesActivity, SalesAppointment, SalesCollectRun, SalesCustomer,
                               DAILY_NEW, PICK_LIVE, SalesContact, SalesDailyPick, SalesErp, SalesFollowUp, SalesLead, SalesMember,
                               SalesProposal, SalesPushSubscription, SalesTarget)
@@ -1108,7 +1108,8 @@ def add_activity(lead_id: str, payload: ActivityIn, db: Session = Depends(get_db
     return get_lead(lead.id, db, ctx)
 
 
-STEP_LABEL = {"call": "Call", "demo": "Demo", "meeting": "Meeting", "send_details": "Send details", "wait": "Wait for them"}
+STEP_LABEL = {"call": "Call", "demo": "Demo", "meeting": "Meeting", "send_details": "Send details", "wait": "Wait for them",
+              "proposal": "Send proposal"}
 RESULT_LABEL = {"spoke": "Spoke", "no_answer": "No answer", "busy": "Busy, call back", "wrong_number": "Wrong number",
                 "not_interested": "Not interested"}
 KIND_LABEL_DONE = {"whatsapp": "WhatsApp sent", "email": "Email sent", "meeting": "Met", "note": "Note"}
@@ -1473,6 +1474,7 @@ class NextFollowUp(BaseModel):
     due_at: datetime
     note: str = ""
     owner_id: str | None = None
+    step: str = ""                       # NEXT_STEPS (the phone app); sets kind
 
 
 class DemoPatch(BaseModel):
@@ -1483,6 +1485,8 @@ class DemoPatch(BaseModel):
     feedback: str = ""
     details: DemoIn | None = None        # edit / feedback: the demo's fields as filled in afterwards
     next: NextFollowUp | None = None     # feedback: the follow-up to plan
+    needs: list[str] = []                # feedback: what they need to decide (DEMO_NEEDS)
+    decider: str = ""                    # feedback: who decides (copied to the lead's decision maker)
 
 
 @router.patch("/demos/{demo_id}")
@@ -1520,8 +1524,22 @@ def update_demo(demo_id: str, payload: DemoPatch, background: BackgroundTasks, d
         if payload.action == "feedback":
             if payload.outcome not in DEMO_OUTCOMES:
                 raise HTTPException(status_code=400, detail="Pick the demo outcome.")
-            a.outcome, a.outcome_note = payload.outcome, payload.feedback.strip()
+            bad = [n for n in payload.needs if n not in DEMO_NEEDS]
+            if bad:
+                raise HTTPException(status_code=400, detail="Pick what they need from the list.")
+            extra = []
+            if payload.needs:
+                extra.append("Needs: " + ", ".join(DEMO_NEEDS[n] for n in payload.needs))
+            if payload.decider.strip():
+                extra.append(f"Decides: {payload.decider.strip()}")
+                lead.decision_maker = payload.decider.strip()[:255]
+            a.outcome = payload.outcome
+            a.outcome_note = "\n".join(x for x in (payload.feedback.strip(), ". ".join(extra)) if x)
             a.status = "no_show" if payload.outcome == "no_show" else "done"
+            now = datetime.now(timezone.utc)
+            for f in db.query(SalesFollowUp).filter(SalesFollowUp.lead_id == lead.id, SalesFollowUp.status == "open",
+                                                    SalesFollowUp.step == "demo").all():
+                f.status, f.outcome, f.done_at, f.done_by_name = "done", f"Demo {payload.outcome.replace('_', ' ')}", now, ctx.name
             label = payload.outcome.replace("_", " ")
             _log(db, lead, ctx.user, "demo", f"Demo {('no show' if a.status == 'no_show' else 'done')} - {label}"
                  + (f": {a.outcome_note}" if a.outcome_note else ""), payload.outcome)
@@ -1532,7 +1550,9 @@ def update_demo(demo_id: str, payload: DemoPatch, background: BackgroundTasks, d
                     setattr(lead, k, getattr(a, k))
             if payload.next is not None and lead.stage in OPEN_STAGES:
                 owner = _member(db, payload.next.owner_id) if payload.next.owner_id else None
-                add_followup(db, lead, ctx.user, payload.next.kind, payload.next.due_at, payload.next.note, owner)
+                step = payload.next.step if payload.next.step in NEXT_STEPS else ""
+                kind = STEP_KIND[step] if step else payload.next.kind
+                add_followup(db, lead, ctx.user, kind, payload.next.due_at, payload.next.note or STEP_LABEL.get(step, ""), owner, step=step)
     else:
         raise HTTPException(status_code=400, detail="Action is reschedule, cancel, feedback or edit.")
     _sync_next(db, lead)
@@ -1805,6 +1825,21 @@ def _pick_called(db: Session, lead: SalesLead, user: User, now: datetime) -> boo
     return n > 0
 
 
+DEMO_RESULT_AFTER = timedelta(hours=1)    # a demo still "planned" this long after its start: ask how it went
+
+
+def _demos_no_result(db: Session, ctx: Ctx, now: datetime) -> list[dict]:
+    """My booked demos whose time has passed with no result yet (2026-12-22) - Today asks "How did it go?".
+    Mine = I conduct it, or the lead is mine."""
+    rows = (db.query(SalesAppointment, SalesLead).join(SalesLead, SalesLead.id == SalesAppointment.lead_id)
+            .filter(SalesAppointment.status == "planned", SalesAppointment.at <= now - DEMO_RESULT_AFTER,
+                    SalesLead.stage.in_(OPEN_STAGES),
+                    or_(SalesAppointment.with_id == ctx.user.id, SalesLead.owner_id == ctx.user.id))
+            .order_by(SalesAppointment.at).all())
+    return [{**demo_out(a, l), "erp": l.erp, "erp_fit": l.erp_fit or "unknown", "decision_maker": l.decision_maker}
+            for a, l in rows]
+
+
 @router.post("/today/picks/{pick_id}/skip")
 def skip_pick(pick_id: str, db: Session = Depends(get_db), ctx: Ctx = Depends(_ctx)) -> dict:
     """Skip a New lead in today's batch: it goes back to the pool (someone else may get it today, not me) and
@@ -1848,7 +1883,7 @@ def today(db: Session = Depends(get_db), ctx: Ctx = Depends(_ctx)) -> dict:
             met.add(l.id)
             meetings.append({"lead_id": l.id, "company": l.company, "at": _iso(a.at), "place": a.place or l.address,
                              "what": "Demo", "contact_name": l.contact_name, "phone": l.phone, "erp": l.erp,
-                             "erp_fit": l.erp_fit or "unknown", "followup_id": None})
+                             "erp_fit": l.erp_fit or "unknown", "followup_id": None, "demo_id": a.id})
     due = []
     for lid, f in first.items():
         step = f.step or KIND_STEP.get(f.kind, "call")
@@ -1882,10 +1917,14 @@ def today(db: Session = Depends(get_db), ctx: Ctx = Depends(_ctx)) -> dict:
         cold_out.append({**lead_out(l), "cold_days": (now - since).days if since else None})
     cold_out.sort(key=lambda r: -r["score"])
     batch, done, want = _new_batch(db, ctx, now)
-    return {"call_first": rows[0] if rows else None, "due": rows, "meetings": meetings, "cold": cold_out[:5],
+    results = _demos_no_result(db, ctx, now)
+    no_result_ids = {d["id"] for d in results}
+    meetings = [m for m in meetings if m.get("demo_id") not in no_result_ids]
+    return {"demo_results": results,"call_first": rows[0] if rows else None, "due": rows, "meetings": meetings, "cold": cold_out[:5],
             "new_leads": [{**lead_out(l), "pick_id": p.id} for p, l in batch],
             "new_batch": {"done": done, "target": want},
-            "counts": {"due": len(rows), "meetings": len(meetings), "cold": len(cold_out), "new": len(batch)}}
+            "counts": {"due": len(rows), "meetings": len(meetings), "cold": len(cold_out), "new": len(batch),
+                       "demo_results": len(results)}}
 
 
 class FollowUpPatch(BaseModel):

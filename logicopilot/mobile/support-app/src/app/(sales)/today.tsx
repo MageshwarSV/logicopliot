@@ -1,7 +1,8 @@
 // Sales > Today (2026-12-22, redesign spec section 2): what to do now. Four counters (Due now / Meetings /
 // New to call / Going cold - tap to jump), the one lead to call first and why, the rest due today best-to-call
 // first, today's batch of never-called New leads (Call / WhatsApp / Skip - Ready ERP first, set per person by
-// the Sales admin), hot / warm leads going cold, and today's meetings with a map. All from GET /sales/today.
+// the Sales admin), hot / warm leads going cold, and today's meetings with a map. Demos whose time has passed
+// with no result come first ("How did it go?" - saving moves the lead to Decision Pending). GET /sales/today.
 import { router } from "expo-router";
 import { useRef, useState } from "react";
 import { Linking, Pressable, RefreshControl, ScrollView, Text, View } from "react-native";
@@ -9,9 +10,11 @@ import { Linking, Pressable, RefreshControl, ScrollView, Text, View } from "reac
 import { api } from "../../lib/api";
 import { useAuth } from "../../lib/auth";
 import { usePortalColour } from "../../lib/portalColour";
-import { callLead, isPast, openMap, whatsapp, type DueLead, type Lead, type Meeting, type NewLead, type TodayData } from "../../lib/sales";
-import { Band, ErpBadge, WhyTags, nextLine, openLead } from "../../lib/salesUi";
-import { Button, Card, Empty, ErrorLine, Icon, type IconName, Section, T, s, useColors } from "../../lib/ui";
+import {
+  callLead, isPast, openMap, whatsapp, type DemoNoResult, type DueLead, type Lead, type Meeting, type NewLead, type TodayData,
+} from "../../lib/sales";
+import { Band, DemoFeedbackSheet, ErpBadge, WhyTags, nextLine, openLead } from "../../lib/salesUi";
+import { Button, Card, Empty, ErrorLine, Icon, type IconName, Section, T, s, useColors, when } from "../../lib/ui";
 import { useLoad } from "../../lib/useLoad";
 
 type Part = "due" | "meetings" | "cold" | "new";
@@ -120,6 +123,25 @@ function NewLeadCard({ l, onSkip, skipping }: { l: NewLead; onSkip: () => void; 
   );
 }
 
+/** A demo whose time has passed and nobody said how it went. */
+function DemoNoResultCard({ d, onAsk }: { d: DemoNoResult; onAsk: () => void }) {
+  const c = useColors();
+  return (
+    <Card onPress={() => openLead(d.lead_id)} tone="red">
+      <View style={[s.row, { justifyContent: "space-between", alignItems: "flex-start" }]}>
+        <Text style={{ color: c.text, fontSize: T.title, fontWeight: "700", flex: 1 }} numberOfLines={2}>{d.company}</Text>
+        <ErpBadge erp={d.erp} fit={d.erp_fit} />
+      </View>
+      <Text style={{ color: c.red, fontSize: T.caption, fontWeight: "700", marginTop: 4 }}>
+        Demo was {when(d.at)} · {d.demo_type === "online" ? "online" : "in person"} - no result yet
+      </Text>
+      <View style={[s.row, { marginTop: 12 }]}>
+        <Button icon="chatbox-ellipses" label="How did it go?" onPress={onAsk} />
+      </View>
+    </Card>
+  );
+}
+
 function Tile({ onPress, value, label, icon, tone }: { onPress: () => void; value?: number; label: string; icon: IconName; tone?: "blue" | "green" }) {
   const c = useColors();
   const hue = tone && value ? c[tone] : undefined;
@@ -143,6 +165,7 @@ export default function Today() {
   const [skipping, setSkipping] = useState<string | null>(null);
   const [skipErr, setSkipErr] = useState<string | null>(null);
   const [allNew, setAllNew] = useState(false);
+  const [asking, setAsking] = useState<DemoNoResult | null>(null);
   const skip = async (pickId: string) => {
     setSkipping(pickId); setSkipErr(null);
     try { await api(`/sales/today/picks/${pickId}/skip`, { method: "POST" }); reload(); }
@@ -182,6 +205,9 @@ export default function Today() {
             </View>
           </Card>
         ) : null}
+
+        {data?.demo_results.length ? <Section title="Demo done? · No result yet" /> : null}
+        {data?.demo_results.map((d) => <DemoNoResultCard key={d.id} d={d} onAsk={() => setAsking(d)} />)}
 
         {data?.call_first ? <CallFirst l={data.call_first} /> : null}
 
@@ -229,6 +255,10 @@ export default function Today() {
           {data && !data.meetings.length && <Empty icon="calendar-outline" text="No meetings today" />}
         </View>
       </View>
+      {asking ? (
+        <DemoFeedbackSheet demo={asking} company={asking.company} decider={asking.decision_maker}
+          onClose={() => setAsking(null)} onDone={() => { setAsking(null); reload(); }} />
+      ) : null}
     </ScrollView>
   );
 }

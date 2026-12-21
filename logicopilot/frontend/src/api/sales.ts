@@ -119,7 +119,12 @@ export interface Reports {
   expected_revenue: { total: number; leads: { lead_id: string; company: string; stage: Stage; owner_name: string; est_revenue: number; expected_close: string | null }[] };
   monthly: { month: string; leads: number; demos: number; won: number; revenue: number }[];
 }
-export const NEXT_STEPS = ["call", "demo", "meeting", "send_details", "wait"] as const;
+export const NEXT_STEPS = ["call", "demo", "meeting", "send_details", "proposal", "wait"] as const;
+/** After a demo: what they need to decide (the server's DEMO_NEEDS). */
+export const DEMO_NEEDS: { key: string; label: string }[] = [
+  { key: "proposal", label: "Price / proposal" }, { key: "trial", label: "Trial" },
+  { key: "reference", label: "Talk to a customer" }, { key: "md_approval", label: "MD approval" },
+];
 export type NextStep = (typeof NEXT_STEPS)[number];
 export interface LeadFilters { q?: string; stage?: string; owner?: string; city?: string; source?: string; stream?: string; erp?: string; fit?: string; created_from?: string; created_to?: string;
   interest?: string; area?: string; contact?: string; sort?: string; due?: string }
@@ -171,7 +176,7 @@ export const reopenLead = (id: string) => d(apiClient.post<LeadFull>(`${base}/le
 
 export const scheduleDemo = (leadId: string, b: DemoIn) => d(apiClient.post<Demo>(`${base}/leads/${leadId}/demos`, b));
 export const listDemos = (view: string) => d(apiClient.get<{ demos: Demo[]; counts: Record<string, number> }>(`${base}/demos`, { params: { view } }));
-export const updateDemo = (id: string, b: { action: "reschedule" | "cancel" | "feedback" | "edit"; at?: string; reason?: string; outcome?: string; feedback?: string; details?: DemoIn; next?: NextFollowUp | null }) =>
+export const updateDemo = (id: string, b: { action: "reschedule" | "cancel" | "feedback" | "edit"; at?: string; reason?: string; outcome?: string; feedback?: string; details?: DemoIn; next?: NextFollowUp | null; needs?: string[]; decider?: string }) =>
   d(apiClient.patch<Demo>(`${base}/demos/${id}`, b));
 
 export const planFollowUp = (leadId: string, b: NextFollowUp) => d(apiClient.post<FollowUp>(`${base}/leads/${leadId}/followups`, b));

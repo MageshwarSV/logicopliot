@@ -6,12 +6,13 @@ import { ReactNode, useEffect, useRef, useState } from "react";
 import { Animated, AppState, Image, KeyboardAvoidingView, Modal, PanResponder, Platform, Pressable, ScrollView, Text, TextInput, View, type TextInputProps } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
+import { api } from "./api";
 import { useAuth } from "./auth";
 import { shade, usePortalColour } from "./portalColour";
 import {
-  FIT_LABEL, FIT_TONE, INTEREST_LABEL, INTEREST_TONE, NEXT_STEPS, OPEN_STAGES, STAGE_LABEL, STEP_ICON, STEP_LABEL,
+  DEMO_NEEDS, DEMO_RESULTS, FIT_LABEL, FIT_TONE, INTEREST_LABEL, INTEREST_TONE, NEXT_STEPS, OPEN_STAGES, STAGE_LABEL, STEP_ICON, STEP_LABEL,
   callLead, dayAt, isPast, takeEndedCall, whatsapp, type ErpFit, type Lead, type NextStep, type SalesErp } from "./sales";
-import { Card, Chip, Icon, T, agoIso, s, useColors, when as whenText } from "./ui";
+import { Button, Card, Chip, ErrorLine, Icon, T, agoIso, s, useColors, when as whenText } from "./ui";
 import { useLoad } from "./useLoad";
 
 /** The other side of the app, for the Super Admin only. */
@@ -412,5 +413,78 @@ export function Segments<K extends string>({ items, value, onChange }: { items: 
         </Pressable>
       ))}
     </View>
+  );
+}
+
+/** "How did the demo go?" (2026-12-22) - from Today, the lead and Pipeline once a demo's time has passed: the
+ *  result, what they need to decide, who decides, a note and the next step. Saving uses the demo feedback the
+ *  website uses (PATCH /sales/demos/{id}): a demo held moves the lead to Decision Pending. */
+export function DemoFeedbackSheet({ demo, company, decider: was = "", onClose, onDone }: {
+  demo: { id: string; at: string; demo_type: string }; company: string; decider?: string; onClose: () => void; onDone: () => void;
+}) {
+  const c = useColors();
+  const [result, setResult] = useState("");
+  const [needs, setNeeds] = useState<string[]>([]);
+  const [decider, setDecider] = useState(was);
+  const [note, setNote] = useState("");
+  const [next, setNext] = useState<NextPick>({ step: "proposal", when: "" });
+  const [busy, setBusy] = useState(false);
+  const [err, setErr] = useState<string | null>(null);
+  const held = !!result && result !== "no_show";
+  const nextOptional = result === "not_interested";
+  const save = async () => {
+    if (!result) { setErr("Pick how it went."); return; }
+    const plan = !!(next.step && next.when);
+    if (!plan && !nextOptional) { setErr("Pick the next step and when - a lead always has one."); return; }
+    setBusy(true); setErr(null);
+    try {
+      await api(`/sales/demos/${demo.id}`, { method: "PATCH", body: {
+        action: "feedback", outcome: result, feedback: note.trim(), needs: held ? needs : [], decider: decider.trim(),
+        next: plan ? { step: next.step, due_at: next.when, note: "" } : null,
+      } });
+      onDone();
+    } catch (e) {
+      setErr((e as Error).message);
+    } finally {
+      setBusy(false);
+    }
+  };
+  const head = (t: string) => <Text style={{ color: c.text, fontSize: T.title, fontWeight: "700", marginBottom: 8, marginTop: 8 }}>{t}</Text>;
+  return (
+    <Sheet open title="How did the demo go?" onClose={onClose}>
+      <Text style={{ color: c.sub, fontSize: T.body, marginBottom: 8 }}>
+        {company} · {demo.demo_type === "online" ? "online" : "in person"} · {whenText(demo.at)}
+      </Text>
+      {head("Result")}
+      <View style={[s.row, { flexWrap: "wrap" }]}>
+        {DEMO_RESULTS.map((r) => <Chip key={r.key} tone="brand" active={result === r.key} label={r.label} onPress={() => setResult(r.key)} />)}
+      </View>
+      {held ? (
+        <>
+          {head("What do they need to decide?")}
+          <View style={[s.row, { flexWrap: "wrap", marginBottom: 8 }]}>
+            {DEMO_NEEDS.map((n) => (
+              <Chip key={n.key} tone="brand" active={needs.includes(n.key)} label={n.label}
+                onPress={() => setNeeds((x) => (x.includes(n.key) ? x.filter((k) => k !== n.key) : [...x, n.key]))} />
+            ))}
+          </View>
+          <Field label="Who decides" value={decider} onChangeText={setDecider} placeholder="e.g. P.V. Nagaraj (MD)" />
+        </>
+      ) : null}
+      <Field label="Note" value={note} onChangeText={setNote} multiline placeholder="What they liked, jobs a month, worries…" />
+      <NextStepPicker value={next} onChange={setNext} title={nextOptional ? "Next step (optional)" : "Next step"}
+        steps={["proposal", "call", "meeting", "send_details", "wait"]} />
+      {result ? (
+        <Card tone={held ? "green" : "amber"}>
+          <Text style={{ color: c.text, fontSize: T.body }}>
+            {held ? <>→ Moves the lead to <Text style={{ fontWeight: "700" }}>Decision Pending</Text></>
+              : "The lead stays at Demo Scheduled - book the demo again from the lead."}
+            {result === "not_interested" ? " If they are out, mark the lead Lost under … on the lead." : ""}
+          </Text>
+        </Card>
+      ) : null}
+      <ErrorLine text={err} />
+      <View style={s.row}><Button icon="checkmark" label="Save" onPress={() => void save()} busy={busy} /></View>
+    </Sheet>
   );
 }

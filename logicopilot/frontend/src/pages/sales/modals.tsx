@@ -163,23 +163,44 @@ export function DemoModal({ lead, demo, onClose, onDone }: { lead: Pick<S.Lead, 
   );
 }
 
-export function DemoFeedbackModal({ demo, onClose, onDone }: { demo: S.Demo; onClose: () => void; onDone: () => void }) {
+export function DemoFeedbackModal({ demo, decider: was = "", onClose, onDone }: { demo: S.Demo; decider?: string; onClose: () => void; onDone: () => void }) {
   const { me } = useSales();
   const [outcome, setOutcome] = useState("");
   const [feedback, setFeedback] = useState("");
+  const [needs, setNeeds] = useState<string[]>([]);
+  const [decider, setDecider] = useState(was);
+  const held = !!outcome && outcome !== "no_show";
   const [planNext, setPlanNext] = useState(true);
   const [v, setV] = useState({ kind: "call", due: istInput(2, 11), note: "Follow up after the demo", owner: "" });
   const s = useSubmit();
   return (
     <Modal open onClose={onClose} title={`Demo feedback${demo.company ? ` - ${demo.company}` : ""}`} maxWidth="max-w-xl">
       <form className="space-y-5" onSubmit={(e) => { e.preventDefault(); void s.run(async () => {
-        await S.updateDemo(demo.id, { action: "feedback", outcome, feedback, next: planNext && outcome !== "not_interested" ? nextBody(v) : null });
+        await S.updateDemo(demo.id, { action: "feedback", outcome, feedback, needs: held ? needs : [], decider: decider.trim(),
+          next: planNext && outcome !== "not_interested" ? nextBody(v) : null });
         onDone();
       }); }}>
         <Select label="Demo outcome *" value={outcome} onChange={(e) => setOutcome(e.target.value)}>
           <option value="">Choose</option>
           {S.DEMO_OUTCOMES.map((o) => <option key={o} value={o}>{OUTCOME_LABEL[o]}</option>)}
         </Select>
+        {held && (
+          <div className="space-y-3">
+            <div>
+              <p className="mb-1 text-sm font-medium text-slate-700">What do they need to decide?</p>
+              <div className="flex flex-wrap gap-4">
+                {S.DEMO_NEEDS.map((n) => (
+                  <label key={n.key} className="inline-flex items-center gap-2 text-sm">
+                    <input type="checkbox" className="accent-brand-600" checked={needs.includes(n.key)}
+                      onChange={() => setNeeds((x) => (x.includes(n.key) ? x.filter((k) => k !== n.key) : [...x, n.key]))} />{n.label}
+                  </label>
+                ))}
+              </div>
+            </div>
+            <Input label="Who decides" value={decider} onChange={(e) => setDecider(e.target.value)} placeholder="P.V. Nagaraj (MD)" />
+            <p className="text-sm text-slate-600">Saving moves the lead to <b>Decision Pending</b>.</p>
+          </div>
+        )}
         <TextArea label="Feedback and requirements" value={feedback} onChange={(e) => setFeedback(e.target.value)} />
         {outcome !== "not_interested" && (
           <div className="space-y-3">

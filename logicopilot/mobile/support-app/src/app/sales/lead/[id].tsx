@@ -13,7 +13,7 @@ import {
   STEP_LABEL, callLead, isPast, openMap, whatsapp, type Contact, type LeadFull, type Stage,
 } from "../../../lib/sales";
 import {
-  DemoFields, ErpBadge, ErpChips, Field, NEW_DEMO, NextStepPicker, Segments, Sheet, agoOrIn, demoBody, demoMessage, demoReady,
+  DemoFeedbackSheet, DemoFields, ErpBadge, ErpChips, Field, NEW_DEMO, NextStepPicker, Segments, Sheet, agoOrIn, demoBody, demoMessage, demoReady,
   type DemoPick, type NextPick,
 } from "../../../lib/salesUi";
 import { Button, Card, Chip, ErrorLine, Icon, type IconName, Label, Section, T, Timeline, s, useColors, when } from "../../../lib/ui";
@@ -34,7 +34,7 @@ export default function LeadScreen() {
   const [tab, setTab] = useState<Tab>("activity");
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState<string | null>(null);
-  const [sheet, setSheet] = useState<null | "next" | "more" | "edit" | "erp" | "demo" | { person: Contact | null }>(null);
+  const [sheet, setSheet] = useState<null | "next" | "more" | "edit" | "erp" | "demo" | "result" | { person: Contact | null }>(null);
 
   const run = async (fn: () => Promise<unknown>, close = true) => {
     setBusy(true); setErr(null);
@@ -116,6 +116,7 @@ export default function LeadScreen() {
                 .filter(Boolean).join(" · ")}
             </Text>
             <View style={[s.row, { marginTop: 12 }]}>
+              {isPast(demoNext.at) ? <Button icon="chatbox-ellipses" label="How did it go?" onPress={() => setSheet("result")} /> : null}
               {demoNext.demo_type === "online" && l.phone && !isPast(demoNext.at) ? (
                 <Button kind="secondary" icon="logo-whatsapp" label="Send time & link"
                   onPress={() => whatsapp(l.phone, `Cargora demo for ${l.company}: ${when(demoNext.at)}${demoNext.place ? `\nJoin here: ${demoNext.place}` : ""}`)} />
@@ -174,6 +175,10 @@ export default function LeadScreen() {
       {sheet === "edit" ? <EditSheet l={l} busy={busy} onClose={() => setSheet(null)} run={run} /> : null}
       {sheet === "erp" ? <ErpSheet l={l} busy={busy} onClose={() => setSheet(null)} run={run} /> : null}
       {sheet === "demo" ? <DemoSheet l={l} busy={busy} onClose={() => setSheet(null)} run={run} /> : null}
+      {sheet === "result" && l.next_demo ? (
+        <DemoFeedbackSheet demo={l.next_demo} company={l.company} decider={l.decision_maker}
+          onClose={() => setSheet(null)} onDone={() => { setSheet(null); reload(); }} />
+      ) : null}
       {sheet && typeof sheet === "object" ? <PersonSheet person={sheet.person} l={l} busy={busy} onClose={() => setSheet(null)} run={run} /> : null}
     </View>
   );

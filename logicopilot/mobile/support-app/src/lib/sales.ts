@@ -31,14 +31,25 @@ export const RESULTS: { key: CallResult; label: string; icon: string }[] = [
   { key: "busy", label: "Busy, call back", icon: "time-outline" }, { key: "wrong_number", label: "Wrong number", icon: "close-circle-outline" },
   { key: "not_interested", label: "Not interested", icon: "thumbs-down-outline" },
 ];
-export type NextStep = "call" | "demo" | "meeting" | "send_details" | "wait";
-export const NEXT_STEPS: NextStep[] = ["call", "demo", "meeting", "send_details", "wait"];
+export type NextStep = "call" | "demo" | "meeting" | "send_details" | "proposal" | "wait";
+export const NEXT_STEPS: NextStep[] = ["call", "demo", "meeting", "send_details", "proposal", "wait"];
 export const STEP_LABEL: Record<NextStep, string> = {
-  call: "Call", demo: "Demo", meeting: "Meeting", send_details: "Send details", wait: "Wait for them",
+  call: "Call", demo: "Demo", meeting: "Meeting", send_details: "Send details", proposal: "Send proposal", wait: "Wait for them",
 };
 export const STEP_ICON = {
-  call: "call", demo: "desktop-outline", meeting: "people", send_details: "paper-plane-outline", wait: "hourglass-outline",
+  call: "call", demo: "desktop-outline", meeting: "people", send_details: "paper-plane-outline", proposal: "document-text-outline",
+  wait: "hourglass-outline",
 } as const;
+/** After a demo (2026-12-22): the result (the server's DEMO_OUTCOMES) and what they need to decide. */
+export const DEMO_RESULTS: { key: string; label: string }[] = [
+  { key: "very_interested", label: "Loved it" }, { key: "interested", label: "Liked it" },
+  { key: "another_demo", label: "Needs another demo" }, { key: "technical_discussion", label: "Technical talk next" },
+  { key: "not_interested", label: "Not a fit" }, { key: "no_show", label: "No show" },
+];
+export const DEMO_NEEDS: { key: string; label: string }[] = [
+  { key: "proposal", label: "Price / proposal" }, { key: "trial", label: "Trial" },
+  { key: "reference", label: "Talk to a customer" }, { key: "md_approval", label: "MD approval" },
+];
 /** This many calls with no answer in a row: try WhatsApp instead (the server says so too). */
 export const NO_ANSWER_WHATSAPP = 3;
 
@@ -73,6 +84,8 @@ export type Demo = {
   id: string; lead_id: string; at: string; place: string; with_name: string; status: "planned" | "done" | "cancelled" | "no_show";
   demo_type: "online" | "in_person"; attendees: string; outcome: string; outcome_note: string;
 };
+/** A demo whose time has passed with no result yet - Today asks "How did it go?". */
+export type DemoNoResult = Demo & { company: string; phone: string; erp: string; erp_fit: ErpFit; decision_maker: string };
 export type LeadFull = Lead & {
   activities: Activity[]; followups: FollowUp[]; contacts: Contact[]; erp_info: SalesErp | null; pricing: Pricing;
   next_demo: Demo | null;
@@ -96,8 +109,8 @@ export type Meeting = {
 export type NewLead = Lead & { pick_id: string };
 export type TodayData = {
   call_first: DueLead | null; due: DueLead[]; meetings: Meeting[]; cold: (Lead & { cold_days: number | null })[];
-  new_leads: NewLead[]; new_batch: { done: number; target: number };
-  counts: { due: number; meetings: number; cold: number; new: number };
+  new_leads: NewLead[]; new_batch: { done: number; target: number }; demo_results: DemoNoResult[];
+  counts: { due: number; meetings: number; cold: number; new: number; demo_results: number };
 };
 export const INTEREST_LABEL = { hot: "Hot", warm: "Warm", cold: "Cold" } as const;
 export const INTEREST_TONE = { hot: "red", warm: "amber", cold: "blue" } as const;

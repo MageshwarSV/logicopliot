@@ -8,7 +8,7 @@ import { Modal } from "../../components/ui/Modal";
 import { ErrorText, apiError, istDateTime, istInput, istToIso, todayIst } from "./crm";
 
 export const STEP_LABEL: Record<S.NextStep, string> = {
-  call: "Call", demo: "Demo", meeting: "Meeting", send_details: "Send details", wait: "Wait for them",
+  call: "Call", demo: "Demo", meeting: "Meeting", send_details: "Send details", proposal: "Send proposal", wait: "Wait for them",
 };
 export const INTEREST_LABEL: Record<string, string> = { hot: "Hot", warm: "Warm", cold: "Cold" };
 
