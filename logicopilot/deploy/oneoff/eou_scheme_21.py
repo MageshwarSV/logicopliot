@@ -8,6 +8,20 @@ workbook has always had and Cargora has never written:
     IEC_of_EOU    (ANNEXURE_C1 column A)   the EOU's IE code,   e.g. 3803000254
     BranchSrNo    (ANNEXURE_C1 column B)   its branch serial,   e.g. 2
 
+DO NOT MAP THAT SHEET. It was mapped on 21 Dec and taken back out the same week, because
+Annexure C1 is the EOU PHYSICAL EXAMINATION annexure and 4S never file one: writing a row with
+only A and B switches the section on, and SOFTLINK then demands its other eleven columns
+(Examination_Date, Examining_Officer and its designation, Supervising_Officer and its
+designation, Commissionerate, Division, Range, Verified_by_Examining_Officer,
+Is_Sample_Forwarded, Seal_No) - values nobody has when the bill is filed. The operators saw
+exactly that: ten extra questions on the Excel route and none when they typed the two values
+on the ERP screen.
+
+The evidence it is not needed: MAA/SE/04282/26-27 was filed on 19 Dec, two days BEFORE the
+sheet was ever mapped, and its ERP checklist carries "EOU IEC 3803000254 / Branch Sno 2"
+correctly with no Annexure C1 section at all. None of the 56 ERP checklists we hold mentions
+an annexure, an examining officer or a commissionerate.
+
 Both are the EXPORTER's own IE code and branch serial - on MAA/SE/04282/26-27 the checklist's
 "EOU IEC 3803000254 / Branch Sno 2" is exactly the job's own `ie code no` and
 `ERP Importer Address / Branch Code`. So the two new boxes fall back to those when nobody
@@ -19,9 +33,9 @@ What this writes, per template, all of it ordinary template configuration:
     editable by the operator, each shown only when the line's Scheme Code is 21 (show_if),
     placed in the product card's "Scheme Details" group under Scheme Code, exactly as the
     scheme 99 fields are (see nfei_scheme_99.py);
-  * the ANNEXURE_C1 sheet added to the ERP mapping, one row, written ONLY on a 21 job
-    (rows_only_if) - every other job leaves that sheet untouched, as today;
-  * its A and B mapped to the two fields, each falling back to the exporter's own values.
+  * nothing on the ERP mapping - see above. The two boxes are for the operator to see and check
+    what the filing will carry; the ERP itself holds the EOU IEC and branch against the
+    exporter. A run also REMOVES the ANNEXURE_C1 sheet if an earlier run mapped it.
 
 Run it per server - never copy these rows between servers.
 
@@ -87,8 +101,8 @@ FIELDS = [
 CARD_GROUP = "Scheme Details"
 CARD_AFTER = SCHEME_FIELD
 
+# The sheet the workbook puts these two on - named here only so a run can take it back OUT.
 SHEET = "ANNEXURE_C1"
-COLUMNS = [("A", "IEC_of_EOU", EOU_IEC), ("B", "BranchSrNo", BRANCH_SNO)]
 
 # The Scheme Code reader already says "EOU / SEZ / EHTP / STP unit -> 21" and reads 21 correctly
 # on real jobs (MAA/SE/04282/26-27). This only adds EPZ and the "100% EOU" wording exporters put
@@ -206,39 +220,12 @@ def do_group(db, group: TemplateGroup, undo: bool) -> list[str]:
             FieldMark.label_name.in_([EOU_IEC, BRANCH_SNO])).all()]
     _place_on_card(db, invoice, refs, changes, undo)
 
-    # ---- the ANNEXURE_C1 sheet ------------------------------------------------------------
+    # ---- the ANNEXURE_C1 sheet: never mapped, and removed if an earlier run mapped it ------
     plan = next((p for p in sheets if (p.get("sheet") or "").strip().upper() == SHEET), None)
-    if undo:
-        if plan is not None and len(plan.get("columns") or []) <= len(COLUMNS):
-            sheets.remove(plan)
-            _say(changes, f"remove the {SHEET} sheet from the ERP mapping")
-    else:
-        want_cols = [{"column": c, "header": h, "field": f,
-                      "fallback_fields": [fb for lbl, _d, _p, fb in FIELDS if lbl == f]}
-                     for c, h, f in COLUMNS]
-        want_plan = {"sheet": SHEET, "header_row": 1, "scope": "job",
-                     "rows_only_if": {"field": SCHEME_FIELD, "in": list(EOU)},
-                     "columns": want_cols}
-        if plan is None:
-            sheets.append(want_plan)
-            _say(changes, f"add the {SHEET} sheet - one row, only on a {SCHEME_FIELD} 21 job")
-            for c, h, f in COLUMNS:
-                _say(changes, f"{SHEET} {c} {h} <- {f}")
-        else:
-            for key in ("header_row", "scope", "rows_only_if"):
-                if plan.get(key) != want_plan[key]:
-                    plan[key] = want_plan[key]
-                    _say(changes, f"{SHEET}: {key} set")
-            cols = plan.setdefault("columns", [])
-            for want in want_cols:
-                col = next((c for c in cols if (c.get("column") or "").upper() == want["column"]
-                            or (c.get("header") or "").strip() == want["header"]), None)
-                if col is None:
-                    cols.append(want)
-                    _say(changes, f"{SHEET} {want['column']} {want['header']} <- {want['field']}")
-                elif {k: col.get(k) for k in want} != want:
-                    col.update(want)
-                    _say(changes, f"{SHEET} {want['column']} {want['header']} re-pointed")
+    if plan is not None:
+        sheets.remove(plan)
+        _say(changes, f"remove the {SHEET} sheet from the ERP mapping - it switches on the EOU "
+                      f"examination annexure and the ERP then wants eleven more columns")
 
     for mark in (db.query(FieldMark).join(TemplateDocument, TemplateDocument.id == FieldMark.document_id)
                  .filter(TemplateDocument.group_id == group.id,
