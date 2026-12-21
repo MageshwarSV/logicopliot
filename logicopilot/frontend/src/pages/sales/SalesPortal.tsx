@@ -3,7 +3,7 @@
  * (app/api/v1/sales.py); the menu only hides what a level cannot use. */
 import { type FormEvent, useEffect, useState } from "react";
 import { NavLink, Navigate, Route, Routes, useLocation, useNavigate } from "react-router-dom";
-import { BarChart3, Bell, Building2, CalendarDays, Filter, LayoutDashboard, ListChecks, Search, Server, Shield, Upload, Users } from "lucide-react";
+import { Bell, Building2, CalendarDays, Filter, LayoutDashboard, Search, Server, Shield, Upload, Users } from "lucide-react";
 import { useAuth } from "../../auth/useAuth";
 import { AppShell } from "../../components/AppShell";
 import { sideHead, sideLink } from "../../components/sideNav";
@@ -12,25 +12,23 @@ import { HomePage } from "./HomePage";
 import { LeadsPage } from "./LeadsPage";
 import { LeadPage } from "./LeadPage";
 import { PipelinePage } from "./PipelinePage";
-import { DemosPage, FollowUpsPage } from "./FollowUpsPage";
-import { CustomersPage, ReportsPage, TeamPage } from "./CustomersPage";
+import { CalendarPage } from "./CalendarPage";
+import { CustomersPage, TeamPage } from "./CustomersPage";
 import { ImportPage, NotificationsPage } from "./ImportPage";
 import { ErpsPage } from "./ErpsPage";
 import * as Pwa from "./salesPwa";
 
 const PAGES: { to: string; label: string; title?: string; Icon: typeof LayoutDashboard; sub: string }[] = [
-  { to: "/sales", label: "Dashboard", title: "Sales Dashboard", Icon: LayoutDashboard, sub: "Track leads, demos, follow-ups and deal closure for Cargora." },
-  { to: "/sales/leads", label: "Leads", Icon: Users, sub: "Manage and track all your sales leads." },
-  { to: "/sales/pipeline", label: "Pipeline", title: "Sales Pipeline", Icon: Filter, sub: "Track deals across each stage and move leads forward." },
-  { to: "/sales/demos", label: "Meetings & Demos", Icon: CalendarDays, sub: "Schedule demos, track meetings and record outcomes." },
-  { to: "/sales/followups", label: "Follow-ups", Icon: ListChecks, sub: "Track and manage sales follow-ups." },
-  { to: "/sales/customers", label: "Customers", Icon: Building2, sub: "Converted leads and active Cargora customers." },
-  { to: "/sales/reports", label: "Reports", Icon: BarChart3, sub: "Sales performance and pipeline insights." },
+  { to: "/sales", label: "Home", title: "Home", Icon: LayoutDashboard, sub: "Who to call or visit next, and why." },
+  { to: "/sales/leads", label: "Leads", Icon: Users, sub: "Every lead, best to call first." },
+  { to: "/sales/pipeline", label: "Pipeline", title: "Sales Pipeline", Icon: Filter, sub: "Move leads forward, stage by stage." },
+  { to: "/sales/calendar", label: "Calendar", Icon: CalendarDays, sub: "Calls, meetings and demos by date." },
+  { to: "/sales/customers", label: "Customers", Icon: Building2, sub: "Won and implementing - subscription and go-live." },
 ];
 const MORE: typeof PAGES = [
   { to: "/sales/import", label: "Import leads", Icon: Upload, sub: "Collecting agent, the Customs licence list, a pasted list" },
-  { to: "/sales/notifications", label: "App & notifications", Icon: Bell, sub: "Install the phone app and turn on reminders" },
   { to: "/sales/erps", label: "ERP list", Icon: Server, sub: "The ERPs our leads use and their ERP fit - Ready ones are called first" },
+  { to: "/sales/alerts", label: "Alerts", Icon: Bell, sub: "Install the phone app and turn on reminders" },
   { to: "/sales/team", label: "Team", Icon: Shield, sub: "Who is Admin, Sales Manager or Sales Executive" },
 ];
 
@@ -67,7 +65,7 @@ function Shell() {
   const menu = (
     <div className="space-y-1">
       {PAGES.map(link)}
-      <p className={sideHead}>More</p>
+      <p className={sideHead}>Setup</p>
       {MORE.filter((p) => p.to !== "/sales/team" || isAdmin).map(link)}
       {user?.role === "super_admin" && <NavLink to="/super-admin" className={sideLink(false)}><Shield className="h-4 w-4 shrink-0" />Super Admin</NavLink>}
     </div>
@@ -81,7 +79,7 @@ function Shell() {
             <input value={q} onChange={(e) => setQ(e.target.value)} placeholder="Search company, contact or lead…"
               className="w-full rounded-lg border border-slate-200 bg-white py-2 pl-9 pr-3 text-sm focus:border-brand-500 focus:outline-none focus:ring-2 focus:ring-brand-500/30" />
           </form>
-          <NavLink to="/sales/notifications" title="App & notifications" aria-label="App & notifications"
+          <NavLink to="/sales/alerts" title="Alerts" aria-label="Alerts"
             className="grid h-9 w-9 place-items-center rounded-lg text-slate-600 hover:bg-slate-100"><Bell className="h-5 w-5" /></NavLink>
           <span className="hidden items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 py-2 text-sm font-semibold text-ink lg:inline-flex">
             <CalendarDays className="h-4 w-4 text-brand-600" />{TODAY.format(new Date())}</span>
@@ -92,14 +90,16 @@ function Shell() {
         <Route path="leads" element={<LeadsPage />} />
         <Route path="pipeline" element={<PipelinePage />} />
         <Route path="lead/:id" element={<LeadPage />} />
-        <Route path="followups" element={<FollowUpsPage />} />
-        <Route path="demos" element={<DemosPage />} />
+        <Route path="calendar" element={<CalendarPage />} />
+        <Route path="followups" element={<Navigate to="/sales/calendar" replace />} />
+        <Route path="demos" element={<Navigate to="/sales/calendar?view=upcoming" replace />} />
         <Route path="customers" element={<CustomersPage />} />
-        <Route path="reports" element={<ReportsPage />} />
+        <Route path="reports" element={<Navigate to="/sales" replace />} />
         <Route path="team" element={<TeamPage />} />
         <Route path="erps" element={<ErpsPage />} />
         <Route path="import" element={<ImportPage />} />
-        <Route path="notifications" element={<NotificationsPage />} />
+        <Route path="alerts" element={<NotificationsPage />} />
+        <Route path="notifications" element={<Navigate to="/sales/alerts" replace />} />
         <Route path="*" element={<Navigate to="/sales" replace />} />
       </Routes>
     </AppShell>
