@@ -7292,16 +7292,23 @@ function lookedUpForSet(fieldValues: JobFieldValue[], setIndex: number): Map<num
 // product line") that the Product Table also shows as a column, with a bulk update of their
 // own - matched by the field's own name, compared without case, spaces or underscores.
 // IGST_LevyNotnSrNo = ICEGATE ITEMS column AE (20 Dec 2026).
-const TABLE_LINE_FIELDS = ["igstlevynotnsrno"];
+// DBK_Sr_No = the drawback serial, one number for the whole shipment on most jobs (21 Dec 2026).
+const TABLE_LINE_FIELDS = ["igstlevynotnsrno", "dbksrno"];
 const lineFieldKey = (label: string) => label.toLowerCase().replace(/[\s_]+/g, "");
 
 /** Those typed per-line fields of one invoice-set, by product number. */
 function askForSet(fieldValues: JobFieldValue[], setIndex: number): Map<number, JobFieldValue[]> {
   const rows = new Map<number, JobFieldValue[]>();
   for (const fv of fieldValues) {
-    if (!fv.custom_field_id || fv.row_index == null || fv.hidden_from_capture) continue;
+    // A per-line box of either kind. IGST Levy Sr No is a custom field; DBK Sr No is a MARK on
+    // the invoice, so requiring custom_field_id would have left it out. TABLE_LINE_FIELDS is
+    // what decides membership either way, so nothing else is let through by this.
+    if ((!fv.custom_field_id && !fv.mark_id) || fv.row_index == null || fv.hidden_from_capture) continue;
     if ((fv.set_index ?? 1) !== setIndex) continue;
     if (!TABLE_LINE_FIELDS.includes(lineFieldKey(fv.label_name ?? ""))) continue;
+    // Hidden by its own show_if on this job - the DBK boxes only exist on a drawback scheme -
+    // so the button is not offered for a box nobody can see.
+    if (!showIfMet(fv, fieldValues)) continue;
     rows.set(fv.row_index, [...(rows.get(fv.row_index) ?? []), fv]);
   }
   return rows;
