@@ -16,7 +16,7 @@ export const ONBOARDING = ["not_started", "in_progress", "live"] as const;
 export type Level = "admin" | "manager" | "executive";
 
 export interface FollowUp {
-  id: string; lead_id: string; kind: FollowUpKind; due_at: string; owner_id: string | null; owner_name: string; note: string;
+  id: string; lead_id: string; kind: FollowUpKind; due_at: string; owner_id: string | null; owner_name: string; note: string; step?: NextStep;
   status: "open" | "done" | "cancelled"; outcome: string; next_action: string; done_at: string | null; done_by_name: string;
   created_by_name: string; created_at: string | null;
   company?: string; contact_name?: string; phone?: string; stage?: Stage;
@@ -53,7 +53,12 @@ export interface Customer {
   tenant_id: string | null; created_by_name: string; phone?: string; email?: string;
 }
 export interface Activity { id: string; kind: string; outcome: string; note: string; by: string; at: string | null }
-export type LeadFull = Lead & { activities: Activity[]; demos: Demo[]; followups: FollowUp[]; proposals: Proposal[]; customer: Customer | null };
+export interface Contact { id: string; lead_id: string; name: string; role: string; phone: string; email: string; is_decision_maker: boolean; added_by_name: string }
+export type ContactIn = Pick<Contact, "name" | "role" | "phone" | "email" | "is_decision_maker">;
+export type LeadFull = Lead & {
+  activities: Activity[]; demos: Demo[]; followups: FollowUp[]; proposals: Proposal[]; customer: Customer | null;
+  contacts: Contact[]; erp_info: SalesErp | null;
+};
 export interface Me { id: string; name: string; role: string; level: Level; sees_all: boolean }
 export interface Member { id: string; name: string; email: string; role: string; level: Level }
 
@@ -138,6 +143,9 @@ export const getLead = (id: string) => d(apiClient.get<LeadFull>(`${base}/leads/
 export const addLead = (b: LeadIn) => d(apiClient.post<Lead>(`${base}/leads`, b));
 export const patchLead = (id: string, b: LeadPatch & { force?: boolean }) => d(apiClient.patch<LeadFull>(`${base}/leads/${id}`, b));
 export const addActivity = (id: string, b: { kind: string; note: string; outcome?: string }) => d(apiClient.post<LeadFull>(`${base}/leads/${id}/activity`, b));
+export const addContact = (leadId: string, b: ContactIn) => d(apiClient.post<Contact>(`${base}/leads/${leadId}/contacts`, b));
+export const editContact = (id: string, b: ContactIn) => d(apiClient.put<Contact>(`${base}/contacts/${id}`, b));
+export const deleteContact = (id: string) => d(apiClient.delete<{ ok: boolean }>(`${base}/contacts/${id}`));
 export const setStage = (id: string, stage: Stage, note = "") => d(apiClient.post<LeadFull>(`${base}/leads/${id}/stage`, { stage, note }));
 export const markWon = (id: string, b: { plan: string; platform_fee: number; price_page: number; est_revenue: number; start_date: string; streams: string[]; handover_notes: string }) =>
   d(apiClient.post<LeadFull>(`${base}/leads/${id}/won`, b));
