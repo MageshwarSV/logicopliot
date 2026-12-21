@@ -707,7 +707,8 @@ def add_lead(payload: LeadIn, db: Session = Depends(get_db), ctx: Ctx = Depends(
 @router.get("/leads")
 def list_leads(q: str = "", stage: str = "", owner: str = "", city: str = "", source: str = "", stream: str = "",
                erp: str = "", fit: str = "", created_from: str = "", created_to: str = "", interest: str = "",
-               area: str = "", contact: str = "", sort: str = "", db: Session = Depends(get_db), ctx: Ctx = Depends(_ctx)) -> dict:
+               area: str = "", contact: str = "", sort: str = "", due: str = "",
+               db: Session = Depends(get_db), ctx: Ctx = Depends(_ctx)) -> dict:
     """The lead list (website + phone). Phone filters (2026-12-22): interest (hot / warm / cold), area, contact
     (never = no contact yet, 7 / 30 = no contact in that many days); sort best (call_score) / az / recent
     (the default). areas / sources: what there is to pick, with counts."""
@@ -757,6 +758,11 @@ def list_leads(q: str = "", stage: str = "", owner: str = "", city: str = "", so
     elif contact in ("7", "30"):
         cut = now - timedelta(days=int(contact))
         rows = [r for r in rows if r.last_contact_at is None or _aware(r.last_contact_at) < cut]
+    if due == "today":                 # next step due by the end of today (late ones too)
+        end_today = _ist_day_end(now)
+        rows = [r for r in rows if r.stage in OPEN_STAGES and r.next_action_at is not None and _aware(r.next_action_at) < end_today]
+    elif due == "none":                # open, nothing planned
+        rows = [r for r in rows if r.stage in OPEN_STAGES and r.next_action_at is None]
     if q.strip():
         words = q.lower().split()
         rows = [r for r in rows if all(w in f"{r.company} {r.phone} {r.contact_name} {r.city} {r.area} {r.email} {r.erp}".lower()
@@ -775,12 +781,137 @@ def list_leads(q: str = "", stage: str = "", owner: str = "", city: str = "", so
             erps.setdefault(e.strip().lower(), e.strip())
     areas = Counter((a or "").strip() for (a,) in base.with_entities(SalesLead.area).all() if (a or "").strip())
     sources = Counter(x for (x,) in base.with_entities(SalesLead.source).all() if x)
-    return {"leads": [lead_out(r, nxt.get(r.id)) for r in shown], "total": len(rows),
+    return {"leads": [lead_out(r, nxt.get(r.id)) for r in shown], "total": len(rows), "views": _view_counts(base, ctx, now),
             "areas": [{"name": a, "count": n} for a, n in areas.most_common(40)],
             "sources": [{"key": k, "count": n} for k, n in sources.most_common()],
             "stages": {s: counts.get(s, 0) for s in STAGES}, "cities": cities,
             "erps": sorted(erps.values(), key=str.lower),
             "fits": {f: fits.get(f, 0) for f in (*ERP_FITS, "unknown")}}
+
+
+def _view_counts(base, ctx: Ctx, now: datetime) -> dict:
+    """The website's saved-view tabs: how many leads each built-in view holds (the views are the same filters)."""
+    end_today = _ist_day_end(now)
+    out = {"best": 0, "due": 0, "never": 0, "mine": 0, "parrys": 0, "all": 0}
+    for stage, fit, nxt_at, last, owner, area in base.with_entities(
+            SalesLead.stage, SalesLead.erp_fit, SalesLead.next_action_at, SalesLead.last_contact_at,
+            SalesLead.owner_id, SalesLead.area).all():
+        out["all"] += 1
+        out["mine"] += owner == ctx.user.id
+        if stage not in OPEN_STAGES:
+            continue
+        out["best"] += fit == "ready"
+        out["due"] += nxt_at is not None and _aware(nxt_at) < end_today
+        out["never"] += last is None
+        out["parrys"] += (area or "").strip().lower() == "parrys"
+    return out
+
+
+def _ist_day_end(now: datetime) -> datetime:
+    d = _aware(now).astimezone(IST)
+    return datetime(d.year, d.month, d.day, tzinfo=IST) + timedelta(days=1)
+
+
+class BulkNext(BaseModel):
+    step: str = "call"
+    due_at: datetime | None = None      # one time for all - or spread from `start`, per_day a working day
+    start: str = ""                     # YYYY-MM-DD (IST)
+    per_day: int = 0
+    time: str = "10:00"                 # HH:MM (IST) for the spread
+
+
+class BulkIn(BaseModel):
+    ids: list[str]
+    owner_id: str | None = None
+    stage: str = ""
+    next: BulkNext | None = None
+    to_phone: bool = False              # on my Today list in the phone app (a call due now, mine)
+
+
+def _spread(n: int, start: str, per_day: int, at: str) -> list[datetime]:
+    """n due times, per_day a working day (Monday to Saturday) from `start` (IST), at `at`."""
+    try:
+        d = datetime.strptime(start, "%Y-%m-%d").date() if start else datetime.now(IST).date()
+        hh, mm = (int(x) for x in (at or "10:00").split(":")[:2])
+    except ValueError:
+        raise HTTPException(status_code=400, detail="Give the start date and time.")
+    out: list[datetime] = []
+    while len(out) < n:
+        if d.weekday() != 6:
+            out += [datetime(d.year, d.month, d.day, hh, mm, tzinfo=IST)] * min(per_day, n - len(out))
+        d += timedelta(days=1)
+    return out
+
+
+@router.post("/leads/bulk")
+def bulk_leads(payload: BulkIn, background: BackgroundTasks, db: Session = Depends(get_db), ctx: Ctx = Depends(_ctx)) -> dict:
+    """The website's bulk bar and Home's "Plan first calls" (2026-12-22), on up to 500 leads: give them a salesperson
+    (manager / admin), set one next step (the open ones are replaced - a lead has ONE next step; with start +
+    per_day the calls are spread over the working days), move them to an open stage, or put them on my Today list
+    in the phone app. Closed leads keep their stage and plans. Returns what changed."""
+    ids = list(dict.fromkeys(payload.ids))[:500]
+    if not ids:
+        raise HTTPException(status_code=400, detail="Pick at least one lead.")
+    owner = None
+    if payload.owner_id:
+        if not ctx.sees_all:
+            raise HTTPException(status_code=403, detail="Only a manager or admin can reassign leads.")
+        owner = _member(db, payload.owner_id)
+        if owner is None:
+            raise HTTPException(status_code=400, detail="Pick someone from the team.")
+    if payload.stage and payload.stage not in OPEN_STAGES:
+        raise HTTPException(status_code=400, detail="Use Won or Lost on the lead itself.")
+    nxt = payload.next
+    if nxt is not None:
+        if nxt.step not in NEXT_STEPS:
+            raise HTTPException(status_code=400, detail="Pick the next step.")
+        if nxt.due_at is None and nxt.per_day <= 0:
+            raise HTTPException(status_code=400, detail="Pick when.")
+    leads = [lead for lead in db.query(SalesLead).filter(SalesLead.id.in_(ids)).all() if _visible(lead, ctx)]
+    leads.sort(key=lambda r: ids.index(r.id))
+    out = {"leads": len(leads), "assigned": 0, "planned": 0, "moved": 0, "to_phone": 0, "closed_skipped": 0}
+    now = datetime.now(timezone.utc)
+    open_leads = [r for r in leads if r.stage in OPEN_STAGES]
+    out["closed_skipped"] = len(leads) - len(open_leads) if (nxt or payload.stage or payload.to_phone) else 0
+    times = (_spread(len(open_leads), nxt.start, nxt.per_day, nxt.time) if nxt is not None and nxt.per_day > 0
+             else [nxt.due_at] * len(open_leads) if nxt is not None else [])
+    for lead in leads:
+        lead.updated_by_name = ctx.name
+        if owner is not None and lead.owner_id != owner.id:
+            old = lead.owner_id
+            lead.owner_id, lead.owner_name = owner.id, _name(owner)
+            for f in db.query(SalesFollowUp).filter(SalesFollowUp.lead_id == lead.id, SalesFollowUp.status == "open",
+                                                    or_(SalesFollowUp.owner_id == old, SalesFollowUp.owner_id.is_(None))).all():
+                f.owner_id, f.owner_name = owner.id, _name(owner)
+            _log(db, lead, ctx.user, "assign", f"Assigned to {_name(owner)}")
+            out["assigned"] += 1
+        elif lead.owner_id is None and not ctx.sees_all:
+            lead.owner_id, lead.owner_name = ctx.user.id, ctx.name
+    for i, lead in enumerate(open_leads):
+        if payload.stage and payload.stage != lead.stage:
+            _set_stage(db, lead, ctx.user, payload.stage)
+            out["moved"] += 1
+        if nxt is not None:
+            for f in db.query(SalesFollowUp).filter(SalesFollowUp.lead_id == lead.id, SalesFollowUp.status == "open").all():
+                f.status, f.outcome, f.done_at, f.done_by_name = "cancelled", "Replaced by the next step", now, ctx.name
+            who = ctx.user if not ctx.sees_all or lead.owner_id is None else (_member(db, lead.owner_id) or ctx.user)
+            f = add_followup(db, lead, ctx.user, STEP_KIND[nxt.step], times[i], STEP_LABEL[nxt.step], who, step=nxt.step)
+            _log(db, lead, ctx.user, "followup", f"Next step: {STEP_LABEL[nxt.step]} on {_when(f.due_at)}")
+            out["planned"] += 1
+        if payload.to_phone:
+            end_today = _ist_day_end(now)
+            has = db.query(SalesFollowUp.id).filter(SalesFollowUp.lead_id == lead.id, SalesFollowUp.status == "open",
+                                                    SalesFollowUp.owner_id == ctx.user.id,
+                                                    SalesFollowUp.due_at < end_today).first()
+            if not has:
+                add_followup(db, lead, ctx.user, "call", now, "Sent to the phone from the website", ctx.user, step="call")
+                _log(db, lead, ctx.user, "followup", f"On {ctx.name}'s phone today")
+            out["to_phone"] += 1
+        lead.score = score(lead)
+    db.commit()
+    if owner is not None and owner.id != ctx.user.id and out["assigned"]:
+        _notify(background, db, [owner.id], "Leads for you", f"{ctx.name} gave you {out['assigned']} lead(s).", "/sales/leads", f"bulk-{now.timestamp():.0f}")
+    return out
 
 
 @router.get("/lead-check")

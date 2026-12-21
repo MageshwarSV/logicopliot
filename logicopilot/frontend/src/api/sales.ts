@@ -29,6 +29,9 @@ export interface Lead {
   data_entry_staff: number | null; decision_maker: string; pain_points: string; interest: "" | "hot" | "warm" | "cold";
   referred_by: string; notes: string; do_not_call: boolean; lost_reason: string; lost_competitor: string; lost_remarks: string;
   no_followup_reason: string; won_at: string | null; next_followup: FollowUp | null; monthly_value: number;
+  /** 2026-12-22: the phone app's call score (0-100) and why, the ONE next step, last contact, days in stage. */
+  score: number; why: string[]; next_step_type: NextStep | ""; next_step_at: string | null; last_contact_at: string | null;
+  no_answer_count: number; stage_at: string | null; branches?: number | null;
   created_by_name: string; updated_by_name: string; created_at: string | null; updated_at: string | null;
 }
 export interface Demo {
@@ -95,7 +98,11 @@ export interface Reports {
   expected_revenue: { total: number; leads: { lead_id: string; company: string; stage: Stage; owner_name: string; est_revenue: number; expected_close: string | null }[] };
   monthly: { month: string; leads: number; demos: number; won: number; revenue: number }[];
 }
-export interface LeadFilters { q?: string; stage?: string; owner?: string; city?: string; source?: string; stream?: string; erp?: string; fit?: string; created_from?: string; created_to?: string }
+export const NEXT_STEPS = ["call", "demo", "meeting", "send_details", "wait"] as const;
+export type NextStep = (typeof NEXT_STEPS)[number];
+export interface LeadFilters { q?: string; stage?: string; owner?: string; city?: string; source?: string; stream?: string; erp?: string; fit?: string; created_from?: string; created_to?: string;
+  interest?: string; area?: string; contact?: string; sort?: string; due?: string }
+export type ViewCounts = Record<"best" | "due" | "never" | "mine" | "parrys" | "all", number>;
 
 /** The ERP list (2026-12-21): ERP fit = how fast Cargora goes live on that ERP. A lead's erp_fit also has "unknown". */
 export type ErpFit = "ready" | "coming" | "other" | "unknown";
@@ -114,7 +121,15 @@ export const setLevel = (userId: string, level: Level) => d(apiClient.put<{ team
 export const getDashboard = () => d(apiClient.get<Dashboard>(`${base}/dashboard`));
 
 export const listLeads = (p: LeadFilters = {}) =>
-  d(apiClient.get<{ leads: Lead[]; total: number; stages: Record<Stage, number>; cities: string[]; erps: string[]; fits: Record<ErpFit, number> }>(`${base}/leads`, { params: p }));
+  d(apiClient.get<{ leads: Lead[]; total: number; stages: Record<Stage, number>; cities: string[]; erps: string[]; fits: Record<ErpFit, number>;
+    areas: { name: string; count: number }[]; sources: { key: string; count: number }[]; views: ViewCounts }>(`${base}/leads`, { params: p }));
+/** Bulk bar + Home's "Plan first calls": owner, one next step (spread per working day with start + per_day), stage, my phone. */
+export interface BulkIn {
+  ids: string[]; owner_id?: string; stage?: string; to_phone?: boolean;
+  next?: { step: NextStep; due_at?: string; start?: string; per_day?: number; time?: string };
+}
+export const bulkLeads = (b: BulkIn) =>
+  d(apiClient.post<{ leads: number; assigned: number; planned: number; moved: number; to_phone: number; closed_skipped: number }>(`${base}/leads/bulk`, b));
 export const listErps = () => d(apiClient.get<{ erps: SalesErp[] }>(`${base}/erps`)).then((r) => r.erps);
 export const addErp = (b: ErpIn) => d(apiClient.post<SalesErp & { leads_changed: number }>(`${base}/erps`, b));
 export const editErp = (id: string, b: ErpIn) => d(apiClient.put<SalesErp & { leads_changed: number }>(`${base}/erps/${id}`, b));
