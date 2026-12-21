@@ -34,7 +34,7 @@ from zoneinfo import ZoneInfo
 
 from fastapi import APIRouter, BackgroundTasks, Depends, File, HTTPException, UploadFile
 from pydantic import BaseModel
-from sqlalchemy import or_
+from sqlalchemy import func, or_
 from sqlalchemy.orm import Session, sessionmaker
 
 from app.core.deps import get_db, require_role
@@ -575,7 +575,7 @@ def add_lead(payload: LeadIn, db: Session = Depends(get_db), ctx: Ctx = Depends(
 
 @router.get("/leads")
 def list_leads(q: str = "", stage: str = "", owner: str = "", city: str = "", source: str = "", stream: str = "",
-               created_from: str = "", created_to: str = "", db: Session = Depends(get_db), ctx: Ctx = Depends(_ctx)) -> dict:
+               erp: str = "", created_from: str = "", created_to: str = "", db: Session = Depends(get_db), ctx: Ctx = Depends(_ctx)) -> dict:
     query = _scoped(db.query(SalesLead), ctx)
     base = query
     if stage == "open":
@@ -594,6 +594,10 @@ def list_leads(q: str = "", stage: str = "", owner: str = "", city: str = "", so
         query = query.filter(SalesLead.city == city)
     if source:
         query = query.filter(SalesLead.source == source)
+    if erp == "none":                      # "Not known": no ERP typed on the lead
+        query = query.filter(func.trim(SalesLead.erp) == "")
+    elif erp.strip():                      # typed by hand - "Live IMPEX" and "live impex" are one ERP
+        query = query.filter(func.lower(func.trim(SalesLead.erp)) == erp.strip().lower())
     start, end = _range(created_from, created_to)
     if start:
         query = query.filter(SalesLead.created_at >= start)
@@ -610,8 +614,13 @@ def list_leads(q: str = "", stage: str = "", owner: str = "", city: str = "", so
     nxt = _next_open(db, [r.id for r in shown])
     counts = Counter(s for (s,) in base.with_entities(SalesLead.stage).all())
     cities = sorted({c for (c,) in base.with_entities(SalesLead.city).distinct().all() if c})
+    erps: dict[str, str] = {}               # one entry per ERP, whatever the capitals
+    for (e,) in base.with_entities(SalesLead.erp).distinct().all():
+        if (e or "").strip():
+            erps.setdefault(e.strip().lower(), e.strip())
     return {"leads": [lead_out(r, nxt.get(r.id)) for r in shown], "total": len(rows),
-            "stages": {s: counts.get(s, 0) for s in STAGES}, "cities": cities}
+            "stages": {s: counts.get(s, 0) for s in STAGES}, "cities": cities,
+            "erps": sorted(erps.values(), key=str.lower)}
 
 
 @router.get("/leads/{lead_id}")

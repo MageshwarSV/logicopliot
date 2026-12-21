@@ -209,3 +209,14 @@ def test_active_opportunities_card_opens_exactly_the_leads_it_counts(client, db_
     active = client.get(f"{API}/dashboard").json()["kpis"]["active"]
     listed = {x["company"] for x in client.get(f"{API}/leads", params={"stage": "active"}).json()["leads"]}
     assert active == 2 and listed == {"Co 2", "Co 3"}
+
+
+def test_leads_filter_by_erp(client, db_session):
+    """2026-12-21: ERP filter on the Leads list - one entry per ERP whatever the capitals, and "Not known"."""
+    _sales(client, db_session)
+    for i, erp in enumerate(("Live IMPEX", "live impex ", "Softlink", "")):
+        client.post(f"{API}/leads", json={"company": f"E{i}", "phone": f"90000003{i:02d}", "erp": erp})
+    out = client.get(f"{API}/leads").json()
+    assert sorted(x.lower() for x in out["erps"]) == ["live impex", "softlink"]
+    names = lambda erp: {x["company"] for x in client.get(f"{API}/leads", params={"erp": erp}).json()["leads"]}
+    assert names("LIVE IMPEX") == {"E0", "E1"} and names("Softlink") == {"E2"} and names("none") == {"E3"}
