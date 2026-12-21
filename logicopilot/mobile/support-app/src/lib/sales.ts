@@ -68,8 +68,14 @@ export type Lead = {
 export type Activity = { id: string; kind: string; outcome: string; note: string; by: string; at: string };
 export type Contact = { id: string; name: string; role: string; phone: string; email: string; is_decision_maker: boolean };
 export type Pricing = { plans: { key: string; label: string; platform_fee: number }[]; price_page: number; price_page_above: number; tier_pages: number };
+/** A booked demo (online: place = the meeting link). status planned until "How did it go?" is answered. */
+export type Demo = {
+  id: string; lead_id: string; at: string; place: string; with_name: string; status: "planned" | "done" | "cancelled" | "no_show";
+  demo_type: "online" | "in_person"; attendees: string; outcome: string; outcome_note: string;
+};
 export type LeadFull = Lead & {
   activities: Activity[]; followups: FollowUp[]; contacts: Contact[]; erp_info: SalesErp | null; pricing: Pricing;
+  next_demo: Demo | null;
 };
 export const LOST_REASONS: { key: string; label: string }[] = [
   { key: "not_interested", label: "Not interested" }, { key: "existing_solution", label: "Has a solution" },

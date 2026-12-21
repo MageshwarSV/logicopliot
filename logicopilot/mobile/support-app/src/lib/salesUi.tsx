@@ -230,7 +230,11 @@ function dayLabel(days: number): string {
   return d.toLocaleDateString("en-IN", { timeZone: "Asia/Kolkata", weekday: "short", day: "numeric" });
 }
 
-export function NextStepPicker({ value, onChange, title = "Next step" }: { value: NextPick; onChange: (v: NextPick) => void; title?: string }) {
+export function NextStepPicker({ value, onChange, title = "Next step", steps = NEXT_STEPS, noWhen = [] }: {
+  value: NextPick; onChange: (v: NextPick) => void; title?: string; steps?: NextStep[];
+  /** steps whose time is picked elsewhere (Demo: the demo booking below the picker) */
+  noWhen?: NextStep[];
+}) {
   const c = useColors();
   const [quick, setQuick] = useState<string>("");
   const [day, setDay] = useState<number | null>(null);
@@ -242,10 +246,11 @@ export function NextStepPicker({ value, onChange, title = "Next step" }: { value
     <View style={{ marginBottom: 12 }}>
       {head(`${title.toUpperCase()} *`)}
       <View style={[s.row, { flexWrap: "wrap", marginBottom: 12 }]}>
-        {NEXT_STEPS.map((k) => (
+        {steps.map((k) => (
           <Chip key={k} tone="brand" icon={STEP_ICON[k]} active={value.step === k} label={STEP_LABEL[k]} onPress={() => onChange({ ...value, step: k })} />
         ))}
       </View>
+      {value.step && noWhen.includes(value.step) ? null : <>
       {head("WHEN *")}
       <View style={[s.row, { flexWrap: "wrap" }]}>
         {QUICK.map((q) => <Chip key={q.key} tone="brand" active={quick === q.key} label={q.label} onPress={() => pickQuick(q)} />)}
@@ -264,6 +269,78 @@ export function NextStepPicker({ value, onChange, title = "Next step" }: { value
         </>
       ) : null}
       {value.when ? <Text style={{ color: c.sub, fontSize: T.caption, marginTop: 8 }}>{whenText(value.when)}</Text> : null}
+      </>}
+    </View>
+  );
+}
+
+/** Booking a demo (2026-12-22) - the after-call sheet when the next step is Demo, and "Book demo" on the lead:
+ *  online / at their office, the day and time (India time), who joins (the lead's people), and for an online
+ *  demo the meeting link. Saving books a real demo, which moves the lead to Demo Scheduled. */
+export type DemoPick = { type: "online" | "in_person"; day: number | null; hour: number; who: string[]; others: string; link: string };
+export const NEW_DEMO: DemoPick = { type: "online", day: null, hour: 15, who: [], others: "", link: "" };
+const DEMO_HOURS = [10, 11, 12, 14, 15, 16, 17];
+const istHour = () => Number(new Date().toLocaleString("en-IN", { timeZone: "Asia/Kolkata", hour: "numeric", hour12: false }));
+export const demoReady = (p: DemoPick) => p.day != null;
+export function demoBody(p: DemoPick) {
+  const who = [...p.who, ...p.others.split(",").map((x) => x.trim()).filter(Boolean)];
+  return { at: dayAt(p.day ?? 1, p.hour), demo_type: p.type, attendees: who.join(", "), place: p.type === "online" ? p.link.trim() : "" };
+}
+/** The WhatsApp text for an online demo: when, and the link if there is one. */
+export function demoMessage(company: string, p: DemoPick): string {
+  const b = demoBody(p);
+  return `Cargora demo for ${company}: ${whenText(b.at)}${b.place ? `\nJoin here: ${b.place}` : ""}`;
+}
+
+export function DemoFields({ value, onChange, people }: {
+  value: DemoPick; onChange: (v: DemoPick) => void; people: { name: string; phone: string }[];
+}) {
+  const c = useColors();
+  const set = (x: Partial<DemoPick>) => onChange({ ...value, ...x });
+  const head = (t: string) => <Text style={{ color: c.sub, fontSize: T.caption, fontWeight: "700", marginBottom: 4, marginTop: 8 }}>{t}</Text>;
+  const nowH = istHour();
+  const hours = value.day === 0 ? DEMO_HOURS.filter((h) => h > nowH) : DEMO_HOURS;
+  const names = [...new Set(people.map((p) => p.name.trim()).filter(Boolean))];
+  return (
+    <View style={{ marginBottom: 12 }}>
+      <Text style={{ color: c.text, fontSize: T.title, fontWeight: "700", marginBottom: 4 }}>Book the demo</Text>
+      <View style={[s.row, { flexWrap: "wrap" }]}>
+        <Chip tone="brand" icon="desktop-outline" active={value.type === "online"} label="Online" onPress={() => set({ type: "online" })} />
+        <Chip tone="brand" icon="business-outline" active={value.type === "in_person"} label="At their office" onPress={() => set({ type: "in_person" })} />
+      </View>
+      {head("DATE *")}
+      <View style={[s.row, { flexWrap: "wrap" }]}>
+        {Array.from({ length: 14 }, (_, i) => i).filter((d) => d > 0 || DEMO_HOURS.some((h) => h > nowH)).map((d) => (
+          <Chip key={d} tone="brand" active={value.day === d} label={d === 0 ? "Today" : d === 1 ? "Tomorrow" : dayLabel(d)}
+            onPress={() => set({ day: d, hour: d === 0 && value.hour <= nowH ? (DEMO_HOURS.find((h) => h > nowH) ?? value.hour) : value.hour })} />
+        ))}
+      </View>
+      {head("TIME *")}
+      <View style={[s.row, { flexWrap: "wrap" }]}>
+        {hours.map((h) => <Chip key={h} tone="brand" icon="time-outline" active={value.hour === h} label={hourLabel(h)} onPress={() => set({ hour: h })} />)}
+      </View>
+      {head("WHO JOINS")}
+      {names.length ? (
+        <View style={[s.row, { flexWrap: "wrap", marginBottom: 8 }]}>
+          {names.map((n) => (
+            <Chip key={n} tone="brand" icon={value.who.includes(n) ? "checkbox" : "square-outline"} active={value.who.includes(n)} label={n}
+              onPress={() => set({ who: value.who.includes(n) ? value.who.filter((x) => x !== n) : [...value.who, n] })} />
+          ))}
+        </View>
+      ) : null}
+      <Field label={names.length ? "Others" : "Names"} value={value.others} onChangeText={(v) => set({ others: v })} placeholder="e.g. Saravanan (ops)" />
+      {value.type === "online" ? (
+        <Field label="Meeting link" value={value.link} onChangeText={(v) => set({ link: v })} placeholder="Google Meet / Zoom link (optional)"
+          autoCapitalize="none" keyboardType="url" />
+      ) : null}
+      {value.day != null ? (
+        <Card tone="green">
+          <Text style={{ color: c.text, fontSize: T.body }}>
+            {`→ ${whenText(demoBody(value).at)}. Moves the lead to `}<Text style={{ fontWeight: "700" }}>Demo Scheduled</Text>
+            {value.type === "online" ? " - then send the time and link on WhatsApp." : "."}
+          </Text>
+        </Card>
+      ) : null}
     </View>
   );
 }

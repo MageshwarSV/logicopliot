@@ -72,3 +72,25 @@ def test_the_sales_admin_sets_new_leads_a_day(client, db_session):
     _as(client, "viswa@axiora-sales.com")
     assert client.put(f"{BASE}/team/{viswa.id}/targets", json={"daily_new": 8}).status_code == 403
     assert client.get(f"{BASE}/today").json()["counts"]["new"] == 4
+
+
+def test_after_call_books_a_demo_which_becomes_the_next_step(client, db_session):
+    from app.models.sales import SalesAppointment, SalesFollowUp
+    _sales(client, db_session)
+    lead = client.post(f"{BASE}/leads", json={"company": "Sarvam Logistics", "phone": "9840000101"}).json()
+    at = (datetime.now(timezone.utc) + timedelta(days=2)).isoformat()
+    r = client.post(f"{BASE}/leads/{lead['id']}/after-call", json={
+        "result": "spoke", "next_step": "demo", "note": "Wants to see Air Import",
+        "demo": {"at": at, "demo_type": "online", "attendees": "Ram, Saravanan", "place": "https://meet.example/abc"}})
+    assert r.status_code == 200, r.text
+    out = r.json()
+    assert out["stage"] == "demo_scheduled" and out["next_step_type"] == "demo"
+    assert out["next_demo"]["attendees"] == "Ram, Saravanan" and out["next_demo"]["place"] == "https://meet.example/abc"
+    assert db_session.query(SalesAppointment).filter_by(lead_id=lead["id"], status="planned").count() == 1
+    # the automatic first call was closed by the call; no separate "demo" follow-up
+    assert db_session.query(SalesFollowUp).filter_by(lead_id=lead["id"], status="open").count() == 0
+
+    # Demo without the booking (an older app): still a planned follow-up, stage unchanged
+    other = client.post(f"{BASE}/leads", json={"company": "Old App Co", "phone": "9840000102"}).json()
+    r = client.post(f"{BASE}/leads/{other['id']}/after-call", json={"result": "spoke", "next_step": "demo", "when": at})
+    assert r.json()["stage"] == "discussion" and r.json()["next_followup"]["step"] == "demo"

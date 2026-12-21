@@ -296,12 +296,18 @@ def _when(d: datetime) -> str:
 
 
 def _sync_next(db: Session, lead: SalesLead) -> None:
-    """lead.next_action_at = its earliest open follow-up (lists, reminders). One planned clears the
+    """lead.next_action_at = its earliest open follow-up or planned demo (2026-12-22: a booked demo IS the
+    lead's next step - no separate follow-up for it) - for lists and reminders. One planned clears the
     'nothing planned because ...' reason."""
     db.flush()
     nxt = (db.query(SalesFollowUp).filter(SalesFollowUp.lead_id == lead.id, SalesFollowUp.status == "open")
            .order_by(SalesFollowUp.due_at).first())
-    if nxt is None:
+    demo = (db.query(SalesAppointment).filter(SalesAppointment.lead_id == lead.id, SalesAppointment.status == "planned")
+            .order_by(SalesAppointment.at).first())
+    if demo is not None and (nxt is None or _aware(demo.at) <= _aware(nxt.due_at)):
+        lead.next_action_at, lead.next_action_note, lead.next_step_type = demo.at, "Demo", "demo"
+        lead.no_followup_reason = ""
+    elif nxt is None:
         lead.next_action_at, lead.next_action_note, lead.next_step_type = None, "", ""
     else:
         lead.next_action_at, lead.next_action_note = nxt.due_at, (nxt.note or nxt.kind)[:500]
@@ -973,7 +979,8 @@ def get_lead(lead_id: str, db: Session = Depends(get_db), ctx: Ctx = Depends(_ct
     people = db.query(SalesContact).filter(SalesContact.lead_id == lead.id).order_by(SalesContact.created_at).all()
     erp = db.get(SalesErp, lead.erp_id) if lead.erp_id else None
     nxt = min((f for f in fus if f.status == "open"), key=lambda f: _aware(f.due_at), default=None)
-    return {**lead_out(lead, nxt),
+    planned = min((a for a in demos if a.status == "planned"), key=lambda a: _aware(a.at), default=None)
+    return {**lead_out(lead, nxt), "next_demo": demo_out(planned) if planned else None,
             "activities": [{"id": a.id, "kind": a.kind, "outcome": a.outcome, "note": a.note, "by": a.by_name,
                             "at": _iso(a.created_at)} for a in acts],
             "demos": [demo_out(a) for a in demos], "followups": [followup_out(f) for f in fus],
@@ -1108,6 +1115,20 @@ KIND_LABEL_DONE = {"whatsapp": "WhatsApp sent", "email": "Email sent", "meeting"
 NO_ANSWER_WHATSAPP = 3                   # this many calls in a row with no answer: suggest WhatsApp instead
 
 
+class DemoIn(BaseModel):
+    at: datetime
+    demo_type: str = "online"
+    with_id: str | None = None           # conducted by (default: me)
+    place: str = ""
+    attendees: str = ""
+    streams: list[str] = []
+    erp: str = ""
+    manual_process: str = ""
+    jobs_month: int | None = None
+    pain_points: str = ""
+    note: str = ""
+
+
 class AfterCallIn(BaseModel):
     kind: str = "call"                   # call, or what else was done: whatsapp / email / meeting / note
     result: str = "spoke"                # CALL_RESULTS (a call); the other kinds leave it at spoke
@@ -1118,10 +1139,12 @@ class AfterCallIn(BaseModel):
     followup_id: str | None = None       # the follow-up this call was for (Done on Today)
     no_next_reason: str = ""
     seconds: int | None = None           # how long the person was away on the call (the phone app measures it)
+    demo: DemoIn | None = None           # next step Demo (2026-12-22): book it - online / at their office, when, who joins
 
 
 @router.post("/leads/{lead_id}/after-call")
-def after_call(lead_id: str, payload: AfterCallIn, db: Session = Depends(get_db), ctx: Ctx = Depends(_ctx)) -> dict:
+def after_call(lead_id: str, payload: AfterCallIn, background: BackgroundTasks, db: Session = Depends(get_db),
+               ctx: Ctx = Depends(_ctx)) -> dict:
     """The phone app's after-call sheet in one save: what happened (an activity), the next step and when (a
     follow-up - a lead is never left without one), last contact and no-answer count, and the ERP if it was
     asked. The follow-up it was for, and any open one already due, are closed with this outcome; open ones
@@ -1137,6 +1160,9 @@ def after_call(lead_id: str, payload: AfterCallIn, db: Session = Depends(get_db)
     if lead.stage not in OPEN_STAGES:
         raise HTTPException(status_code=400, detail="This lead is closed.")
     ends = payload.result in ("wrong_number", "not_interested")
+    booking = payload.next_step == "demo" and payload.demo is not None
+    if booking:
+        payload.when = payload.demo.at
     if payload.next_step:
         if payload.next_step not in NEXT_STEPS:
             raise HTTPException(status_code=400, detail="Pick the next step.")
@@ -1170,7 +1196,9 @@ def after_call(lead_id: str, payload: AfterCallIn, db: Session = Depends(get_db)
             f.status, f.outcome, f.done_at, f.done_by_name = "done", outcome[:2000], now, ctx.name
         else:
             f.status, f.outcome, f.done_at, f.done_by_name = "cancelled", "Replaced by the next step", now, ctx.name
-    if payload.next_step:
+    if booking:                # the demo itself is the next step (no follow-up for it)
+        _book_demo(db, lead, payload.demo, ctx, background)
+    elif payload.next_step:
         nf = add_followup(db, lead, ctx.user, STEP_KIND[payload.next_step], payload.when, STEP_LABEL[payload.next_step],
                           ctx.user if not ctx.sees_all or lead.owner_id is None else (_member(db, lead.owner_id) or ctx.user),
                           step=payload.next_step)
@@ -1371,20 +1399,6 @@ def reopen(lead_id: str, db: Session = Depends(get_db), ctx: Ctx = Depends(_ctx)
 
 # ------------------------------------------------------------------ demos
 
-class DemoIn(BaseModel):
-    at: datetime
-    demo_type: str = "online"
-    with_id: str | None = None           # conducted by (default: me)
-    place: str = ""
-    attendees: str = ""
-    streams: list[str] = []
-    erp: str = ""
-    manual_process: str = ""
-    jobs_month: int | None = None
-    pain_points: str = ""
-    note: str = ""
-
-
 def _demo_fields(a: SalesAppointment, p: DemoIn) -> None:
     if p.demo_type not in ("online", "in_person"):
         raise HTTPException(status_code=400, detail="A demo is online or in person.")
@@ -1394,10 +1408,9 @@ def _demo_fields(a: SalesAppointment, p: DemoIn) -> None:
     a.jobs_month = p.jobs_month if p.jobs_month and p.jobs_month > 0 else None
 
 
-@router.post("/leads/{lead_id}/demos")
-def schedule_demo(lead_id: str, payload: DemoIn, background: BackgroundTasks, db: Session = Depends(get_db),
-                  ctx: Ctx = Depends(_ctx)) -> dict:
-    lead = _lead_for(db, lead_id, ctx, write=True)
+def _book_demo(db: Session, lead: SalesLead, payload: DemoIn, ctx: Ctx, background: BackgroundTasks) -> SalesAppointment:
+    """Book a demo (the website, the phone's lead screen and its after-call sheet): an appointment, the lead to
+    Demo Scheduled, and the demo becomes the lead's next step. For an online demo `place` is the meeting link."""
     if lead.stage not in OPEN_STAGES:
         raise HTTPException(status_code=400, detail="This lead is closed.")
     who = _member(db, payload.with_id) if payload.with_id else ctx.user
@@ -1416,9 +1429,18 @@ def schedule_demo(lead_id: str, payload: DemoIn, background: BackgroundTasks, db
          + (f" - {a.note}" if a.note else ""))
     _advance(db, lead, ctx.user, "demo_scheduled")
     lead.no_followup_reason = ""
-    db.commit()
+    _sync_next(db, lead)
     if who.id != ctx.user.id:
         _notify(background, db, [who.id], "Demo booked for you", f"{lead.company}, {_when(payload.at)}", f"/sales/lead/{lead.id}", f"demo-{a.id}")
+    return a
+
+
+@router.post("/leads/{lead_id}/demos")
+def schedule_demo(lead_id: str, payload: DemoIn, background: BackgroundTasks, db: Session = Depends(get_db),
+                  ctx: Ctx = Depends(_ctx)) -> dict:
+    lead = _lead_for(db, lead_id, ctx, write=True)
+    a = _book_demo(db, lead, payload, ctx, background)
+    db.commit()
     return demo_out(a, lead)
 
 
@@ -1513,6 +1535,7 @@ def update_demo(demo_id: str, payload: DemoPatch, background: BackgroundTasks, d
                 add_followup(db, lead, ctx.user, payload.next.kind, payload.next.due_at, payload.next.note, owner)
     else:
         raise HTTPException(status_code=400, detail="Action is reschedule, cancel, feedback or edit.")
+    _sync_next(db, lead)
     db.commit()
     return demo_out(a, lead)
 

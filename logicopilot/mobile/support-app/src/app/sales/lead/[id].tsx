@@ -1,5 +1,5 @@
 // One lead (2026-12-22, redesign spec section 4). A fixed header (company, ERP, stage, interest; Call /
-// WhatsApp / Email / Map), "Ask which ERP" when it is not known, the next step box (Done / Change), the stage
+// WhatsApp / Demo (book one) / Email / Map), "Ask which ERP" when it is not known, the next step box (Done / Change), the stage
 // bar (tap a stage to move; On hold and Lost under "…"; Won is closed on the website - it needs the deal),
 // and three tabs: Activity (+ note), Details (people with the decision maker, the facts, Edit) and Pitch
 // (what to say for this lead's ERP, from the admin's ERP list, with WhatsApp share).
@@ -12,7 +12,10 @@ import {
   FIT_LABEL, INTEREST_LABEL, INTEREST_TONE, KIND_LABEL, LOST_REASONS, OPEN_STAGES, SOURCE_LABEL, STAGE_LABEL, STAGE_TONE,
   STEP_LABEL, callLead, isPast, openMap, whatsapp, type Contact, type LeadFull, type Stage,
 } from "../../../lib/sales";
-import { ErpBadge, ErpChips, Field, NextStepPicker, Segments, Sheet, agoOrIn, type NextPick } from "../../../lib/salesUi";
+import {
+  DemoFields, ErpBadge, ErpChips, Field, NEW_DEMO, NextStepPicker, Segments, Sheet, agoOrIn, demoBody, demoMessage, demoReady,
+  type DemoPick, type NextPick,
+} from "../../../lib/salesUi";
 import { Button, Card, Chip, ErrorLine, Icon, type IconName, Label, Section, T, Timeline, s, useColors, when } from "../../../lib/ui";
 import { useLoad } from "../../../lib/useLoad";
 
@@ -31,7 +34,7 @@ export default function LeadScreen() {
   const [tab, setTab] = useState<Tab>("activity");
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState<string | null>(null);
-  const [sheet, setSheet] = useState<null | "next" | "more" | "edit" | "erp" | { person: Contact | null }>(null);
+  const [sheet, setSheet] = useState<null | "next" | "more" | "edit" | "erp" | "demo" | { person: Contact | null }>(null);
 
   const run = async (fn: () => Promise<unknown>, close = true) => {
     setBusy(true); setErr(null);
@@ -52,6 +55,7 @@ export default function LeadScreen() {
   const open = OPEN_STAGES.includes(l.stage);
   const nf = l.next_followup;
   const late = !!nf && isPast(nf.due_at);
+  const demoNext = l.next_demo && (!nf || new Date(l.next_demo.at).getTime() <= new Date(nf.due_at).getTime()) ? l.next_demo : null;
   const place = l.address || [l.company, l.area, l.city].filter(Boolean).join(", ");
 
   const move = (stage: Stage) => {
@@ -80,6 +84,7 @@ export default function LeadScreen() {
         <View style={[s.row, { marginTop: 12, gap: 8 }]}>
           <HeadButton icon="call" label="Call" onPress={() => callLead(l.id, l.phone, late ? nf?.id : undefined)} disabled={!l.phone} />
           <HeadButton icon="logo-whatsapp" label="WhatsApp" onPress={() => whatsapp(l.phone)} disabled={!l.phone} />
+          <HeadButton icon="desktop-outline" label="Demo" onPress={() => setSheet("demo")} disabled={!open} />
           <HeadButton icon="mail" label="Email" onPress={() => Linking.openURL(`mailto:${l.email}`).catch(() => undefined)} disabled={!l.email} />
           <HeadButton icon="map" label="Map" onPress={() => openMap(place)} />
         </View>
@@ -100,7 +105,24 @@ export default function LeadScreen() {
           </Card>
         ) : null}
 
-        {open ? (
+        {open && demoNext ? (
+          <Card tone={isPast(demoNext.at) ? "red" : "blue"}>
+            <Label text="Next step" />
+            <Text style={{ color: c.text, fontSize: T.title, fontWeight: "700" }}>
+              Demo · {when(demoNext.at)}
+            </Text>
+            <Text style={{ color: isPast(demoNext.at) ? c.red : c.sub, fontSize: T.caption, marginTop: 4 }}>
+              {[demoNext.demo_type === "online" ? "Online" : "At their office", demoNext.attendees, isPast(demoNext.at) ? "No result yet" : agoOrIn(demoNext.at)]
+                .filter(Boolean).join(" · ")}
+            </Text>
+            <View style={[s.row, { marginTop: 12 }]}>
+              {demoNext.demo_type === "online" && l.phone && !isPast(demoNext.at) ? (
+                <Button kind="secondary" icon="logo-whatsapp" label="Send time & link"
+                  onPress={() => whatsapp(l.phone, `Cargora demo for ${l.company}: ${when(demoNext.at)}${demoNext.place ? `\nJoin here: ${demoNext.place}` : ""}`)} />
+              ) : null}
+            </View>
+          </Card>
+        ) : open ? (
           <Card tone={late ? "amber" : nf ? undefined : "red"}>
             <Label text="Next step" />
             {nf ? (
@@ -151,6 +173,7 @@ export default function LeadScreen() {
       {sheet === "more" ? <MoreSheet l={l} busy={busy} onClose={() => setSheet(null)} run={run} /> : null}
       {sheet === "edit" ? <EditSheet l={l} busy={busy} onClose={() => setSheet(null)} run={run} /> : null}
       {sheet === "erp" ? <ErpSheet l={l} busy={busy} onClose={() => setSheet(null)} run={run} /> : null}
+      {sheet === "demo" ? <DemoSheet l={l} busy={busy} onClose={() => setSheet(null)} run={run} /> : null}
       {sheet && typeof sheet === "object" ? <PersonSheet person={sheet.person} l={l} busy={busy} onClose={() => setSheet(null)} run={run} /> : null}
     </View>
   );
@@ -459,6 +482,32 @@ function PersonSheet({ person, l, busy, onClose, run }: SheetProps & { person: C
         <Button icon="checkmark" label="Save" onPress={save} busy={busy} disabled={!f.name.trim()} />
         {person ? <Button kind="secondary" icon="trash-outline" label="Remove" onPress={remove} /> : null}
       </View>
+    </Sheet>
+  );
+}
+
+/** Book a demo from the lead (2026-12-22): the same form as the after-call sheet; the lead moves to Demo Scheduled. */
+function DemoSheet({ l, busy, onClose, run }: SheetProps) {
+  const [demo, setDemo] = useState<DemoPick>(NEW_DEMO);
+  const [err, setErr] = useState<string | null>(null);
+  const people = [...l.contacts.map((p) => ({ name: p.name, phone: p.phone })), { name: l.contact_name, phone: l.phone }];
+  const save = async () => {
+    if (!demoReady(demo)) { setErr("Pick the demo's date and time."); return; }
+    setErr(null);
+    const ok = await run(() => api(`/sales/leads/${l.id}/demos`, { method: "POST", body: demoBody(demo) }));
+    const sendTo = people.find((p) => demo.who.includes(p.name) && p.phone)?.phone || l.phone;
+    if (ok && demo.type === "online" && sendTo) {
+      Alert.alert("Demo booked", "Send the time and link on WhatsApp?", [
+        { text: "Not now", style: "cancel" },
+        { text: "Send on WhatsApp", onPress: () => whatsapp(sendTo, demoMessage(l.company, demo)) },
+      ]);
+    }
+  };
+  return (
+    <Sheet open title={`Book a demo · ${l.company}`} onClose={onClose}>
+      <DemoFields value={demo} onChange={setDemo} people={people} />
+      <ErrorLine text={err} />
+      <View style={s.row}><Button icon="checkmark" label="Book demo" onPress={() => void save()} busy={busy} /></View>
     </Sheet>
   );
 }
