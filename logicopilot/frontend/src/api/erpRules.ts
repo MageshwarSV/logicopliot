@@ -79,7 +79,9 @@ export async function getJobErpCheck(jobId: string): Promise<{ checked: boolean;
 /** The country / currency list for a code box's search dropdown - fetched once per list. */
 export interface MasterEntry { code: string; name: string }
 const masterCache: Record<string, Promise<MasterEntry[]>> = {};
-export function getMasterList(kind: "country" | "currency"): Promise<MasterEntry[]> {
+/** "country_name": the same countries, but the value is the NAME ("CHINA") - for a box whose ERP
+ *  columns take names (eRoyal, 5WAY); the code rides along as the label. */
+export function getMasterList(kind: "country" | "country_name" | "currency"): Promise<MasterEntry[]> {
   if (!masterCache[kind]) {
     masterCache[kind] = apiClient.get<MasterEntry[]>(`/erp-rules/masters/${kind}`).then((r) => r.data)
       .catch((err) => { delete masterCache[kind]; throw err; });

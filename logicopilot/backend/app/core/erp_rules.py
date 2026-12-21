@@ -477,6 +477,9 @@ def master_by_label(group) -> dict[str, str]:
         return {}
     rules = effective_rules(group)
     out: dict[str, str] = {}
+    # Labels whose country columns ALL send the name (transform country_name - eRoyal): they
+    # show and save "CHINA". One code column among them and the box stays on the code.
+    name_only: dict[str, bool] = {}
     for plan, col, header in _columns(getattr(group, "excel_config", None) or {}):
         rule = rules.get(rule_key(plan.get("sheet"), header))
         master = (rule or {}).get("master")
@@ -486,6 +489,12 @@ def master_by_label(group) -> dict[str, str]:
             label = str(label).split("@@")[0].strip()
             if label and not label.startswith("#"):
                 out.setdefault(label, master)
+                if master == "country":
+                    is_name = col.get("transform") == "country_name"
+                    name_only[label] = name_only.get(label, True) and is_name
+    for label, only_names in name_only.items():
+        if only_names and out.get(label) == "country":
+            out[label] = "country_name"
     # A box with its own AI-aided condition (Mageshwar, 2026-11-27) keeps it: it saves
     # "BRAZIL (BR)" and its Excel column sends the code in brackets - no dropdown from here.
     for label in _ai_aided_labels(group):
@@ -518,6 +527,12 @@ def code_for_saving(master: str, value: str) -> str:
     v = (value or "").strip()
     if not v:
         return value
+    if master == "country_name":
+        from app.core.erp_masters import country_name
+
+        if normalize_country(v).upper() not in COUNTRIES:
+            raise ValueError(f"Pick from the list - {MASTERS[master][0]}")
+        return country_name(v)
     code = normalize_country(v) if master == "country" else normalize_currency(v)
     ok = code.upper() in (COUNTRIES if master == "country" else CURRENCIES)
     if not ok:
