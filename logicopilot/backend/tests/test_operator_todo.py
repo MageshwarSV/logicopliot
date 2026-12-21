@@ -282,3 +282,33 @@ def test_status_pill_is_the_websites_word_and_job_already_exists_needs_you(clien
     assert r["counts"] == {"all": 3, "failed": 2, "submitted": 1, "review": 0}
     made = [x["created_at"] for x in r["jobs"]]
     assert made == sorted(made, reverse=True)                     # newest mail first
+
+
+def test_watchers_one_per_operator_with_a_phone(db_session):
+    """Operators with a phone, each once (two phones = one), no SELECT DISTINCT over the users row:
+    Postgres cannot compare its json columns, and that failure stopped every To do push (19-21 Dec 2026)."""
+    from sqlalchemy import event
+
+    from app.core.my_work import watchers
+
+    t, _g = _setup(db_session)
+    two = make_user(db_session, role=OPERATOR, tenant=t, email="w-two@example.com")
+    one = make_user(db_session, role=OPERATOR, tenant=t, email="w-one@example.com")
+    make_user(db_session, role=OPERATOR, tenant=t, email="w-none@example.com")   # no phone
+    boss = make_user(db_session, role=MANAGER, tenant=t, email="w-boss@example.com")
+    _phone(db_session, two, "tok-a")
+    _phone(db_session, two, "tok-b")
+    _phone(db_session, one, "tok-c")
+    _phone(db_session, boss, "tok-d")
+
+    seen: list[str] = []
+    engine = db_session.get_bind()
+    grab = lambda *a: seen.append(a[2])                            # noqa: E731 - (conn, cursor, statement, ...)
+    event.listen(engine, "before_cursor_execute", grab)
+    try:
+        got = watchers(db_session, t.id)
+    finally:
+        event.remove(engine, "before_cursor_execute", grab)
+
+    assert sorted(x.user.id for x in got) == sorted([two.id, one.id])
+    assert not [s for s in seen if "DISTINCT users." in s]
