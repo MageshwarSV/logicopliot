@@ -55,6 +55,11 @@ class TemplateGroup(Base, UUIDPrimaryKeyMixin, TimestampMixin):
     # case-insensitive "contains"; such a file goes straight to Unclassified, no AI call.
     # None = the defaults in app/core/excel_intake.DEFAULT_IGNORE_PATTERNS.
     excel_ignore_patterns: Mapped[list | None] = mapped_column(JSON, nullable=True)
+    # Page titles this template keeps but never reads, e.g. ["EXPORT INVOICE", "TAX INVOICE"]
+    # for a pharma pack whose commercial INVOICE is the one to read. Such a page goes into no
+    # slot: it stays on the job in Unclassified, headed "Not read: <title>", and nothing is
+    # extracted from it (classifier_common.withhold_unread_title_pages). None = every page as before.
+    unread_page_titles: Mapped[list | None] = mapped_column(JSON, nullable=True)
     # Start extraction by itself once documents are placed (every existing template: yes). Off:
     # mail and uploads are read, classified and placed, and extraction waits for someone to
     # press Extract - for checking a new customer's documents before spending on extraction.

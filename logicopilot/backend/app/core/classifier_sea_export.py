@@ -21,7 +21,8 @@ import re
 from pathlib import Path
 
 from app.core.classifier_common import (
-    PAGE_TITLE_QUESTION, AIServiceUnavailable, headed_packing_list_only, title_is_invoice_and_packing_list,
+    PAGE_TITLE_QUESTION, AIServiceUnavailable, headed_packing_list_only, remember_page_title,
+    title_is_invoice_and_packing_list,
 )
 from app.core.config import get_settings
 from app.core.doc_sets import PAGE_INVOICE_NUMBER_QUESTION
@@ -822,6 +823,9 @@ def classify_page_image(filename: str, page_no: int, image_path: Path, candidate
         # Kept beside the page picture whatever the page turns out to be; the page is
         # turned only when a free pixel check agrees (page_turn.record).
         record_turn(image_path, data.get("turn"), pre_turn, lines)
+        # ...and so is the printed title, even for a page no slot takes, for the template's
+        # "kept but not read" titles (classifier_common.withhold_unread_title_pages).
+        remember_page_title(image_path, data.get("title"))
         valid = {c["key"] for c in candidates}
         key = data.get("key")
         ev = str(data.get("evidence") or "").strip()

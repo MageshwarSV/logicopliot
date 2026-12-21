@@ -73,6 +73,127 @@ _INVOICE_REFERENCE = re.compile(
     r"\binv(?:oice)?\b\.?\s*(?:no\b|number|num\b|date|dt\b|ref|#|[:#]?\s*\d)", re.IGNORECASE)
 
 
+# ---- Pages a template keeps but never reads (TemplateGroup.unread_page_titles) ------------------
+#
+# A pharma pack (Aurobindo -> Northstar, "Sea/Air Export Pharma", SIT 21 Dec 2026) carries the
+# commercial INVOICE and, beside it, the GST "EXPORT INVOICE" (Original / Duplicate / Triplicate)
+# and sometimes a "TAX INVOICE". They print the same invoice number and the same goods, so both
+# went into the Invoice slot and every invoice was read twice (JOB-AC7397). No prompt can stop
+# it: the keyword step puts any page with invoice words into the Invoice slot, whatever the AI
+# said. The customer wants them kept on the job and nothing read from them - like the
+# Caterpillar annexure (page_filter.repeated_annexure_pages), but here they are whole files.
+#
+# So a page whose own printed title is one of the template's unread titles is taken out of
+# every slot claim after classification. It stays on the job in Unclassified, headed
+# "Not read: <title>", and is never extracted. Empty list (every template) = nothing changes.
+UNREAD_LABEL_PREFIX = "Not read: "
+_TITLE_SIDECAR = ".title.txt"
+# Only a page's own heading counts - its first few printed lines, never a word further down.
+_UNREAD_HEADING_LINES = 3
+
+
+def remember_page_title(image_path, title) -> None:
+    """Keep the title the page-image reader saw beside the page picture (page_3.png.title.txt),
+    "" when it saw none - so withhold_unread_title_pages can use it after classification,
+    also for a scan with no text and a page no slot claimed. Never raises."""
+    if image_path is None:
+        return
+    try:
+        from pathlib import Path
+
+        Path(f"{image_path}{_TITLE_SIDECAR}").write_text(str(title or "").strip()[:160], encoding="utf-8")
+    except Exception:  # noqa: BLE001 - a sidecar is a convenience, never a failure
+        pass
+
+
+def _page_title_read(image_path) -> str | None:
+    """The title remember_page_title kept for this page; None when nothing was kept."""
+    if image_path is None:
+        return None
+    try:
+        from pathlib import Path
+
+        p = Path(f"{image_path}{_TITLE_SIDECAR}")
+        return p.read_text(encoding="utf-8").strip() if p.exists() else None
+    except Exception:  # noqa: BLE001
+        return None
+
+
+def _norm_title(text: str | None) -> str:
+    return " ".join(re.sub(r"[^A-Z0-9]+", " ", str(text or "").upper()).split())
+
+
+def unread_title(text: str | None, titles: list[str] | None) -> str | None:
+    """Which of `titles` this printed title IS - the same words, or starting with them
+    ("EXPORT INVOICE - ORIGINAL FOR RECIPIENT"). "INVOICE" is not "EXPORT INVOICE", and
+    "TAX INVOICE NO: 123" is not a title (a reference to one, under a different heading)."""
+    got = _norm_title(text)
+    # "EXPORT INVOICE CUM PACKING LIST" is the combined document, not the export invoice - read it.
+    if not got or title_is_invoice_and_packing_list(text):
+        return None
+    for t in titles or []:
+        want = _norm_title(t)
+        if not want:
+            continue
+        if got == want:
+            return str(t).strip()
+        if got.startswith(want + " "):
+            # "TAX INVOICE NO 123" / "EXPORT INVOICE DATE" is a field label, not a page title.
+            if got[len(want):].split()[0] not in _FIELD_LABEL_WORDS:
+                return str(t).strip()
+    return None
+
+
+_FIELD_LABEL_WORDS = {"NO", "NUMBER", "NUM", "DATE", "DT", "REF"}
+
+
+def withhold_unread_title_pages(files: list[dict], claims_per_file: list[list[dict]],
+                                titles: list[str] | None) -> dict[int, dict[int, str]]:
+    """Take every page titled with one of the template's unread titles out of every claim.
+
+    `files` / `claims_per_file` are assign_documents_detailed's input and output (pages in the
+    file's KEPT numbering). A page counts when the title the page-image reader saw
+    (remember_page_title) or one of its first printed lines is an unread title; a page printing
+    no title of its own straight after such a page continues it. Changes `claims_per_file` in
+    place and returns {file index: {page: title}} so the caller can head those pages
+    "Not read: <title>" in Unclassified and cut them out of the file it places."""
+    wanted = [t for t in (titles or []) if _norm_title(t)]
+    held: dict[int, dict[int, str]] = {}
+    if not wanted:
+        return held
+    for i, f in enumerate(files):
+        if i >= len(claims_per_file):
+            break
+        texts = f.get("kept_pages") or []
+        images = dict(f.get("page_images") or [])
+        count = max(len(texts), max(images) if images else 0)
+        pages: dict[int, str] = {}
+        prev: str | None = None
+        for n in range(1, count + 1):
+            read = _page_title_read(images.get(n))
+            hit = unread_title(read, wanted) if read else None
+            if hit is None and n <= len(texts):
+                head = [ln for ln in (texts[n - 1] or "").splitlines() if ln.strip()][:_UNREAD_HEADING_LINES]
+                hit = next((h for h in (unread_title(ln, wanted) for ln in head) if h), None)
+            if hit is None and prev and read == "":
+                hit = prev
+            if hit:
+                pages[n] = hit
+            prev = hit
+        if not pages:
+            continue
+        held[i] = pages
+        kept = []
+        for c in claims_per_file[i]:
+            left = [p for p in (c.get("pages") or []) if p not in pages]
+            if left:
+                kept.append({**c, "pages": left})
+        claims_per_file[i] = kept
+        logger.info("classify %s: page(s) %s kept but not read - titled %s (template setting)",
+                    f.get("name"), sorted(pages), sorted(set(pages.values())))
+    return held
+
+
 def title_is_invoice_and_packing_list(title: str | None) -> bool:
     """Does a page's printed title name it BOTH an invoice and a packing list - "EXPORT INVOICE
     CUM PACKING LIST", "INVOICE & PACKING LIST", "PACKING LIST CUM INVOICE"? Only the title

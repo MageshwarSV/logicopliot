@@ -113,8 +113,11 @@ def watchers(db: Session, tenant_id: str) -> list[Seer]:
     from app.models.operator_app import OperatorDevice
     from app.models.user import OPERATOR, User
 
-    users = (db.query(User).join(OperatorDevice, OperatorDevice.user_id == User.id)
-             .filter(User.tenant_id == tenant_id, User.role == OPERATOR, User.is_active.is_(True)).distinct().all())
+    # "has a phone" as IN (...), not JOIN + DISTINCT: Postgres cannot DISTINCT a whole users row (it has json
+    # columns), so that query failed and no operator got a To do push (prod, 19-21 Dec 2026).
+    users = (db.query(User)
+             .filter(User.id.in_(db.query(OperatorDevice.user_id)),
+                     User.tenant_id == tenant_id, User.role == OPERATOR, User.is_active.is_(True)).all())
     facts: dict[str, dict] = {}
     modes: dict[str, str] = {}
     out = []
