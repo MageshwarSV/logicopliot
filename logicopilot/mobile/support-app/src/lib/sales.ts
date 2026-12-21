@@ -1,0 +1,69 @@
+// Sales in the phone app (2026-12-21): the same /sales API and words as the website's Sales portal
+// (frontend/src/pages/sales/crm.tsx). A sales login sees only these screens; the server checks the
+// sales role and the person's level on every call.
+import { Linking } from "react-native";
+
+import type { Tone } from "./ui";
+
+export const STAGES = ["new", "discussion", "demo_scheduled", "decision_pending", "on_hold", "implementation_pending", "won", "lost"] as const;
+export type Stage = (typeof STAGES)[number];
+export const OPEN_STAGES: Stage[] = ["new", "discussion", "demo_scheduled", "decision_pending", "on_hold", "implementation_pending"];
+export const STAGE_LABEL: Record<Stage, string> = {
+  new: "New", discussion: "Discussion", demo_scheduled: "Demo Scheduled", decision_pending: "Decision Pending",
+  on_hold: "On Hold", implementation_pending: "Implementation Pending", won: "Won", lost: "Lost",
+};
+export const STAGE_TONE: Partial<Record<Stage, Tone>> = {
+  demo_scheduled: "blue", decision_pending: "amber", implementation_pending: "blue", won: "green", lost: "red",
+};
+export type Kind = "call" | "whatsapp" | "email" | "meeting";
+export const KINDS: Kind[] = ["call", "whatsapp", "meeting", "email"];
+export const KIND_LABEL: Record<string, string> = {
+  call: "Call", whatsapp: "WhatsApp", email: "Email", meeting: "Meeting", note: "Note",
+};
+export const KIND_ICON = { call: "call", whatsapp: "logo-whatsapp", email: "mail", meeting: "people", note: "document-text" } as const;
+/** Quick outcomes after a talk (the note says the rest). */
+export const OUTCOMES = ["Interested", "Asked for a quote", "Call back later", "Not now", "No answer"];
+
+export type FollowUp = {
+  id: string; lead_id: string; kind: Kind; due_at: string; owner_id: string | null; owner_name: string;
+  note: string; status: "open" | "done" | "cancelled"; outcome: string; next_action: string;
+  company?: string; contact_name?: string; phone?: string; stage?: Stage;
+};
+export type Lead = {
+  id: string; company: string; city: string; area: string; address: string; phone: string; alt_phone: string;
+  email: string; website: string; contact_name: string; contact_role: string; stage: Stage; owner_name: string;
+  erp: string; streams: string[]; interest: string; notes: string; next_followup: FollowUp | null; no_followup_reason: string;
+  created_at: string; updated_at: string;
+};
+export type Activity = { id: string; kind: string; outcome: string; note: string; by: string; at: string };
+export type LeadFull = Lead & { activities: Activity[]; followups: FollowUp[] };
+export type FollowUpList = { followups: FollowUp[]; counts: Record<"today" | "overdue" | "upcoming", number> };
+export type LeadList = { leads: Lead[]; total: number; stages: Record<Stage, number> };
+export type CardFields = {
+  company: string; contact_name: string; contact_role: string; phone: string; alt_phone: string; email: string;
+  website: string; city: string; area: string; address: string;
+};
+
+const digits = (p: string) => (p || "").replace(/\D/g, "");
+export function call(phone: string) {
+  if (digits(phone)) Linking.openURL(`tel:${digits(phone)}`).catch(() => undefined);
+}
+/** WhatsApp chat with the number (India: 91 in front of a 10-digit mobile). */
+export function whatsapp(phone: string) {
+  const d = digits(phone);
+  if (d) Linking.openURL(`https://wa.me/${d.length === 10 ? `91${d}` : d}`).catch(() => undefined);
+}
+
+/** A due time for a quick choice: today 6 PM, tomorrow 11 AM, in 3 days / a week at 11 AM (India time). */
+export function dueAt(choice: "today" | "tomorrow" | "3days" | "week"): string {
+  const now = new Date();
+  const ist = new Date(now.getTime() + 330 * 60000);                 // IST wall clock in UTC fields
+  const days = { today: 0, tomorrow: 1, "3days": 3, week: 7 }[choice];
+  const hour = choice === "today" ? 18 : 11;
+  const d = Date.UTC(ist.getUTCFullYear(), ist.getUTCMonth(), ist.getUTCDate() + days, hour, 0) - 330 * 60000;
+  return new Date(Math.max(d, now.getTime() + 15 * 60000)).toISOString();
+}
+export const DUE_CHOICES: { key: "today" | "tomorrow" | "3days" | "week"; label: string }[] = [
+  { key: "today", label: "Today 6 PM" }, { key: "tomorrow", label: "Tomorrow" },
+  { key: "3days", label: "In 3 days" }, { key: "week", label: "Next week" },
+];

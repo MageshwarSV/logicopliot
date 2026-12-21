@@ -214,3 +214,55 @@ def test_before_nine_no_morning_summary(db_session, pushes):
     db_session.commit()
     assert sales_push.check_once(db_session, datetime(2026, 12, 7, 2, 0, tzinfo=timezone.utc)) == 0   # 07:30 IST
     assert sales_push.check_once(db_session, datetime(2026, 12, 7, 3, 31, tzinfo=timezone.utc)) == 1  # 09:01 IST
+
+
+def test_support_phone_app_gets_the_sales_reminders_without_web_push_keys(client, db_session, monkeypatch):
+    """2026-12-21: a sales login in the Cargora Support phone app gets their own reminders through the
+    app's Expo push - also with no web-push keys - and never the desk's "every support phone" alerts."""
+    from app.core import support_app
+    from app.models.support_app import SupportDevice
+    from app.models.user import SUPPORT
+
+    monkeypatch.setattr(get_settings(), "sales_push_vapid_private", "")
+    sent: list[list[dict]] = []
+    monkeypatch.setattr(support_app, "_post", lambda msgs: (sent.append(msgs), [{"status": "ok"} for _ in msgs])[1])
+    seller = make_user(db_session, role=SALES, email="app-seller@x.com", full_name="Kavi")
+    desk = make_user(db_session, role=SUPPORT, email="app-desk@x.com", full_name="Desk")
+    login(client, "app-seller@x.com")
+    r = client.post("/api/v1/support/app/devices", json={"token": "ExponentPushToken[seller]", "platform": "android"})
+    assert r.status_code == 200, r.text
+    db_session.add(SupportDevice(user_id=desk.id, push_token="ExponentPushToken[desk]"))
+    lead = SalesLead(company="Sri Murugan Clearing", owner_id=seller.id, stage="discussion")
+    db_session.add(lead)
+    db_session.flush()
+    now = datetime(2026, 12, 7, 4, 0, tzinfo=timezone.utc)
+    db_session.add(SalesFollowUp(lead_id=lead.id, kind="call", due_at=now - timedelta(minutes=2), owner_id=seller.id))
+    db_session.commit()
+
+    assert sales_push.check_once(db_session, now) == 2                      # morning summary + call due now
+    msgs = [m for batch in sent for m in batch]
+    assert {m["to"] for m in msgs} == {"ExponentPushToken[seller]"}
+    due = next(m for m in msgs if m["title"] == "Call due now")
+    assert due["data"] == {"sales_url": f"/sales/lead/{lead.id}"}
+
+    sent.clear()
+    support_app.send_push(db_session, "ERP failed", "JOB-1")               # the desk's alert to every support phone
+    assert {m["to"] for batch in sent for m in batch} == {"ExponentPushToken[desk]"}
+
+
+def test_visiting_card_is_read_not_saved(client, db_session, monkeypatch):
+    from app.core import sales_card
+
+    make_user(db_session, role=SALES, email="card@x.com", full_name="Kavi")
+    login(client, "card@x.com")
+    monkeypatch.setattr(sales_card, "read_card", lambda data, mime: sales_card.clean(
+        {"company": "Sri Murugan Clearing", "phone": "+91 98400 12345", "email": "not-an-email", "city": "Chennai"}))
+    r = client.post("/api/v1/sales/leads/read-card", files={"file": ("card.jpg", b"jpeg", "image/jpeg")})
+    assert r.status_code == 200, r.text
+    f = r.json()["fields"]
+    assert (f["company"], f["phone"], f["email"], f["city"]) == ("Sri Murugan Clearing", "9840012345", "", "Chennai")
+    assert db_session.query(SalesLead).count() == 0
+
+    monkeypatch.setattr(sales_card, "read_card", lambda data, mime: sales_card.clean({}))
+    r = client.post("/api/v1/sales/leads/read-card", files={"file": ("card.jpg", b"jpeg", "image/jpeg")})
+    assert r.status_code == 400

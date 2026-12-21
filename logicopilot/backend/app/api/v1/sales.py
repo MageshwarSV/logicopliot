@@ -23,6 +23,7 @@ Levels are enforced here, on every call - never only on the screen.
   GET  /sales/customers, PATCH /sales/customers/{id}
   GET  /sales/reports                     by source, person, stage; demo and lead conversion; won / lost; revenue; months
   POST /sales/leads/import, /sales/leads/parse-pdf, GET|POST /sales/collect    lists and the collecting agent
+  POST /sales/leads/read-card             a visiting-card photo -> fields to check (phone app; nothing saved)
   GET|POST /sales/push                    phone notifications"""
 from __future__ import annotations
 
@@ -1535,6 +1536,27 @@ async def parse_pdf(file: UploadFile = File(...), _u: User = Depends(_team)) -> 
     if not rows:
         raise HTTPException(status_code=400, detail="No table with a Name column was found in this PDF. If it is a scan, paste the list instead.")
     return {"rows": rows[:5000], "count": len(rows)}
+
+
+@router.post("/leads/read-card")
+async def read_card(file: UploadFile = File(...), _u: User = Depends(_team)) -> dict:
+    """A visiting-card photo (the phone app's Add lead) -> the lead's fields to check. Nothing is saved
+    and the photo is not kept; Add lead then runs the usual duplicate check."""
+    from app.core import sales_card
+
+    data = await file.read()
+    if not data:
+        raise HTTPException(status_code=400, detail="The photo is empty.")
+    if len(data) > sales_card.MAX_BYTES:
+        raise HTTPException(status_code=400, detail="The photo is too big - take it again.")
+    mime = file.content_type if (file.content_type or "").startswith("image/") else "image/jpeg"
+    try:
+        fields = sales_card.read_card(data, mime)
+    except Exception as e:  # noqa: BLE001 - say so; the person can type it
+        raise HTTPException(status_code=502, detail="Could not read the card. Try again, or type the details.") from e
+    if not fields["company"] and not fields["phone"]:
+        raise HTTPException(status_code=400, detail="No company or phone found on this photo. Try again, or type the details.")
+    return {"fields": fields}
 
 
 # ---------------------------------------------------------------- phone notifications

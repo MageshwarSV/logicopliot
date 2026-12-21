@@ -12,6 +12,7 @@ import type { Home, MailIntake } from "../../lib/types";
 import {
   Button, Card, Chip, ErrorLine, Icon, type IconName, KIND_LABEL, Section, T, type Tone, agoIso, s, useColors, when,
 } from "../../lib/ui";
+import { ModeSwitch } from "../../lib/salesUi";
 import { useLoad } from "../../lib/useLoad";
 
 function greeting(): string {
@@ -111,6 +112,7 @@ export default function HomeScreen() {
             </Text>
             <Text style={{ color: "#FFFFFF", fontSize: T.display, fontWeight: "700" }}>Cargora Support</Text>
           </View>
+          <ModeSwitch />
         </View>
       </View>
 

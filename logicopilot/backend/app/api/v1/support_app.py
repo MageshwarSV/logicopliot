@@ -33,10 +33,13 @@ from app.models.support_activity import SupportActivity
 from app.models.support_app import SupportDevice, SupportKnownIssue
 from app.models.template_group import TemplateGroup
 from app.models.tenant import Tenant
-from app.models.user import SUPER_ADMIN, SUPPORT, User
+from app.models.user import SALES, SUPER_ADMIN, SUPPORT, User
 
 router = APIRouter(prefix="/support/app", tags=["support app"])
 _desk = require_role(SUPER_ADMIN, SUPPORT)
+# A phone's push registration: the desk, and since 2026-12-21 a sales login (the app shows them only
+# Sales; their phone gets only their own sales reminders - app/core/sales_push.py).
+_phone = require_role(SUPER_ADMIN, SUPPORT, SALES)
 
 
 def _iso(dt: datetime | None) -> str | None:
@@ -259,7 +262,7 @@ class DeviceIn(BaseModel):
 
 
 @router.post("/devices")
-def register_device(p: DeviceIn, db: Session = Depends(get_db), user: User = Depends(_desk)) -> dict:
+def register_device(p: DeviceIn, db: Session = Depends(get_db), user: User = Depends(_phone)) -> dict:
     token = (p.token or "").strip()
     if not token.startswith(("ExponentPushToken[", "ExpoPushToken[")) or len(token) > 200:
         raise HTTPException(status_code=422, detail="Not an Expo push token")
@@ -279,7 +282,7 @@ class DeviceOut(BaseModel):
 
 
 @router.post("/devices/remove")
-def remove_device(p: DeviceOut, db: Session = Depends(get_db), user: User = Depends(_desk)) -> dict:
+def remove_device(p: DeviceOut, db: Session = Depends(get_db), user: User = Depends(_phone)) -> dict:
     db.query(SupportDevice).filter(SupportDevice.push_token == p.token,
                                    SupportDevice.user_id == user.id).delete(synchronize_session=False)
     db.commit()

@@ -9,30 +9,41 @@ import { usePortalColour } from "../lib/portalColour";
 import { useColors } from "../lib/ui";
 import { useOtaUpdates } from "../lib/useOtaUpdates";
 
-function openFromNotification(data: unknown) {
-  const d = (data ?? {}) as { job_id?: string; ticket_id?: string };
-  if (d.ticket_id) router.push(`/ticket/${d.ticket_id}`);
+function openFromNotification(data: unknown, toSales: () => void) {
+  const d = (data ?? {}) as { job_id?: string; ticket_id?: string; sales_url?: string };
+  if (d.sales_url != null) {                     // a sales reminder: that lead, or Today
+    toSales();
+    const lead = /\/sales\/lead\/([\w-]+)/.exec(d.sales_url)?.[1];
+    router.push(lead ? `/sales/lead/${lead}` : "/today");
+  } else if (d.ticket_id) router.push(`/ticket/${d.ticket_id}`);
   else router.push(d.job_id ? `/job/${d.job_id}` : "/issues");
 }
 
 function Gate() {
   useOtaUpdates();
-  const { ready, signedIn } = useAuth();
+  const { ready, signedIn, mode, role, switchMode } = useAuth();
   const segments = useSegments();
   const c = useColors();
   const last = Notifications.useLastNotificationResponse();
   const portal = usePortalColour(ready && signedIn);
 
+  // A sales login sees only Sales, a support login only Support; the Super Admin the side they picked.
   useEffect(() => {
     if (!ready) return;
-    const onLogin = segments[0] === "login";
-    if (!signedIn && !onLogin) router.replace("/login");
-    else if (signedIn && onLogin) router.replace("/");
-  }, [ready, signedIn, segments]);
+    const first = segments[0] as string | undefined;
+    const home = mode === "sales" ? "/today" : "/";
+    const onSales = first === "(sales)" || first === "sales";
+    if (!signedIn) { if (first !== "login") router.replace("/login"); return; }
+    if (first === "login") router.replace(home);
+    else if (mode === "sales" && !onSales) router.replace(home);
+    else if (mode === "support" && onSales) router.replace(home);
+  }, [ready, signedIn, segments, mode]);
 
   // Tapping an alert opens that ticket or job (or the Needs action list when it is about several).
   useEffect(() => {
-    if (signedIn && last?.notification) openFromNotification(last.notification.request.content.data);
+    if (signedIn && last?.notification) {
+      openFromNotification(last.notification.request.content.data, () => { if (role === "super_admin") switchMode("sales"); });
+    }
   }, [signedIn, last]);
 
   if (!ready) {
@@ -57,6 +68,9 @@ function Gate() {
       }}
     >
       <Stack.Screen name="(tabs)" options={{ headerShown: false }} />
+      <Stack.Screen name="(sales)" options={{ headerShown: false }} />
+      <Stack.Screen name="sales/lead/[id]" options={{ title: "Lead" }} />
+      <Stack.Screen name="sales/log/[id]" options={{ title: "Log" }} />
       <Stack.Screen name="login" options={{ headerShown: false }} />
       <Stack.Screen name="job/[id]" options={{ title: "Job" }} />
       <Stack.Screen name="known/[key]" options={{ title: "Known issue" }} />

@@ -1,42 +1,54 @@
-// The Support portal's colour - the same one the website's Production Support sidebar uses. The
-// SaaS Admin sets it (website: Platform Settings > Design System, GET /portal-themes), so the app
-// reads it instead of having its own. The last one seen is kept on the phone, so the app opens in
-// the right colour before it has asked again.
+// The portal's colour - the same one the website's sidebar uses: Production Support for the Support
+// side, Sales for the Sales side (2026-12-21). The SaaS Admin sets them (website: Platform Settings >
+// Design System, GET /portal-themes), so the app reads them instead of having its own. The last ones
+// seen are kept on the phone, so the app opens in the right colour before it has asked again.
 import * as SecureStore from "expo-secure-store";
 import { useEffect, useState } from "react";
 
 import { api } from "./api";
+import { useAuth } from "./auth";
 
-const KEY = "cargora.portalColour";
-const FALLBACK = "#3B4A6B";                    // the website's built-in Support colour
+type Portal = "support" | "sales";
+const KEY = "cargora.portalColour";            // the Support colour (kept under its old key)
+const KEY_SALES = "cargora.portalColour.sales";
+const FALLBACK: Record<Portal, string> = { support: "#3B4A6B", sales: "#C2410C" };   // the website's built-in ones
 const HEX = /^#[0-9a-fA-F]{6}$/;
 
-let current: string | null = null;
+const current: Record<Portal, string | null> = { support: null, sales: null };
 let asked = false;
-const listeners = new Set<(c: string) => void>();
+const listeners = new Set<() => void>();
 
-function set(c: string) {
-  if (!HEX.test(c) || c === current) return;
-  current = c;
-  SecureStore.setItemAsync(KEY, c).catch(() => undefined);
-  listeners.forEach((f) => f(c));
+function set(p: Portal, c: string) {
+  if (!HEX.test(c) || c === current[p]) return;
+  current[p] = c;
+  SecureStore.setItemAsync(p === "sales" ? KEY_SALES : KEY, c).catch(() => undefined);
+  listeners.forEach((f) => f());
 }
 
-/** enabled = false (not signed in yet): use the remembered colour, do not ask the server. */
+/** The colour of the side showing now (useAuth().mode). enabled = false (not signed in yet): use the
+ *  remembered colour, do not ask the server. */
 export function usePortalColour(enabled = true): string {
-  const [colour, setColour] = useState(current ?? FALLBACK);
+  const { mode } = useAuth();
+  const [, tick] = useState(0);
   useEffect(() => {
-    listeners.add(setColour);
-    if (!current) SecureStore.getItemAsync(KEY).then((v) => { if (v && !current) set(v); }).catch(() => undefined);
+    const f = () => tick((n) => n + 1);
+    listeners.add(f);
+    for (const p of ["support", "sales"] as Portal[]) {
+      if (!current[p]) SecureStore.getItemAsync(p === "sales" ? KEY_SALES : KEY)
+        .then((v) => { if (v && !current[p]) set(p, v); }).catch(() => undefined);
+    }
     if (enabled && !asked) {
       asked = true;
       api<{ themes: Record<string, string> }>("/portal-themes")
-        .then((t) => { if (t.themes?.support) set(t.themes.support); })
+        .then((t) => {
+          if (t.themes?.support) set("support", t.themes.support);
+          if (t.themes?.sales) set("sales", t.themes.sales);
+        })
         .catch(() => { asked = false; });          // try again next time a screen opens
     }
-    return () => { listeners.delete(setColour); };
+    return () => { listeners.delete(f); };
   }, [enabled]);
-  return colour;
+  return current[mode] ?? FALLBACK[mode];
 }
 
 /** A darker (amount < 0) or lighter (> 0) shade of a #rrggbb colour, as on the website. */
