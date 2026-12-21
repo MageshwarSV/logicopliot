@@ -14,7 +14,7 @@ import {
   num, useLoad, useSales,
 } from "./crm";
 
-const FILTER_KEYS = ["q", "stage", "owner", "city", "source", "stream", "created_from", "created_to"] as const;
+const FILTER_KEYS = ["q", "stage", "owner", "city", "source", "stream", "erp", "created_from", "created_to"] as const;
 
 export function LeadsPage() {
   const [params, setParams] = useSearchParams();
@@ -84,6 +84,13 @@ export function LeadsPage() {
             {S.STREAMS.map((s) => <option key={s} value={s}>{s}</option>)}
           </FilterSelect>
         </FilterField>
+        <FilterField label="ERP" width="w-40">
+          <FilterSelect value={filters.erp} onChange={(e) => set("erp", e.target.value)}>
+            <option value="">All</option>
+            <option value="none">Not known</option>
+            {(data?.erps ?? []).map((x) => <option key={x} value={x}>{x}</option>)}
+          </FilterSelect>
+        </FilterField>
         <FilterField label="Created from" width="w-40">
           <input type="date" value={filters.created_from} onChange={(e) => set("created_from", e.target.value)}
                  className="rounded-lg border border-slate-200 bg-white px-3 py-2 text-sm outline-none focus:border-brand-500" />
@@ -107,6 +114,7 @@ export function LeadsPage() {
               { header: "Contact", render: (l) => l.contact_name || "-" },
               { header: "Mobile", render: (l) => l.phone || "-" },
               { header: "City", render: (l) => l.city || "-" },
+              { header: "ERP", render: (l) => l.erp || "-" },
               { header: "Jobs / month", render: (l) => l.jobs_month ?? "-" },
               { header: "Shipment types", render: (l) => l.streams.length ? (
                 <div className="flex flex-wrap gap-1">{l.streams.map((s) => <span key={s} className="rounded-md bg-brand-50 px-1.5 py-0.5 text-xs font-medium text-brand-700">{s.replace("Import", "Imp").replace("Export", "Exp")}</span>)}</div>

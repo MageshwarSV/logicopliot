@@ -94,7 +94,7 @@ export interface Reports {
   expected_revenue: { total: number; leads: { lead_id: string; company: string; stage: Stage; owner_name: string; est_revenue: number; expected_close: string | null }[] };
   monthly: { month: string; leads: number; demos: number; won: number; revenue: number }[];
 }
-export interface LeadFilters { q?: string; stage?: string; owner?: string; city?: string; source?: string; stream?: string; created_from?: string; created_to?: string }
+export interface LeadFilters { q?: string; stage?: string; owner?: string; city?: string; source?: string; stream?: string; erp?: string; created_from?: string; created_to?: string }
 
 const base = "/sales";
 const d = <T,>(p: Promise<{ data: T }>) => p.then((r) => r.data);
@@ -105,7 +105,7 @@ export const setLevel = (userId: string, level: Level) => d(apiClient.put<{ team
 export const getDashboard = () => d(apiClient.get<Dashboard>(`${base}/dashboard`));
 
 export const listLeads = (p: LeadFilters = {}) =>
-  d(apiClient.get<{ leads: Lead[]; total: number; stages: Record<Stage, number>; cities: string[] }>(`${base}/leads`, { params: p }));
+  d(apiClient.get<{ leads: Lead[]; total: number; stages: Record<Stage, number>; cities: string[]; erps: string[] }>(`${base}/leads`, { params: p }));
 export const getLead = (id: string) => d(apiClient.get<LeadFull>(`${base}/leads/${id}`));
 export const addLead = (b: LeadIn) => d(apiClient.post<Lead>(`${base}/leads`, b));
 export const patchLead = (id: string, b: LeadPatch & { force?: boolean }) => d(apiClient.patch<LeadFull>(`${base}/leads/${id}`, b));
