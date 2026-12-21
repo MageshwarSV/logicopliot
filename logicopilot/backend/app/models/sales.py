@@ -36,10 +36,39 @@ SOURCES = ("reference", "website", "whatsapp", "linkedin", "cold_call", "event",
 BUSINESS_TYPES = ("cha", "customs_broker", "freight_forwarder", "logistics")
 LEVELS = ("admin", "manager", "executive")
 FOLLOWUP_KINDS = ("call", "whatsapp", "email", "meeting")
+# 2026-12-22 the after-call sheet: what happened on a call, and the next step (a lead always has one).
+CALL_RESULTS = ("spoke", "no_answer", "busy", "wrong_number", "not_interested")
+NEXT_STEPS = ("call", "demo", "meeting", "send_details", "wait")
+STEP_KIND = {"call": "call", "demo": "meeting", "meeting": "meeting", "send_details": "whatsapp", "wait": "call"}
+KIND_STEP = {"call": "call", "meeting": "meeting", "whatsapp": "send_details", "email": "send_details"}
 DEMO_OUTCOMES = ("very_interested", "interested", "another_demo", "technical_discussion", "not_interested", "no_show")
 LOST_REASONS = ("pricing", "existing_solution", "no_budget", "not_interested", "requirements_not_met", "no_response", "other")
 ONBOARDING = ("not_started", "in_progress", "live")
 STREAMS = ("Air Import", "Air Export", "Sea Import", "Sea Export")
+
+
+ERP_FITS = ("ready", "coming", "other")     # an ERP's fit; a lead's erp_fit also has "unknown" (no ERP given)
+
+
+class SalesErp(Base, UUIDPrimaryKeyMixin, TimestampMixin):
+    """The ERP list the Sales admin keeps (website Sales > ERP list, 2026-12-21): which ERP a customs broker
+    uses decides how fast Cargora goes live there. fit: ready (we file into it today) | coming | other.
+    aliases: other names people type ("Logi-Sys Pro", "Softlink" -> Live IMPEX). pitch / reference_customer /
+    golive_days: what the salesperson says (the app's Pitch tab)."""
+
+    __tablename__ = "sales_erps"
+
+    name: Mapped[str] = mapped_column(String(100), nullable=False, unique=True)
+    aliases: Mapped[list] = mapped_column(JSON, nullable=False, default=list)
+    fit: Mapped[str] = mapped_column(String(10), nullable=False, default="other")
+    pitch: Mapped[str] = mapped_column(Text, nullable=False, default="")
+    reference_customer: Mapped[str] = mapped_column(String(255), nullable=False, default="")
+    golive_days: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    # 2026-12-22 links the salesperson shares on WhatsApp from the app's Pitch tab
+    demo_url: Mapped[str] = mapped_column(String(500), nullable=False, default="")
+    brochure_url: Mapped[str] = mapped_column(String(500), nullable=False, default="")
+    sort_order: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    updated_by_name: Mapped[str] = mapped_column(String(255), nullable=False, default="")
 
 
 class SalesLead(Base, UUIDPrimaryKeyMixin, TimestampMixin):
@@ -70,7 +99,12 @@ class SalesLead(Base, UUIDPrimaryKeyMixin, TimestampMixin):
     streams: Mapped[dict] = mapped_column(JSON, nullable=False, default=dict)   # {"Air Import": true, ...} = does this work
     jobs_month: Mapped[int | None] = mapped_column(Integer, nullable=True)        # total jobs a month, all streams together
     erp: Mapped[str] = mapped_column(String(100), nullable=False, default="")
+    # 2026-12-21 the ERP list (SalesErp): set on every save from `erp` by name or alias (app/core/sales_erp.py).
+    # erp_fit: ready | coming | other (typed, not in the list) | unknown (blank) - the "ERP fit" filter.
+    erp_id: Mapped[str | None] = mapped_column(String(36), nullable=True, index=True)
+    erp_fit: Mapped[str] = mapped_column(String(10), nullable=False, default="unknown", index=True)
     data_entry_staff: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    branches: Mapped[int | None] = mapped_column(Integer, nullable=True)                 # 2026-12-22 offices they run
     decision_maker: Mapped[str] = mapped_column(String(255), nullable=False, default="")
     interest: Mapped[str] = mapped_column(String(10), nullable=False, default="")       # hot | warm | cold
     next_action_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True, index=True)
@@ -90,8 +124,29 @@ class SalesLead(Base, UUIDPrimaryKeyMixin, TimestampMixin):
     lost_competitor: Mapped[str] = mapped_column(String(255), nullable=False, default="")
     lost_remarks: Mapped[str] = mapped_column(Text, nullable=False, default="")
     no_followup_reason: Mapped[str] = mapped_column(String(500), nullable=False, default="")   # an open lead with nothing planned: why
+    # 2026-12-22 next step (next_action_at is its time - the earliest open follow-up), last real contact,
+    # and calls in a row with no answer (3+ = try WhatsApp). Set by the after-call sheet and follow-ups.
+    next_step_type: Mapped[str] = mapped_column(String(20), nullable=False, default="")       # NEXT_STEPS
+    last_contact_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True, index=True)
+    no_answer_count: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    stage_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)   # 2026-12-22 entered this stage (Pipeline: days in stage)
     created_by_id: Mapped[str | None] = mapped_column(String(36), nullable=True)
     updated_by_name: Mapped[str] = mapped_column(String(255), nullable=False, default="")
+
+
+class SalesContact(Base, UUIDPrimaryKeyMixin, TimestampMixin):
+    """The people at a lead (2026-12-22) - RCI has five. One may be the decision maker (copied to the lead's
+    decision_maker). The lead's own contact_name / phone stay the main contact the website shows."""
+
+    __tablename__ = "sales_contacts"
+
+    lead_id: Mapped[str] = mapped_column(String(36), nullable=False, index=True)
+    name: Mapped[str] = mapped_column(String(255), nullable=False)
+    role: Mapped[str] = mapped_column(String(100), nullable=False, default="")
+    phone: Mapped[str] = mapped_column(String(50), nullable=False, default="")
+    email: Mapped[str] = mapped_column(String(255), nullable=False, default="")
+    is_decision_maker: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
+    added_by_name: Mapped[str] = mapped_column(String(255), nullable=False, default="")
 
 
 class SalesActivity(Base, UUIDPrimaryKeyMixin, TimestampMixin):
@@ -207,6 +262,7 @@ class SalesFollowUp(Base, UUIDPrimaryKeyMixin, TimestampMixin):
 
     lead_id: Mapped[str] = mapped_column(String(36), ForeignKey("sales_leads.id", ondelete="CASCADE"), nullable=False, index=True)
     kind: Mapped[str] = mapped_column(String(20), nullable=False, default="call")         # FOLLOWUP_KINDS
+    step: Mapped[str] = mapped_column(String(20), nullable=False, default="")             # NEXT_STEPS ("" = from kind)
     due_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, index=True)
     owner_id: Mapped[str | None] = mapped_column(String(36), nullable=True, index=True)
     owner_name: Mapped[str] = mapped_column(String(255), nullable=False, default="")

@@ -3,7 +3,7 @@
  * (app/api/v1/sales.py); the menu only hides what a level cannot use. */
 import { type FormEvent, useEffect, useState } from "react";
 import { NavLink, Navigate, Route, Routes, useLocation, useNavigate } from "react-router-dom";
-import { BarChart3, Bell, Building2, CalendarDays, Filter, LayoutDashboard, ListChecks, Search, Shield, Upload, Users } from "lucide-react";
+import { BarChart3, Bell, Building2, CalendarDays, Filter, LayoutDashboard, ListChecks, Search, Server, Shield, Upload, Users } from "lucide-react";
 import { useAuth } from "../../auth/useAuth";
 import { AppShell } from "../../components/AppShell";
 import { sideHead, sideLink } from "../../components/sideNav";
@@ -15,6 +15,7 @@ import { PipelinePage } from "./PipelinePage";
 import { DemosPage, FollowUpsPage } from "./FollowUpsPage";
 import { CustomersPage, ReportsPage, TeamPage } from "./CustomersPage";
 import { ImportPage, NotificationsPage } from "./ImportPage";
+import { ErpsPage } from "./ErpsPage";
 import * as Pwa from "./salesPwa";
 
 const PAGES: { to: string; label: string; title?: string; Icon: typeof LayoutDashboard; sub: string }[] = [
@@ -29,6 +30,7 @@ const PAGES: { to: string; label: string; title?: string; Icon: typeof LayoutDas
 const MORE: typeof PAGES = [
   { to: "/sales/import", label: "Import leads", Icon: Upload, sub: "Collecting agent, the Customs licence list, a pasted list" },
   { to: "/sales/notifications", label: "App & notifications", Icon: Bell, sub: "Install the phone app and turn on reminders" },
+  { to: "/sales/erps", label: "ERP list", Icon: Server, sub: "The ERPs our leads use and their ERP fit - Ready ones are called first" },
   { to: "/sales/team", label: "Team", Icon: Shield, sub: "Who is Admin, Sales Manager or Sales Executive" },
 ];
 
@@ -95,6 +97,7 @@ function Shell() {
         <Route path="customers" element={<CustomersPage />} />
         <Route path="reports" element={<ReportsPage />} />
         <Route path="team" element={<TeamPage />} />
+        <Route path="erps" element={<ErpsPage />} />
         <Route path="import" element={<ImportPage />} />
         <Route path="notifications" element={<NotificationsPage />} />
         <Route path="*" element={<Navigate to="/sales" replace />} />

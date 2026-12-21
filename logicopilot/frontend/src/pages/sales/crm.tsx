@@ -105,17 +105,53 @@ export function useLoad<T>(fn: () => Promise<T>, deps: unknown[] = []) {
 
 // ------------------------------------------------------------------ who am I, the team
 
-interface SalesCtx { me: S.Me | null; team: S.Member[]; reloadTeam: () => void }
-const Ctx = createContext<SalesCtx>({ me: null, team: [], reloadTeam: () => {} });
+interface SalesCtx { me: S.Me | null; team: S.Member[]; reloadTeam: () => void; erps: S.SalesErp[]; reloadErps: () => void }
+const Ctx = createContext<SalesCtx>({ me: null, team: [], reloadTeam: () => {}, erps: [], reloadErps: () => {} });
 
 export function SalesProvider({ children }: { children: ReactNode }) {
   const [me, setMe] = useState<S.Me | null>(null);
   const [team, setTeam] = useState<S.Member[]>([]);
+  const [erps, setErps] = useState<S.SalesErp[]>([]);
   const reloadTeam = useCallback(() => { S.getTeam().then(setTeam).catch(() => {}); }, []);
-  useEffect(() => { S.getMe().then(setMe).catch(() => {}); reloadTeam(); }, [reloadTeam]);
-  return <Ctx.Provider value={{ me, team, reloadTeam }}>{children}</Ctx.Provider>;
+  const reloadErps = useCallback(() => { S.listErps().then(setErps).catch(() => {}); }, []);
+  useEffect(() => { S.getMe().then(setMe).catch(() => {}); reloadTeam(); reloadErps(); }, [reloadTeam, reloadErps]);
+  return <Ctx.Provider value={{ me, team, reloadTeam, erps, reloadErps }}>{children}</Ctx.Provider>;
 }
 export const useSales = () => useContext(Ctx);
+
+// ------------------------------------------------------------------ ERP fit (2026-12-21)
+
+export const FIT_LABEL: Record<S.ErpFit, string> = { ready: "Ready", coming: "Coming", other: "Other", unknown: "Unknown" };
+const FIT_TONE: Record<S.ErpFit, Tone> = { ready: "emerald", coming: "amber", other: "slate", unknown: "slate" };
+
+/** A lead's ERP, coloured by its ERP fit (green Ready, amber Coming, grey Other / not known). */
+export function ErpPill({ erp, fit }: { erp: string; fit: S.ErpFit }) {
+  if (!erp) return <span className="text-slate-400">Not known</span>;
+  return <Pill tone={FIT_TONE[fit] ?? "slate"}>{erp}</Pill>;
+}
+
+const OTHER = "__other";
+/** The ERP picker: one of the ERP list (admin keeps it in Sales > ERP list), "Not known", or Other with a typed name.
+ *  The value stays text - the server files it under the list by name or alias. */
+export function ErpPicker({ value, onChange, label = "Current ERP" }: { value: string; onChange: (v: string) => void; label?: string }) {
+  const { erps } = useSales();
+  const listed = erps.find((e) => e.name.toLowerCase() === value.trim().toLowerCase());
+  const [typing, setTyping] = useState(!!value.trim() && !listed);
+  useEffect(() => { if (value.trim() && erps.length && !listed) setTyping(true); }, [value, erps.length, listed]);
+  const sel = typing ? OTHER : listed?.name ?? "";
+  return (
+    <div className="flex flex-col gap-1.5">
+      <label className="text-sm font-medium text-slate-700">{label}</label>
+      <select className={field} value={sel} aria-label={label}
+        onChange={(e) => { const v = e.target.value; if (v === OTHER) { setTyping(true); onChange(""); } else { setTyping(false); onChange(v); } }}>
+        <option value="">Not known</option>
+        {erps.map((e) => <option key={e.id} value={e.name}>{e.name} - {FIT_LABEL[e.fit]}</option>)}
+        <option value={OTHER}>Other (type it)</option>
+      </select>
+      {typing && <input className={field} value={value} onChange={(e) => onChange(e.target.value)} placeholder="The ERP's name" aria-label="Other ERP" />}
+    </div>
+  );
+}
 
 // ------------------------------------------------------------------ small form parts
 

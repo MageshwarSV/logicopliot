@@ -6,7 +6,7 @@ import { Button } from "../../components/ui/Button";
 import { Input, Select } from "../../components/ui/Input";
 import { Modal } from "../../components/ui/Modal";
 import {
-  ErrorText, KIND_LABEL, LOST_LABEL, OUTCOME_LABEL, PLAN_LABEL, StreamPicker, TextArea, apiError, isoToIstInput, istInput, istToIso,
+  ErpPicker, ErrorText, KIND_LABEL, LOST_LABEL, OUTCOME_LABEL, PLAN_LABEL, StreamPicker, TextArea, apiError, isoToIstInput, istInput, istToIso,
   num, rupees, todayIst, useSales,
 } from "./crm";
 
@@ -150,7 +150,7 @@ export function DemoModal({ lead, demo, onClose, onDone }: { lead: Pick<S.Lead, 
           <Input label={f.demo_type === "online" ? "Meeting link" : "Place"} value={f.place} onChange={(e) => setF({ ...f, place: e.target.value })} />
           <div className="sm:col-span-2"><Input label="Attendees" value={f.attendees} onChange={(e) => setF({ ...f, attendees: e.target.value })} placeholder="Mr. Kumar (MD), Priya (operations)" /></div>
           <div className="sm:col-span-2"><StreamPicker label="Shipment types to demonstrate" value={f.streams} onChange={(streams) => setF({ ...f, streams })} /></div>
-          <Input label="Current ERP" value={f.erp} onChange={(e) => setF({ ...f, erp: e.target.value })} />
+          <ErpPicker value={f.erp} onChange={(erp) => setF({ ...f, erp })} />
           <Input label="Estimated monthly jobs" value={f.jobs_month} inputMode="numeric" onChange={(e) => setF({ ...f, jobs_month: e.target.value })} />
           <TextArea label="Current manual process" value={f.manual_process} onChange={(e) => setF({ ...f, manual_process: e.target.value })} />
           <TextArea label="Customer pain points" value={f.pain_points} onChange={(e) => setF({ ...f, pain_points: e.target.value })} />
