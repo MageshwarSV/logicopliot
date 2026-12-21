@@ -7,7 +7,7 @@ import { Stack, router, useLocalSearchParams } from "expo-router";
 import { useState } from "react";
 import { Alert, Linking, Pressable, RefreshControl, ScrollView, Text, TextInput, View } from "react-native";
 
-import { api } from "../../../lib/api";
+import { ApiError, api } from "../../../lib/api";
 import {
   FIT_LABEL, INTEREST_LABEL, INTEREST_TONE, KIND_LABEL, LOST_REASONS, OPEN_STAGES, SOURCE_LABEL, STAGE_LABEL, STAGE_TONE,
   STEP_LABEL, callLead, isPast, openMap, whatsapp, type Contact, type LeadFull, type Stage,
@@ -352,17 +352,46 @@ function MoreSheet({ l, busy, onClose, run }: SheetProps) {
 function EditSheet({ l, busy, onClose, run }: SheetProps) {
   const num = (n: number | null) => (n == null ? "" : String(n));
   const [f, setF] = useState({
-    website: l.website, area: l.area, city: l.city, address: l.address, alt_phone: l.alt_phone, email: l.email,
+    company: l.company, phone: l.phone, contact_name: l.contact_name, contact_role: l.contact_role, website: l.website, area: l.area, city: l.city, address: l.address, alt_phone: l.alt_phone, email: l.email,
     jobs_month: num(l.jobs_month), data_entry_staff: num(l.data_entry_staff), branches: num(l.branches),
     interest: l.interest as string, source: l.source, referred_by: l.referred_by, notes: l.notes,
   });
   const set = (k: keyof typeof f) => (v: string) => setF((x) => ({ ...x, [k]: v }));
   const toNum = (v: string) => (v.trim() ? Number(v.replace(/\D/g, "")) || 0 : null);
-  const save = () => void run(() => api(`/sales/leads/${l.id}`, { method: "PATCH", body: {
-    ...f, jobs_month: toNum(f.jobs_month), data_entry_staff: toNum(f.data_entry_staff), branches: toNum(f.branches),
-  } }));
+  const [err, setErr] = useState<string | null>(null);
+  // company / mobile only when changed: the server checks them against the other leads (409 = looks like one we have)
+  const save = async (force = false) => {
+    setErr(null);
+    if (!f.company.trim()) { setErr("Give the company name."); return; }
+    if (f.phone.replace(/\D/g, "").length < 10) { setErr("Give a 10-digit mobile number."); return; }
+    const { company, phone, ...rest } = f;
+    const body = {
+      ...rest, jobs_month: toNum(f.jobs_month), data_entry_staff: toNum(f.data_entry_staff), branches: toNum(f.branches),
+      ...(company.trim() !== l.company ? { company: company.trim() } : {}), ...(phone.trim() !== l.phone ? { phone: phone.trim() } : {}),
+      force,
+    };
+    let dup = false;
+    const ok = await run(async () => {
+      try { await api(`/sales/leads/${l.id}`, { method: "PATCH", body }); }
+      catch (e) {
+        if (e instanceof ApiError && e.status === 409) { dup = true; return; }
+        setErr((e as Error).message);
+        throw e;
+      }
+    }, false);                                            // the sheet stays open until it is saved
+    if (ok && !dup) onClose();
+    if (dup) {
+      Alert.alert("Looks like a lead we have", "Another lead has this company name or mobile. Save anyway?", [
+        { text: "Cancel", style: "cancel" }, { text: "Save anyway", onPress: () => void save(true) },
+      ]);
+    }
+  };
   return (
-    <Sheet open title="Edit company" onClose={onClose}>
+    <Sheet open title="Edit lead" onClose={onClose}>
+      <Field label="Company" required value={f.company} onChangeText={set("company")} />
+      <Field label="Mobile" required value={f.phone} onChangeText={set("phone")} keyboardType="phone-pad" />
+      <Field label="Contact person" value={f.contact_name} onChangeText={set("contact_name")} />
+      <Field label="Designation" value={f.contact_role} onChangeText={set("contact_role")} />
       <Label text="Interest" />
       <View style={[s.row, { flexWrap: "wrap", marginBottom: 12 }]}>
         {(["hot", "warm", "cold"] as const).map((k) => (
@@ -386,7 +415,8 @@ function EditSheet({ l, busy, onClose, run }: SheetProps) {
       <Field label="Other phone" value={f.alt_phone} onChangeText={set("alt_phone")} keyboardType="phone-pad" />
       <Field label="Website" value={f.website} onChangeText={set("website")} autoCapitalize="none" />
       <Field label="Notes" value={f.notes} onChangeText={set("notes")} multiline />
-      <View style={s.row}><Button icon="checkmark" label="Save" onPress={save} busy={busy} /></View>
+      <ErrorLine text={err} />
+      <View style={s.row}><Button icon="checkmark" label="Save" onPress={() => void save()} busy={busy} /></View>
     </Sheet>
   );
 }
