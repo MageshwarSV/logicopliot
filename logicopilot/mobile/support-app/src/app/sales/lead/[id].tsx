@@ -5,7 +5,7 @@ import { useState } from "react";
 import { Alert, Linking, RefreshControl, ScrollView, Text, View } from "react-native";
 
 import { api } from "../../../lib/api";
-import { KIND_LABEL, OPEN_STAGES, STAGE_LABEL, STAGE_TONE, call, whatsapp, type LeadFull, type Stage } from "../../../lib/sales";
+import { KIND_LABEL, OPEN_STAGES, STAGE_LABEL, STAGE_TONE, STEP_LABEL, callLead, whatsapp, type LeadFull, type Stage } from "../../../lib/sales";
 import { agoOrIn } from "../../../lib/salesUi";
 import { Button, Card, Chip, ErrorLine, Label, Section, T, Timeline, s, useColors, when } from "../../../lib/ui";
 import { useLoad } from "../../../lib/useLoad";
@@ -53,19 +53,19 @@ export default function LeadScreen() {
               {l.owner_name ? <Chip icon="person" label={l.owner_name} /> : null}
             </View>
             <View style={[s.row, { marginTop: 16 }]}>
-              <Button kind="secondary" icon="call" label="Call" onPress={() => call(l.phone)} disabled={!l.phone} />
+              <Button kind="secondary" icon="call" label="Call" onPress={() => callLead(l.id, l.phone, nf && new Date(nf.due_at).getTime() <= Date.now() ? nf.id : undefined)} disabled={!l.phone} />
               <Button kind="secondary" icon="logo-whatsapp" label="WhatsApp" onPress={() => whatsapp(l.phone)} disabled={!l.phone} />
             </View>
             <View style={[s.row, { marginTop: 8 }]}>
-              <Button icon="create" label="Log what happened" onPress={() => router.push(`/sales/log/${l.id}`)} disabled={!open} />
+              <Button icon="create" label="Log" onPress={() => router.push(`/sales/log/${l.id}`)} disabled={!open} />
             </View>
           </Card>
 
           {nf ? (
             <Card tone={new Date(nf.due_at).getTime() < Date.now() ? "amber" : undefined}>
-              <Label text="Next follow-up" />
+              <Label text="Next step" />
               <Text style={{ color: c.text, fontSize: T.title, fontWeight: "700" }}>
-                {KIND_LABEL[nf.kind] ?? nf.kind} · {when(nf.due_at)} ({agoOrIn(nf.due_at)})
+                {STEP_LABEL[nf.step] ?? KIND_LABEL[nf.kind] ?? nf.kind} · {when(nf.due_at)} ({agoOrIn(nf.due_at)})
               </Text>
               {nf.note ? <Text style={{ color: c.sub, fontSize: T.body, marginTop: 4 }}>{nf.note}</Text> : null}
               <View style={[s.row, { marginTop: 12 }]}>
@@ -74,7 +74,7 @@ export default function LeadScreen() {
             </Card>
           ) : open ? (
             <Card tone="amber">
-              <Text style={{ color: c.text, fontSize: T.body }}>No follow-up planned{l.no_followup_reason ? `: ${l.no_followup_reason}` : "."}</Text>
+              <Text style={{ color: c.text, fontSize: T.body }}>No next step{l.no_followup_reason ? `: ${l.no_followup_reason}` : "."}</Text>
             </Card>
           ) : null}
 

@@ -36,6 +36,11 @@ SOURCES = ("reference", "website", "whatsapp", "linkedin", "cold_call", "event",
 BUSINESS_TYPES = ("cha", "customs_broker", "freight_forwarder", "logistics")
 LEVELS = ("admin", "manager", "executive")
 FOLLOWUP_KINDS = ("call", "whatsapp", "email", "meeting")
+# 2026-12-22 the after-call sheet: what happened on a call, and the next step (a lead always has one).
+CALL_RESULTS = ("spoke", "no_answer", "busy", "wrong_number", "not_interested")
+NEXT_STEPS = ("call", "demo", "meeting", "send_details", "wait")
+STEP_KIND = {"call": "call", "demo": "meeting", "meeting": "meeting", "send_details": "whatsapp", "wait": "call"}
+KIND_STEP = {"call": "call", "meeting": "meeting", "whatsapp": "send_details", "email": "send_details"}
 DEMO_OUTCOMES = ("very_interested", "interested", "another_demo", "technical_discussion", "not_interested", "no_show")
 LOST_REASONS = ("pricing", "existing_solution", "no_budget", "not_interested", "requirements_not_met", "no_response", "other")
 ONBOARDING = ("not_started", "in_progress", "live")
@@ -115,6 +120,11 @@ class SalesLead(Base, UUIDPrimaryKeyMixin, TimestampMixin):
     lost_competitor: Mapped[str] = mapped_column(String(255), nullable=False, default="")
     lost_remarks: Mapped[str] = mapped_column(Text, nullable=False, default="")
     no_followup_reason: Mapped[str] = mapped_column(String(500), nullable=False, default="")   # an open lead with nothing planned: why
+    # 2026-12-22 next step (next_action_at is its time - the earliest open follow-up), last real contact,
+    # and calls in a row with no answer (3+ = try WhatsApp). Set by the after-call sheet and follow-ups.
+    next_step_type: Mapped[str] = mapped_column(String(20), nullable=False, default="")       # NEXT_STEPS
+    last_contact_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True, index=True)
+    no_answer_count: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
     created_by_id: Mapped[str | None] = mapped_column(String(36), nullable=True)
     updated_by_name: Mapped[str] = mapped_column(String(255), nullable=False, default="")
 
@@ -232,6 +242,7 @@ class SalesFollowUp(Base, UUIDPrimaryKeyMixin, TimestampMixin):
 
     lead_id: Mapped[str] = mapped_column(String(36), ForeignKey("sales_leads.id", ondelete="CASCADE"), nullable=False, index=True)
     kind: Mapped[str] = mapped_column(String(20), nullable=False, default="call")         # FOLLOWUP_KINDS
+    step: Mapped[str] = mapped_column(String(20), nullable=False, default="")             # NEXT_STEPS ("" = from kind)
     due_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, index=True)
     owner_id: Mapped[str | None] = mapped_column(String(36), nullable=True, index=True)
     owner_name: Mapped[str] = mapped_column(String(255), nullable=False, default="")

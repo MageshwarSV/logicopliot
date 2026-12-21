@@ -6,7 +6,7 @@ import { Linking, Pressable, RefreshControl, ScrollView, Text, View } from "reac
 
 import { BUILD_LABEL } from "../../lib/api";
 import { useAuth } from "../../lib/auth";
-import { KIND_ICON, KIND_LABEL, call, whatsapp, type FollowUp, type FollowUpList } from "../../lib/sales";
+import { STEP_ICON, STEP_LABEL, callLead, whatsapp, type FollowUp, type FollowUpList } from "../../lib/sales";
 import { Band, agoOrIn, openLead } from "../../lib/salesUi";
 import { Button, Card, Empty, ErrorLine, Icon, Section, T, s, useColors, when } from "../../lib/ui";
 import { useLoad } from "../../lib/useLoad";
@@ -29,9 +29,9 @@ function FollowUpCard({ f }: { f: FollowUp }) {
     <Card tone={late ? "amber" : undefined} onPress={() => openLead(f.lead_id)}>
       <View style={[s.row, { justifyContent: "space-between" }]}>
         <View style={s.row}>
-          <Icon name={KIND_ICON[f.kind] ?? "call"} size={16} color={late ? c.amber : c.brand} />
+          <Icon name={STEP_ICON[f.step] ?? "call"} size={16} color={late ? c.amber : c.brand} />
           <Text style={{ color: late ? c.amber : c.brand, fontSize: T.caption, fontWeight: "700" }}>
-            {KIND_LABEL[f.kind] ?? f.kind} · {late ? `late, ${agoOrIn(f.due_at)}` : when(f.due_at)}
+            {STEP_LABEL[f.step] ?? f.kind} · {late ? `late, ${agoOrIn(f.due_at)}` : when(f.due_at)}
           </Text>
         </View>
       </View>
@@ -42,7 +42,7 @@ function FollowUpCard({ f }: { f: FollowUp }) {
         </Text>
       ) : null}
       <View style={[s.row, { marginTop: 12 }]}>
-        <Button kind="secondary" icon="call" label="Call" onPress={() => call(f.phone ?? "")} disabled={!f.phone} />
+        <Button kind="secondary" icon="call" label="Call" onPress={() => callLead(f.lead_id, f.phone ?? "", f.id)} disabled={!f.phone} />
         <Button kind="secondary" icon="logo-whatsapp" label="WhatsApp" onPress={() => whatsapp(f.phone ?? "")} disabled={!f.phone} />
         <Button icon="checkmark" label="Done" onPress={() => router.push(`/sales/log/${f.lead_id}?fu=${f.id}`)} />
       </View>

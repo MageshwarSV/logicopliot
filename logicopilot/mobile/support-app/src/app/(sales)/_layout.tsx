@@ -6,6 +6,7 @@ import { type ColorValue, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 import { shade, usePortalColour } from "../../lib/portalColour";
+import { useAfterCall } from "../../lib/salesUi";
 import { type IconName, T, useColors } from "../../lib/ui";
 
 const icon = (on: IconName, off: IconName) =>
@@ -20,6 +21,7 @@ export default function SalesTabs() {
   const c = useColors();
   const portal = usePortalColour();
   const insets = useSafeAreaInsets();
+  useAfterCall();                       // back from a call made in the app: the after-call sheet opens
   return (
     <Tabs
       screenOptions={{

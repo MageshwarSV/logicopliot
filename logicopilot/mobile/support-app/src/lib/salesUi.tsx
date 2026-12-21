@@ -2,13 +2,15 @@
 // Sales switch), a labelled text field, and the lead picker the Log tab opens.
 import { router } from "expo-router";
 import { ReactNode, useEffect, useState } from "react";
-import { FlatList, Image, Pressable, RefreshControl, Text, TextInput, View, type TextInputProps } from "react-native";
+import { AppState, FlatList, Image, Pressable, RefreshControl, Text, TextInput, View, type TextInputProps } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 import { useAuth } from "./auth";
 import { shade, usePortalColour } from "./portalColour";
-import { FIT_LABEL, FIT_TONE, STAGE_LABEL, STAGE_TONE, type ErpFit, type Lead, type LeadList, type SalesErp } from "./sales";
-import { Card, Chip, Empty, ErrorLine, Icon, T, agoIso, s, useColors } from "./ui";
+import {
+  FIT_LABEL, FIT_TONE, NEXT_STEPS, STAGE_LABEL, STAGE_TONE, STEP_ICON, STEP_LABEL, dayAt, takeEndedCall,
+  type ErpFit, type NextStep, type Lead, type LeadList, type SalesErp } from "./sales";
+import { Card, Chip, Empty, ErrorLine, Icon, T, agoIso, s, useColors, when as whenText } from "./ui";
 import { useLoad } from "./useLoad";
 
 /** The other side of the app, for the Super Admin only. */
@@ -160,3 +162,68 @@ export function LeadPicker({ header, onPick }: { header?: ReactNode; onPick: (l:
 }
 
 export const openLead = (id: string) => router.push(`/sales/lead/${id}`);
+
+/** The next step and when - a lead always has one. Quick days (Today evening, Tomorrow, In 3 days, Next week)
+ *  or "Pick a day" (the next two weeks) with a time. `when` is ISO, "" until picked. */
+export type NextPick = { step: NextStep | ""; when: string };
+const QUICK: { key: string; label: string; days: number; hour: number }[] = [
+  { key: "today", label: "Today 6 PM", days: 0, hour: 18 }, { key: "tomorrow", label: "Tomorrow", days: 1, hour: 11 },
+  { key: "3days", label: "In 3 days", days: 3, hour: 11 }, { key: "week", label: "Next week", days: 7, hour: 11 },
+];
+const HOURS = [10, 12, 15, 18];
+const hourLabel = (h: number) => `${h > 12 ? h - 12 : h} ${h >= 12 ? "PM" : "AM"}`;
+function dayLabel(days: number): string {
+  const d = new Date(Date.now() + days * 86400000);
+  return d.toLocaleDateString("en-IN", { timeZone: "Asia/Kolkata", weekday: "short", day: "numeric" });
+}
+
+export function NextStepPicker({ value, onChange, title = "Next step" }: { value: NextPick; onChange: (v: NextPick) => void; title?: string }) {
+  const c = useColors();
+  const [quick, setQuick] = useState<string>("");
+  const [day, setDay] = useState<number | null>(null);
+  const [hour, setHour] = useState(11);
+  useEffect(() => { if (!value.when) { setQuick(""); setDay(null); } }, [value.when]);   // the form was cleared
+  const pickQuick = (q: (typeof QUICK)[number]) => { setQuick(q.key); setDay(null); onChange({ ...value, when: dayAt(q.days, q.hour) }); };
+  const pickDay = (d: number, h = hour) => { setQuick("pick"); setDay(d); setHour(h); onChange({ ...value, when: dayAt(d, h) }); };
+  const head = (t: string) => <Text style={{ color: c.sub, fontSize: T.caption, fontWeight: "700", marginBottom: 4 }}>{t}</Text>;
+  return (
+    <View style={{ marginBottom: 12 }}>
+      {head(`${title.toUpperCase()} *`)}
+      <View style={[s.row, { flexWrap: "wrap", marginBottom: 12 }]}>
+        {NEXT_STEPS.map((k) => (
+          <Chip key={k} tone="brand" icon={STEP_ICON[k]} active={value.step === k} label={STEP_LABEL[k]} onPress={() => onChange({ ...value, step: k })} />
+        ))}
+      </View>
+      {head("WHEN *")}
+      <View style={[s.row, { flexWrap: "wrap" }]}>
+        {QUICK.map((q) => <Chip key={q.key} tone="brand" active={quick === q.key} label={q.label} onPress={() => pickQuick(q)} />)}
+        <Chip tone="brand" icon="calendar-outline" active={quick === "pick"} label="Pick a day" onPress={() => pickDay(day ?? 1)} />
+      </View>
+      {quick === "pick" ? (
+        <>
+          <View style={[s.row, { flexWrap: "wrap", marginTop: 8 }]}>
+            {Array.from({ length: 14 }, (_, i) => i + 1).map((d) => (
+              <Chip key={d} tone="brand" active={day === d} label={dayLabel(d)} onPress={() => pickDay(d)} />
+            ))}
+          </View>
+          <View style={[s.row, { flexWrap: "wrap", marginTop: 8 }]}>
+            {HOURS.map((h) => <Chip key={h} tone="brand" icon="time-outline" active={hour === h} label={hourLabel(h)} onPress={() => pickDay(day ?? 1, h)} />)}
+          </View>
+        </>
+      ) : null}
+      {value.when ? <Text style={{ color: c.sub, fontSize: T.caption, marginTop: 8 }}>{whenText(value.when)}</Text> : null}
+    </View>
+  );
+}
+
+/** After a call made from the app (callLead): when the person comes back, open the after-call sheet. Mount once. */
+export function useAfterCall() {
+  useEffect(() => {
+    const sub = AppState.addEventListener("change", (st) => {
+      if (st !== "active") return;
+      const ended = takeEndedCall();
+      if (ended) router.push(`/sales/log/${ended.leadId}?call=1&secs=${ended.secs}${ended.fu ? `&fu=${ended.fu}` : ""}`);
+    });
+    return () => sub.remove();
+  }, []);
+}

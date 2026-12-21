@@ -15,6 +15,7 @@ Levels are enforced here, on every call - never only on the screen.
   GET  /sales/leads, POST /sales/leads    the list (filters) / add a lead (a likely duplicate is a 409 unless force)
   GET|PATCH /sales/leads/{id}             one lead with activities, demos, follow-ups, proposals, customer
   POST /sales/leads/{id}/activity         a call / WhatsApp / email / meeting / note happened
+  POST /sales/leads/{id}/after-call       the phone app's after-call sheet: what happened + next step (required)
   POST /sales/leads/{id}/stage            move along the pipeline (not won / lost)
   POST /sales/leads/{id}/won | lost       close it (won: the deal -> a SalesCustomer; lost: a reason)
   POST /sales/leads/{id}/reopen           a lost lead back to Contacted (manager / admin)
@@ -42,7 +43,7 @@ from sqlalchemy.orm import Session, sessionmaker
 from app.core.deps import get_db, require_role
 from app.core import sales_collector, sales_push
 from app.core.config import get_settings
-from app.models.sales import (BUSINESS_TYPES, DEMO_OUTCOMES, FOLLOWUP_KINDS, LEVELS, LOST_REASONS, ONBOARDING, OPEN_STAGES, ACTIVE_STAGES,
+from app.models.sales import (CALL_RESULTS, KIND_STEP, NEXT_STEPS, STEP_KIND, BUSINESS_TYPES, DEMO_OUTCOMES, FOLLOWUP_KINDS, LEVELS, LOST_REASONS, ONBOARDING, OPEN_STAGES, ACTIVE_STAGES,
                               ERP_FITS, SOURCES, STAGES, STREAMS, SalesActivity, SalesAppointment, SalesCollectRun, SalesCustomer,
                               SalesErp, SalesFollowUp, SalesLead, SalesMember, SalesProposal, SalesPushSubscription)
 from app.core import sales_erp
@@ -265,20 +266,21 @@ def _sync_next(db: Session, lead: SalesLead) -> None:
     nxt = (db.query(SalesFollowUp).filter(SalesFollowUp.lead_id == lead.id, SalesFollowUp.status == "open")
            .order_by(SalesFollowUp.due_at).first())
     if nxt is None:
-        lead.next_action_at, lead.next_action_note = None, ""
+        lead.next_action_at, lead.next_action_note, lead.next_step_type = None, "", ""
     else:
         lead.next_action_at, lead.next_action_note = nxt.due_at, (nxt.note or nxt.kind)[:500]
+        lead.next_step_type = nxt.step or KIND_STEP.get(nxt.kind, "call")
         lead.no_followup_reason = ""
 
 
 def add_followup(db: Session, lead: SalesLead, by: User | None, kind: str, due_at: datetime, note: str = "",
-                 owner: User | None = None) -> SalesFollowUp:
+                 owner: User | None = None, step: str = "") -> SalesFollowUp:
     """Plan a contact. The owner is the given person, else the lead's owner (none = whoever takes the lead)."""
     if kind not in FOLLOWUP_KINDS:
         raise HTTPException(status_code=400, detail="A follow-up is a call, WhatsApp, email or meeting.")
     oid, oname = (owner.id, _name(owner)) if owner else (lead.owner_id, lead.owner_name or "")
     f = SalesFollowUp(lead_id=lead.id, kind=kind, due_at=due_at, owner_id=oid, owner_name=oname, note=note.strip()[:2000],
-                      created_by_name=_name(by) if by else "Website")
+                      created_by_name=_name(by) if by else "Website", step=step if step in NEXT_STEPS else "")
     db.add(f)
     _sync_next(db, lead)
     return f
@@ -296,7 +298,7 @@ def _next_open(db: Session, lead_ids: list[str]) -> dict[str, SalesFollowUp]:
 
 def followup_out(f: SalesFollowUp, lead: SalesLead | None = None) -> dict:
     out = {"id": f.id, "lead_id": f.lead_id, "kind": f.kind, "due_at": _iso(f.due_at), "owner_id": f.owner_id,
-           "owner_name": f.owner_name, "note": f.note, "status": f.status, "outcome": f.outcome,
+           "owner_name": f.owner_name, "note": f.note, "step": f.step or KIND_STEP.get(f.kind, "call"), "status": f.status, "outcome": f.outcome,
            "next_action": f.next_action, "done_at": _iso(f.done_at), "done_by_name": f.done_by_name,
            "created_by_name": f.created_by_name, "created_at": _iso(f.created_at)}
     if lead is not None:
@@ -317,6 +319,8 @@ def lead_out(lead: SalesLead, nxt: SalesFollowUp | None = None) -> dict:
         "referred_by": lead.referred_by or "", "notes": lead.notes, "do_not_call": lead.do_not_call,
         "lost_reason": lead.lost_reason, "lost_competitor": lead.lost_competitor, "lost_remarks": lead.lost_remarks,
         "no_followup_reason": lead.no_followup_reason, "won_at": _iso(lead.won_at),
+        "next_step_type": lead.next_step_type or "", "next_step_at": _iso(lead.next_action_at),
+        "last_contact_at": _iso(lead.last_contact_at), "no_answer_count": lead.no_answer_count or 0,
         "next_followup": followup_out(nxt) if nxt else None, "monthly_value": monthly_value(lead),
         "created_by_name": lead.created_by_name, "updated_by_name": lead.updated_by_name,
         "created_at": _iso(lead.created_at), "updated_at": _iso(lead.updated_at),
@@ -590,6 +594,8 @@ class LeadIn(BaseModel):
     referred_by: str = ""
     interest: str = ""
     force: bool = False                 # add although it looks like a lead we have (the person was warned)
+    next_step_type: str = ""            # the phone app sends the first next step; without it: a first call today
+    next_step_at: datetime | None = None
 
 
 _SIMPLE = ("cb_license", "city", "area", "address", "alt_phone", "email", "website", "contact_name", "contact_role",
@@ -650,7 +656,13 @@ def add_lead(payload: LeadIn, db: Session = Depends(get_db), ctx: Ctx = Depends(
     lead = _new_lead(db, payload, ctx.user, source, owner)
     if dup is not None:
         _log(db, lead, ctx.user, "note", f"Added although it looks like {dup.company} (warned)")
-    add_followup(db, lead, ctx.user, "call", datetime.now(timezone.utc), "First call", owner)
+    if payload.next_step_type:
+        if payload.next_step_type not in NEXT_STEPS or payload.next_step_at is None:
+            raise HTTPException(status_code=400, detail="Pick the next step and when.")
+        add_followup(db, lead, ctx.user, STEP_KIND[payload.next_step_type], payload.next_step_at, STEP_LABEL[payload.next_step_type],
+                     owner, step=payload.next_step_type)
+    else:
+        add_followup(db, lead, ctx.user, "call", datetime.now(timezone.utc), "First call", owner)
     db.commit()
     return lead_out(lead, _next_open(db, [lead.id]).get(lead.id))
 
@@ -840,9 +852,94 @@ def add_activity(lead_id: str, payload: ActivityIn, db: Session = Depends(get_db
     lead = _lead_for(db, lead_id, ctx, write=True)
     _log(db, lead, ctx.user, payload.kind, payload.note.strip(), payload.outcome.strip()[:30])
     if payload.kind != "note":
+        lead.last_contact_at, lead.no_answer_count = datetime.now(timezone.utc), 0
         _advance(db, lead, ctx.user, "discussion")
     db.commit()
     return get_lead(lead.id, db, ctx)
+
+
+STEP_LABEL = {"call": "Call", "demo": "Demo", "meeting": "Meeting", "send_details": "Send details", "wait": "Wait for them"}
+RESULT_LABEL = {"spoke": "Spoke", "no_answer": "No answer", "busy": "Busy, call back", "wrong_number": "Wrong number",
+                "not_interested": "Not interested"}
+KIND_LABEL_DONE = {"whatsapp": "WhatsApp sent", "email": "Email sent", "meeting": "Met", "note": "Note"}
+NO_ANSWER_WHATSAPP = 3                   # this many calls in a row with no answer: suggest WhatsApp instead
+
+
+class AfterCallIn(BaseModel):
+    kind: str = "call"                   # call, or what else was done: whatsapp / email / meeting / note
+    result: str = "spoke"                # CALL_RESULTS (a call); the other kinds leave it at spoke
+    next_step: str = ""                  # NEXT_STEPS; "" only with wrong number / not interested, with a reason
+    when: datetime | None = None
+    note: str = ""
+    erp: str = ""                        # asked when the lead's ERP is not known
+    followup_id: str | None = None       # the follow-up this call was for (Done on Today)
+    no_next_reason: str = ""
+    seconds: int | None = None           # how long the person was away on the call (the phone app measures it)
+
+
+@router.post("/leads/{lead_id}/after-call")
+def after_call(lead_id: str, payload: AfterCallIn, db: Session = Depends(get_db), ctx: Ctx = Depends(_ctx)) -> dict:
+    """The phone app's after-call sheet in one save: what happened (an activity), the next step and when (a
+    follow-up - a lead is never left without one), last contact and no-answer count, and the ERP if it was
+    asked. The follow-up it was for, and any open one already due, are closed with this outcome; open ones
+    not yet due are cancelled - the new next step replaces them."""
+    if payload.result not in CALL_RESULTS:
+        raise HTTPException(status_code=400, detail="Pick what happened.")
+    if payload.kind not in (*FOLLOWUP_KINDS, "note"):
+        raise HTTPException(status_code=400, detail="Pick what it was.")
+    is_call = payload.kind == "call"
+    if not is_call:
+        payload.result = "spoke"
+    lead = _lead_for(db, lead_id, ctx, write=True)
+    if lead.stage not in OPEN_STAGES:
+        raise HTTPException(status_code=400, detail="This lead is closed.")
+    ends = payload.result in ("wrong_number", "not_interested")
+    if payload.next_step:
+        if payload.next_step not in NEXT_STEPS:
+            raise HTTPException(status_code=400, detail="Pick the next step.")
+        if payload.when is None:
+            raise HTTPException(status_code=400, detail="Pick when.")
+    elif not (ends and payload.no_next_reason.strip()):
+        raise HTTPException(status_code=400, detail="Pick the next step and when - a lead always has one.")
+    now = datetime.now(timezone.utc)
+    said = RESULT_LABEL[payload.result] if is_call else ""
+    if is_call and payload.seconds:
+        said_long = f"{said} ({payload.seconds // 60}m {payload.seconds % 60}s)"
+    else:
+        said_long = said
+    _log(db, lead, ctx.user, payload.kind, payload.note.strip(), said_long[:30])
+    if payload.result == "no_answer":
+        lead.no_answer_count = (lead.no_answer_count or 0) + 1
+    elif payload.result != "wrong_number" and payload.kind != "note":
+        lead.last_contact_at, lead.no_answer_count = now, 0
+        if payload.kind in ("call", "meeting"):
+            _advance(db, lead, ctx.user, "discussion")
+    if payload.erp.strip() and not (lead.erp or "").strip():
+        lead.erp = payload.erp.strip()[:100]
+        _log(db, lead, ctx.user, "edit", "Changed: ERP")
+    if lead.owner_id is None and not ctx.sees_all:
+        lead.owner_id, lead.owner_name = ctx.user.id, ctx.name
+    outcome = " - ".join(x for x in (said or KIND_LABEL_DONE.get(payload.kind, ""), payload.note.strip()) if x)
+    q = db.query(SalesFollowUp).filter(SalesFollowUp.lead_id == lead.id, SalesFollowUp.status == "open")
+    for f in q.all():          # the sheet sets the lead's ONE next step: due ones are done, later ones replaced
+        if f.id == payload.followup_id or _aware(f.due_at) <= now:
+            f.status, f.outcome, f.done_at, f.done_by_name = "done", outcome[:2000], now, ctx.name
+        else:
+            f.status, f.outcome, f.done_at, f.done_by_name = "cancelled", "Replaced by the next step", now, ctx.name
+    if payload.next_step:
+        nf = add_followup(db, lead, ctx.user, STEP_KIND[payload.next_step], payload.when, STEP_LABEL[payload.next_step],
+                          ctx.user if not ctx.sees_all or lead.owner_id is None else (_member(db, lead.owner_id) or ctx.user),
+                          step=payload.next_step)
+        _log(db, lead, ctx.user, "followup", f"Next step: {STEP_LABEL[payload.next_step]} on {_when(nf.due_at)}")
+    else:
+        lead.no_followup_reason = payload.no_next_reason.strip()[:500]
+    lead.updated_by_name = ctx.name
+    lead.score = score(lead)
+    _sync_next(db, lead)
+    db.commit()
+    out = get_lead(lead.id, db, ctx)
+    out["suggest_whatsapp"] = is_call and payload.result == "no_answer" and lead.no_answer_count >= NO_ANSWER_WHATSAPP
+    return out
 
 
 class StageIn(BaseModel):
@@ -1238,6 +1335,7 @@ def complete_followup(followup_id: str, payload: FollowUpDone, db: Session = Dep
     if lead.owner_id is None and not ctx.sees_all:
         lead.owner_id, lead.owner_name = ctx.user.id, ctx.name
     _log(db, lead, ctx.user, f.kind, payload.outcome.strip(), "done")
+    lead.last_contact_at, lead.no_answer_count = now, 0
     _advance(db, lead, ctx.user, "discussion")
     if payload.next is not None and lead.stage in OPEN_STAGES:
         owner = None

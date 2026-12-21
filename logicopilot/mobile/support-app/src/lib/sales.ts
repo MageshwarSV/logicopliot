@@ -24,6 +24,24 @@ export const KIND_ICON = { call: "call", whatsapp: "logo-whatsapp", email: "mail
 /** Quick outcomes after a talk (the note says the rest). */
 export const OUTCOMES = ["Interested", "Asked for a quote", "Call back later", "Not now", "No answer"];
 
+/** After a call (2026-12-22): what happened, and the next step - a lead always has one (the server checks). */
+export type CallResult = "spoke" | "no_answer" | "busy" | "wrong_number" | "not_interested";
+export const RESULTS: { key: CallResult; label: string; icon: string }[] = [
+  { key: "spoke", label: "Spoke", icon: "chatbubbles" }, { key: "no_answer", label: "No answer", icon: "call-outline" },
+  { key: "busy", label: "Busy, call back", icon: "time-outline" }, { key: "wrong_number", label: "Wrong number", icon: "close-circle-outline" },
+  { key: "not_interested", label: "Not interested", icon: "thumbs-down-outline" },
+];
+export type NextStep = "call" | "demo" | "meeting" | "send_details" | "wait";
+export const NEXT_STEPS: NextStep[] = ["call", "demo", "meeting", "send_details", "wait"];
+export const STEP_LABEL: Record<NextStep, string> = {
+  call: "Call", demo: "Demo", meeting: "Meeting", send_details: "Send details", wait: "Wait for them",
+};
+export const STEP_ICON = {
+  call: "call", demo: "desktop-outline", meeting: "people", send_details: "paper-plane-outline", wait: "hourglass-outline",
+} as const;
+/** This many calls with no answer in a row: try WhatsApp instead (the server says so too). */
+export const NO_ANSWER_WHATSAPP = 3;
+
 /** ERP fit (2026-12-21): how fast Cargora goes live on the lead's ERP - the admin's ERP list on the website. */
 export type ErpFit = "ready" | "coming" | "other" | "unknown";
 export const FIT_LABEL: Record<ErpFit, string> = { ready: "Ready", coming: "Coming", other: "Other", unknown: "Unknown" };
@@ -35,13 +53,14 @@ export type SalesErp = {
 
 export type FollowUp = {
   id: string; lead_id: string; kind: Kind; due_at: string; owner_id: string | null; owner_name: string;
-  note: string; status: "open" | "done" | "cancelled"; outcome: string; next_action: string;
+  note: string; step: NextStep; status: "open" | "done" | "cancelled"; outcome: string; next_action: string;
   company?: string; contact_name?: string; phone?: string; stage?: Stage;
 };
 export type Lead = {
   id: string; company: string; city: string; area: string; address: string; phone: string; alt_phone: string;
   email: string; website: string; contact_name: string; contact_role: string; stage: Stage; owner_name: string;
   erp: string; erp_fit: ErpFit; streams: string[]; interest: string; notes: string; next_followup: FollowUp | null; no_followup_reason: string;
+  next_step_type: NextStep | ""; next_step_at: string | null; last_contact_at: string | null; no_answer_count: number;
   created_at: string; updated_at: string;
 };
 export type Activity = { id: string; kind: string; outcome: string; note: string; by: string; at: string };
@@ -57,10 +76,35 @@ const digits = (p: string) => (p || "").replace(/\D/g, "");
 export function call(phone: string) {
   if (digits(phone)) Linking.openURL(`tel:${digits(phone)}`).catch(() => undefined);
 }
+
+/** A call started from the app: when the person comes back, the after-call sheet opens (useAfterCall). */
+type Pending = { leadId: string; fu?: string; at: number };
+let pending: Pending | null = null;
+export function callLead(leadId: string, phone: string, fu?: string) {
+  if (!digits(phone)) return;
+  pending = { leadId, fu, at: Date.now() };
+  call(phone);
+}
+/** The call that just ended, if the person was away long enough for it to be a call (8 s+); read once. */
+export function takeEndedCall(): (Pending & { secs: number }) | null {
+  const p = pending;
+  pending = null;
+  if (!p) return null;
+  const secs = Math.round((Date.now() - p.at) / 1000);
+  return secs >= 8 && secs < 3 * 3600 ? { ...p, secs } : null;
+}
 /** WhatsApp chat with the number (India: 91 in front of a 10-digit mobile). */
 export function whatsapp(phone: string) {
   const d = digits(phone);
   if (d) Linking.openURL(`https://wa.me/${d.length === 10 ? `91${d}` : d}`).catch(() => undefined);
+}
+
+/** A day `days` from today (India time) at `hour`:00, as ISO - never in the past (15 min from now at the earliest). */
+export function dayAt(days: number, hour: number): string {
+  const now = new Date();
+  const ist = new Date(now.getTime() + 330 * 60000);
+  const d = Date.UTC(ist.getUTCFullYear(), ist.getUTCMonth(), ist.getUTCDate() + days, hour, 0) - 330 * 60000;
+  return new Date(Math.max(d, now.getTime() + 15 * 60000)).toISOString();
 }
 
 /** A due time for a quick choice: today 6 PM, tomorrow 11 AM, in 3 days / a week at 11 AM (India time). */

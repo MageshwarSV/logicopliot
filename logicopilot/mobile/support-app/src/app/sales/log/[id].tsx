@@ -1,52 +1,66 @@
-// Log what happened with a lead, and the next step. With a follow-up that is due (?fu=, or one due by
-// now on the lead), it is closed as Done with this outcome (POST /sales/followups/{id}/done - the
-// server asks for a next follow-up or a reason); otherwise it is logged as an activity and the next
-// follow-up planned. Same rules as the website.
+// After a call (2026-12-22) - "How did it go?": what happened, the next step and when (always one, unless
+// it was a wrong number / not interested - then a reason), a note, and the ERP if we don't know it yet.
+// Opens by itself when the person comes back to the app after tapping Call (?call=1&secs=), from Done on a
+// follow-up (?fu=), or from "Log" on the lead for a WhatsApp / meeting / email / note. One save:
+// POST /sales/leads/{id}/after-call - the server closes what was due and plans the next step.
 import { Stack, router, useLocalSearchParams } from "expo-router";
-import { useEffect, useState } from "react";
-import { KeyboardAvoidingView, Platform, ScrollView, Text, View } from "react-native";
+import { useState } from "react";
+import { Alert, KeyboardAvoidingView, Platform, ScrollView, Text, View } from "react-native";
 
 import { api } from "../../../lib/api";
-import { DUE_CHOICES, KINDS, KIND_LABEL, OUTCOMES, dueAt, type Kind, type LeadFull } from "../../../lib/sales";
-import { Field } from "../../../lib/salesUi";
-import { Button, Chip, ErrorLine, Label, T, s, useColors, when } from "../../../lib/ui";
+import {
+  KIND_LABEL, NO_ANSWER_WHATSAPP, RESULTS, whatsapp, type CallResult, type Kind, type LeadFull,
+} from "../../../lib/sales";
+import { ErpChips, Field, NextStepPicker, type NextPick } from "../../../lib/salesUi";
+import { Button, Card, Chip, ErrorLine, Icon, Label, T, s, useColors, when } from "../../../lib/ui";
 import { useLoad } from "../../../lib/useLoad";
 
-type Next = (typeof DUE_CHOICES)[number]["key"] | "none";
+const KINDS_HERE: (Kind | "note")[] = ["call", "whatsapp", "meeting", "email", "note"];
+const ENDS: CallResult[] = ["wrong_number", "not_interested"];
+const mins = (secs: number) => `${Math.floor(secs / 60)}m ${secs % 60}s`;
 
-export default function LogScreen() {
+export default function AfterCall() {
   const c = useColors();
-  const { id, fu } = useLocalSearchParams<{ id: string; fu?: string }>();
+  const { id, fu, call, secs } = useLocalSearchParams<{ id: string; fu?: string; call?: string; secs?: string }>();
+  const fromCall = call === "1";
   const { data: lead, error: loadError } = useLoad<LeadFull>(`/sales/leads/${id}`);
   const [kind, setKind] = useState<Kind | "note">("call");
-  const [outcome, setOutcome] = useState("");
+  const [result, setResult] = useState<CallResult | "">("");
+  const [next, setNext] = useState<NextPick>({ step: "", when: "" });
   const [note, setNote] = useState("");
-  const [next, setNext] = useState<Next>("3days");
-  const [nextKind, setNextKind] = useState<Kind>("call");
+  const [erp, setErp] = useState("");
   const [reason, setReason] = useState("");
+  const [noNext, setNoNext] = useState(false);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
-  // The follow-up this closes: the one tapped, else one on this lead due by now.
+  const isCall = kind === "call";
+  const ends = isCall && !!result && ENDS.includes(result as CallResult);
+  const misses = (lead?.no_answer_count ?? 0) + (result === "no_answer" ? 1 : 0);
+  const tryWhatsapp = isCall && result === "no_answer" && misses >= NO_ANSWER_WHATSAPP && !!lead?.phone;
   const due = lead?.followups.find((f) => f.status === "open" && (fu ? f.id === fu : new Date(f.due_at).getTime() <= Date.now()));
-  useEffect(() => { if (due) setKind(due.kind); }, [due?.id]);
+
+  const pickResult = (r: CallResult) => {
+    setResult(r);
+    if (!ENDS.includes(r)) setNoNext(false);
+    if ((r === "no_answer" || r === "busy") && !next.step) setNext((n) => ({ ...n, step: "call" }));
+  };
 
   const save = async () => {
     setError(null);
-    if (!outcome && !note.trim()) { setError("Pick what happened or write a line."); return; }
-    if (next === "none" && !reason.trim()) { setError("Say why there is no next follow-up."); return; }
-    const said = [outcome, note.trim()].filter(Boolean).join(" - ");
-    const plan = next === "none" ? null : { kind: nextKind, due_at: dueAt(next), note: "" };
+    if (isCall && !result) { setError("Pick what happened."); return; }
+    if (!isCall && !note.trim()) { setError("Write a line on what happened."); return; }
+    if (noNext ? !reason.trim() : !(next.step && next.when)) {
+      setError(noNext ? "Say why there is no next step." : "Pick the next step and when - a lead always has one.");
+      return;
+    }
     setSaving(true);
     try {
-      if (due) {
-        await api(`/sales/followups/${due.id}/done`, { method: "POST",
-          body: { outcome: said, next: plan, no_next_reason: next === "none" ? reason.trim() : "" } });
-      } else {
-        await api(`/sales/leads/${id}/activity`, { method: "POST", body: { kind, outcome: outcome.slice(0, 30), note: note.trim() } });
-        if (plan) await api(`/sales/leads/${id}/followups`, { method: "POST", body: plan });
-        else await api(`/sales/leads/${id}`, { method: "PATCH", body: { no_followup_reason: reason.trim() } });
-      }
+      await api(`/sales/leads/${id}/after-call`, { method: "POST", body: {
+        kind, result: isCall ? result : "spoke", note: note.trim(), erp: erp.trim(), followup_id: fu || due?.id || null,
+        next_step: noNext ? "" : next.step, when: noNext ? null : next.when, no_next_reason: noNext ? reason.trim() : "",
+        seconds: fromCall && result === "spoke" && secs ? Number(secs) : null,
+      } });
       router.back();
     } catch (e) {
       setError((e as Error).message);
@@ -55,56 +69,79 @@ export default function LogScreen() {
     }
   };
 
+  const skip = () => Alert.alert("Not now?", "The call is not logged and the lead keeps its old next step.", [
+    { text: "Stay", style: "cancel" }, { text: "Skip", style: "destructive", onPress: () => router.back() },
+  ]);
+
   return (
     <KeyboardAvoidingView style={{ flex: 1, backgroundColor: c.bg }} behavior={Platform.OS === "ios" ? "padding" : undefined}>
-      <Stack.Screen options={{ title: lead?.company ?? "Log" }} />
+      <Stack.Screen options={{ title: fromCall ? "How did it go?" : "Log" }} />
       <ScrollView contentContainerStyle={{ padding: 16, paddingBottom: 48 }} keyboardShouldPersistTaps="handled">
         <ErrorLine text={loadError} />
-        {due ? (
-          <Text style={{ color: c.sub, fontSize: T.body, marginBottom: 12 }}>
-            Closes the {KIND_LABEL[due.kind]?.toLowerCase() ?? due.kind} due {when(due.due_at)}.
-          </Text>
+        {lead ? (
+          <View style={{ marginBottom: 16 }}>
+            <Text style={{ color: c.text, fontSize: T.display, fontWeight: "700" }} numberOfLines={2}>{lead.company}</Text>
+            <Text style={{ color: c.sub, fontSize: T.body, marginTop: 4 }}>
+              {[lead.contact_name, fromCall && secs ? `Call · ${mins(Number(secs))}` : "",
+                due ? `closes the ${KIND_LABEL[due.kind]?.toLowerCase() ?? due.kind} due ${when(due.due_at)}` : ""].filter(Boolean).join(" · ")}
+            </Text>
+          </View>
         ) : null}
 
-        {!due && (
+        {!fromCall && (
           <>
             <Label text="What was it" />
             <View style={[s.row, { flexWrap: "wrap", marginBottom: 16 }]}>
-              {[...KINDS, "note" as const].map((k) => (
-                <Chip key={k} tone="brand" active={kind === k} label={KIND_LABEL[k]} onPress={() => setKind(k)} />
+              {KINDS_HERE.map((k) => (
+                <Chip key={k} tone="brand" active={kind === k} label={KIND_LABEL[k]} onPress={() => { setKind(k); if (k !== "call") setResult(""); }} />
               ))}
             </View>
           </>
         )}
 
-        <Label text="What happened" />
-        <View style={[s.row, { flexWrap: "wrap", marginBottom: 12 }]}>
-          {OUTCOMES.map((o) => (
-            <Chip key={o} tone="brand" active={outcome === o} label={o} onPress={() => setOutcome(outcome === o ? "" : o)} />
-          ))}
-        </View>
-        <Field label="Note" value={note} onChangeText={setNote} multiline placeholder="What they said, rates asked, who decides…" />
-
-        <Label text="Next follow-up" />
-        <View style={[s.row, { flexWrap: "wrap", marginBottom: 12 }]}>
-          {DUE_CHOICES.map((d) => (
-            <Chip key={d.key} tone="brand" active={next === d.key} label={d.label} onPress={() => setNext(d.key)} />
-          ))}
-          <Chip tone="brand" active={next === "none"} label="No next step" onPress={() => setNext("none")} />
-        </View>
-        {next !== "none" ? (
-          <View style={[s.row, { flexWrap: "wrap", marginBottom: 16 }]}>
-            {KINDS.map((k) => (
-              <Chip key={k} active={nextKind === k} tone="brand" label={KIND_LABEL[k]} onPress={() => setNextKind(k)} />
-            ))}
-          </View>
-        ) : (
-          <Field label="Why no next step" value={reason} onChangeText={setReason} placeholder="e.g. Not interested this year" />
+        {isCall && (
+          <>
+            <Label text="What happened *" />
+            <View style={[s.row, { flexWrap: "wrap", marginBottom: 16 }]}>
+              {RESULTS.map((r) => (
+                <Chip key={r.key} tone="brand" icon={r.icon as never} active={result === r.key} label={r.label} onPress={() => pickResult(r.key)} />
+              ))}
+            </View>
+          </>
         )}
+
+        {tryWhatsapp ? (
+          <Card tone="amber">
+            <View style={s.row}>
+              <Icon name="logo-whatsapp" size={20} color={c.green} />
+              <Text style={{ color: c.text, fontSize: T.body, fontWeight: "700", flex: 1 }}>{misses} calls with no answer</Text>
+            </View>
+            <Text style={{ color: c.sub, fontSize: T.body, marginTop: 4 }}>Send a WhatsApp instead - many reply there first.</Text>
+            <View style={[s.row, { marginTop: 12 }]}>
+              <Button kind="secondary" icon="logo-whatsapp" label="Open WhatsApp" onPress={() => whatsapp(lead?.phone ?? "")} />
+            </View>
+          </Card>
+        ) : null}
+
+        {noNext ? (
+          <Field label="Why no next step" required value={reason} onChangeText={setReason} placeholder="e.g. Has their own team, not this year" />
+        ) : (
+          <NextStepPicker value={next} onChange={setNext} />
+        )}
+        {ends ? (
+          <View style={[s.row, { marginBottom: 12 }]}>
+            <Chip tone="brand" icon={noNext ? "checkbox" : "square-outline"} active={noNext} label="No next step" onPress={() => setNoNext(!noNext)} />
+          </View>
+        ) : null}
+
+        <Field label="Note" value={note} onChangeText={setNote} multiline required={!isCall}
+          placeholder="What they said, rates asked, who decides…" />
+        {lead && !lead.erp.trim() ? <ErpChips value={erp} onChange={setErp} /> : null}
 
         <ErrorLine text={error} />
         <View style={s.row}>
-          <Button icon="checkmark" label={due ? "Done" : "Save"} onPress={save} busy={saving} disabled={!lead} />
+          <Button icon="checkmark" label="Save" onPress={save} busy={saving} disabled={!lead} />
+          {fromCall ? <Button kind="secondary" label="Not now" onPress={skip} /> : null}
         </View>
       </ScrollView>
     </KeyboardAvoidingView>
