@@ -91,6 +91,10 @@ MASTERS = {
     "country": ("A 2-letter country code, e.g. IN for India, CN for China, PL for Poland.", lambda v: v.upper() in COUNTRIES),
     "currency": ("A 3-letter currency code, e.g. USD, EUR, INR.", lambda v: v.upper() in CURRENCIES),
     "unit": ("A unit code from the customs list, e.g. NOS, KGS, PCS, MTR.", lambda v: v.upper() in UQC),
+    # A box feeding ONLY columns that send the country NAME (transform country_name - eRoyal,
+    # 5WAY): it shows and saves the name ("CHINA"), not the code. erp_rules.master_by_label.
+    "country_name": ("A country from the list, e.g. CHINA, VIETNAM, GERMANY.",
+                     lambda v: normalize_country(v).upper() in COUNTRIES),
 }
 
 
@@ -177,6 +181,10 @@ def master_list(kind: str) -> list[dict]:
     """[{"code", "name"}] for the job screen's search dropdown."""
     if kind == "country":
         return sorted(({"code": c, "name": n} for c, n in COUNTRIES.items()), key=lambda r: r["name"])
+    if kind == "country_name":
+        # The value saved is the name in capitals; the code rides along as the label.
+        return sorted(({"code": n.upper(), "name": c} for c, n in COUNTRIES.items()),
+                      key=lambda r: r["code"])
     if kind == "currency":
         common = ["INR", "USD", "EUR", "GBP", "CNY", "JPY", "SGD", "AED"]
         rest = sorted(c for c in CURRENCIES if c not in common)

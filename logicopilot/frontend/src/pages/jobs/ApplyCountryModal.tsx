@@ -67,10 +67,21 @@ export function ApplyCountryModal({ open, onClose, invoices, defaultScope, onApp
   const [successMsg, setSuccessMsg] = useState<string | null>(null);
   const [countries, setCountries] = useState<MasterEntry[] | null>(null);
 
+  // The product Country box's own list: country NAMES where its ERP columns take names (eRoyal,
+  // 5WAY - erp_master "country_name"), else the 2-letter codes.
+  const listKind = useMemo(() => {
+    for (const inv of invoices) {
+      for (const l of inv.lines) {
+        const fv = findCountryField(l.cells);
+        if (fv) return fv.erp_master === "country_name" ? "country_name" : "country";
+      }
+    }
+    return "country";
+  }, [invoices]);
   useEffect(() => {
-    if (!open || countries) return;
-    getMasterList("country").then(setCountries).catch(() => setCountries([]));
-  }, [open, countries]);
+    if (!open) return;
+    getMasterList(listKind).then(setCountries).catch(() => setCountries([]));
+  }, [open, listKind]);
   const nameOf = useMemo(() => new Map((countries ?? []).map((c) => [c.code, c.name])), [countries]);
   const label = (code: string) => (nameOf.get(code) ? `${code} - ${nameOf.get(code)}` : code);
 

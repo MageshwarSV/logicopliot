@@ -5730,7 +5730,9 @@ function ExtractedField({
   const hint = hintProp ?? (comboLabels && currentCode
     ? (comboLabels[currentCode] !== undefined
         ? `${currentCode} = ${comboLabels[currentCode] || currentCode}`
-        : `"${fv.value}" is not a ${masterKind} code - pick one from the list`)
+        : masterKind === "country_name"
+          ? `"${fv.value}" is not a country on the list - pick one from the list`
+          : `"${fv.value}" is not a ${masterKind} code - pick one from the list`)
     : undefined);
   const current = fv.corrected_value ?? fv.extracted_value ?? "";
   const [draft, setDraft] = useState(current || defaultValue || "");
@@ -7616,7 +7618,8 @@ function ExtractionReview({
       // or written some other way, is still caught here rather than silently approved.
       const invalidFormat = pool.filter(
         (fv) =>
-          (COUNTRY_CODE_FORMAT_FIELD_LABELS.has(fv.label_name) && countryCodeFormatError(fv.value ?? "") !== null) ||
+          (COUNTRY_CODE_FORMAT_FIELD_LABELS.has(fv.label_name) && fv.erp_master !== "country_name" &&
+            countryCodeFormatError(fv.value ?? "") !== null) ||
           (CUSTOMS_HOUSE_CODE_FORMAT_FIELD_LABELS.has(fv.label_name) &&
             customsHouseCodeFormatError(fv.value ?? "") !== null) ||
           (TOI_FORMAT_FIELD_LABELS.has(fv.label_name) && toiFormatError(fv.value ?? "") !== null) ||
@@ -9442,7 +9445,7 @@ function ExtractionReview({
                         onBeforeSave={
                           fv.label_name === "insurance_percentage" && fv.custom_field_id
                             ? () => requireInsuranceCertificate(fv.custom_field_id!)
-                            : COUNTRY_CODE_FORMAT_FIELD_LABELS.has(fv.label_name)
+                            : COUNTRY_CODE_FORMAT_FIELD_LABELS.has(fv.label_name) && fv.erp_master !== "country_name"
                             ? async (value: string) => {
                                 const err = countryCodeFormatError(value);
                                 if (err) {
