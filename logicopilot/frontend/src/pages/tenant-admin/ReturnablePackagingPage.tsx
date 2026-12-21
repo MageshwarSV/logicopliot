@@ -70,7 +70,17 @@ export function ReturnablePackagingPage() {
 
   /** The rules of the customer being edited, with their position in the full list. */
   const mine: { rule: ReturnableRule; index: number }[] = useMemo(
-    () => rules.map((rule, index) => ({ rule, index })).filter((r) => r.rule.consignee_key === consignee),
+    () => rules.map((rule, index) => ({ rule, index }))
+      .filter((r) => r.rule.consignee_key === consignee && !r.rule.skip_rows),
+    [rules, consignee],
+  );
+
+  /** "This customer declares none at this branch" - one per branch, for the customer shown.
+   *  One ERP consignee can be several plants and they do not all declare crates: Allison ship
+   *  them from Bangalore and not from Chennai (branch ORAGADAM) under one name. */
+  const skips: { rule: ReturnableRule; index: number }[] = useMemo(
+    () => rules.map((rule, index) => ({ rule, index }))
+      .filter((r) => r.rule.consignee_key === consignee && r.rule.skip_rows),
     [rules, consignee],
   );
 
@@ -101,7 +111,9 @@ export function ReturnablePackagingPage() {
     try {
       // Every customer's rules are saved together: the screen edits one customer at a time
       // but the whole set is what the API replaces, so dropping the others would delete them.
-      const saved = await api.saveReturnableRules(groupId, rules.filter((r) => r.value_pattern.trim()));
+      // A skip rule carries no value of its own - without this the save would drop it.
+      const saved = await api.saveReturnableRules(
+        groupId, rules.filter((r) => r.skip_rows || r.value_pattern.trim()));
       setRules(saved);
       setTemplates((list) => list?.map((t) => (t.group_id === groupId ? { ...t, rules: saved.length } : t)) ?? null);
       const forThis = saved.filter((r) => r.consignee_key === consignee).length;
@@ -283,7 +295,7 @@ export function ReturnablePackagingPage() {
                           type="button"
                           className="inline-flex items-center gap-1 rounded-full border border-slate-200 px-3 py-1 text-xs text-slate-600 hover:border-brand-400 hover:text-brand-600 dark:border-slate-700 dark:text-slate-300"
                           onClick={() => {
-                            setRules((l) => [...l, { consignee_key: consignee, label_name: f.label_name, value_pattern: "", is_active: true, always_apply: false }]);
+                            setRules((l) => [...l, { consignee_key: consignee, branch_key: "", skip_rows: false, label_name: f.label_name, value_pattern: "", is_active: true, always_apply: false }]);
                             setPreview(null);
                           }}
                         >
@@ -291,6 +303,57 @@ export function ReturnablePackagingPage() {
                           {f.display_label}
                         </button>
                       ))}
+                    </div>
+                  )}
+
+                  {consignee && (
+                    <div className="rounded-lg border border-amber-200 bg-amber-50/50 p-4 dark:border-amber-500/30 dark:bg-amber-500/10">
+                      <p className="text-sm font-semibold text-slate-700 dark:text-slate-200">
+                        Branches that declare no returnable packaging
+                      </p>
+                      <p className="mt-1 text-xs text-slate-500 dark:text-slate-400">
+                        One customer can be several plants, and they do not all declare crates.
+                        Name a branch here and its crate lines are taken off the job instead of
+                        being filled - every other branch of this customer is unchanged. The
+                        branch is the job's ERP importer branch, e.g. ORAGADAM.
+                      </p>
+                      <div className="mt-3 flex flex-col gap-2">
+                        {skips.map(({ rule, index }) => (
+                          <div key={index} className="flex items-center gap-2">
+                            <input
+                              className={FIELD_CLASS}
+                              aria-label="Branch that declares no returnable packaging"
+                              value={rule.branch_key}
+                              placeholder="ORAGADAM"
+                              onChange={(e) => update(index, { branch_key: e.target.value })}
+                            />
+                            <Button
+                              size="sm"
+                              variant="ghost"
+                              onClick={() => {
+                                setRules((l) => l.filter((_, i) => i !== index));
+                                setPreview(null);
+                              }}
+                            >
+                              Remove
+                            </Button>
+                          </div>
+                        ))}
+                        <Button
+                          size="sm"
+                          variant="secondary"
+                          className="self-start"
+                          onClick={() => {
+                            setRules((l) => [...l, {
+                              consignee_key: consignee, branch_key: "", skip_rows: true,
+                              label_name: "", value_pattern: "", is_active: true, always_apply: false,
+                            }]);
+                            setPreview(null);
+                          }}
+                        >
+                          + Add a branch
+                        </Button>
+                      </div>
                     </div>
                   )}
 
