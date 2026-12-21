@@ -53,7 +53,7 @@ from app.core import sales_collector, sales_push
 from app.core.config import get_settings
 from app.models.sales import (CALL_RESULTS, DEMO_NEEDS, KIND_STEP, NEXT_STEPS, STEP_KIND, BUSINESS_TYPES, DEMO_OUTCOMES, FOLLOWUP_KINDS, LEVELS, LOST_REASONS, ONBOARDING, OPEN_STAGES, ACTIVE_STAGES,
                               ERP_FITS, SOURCES, STAGES, STREAMS, SalesActivity, SalesAppointment, SalesCollectRun, SalesCustomer,
-                              DAILY_NEW, PICK_LIVE, SalesContact, SalesDailyPick, SalesErp, SalesFollowUp, SalesLead, SalesMember,
+                              DAILY_NEW, PICK_LIVE, WEEKLY_TARGETS, SalesContact, SalesDailyPick, SalesErp, SalesFollowUp, SalesLead, SalesMember,
                               SalesProposal, SalesPushSubscription, SalesTarget)
 from app.core import sales_erp
 from app.models.user import SALES, SUPER_ADMIN, User
@@ -531,7 +531,9 @@ def team(db: Session = Depends(get_db), _c: Ctx = Depends(_ctx)) -> dict:
 
 
 def targets_out(t: SalesTarget | None) -> dict:
-    return {"daily_new": t.daily_new if t is not None else DAILY_NEW}
+    out = {"daily_new": t.daily_new if t is not None else DAILY_NEW}
+    out.update({k: (getattr(t, k) if t is not None else v) for k, v in WEEKLY_TARGETS.items()})
+    return out
 
 
 def _targets(db: Session, user_id: str) -> dict:
@@ -540,11 +542,16 @@ def _targets(db: Session, user_id: str) -> dict:
 
 class TargetsIn(BaseModel):
     daily_new: int | None = None
+    calls: int | None = None
+    discussions: int | None = None
+    demos: int | None = None
+    decisions: int | None = None
+    handovers: int | None = None
 
 
 @router.put("/team/{user_id}/targets")
 def set_targets(user_id: str, payload: TargetsIn, db: Session = Depends(get_db), ctx: Ctx = Depends(_ctx)) -> dict:
-    """The Sales admin sets a person's numbers: New leads to call a day (0-50)."""
+    """The Sales admin sets a person's numbers: New leads to call a day (0-50) and the weekly targets (0-500)."""
     if ctx.level != "admin":
         raise HTTPException(status_code=403, detail="Only the Sales admin sets targets.")
     if _member(db, user_id) is None:
@@ -1782,6 +1789,63 @@ def pipeline(fit: str = "", db: Session = Depends(get_db), ctx: Ctx = Depends(_c
             "fits": {f: fits.get(f, 0) for f in (*ERP_FITS, "unknown")}}
 
 
+def _week_start(now: datetime) -> datetime:
+    today0, _ = _day_bounds(now)
+    return today0 - timedelta(days=today0.weekday())
+
+
+def _moved_to(acts: list[SalesActivity], label: str) -> int:
+    """Leads this person moved INTO this stage in the week (stage activities "Old -> New[: why]"), one per lead."""
+    leads = set()
+    for a in acts:
+        if a.kind == "stage" and " -> " in a.note and a.note.split(" -> ", 1)[1].split(":")[0].strip() == label:
+            leads.add(a.lead_id)
+    return len(leads)
+
+
+def week_progress(db: Session, ctx: Ctx, now: datetime) -> dict:
+    """This week's targets (Monday, India time): {key: {"done", "target"}} - counted from what happened in the
+    week (calls made, leads moved to Discussion / Decision Pending / handed over, demos booked)."""
+    start = _week_start(now)
+    acts = db.query(SalesActivity).filter(SalesActivity.by_id == ctx.user.id, SalesActivity.created_at >= start).all()
+    demos = db.query(SalesAppointment).filter(SalesAppointment.created_at >= start,
+                                              SalesAppointment.booked_by_name == ctx.name).count()
+    done = {"calls": sum(1 for a in acts if a.kind == "call"), "discussions": _moved_to(acts, "Discussion"), "demos": demos,
+            "decisions": _moved_to(acts, "Decision Pending"), "handovers": _moved_to(acts, "Implementation Pending")}
+    want = _targets(db, ctx.user.id)
+    return {k: {"done": done[k], "target": want[k]} for k in WEEKLY_TARGETS}
+
+
+def _week_hint(db: Session, ctx: Ctx, prog: dict, now: datetime) -> dict | None:
+    """What to do to catch up on the first target that is behind (by how far through the week we are):
+    demos -> my Discussion leads with no demo booked; decisions -> my demos with no result yet; discussions ->
+    today's New leads. Returns {text, action, leads: [{id, company}]} or None."""
+    day = (now.astimezone(IST).weekday() + 1) / 7
+    behind = [k for k in ("demos", "decisions", "discussions")
+              if prog[k]["target"] and prog[k]["done"] < prog[k]["target"] * day]
+    for k in behind:
+        if k == "demos":
+            planned = {r[0] for r in db.query(SalesAppointment.lead_id).filter(SalesAppointment.status == "planned").all()}
+            rows = [l for l in _mine(db.query(SalesLead), ctx).filter(SalesLead.stage == "discussion").all() if l.id not in planned]
+            if rows:
+                rows.sort(key=lambda l: (l.next_step_type != "send_details", -call_score(l, now)[0]))
+                asked = sum(1 for l in rows if l.next_step_type == "send_details")
+                text = (f"{asked} lead{'s' if asked != 1 else ''} in Discussion said \"send details\" - book a demo with them."
+                        if asked else f"{len(rows)} lead{'s' if len(rows) != 1 else ''} in Discussion with no demo booked - book one.")
+                return {"text": text, "action": "book_demo", "target": "demos",
+                        "leads": [{"id": l.id, "company": l.company, "phone": l.phone} for l in rows[:10]]}
+        if k == "decisions":
+            res = _demos_no_result(db, ctx, now)
+            if res:
+                return {"text": f"{len(res)} demo{'s' if len(res) != 1 else ''} with no result yet - say how {'they' if len(res) != 1 else 'it'} went.",
+                        "action": "demo_result", "target": "decisions",
+                        "leads": [{"id": d["lead_id"], "company": d["company"], "phone": d["phone"]} for d in res[:10]]}
+        if k == "discussions":
+            return {"text": "Call today's New leads - a call that connects moves the lead to Discussion.", "action": "call_new",
+                    "target": "discussions", "leads": []}
+    return None
+
+
 @router.get("/me/week")
 def my_week(db: Session = Depends(get_db), ctx: Ctx = Depends(_ctx)) -> dict:
     """The phone app's Me (2026-12-22): this week (from Monday, India time) - calls made, connected (spoke),
@@ -1805,8 +1869,9 @@ def my_week(db: Session = Depends(get_db), ctx: Ctx = Depends(_ctx)) -> dict:
              + db.query(SalesAppointment).filter(SalesAppointment.created_at >= start,
                                                  SalesAppointment.booked_by_name == ctx.name).count())
     won = db.query(SalesLead).filter(SalesLead.won_at >= start, SalesLead.owner_id == ctx.user.id).count()
+    prog = week_progress(db, ctx, now)
     return {"from": _iso(start), "calls": len(calls), "connected": len(connected), "demos": demos,
-            "moved_forward": forward, "won": won}
+            "moved_forward": forward, "won": won, "targets": prog, "hint": _week_hint(db, ctx, prog, now)}
 
 
 @router.get("/home")
@@ -2045,7 +2110,8 @@ def today(db: Session = Depends(get_db), ctx: Ctx = Depends(_ctx)) -> dict:
     results = _demos_no_result(db, ctx, now)
     no_result_ids = {d["id"] for d in results}
     meetings = [m for m in meetings if m.get("demo_id") not in no_result_ids]
-    return {"demo_results": results,"call_first": rows[0] if rows else None, "due": rows, "meetings": meetings, "cold": cold_out[:5],
+    prog = week_progress(db, ctx, now)
+    return {"demo_results": results, "week": {k: prog[k] for k in ("discussions", "demos", "decisions")},"call_first": rows[0] if rows else None, "due": rows, "meetings": meetings, "cold": cold_out[:5],
             "new_leads": [{**lead_out(l), "pick_id": p.id} for p, l in batch],
             "new_batch": {"done": done, "target": want},
             "counts": {"due": len(rows), "meetings": len(meetings), "cold": len(cold_out), "new": len(batch),

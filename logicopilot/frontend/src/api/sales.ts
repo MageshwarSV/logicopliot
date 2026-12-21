@@ -67,8 +67,8 @@ export type LeadFull = Lead & {
   contacts: Contact[]; erp_info: SalesErp | null;
 };
 export interface Me { id: string; name: string; role: string; level: Level; sees_all: boolean }
-/** Set by the Sales admin per person (Sales > Team): New leads the phone hands them a day. */
-export interface Targets { daily_new: number }
+/** Set by the Sales admin per person (Sales > Team): New leads the phone hands them a day, and weekly targets. */
+export interface Targets { daily_new: number; calls: number; discussions: number; demos: number; decisions: number; handovers: number }
 export interface Member { id: string; name: string; email: string; role: string; level: Level; targets: Targets }
 
 export interface LeadIn {

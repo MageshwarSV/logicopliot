@@ -379,6 +379,11 @@ export function LeadPickerModal({ title, onClose, onPick }: { title: string; onC
 /** What the Sales admin sets per person (Sales > Team). */
 export const TARGET_FIELDS: { key: keyof S.Targets; label: string; hint: string; max: number }[] = [
   { key: "daily_new", label: "New leads a day", hint: "Never-called New leads the phone's Today hands them each day (Ready ERP first).", max: 50 },
+  { key: "calls", label: "Calls a week", hint: "Calls made, Monday to Sunday.", max: 500 },
+  { key: "discussions", label: "Discussions a week", hint: "Leads moved to Discussion this week.", max: 500 },
+  { key: "demos", label: "Demos booked a week", hint: "Demos they booked this week.", max: 500 },
+  { key: "decisions", label: "Moved to Decision a week", hint: "Leads moved to Decision Pending this week.", max: 500 },
+  { key: "handovers", label: "Handed over a week", hint: "Leads handed over to Support (Implementation Pending) this week.", max: 500 },
 ];
 
 export function TargetsModal({ member, onClose, onDone }: { member: S.Member; onClose: () => void; onDone: () => void }) {

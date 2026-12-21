@@ -5,7 +5,7 @@ import { BarChart3, IndianRupee, Percent, Trophy, TrendingUp, Users } from "luci
 import { presetRange } from "../../utils/dateRanges";
 import { Plus } from "lucide-react";
 import { Button } from "../../components/ui/Button";
-import { LeadPickerModal, TARGET_FIELDS, TargetsModal, WonModal } from "./modals";
+import { LeadPickerModal, TargetsModal, WonModal } from "./modals";
 import * as S from "../../api/sales";
 import { Card, StatCard } from "../../components/ui/Card";
 import { DataTable } from "../../components/ui/DataTable";
@@ -216,7 +216,9 @@ export function TeamPage() {
             : <Pill>{LEVEL_LABEL[m.level]}</Pill> },
           { header: "Targets", render: (m) => (
             <div className="flex items-center gap-3">
-              <span className="text-sm text-slate-600">{TARGET_FIELDS.map((f) => `${f.label}: ${m.targets[f.key]}`).join(" · ")}</span>
+              <span className="text-sm text-slate-600">
+                {m.targets.daily_new} new a day · a week: {m.targets.calls} calls, {m.targets.discussions} discussions, {m.targets.demos} demos, {m.targets.decisions} decisions, {m.targets.handovers} handed over
+              </span>
               {me?.level === "admin" && <Button variant="secondary" size="sm" onClick={() => setEditing(m)}>Set</Button>}
             </div>
           ) },

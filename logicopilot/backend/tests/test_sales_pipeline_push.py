@@ -158,3 +158,26 @@ def test_hand_over_to_support_makes_one_customer_a_ticket_and_won_reuses_it(clie
     c = db_session.query(SalesCustomer).filter_by(lead_id=lead["id"]).one()
     db_session.refresh(c)
     assert c.plan == "annual" and float(c.platform_fee) == 5000 and c.setup_contact == "Elango"
+
+
+def test_week_targets_count_stage_changes_and_hint_what_to_do(client, db_session):
+    u = _sales(client, db_session)
+    a = client.post(f"{BASE}/leads", json={"company": "Indo Overseas", "phone": "9840000401"}).json()
+    b = client.post(f"{BASE}/leads", json={"company": "V Unit Logistics", "phone": "9840000402"}).json()
+    for lid in (a["id"], b["id"]):
+        client.post(f"{BASE}/leads/{lid}/after-call", json={"result": "spoke", "next_step": "send_details", "when": _soon()})
+    w = client.get(f"{BASE}/me/week").json()
+    assert w["targets"]["calls"] == {"done": 2, "target": 50}
+    assert w["targets"]["discussions"]["done"] == 2 and w["targets"]["demos"] == {"done": 0, "target": 4}
+    assert w["hint"]["action"] == "book_demo" and {x["company"] for x in w["hint"]["leads"]} == {"Indo Overseas", "V Unit Logistics"}
+    assert "said \"send details\"" in w["hint"]["text"]
+    # a lead moved back and forward again still counts once
+    client.post(f"{BASE}/leads/{a['id']}/stage", json={"stage": "new"})
+    client.post(f"{BASE}/leads/{a['id']}/stage", json={"stage": "discussion"})
+    assert client.get(f"{BASE}/me/week").json()["targets"]["discussions"]["done"] == 2
+    t = client.get(f"{BASE}/today").json()
+    assert set(t["week"]) == {"discussions", "demos", "decisions"}
+    from app.models.sales import SalesTarget
+    db_session.add(SalesTarget(user_id=u.id, demos=1))
+    db_session.commit()
+    assert client.get(f"{BASE}/me/week").json()["targets"]["demos"]["target"] == 1

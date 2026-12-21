@@ -113,6 +113,7 @@ export type NewLead = Lead & { pick_id: string };
 export type TodayData = {
   call_first: DueLead | null; due: DueLead[]; meetings: Meeting[]; cold: (Lead & { cold_days: number | null })[];
   new_leads: NewLead[]; new_batch: { done: number; target: number }; demo_results: DemoNoResult[];
+  week: Record<"discussions" | "demos" | "decisions", Progress>;
   counts: { due: number; meetings: number; cold: number; new: number; demo_results: number };
 };
 export const INTEREST_LABEL = { hot: "Hot", warm: "Warm", cold: "Cold" } as const;
@@ -126,7 +127,17 @@ export type Pipeline = {
   stages: { stage: Stage; count: number; jobs_month: number; slow: boolean; leads: PipeLead[] }[];
   customers: number; fits: Record<ErpFit, number>;
 };
-export type Week = { from: string; calls: number; connected: number; demos: number; moved_forward: number; won: number };
+/** Weekly targets (set by the Sales admin on the website), counted from what happened this week. */
+export type TargetKey = "calls" | "discussions" | "demos" | "decisions" | "handovers";
+export type Progress = { done: number; target: number };
+export const TARGET_LABEL: Record<TargetKey, string> = {
+  calls: "Calls", discussions: "Discussions", demos: "Demos booked", decisions: "Moved to Decision", handovers: "Handed over",
+};
+export type WeekHint = { text: string; action: "book_demo" | "demo_result" | "call_new"; target: TargetKey; leads: { id: string; company: string; phone: string }[] };
+export type Week = {
+  from: string; calls: number; connected: number; demos: number; moved_forward: number; won: number;
+  targets: Record<TargetKey, Progress>; hint: WeekHint | null;
+};
 export type FollowUpList = { followups: FollowUp[]; counts: Record<"today" | "overdue" | "upcoming", number> };
 export type LeadList = {
   leads: Lead[]; total: number; stages: Record<Stage, number>; fits: Record<ErpFit, number>;

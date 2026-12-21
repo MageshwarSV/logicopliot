@@ -142,6 +142,28 @@ function DemoNoResultCard({ d, onAsk }: { d: DemoNoResult; onAsk: () => void }) 
   );
 }
 
+/** Small target strip under the counters: Discussions / Demos / Decisions this week (tap: Me). */
+function WeekStrip({ week }: { week: TodayData["week"] }) {
+  const c = useColors();
+  const items: [keyof TodayData["week"], string][] = [["discussions", "Discussions"], ["demos", "Demos"], ["decisions", "Decisions"]];
+  return (
+    <Pressable onPress={() => router.push("/sales/me")} accessibilityRole="button" accessibilityLabel="My targets this week"
+      style={[s.row, { gap: 8, marginTop: 8 }]}>
+      {items.map(([k, label]) => {
+        const p = week[k];
+        const hit = p.target > 0 && p.done >= p.target;
+        return (
+          <View key={k} style={{ flex: 1, backgroundColor: c.card, borderRadius: 12, paddingVertical: 8, paddingHorizontal: 12,
+            borderWidth: 1, borderColor: hit ? c.green : c.line }}>
+            <Text style={{ color: hit ? c.green : c.text, fontSize: T.title, fontWeight: "700", fontVariant: ["tabular-nums"] }}>{p.done}/{p.target}</Text>
+            <Text style={{ color: c.sub, fontSize: T.caption }}>{label}</Text>
+          </View>
+        );
+      })}
+    </Pressable>
+  );
+}
+
 function Tile({ onPress, value, label, icon, tone }: { onPress: () => void; value?: number; label: string; icon: IconName; tone?: "blue" | "green" }) {
   const c = useColors();
   const hue = tone && value ? c[tone] : undefined;
@@ -194,6 +216,7 @@ export default function Today() {
           <Tile onPress={() => jump("new")} value={n?.new} label="New to call" icon="sparkles" tone="green" />
           <Tile onPress={() => jump("cold")} value={n?.cold} label="Going cold" icon="snow" tone="blue" />
         </View>
+        {data?.week ? <WeekStrip week={data.week} /> : null}
         <ErrorLine text={error} />
         {pushProblem ? (
           <Card tone="amber">

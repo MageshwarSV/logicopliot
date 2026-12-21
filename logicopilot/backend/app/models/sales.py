@@ -348,17 +348,27 @@ class SalesMember(Base, TimestampMixin):
 
 
 DAILY_NEW = 10                            # New leads to call a day, when the Sales admin has set nothing
+# Weekly targets (2026-12-22), Monday to Sunday India time, counted from what happened in the week (stage changes,
+# demos booked), not from where leads are now. Defaults when the Sales admin has set nothing.
+WEEKLY_TARGETS = {"calls": 50, "discussions": 10, "demos": 4, "decisions": 2, "handovers": 1}
 PICK_LIVE = ("open", "called")            # a pick in these holds its lead for that day; skipped / gone free it
 
 
 class SalesTarget(Base, TimestampMixin):
     """A salesperson's numbers, set by the Sales admin on the website (Sales > Team). No row = the defaults.
-    daily_new: how many never-called New leads the phone's Today hands them each day (2026-12-22)."""
+    daily_new: how many never-called New leads the phone's Today hands them each day (2026-12-22).
+    calls / discussions / demos / decisions / handovers: weekly targets - calls made, leads moved to Discussion,
+    demos booked, leads moved to Decision Pending, leads handed over to Support (WEEKLY_TARGETS)."""
 
     __tablename__ = "sales_targets"
 
     user_id: Mapped[str] = mapped_column(String(36), ForeignKey("users.id", ondelete="CASCADE"), primary_key=True)
     daily_new: Mapped[int] = mapped_column(Integer, nullable=False, default=DAILY_NEW, server_default=str(DAILY_NEW))
+    calls: Mapped[int] = mapped_column(Integer, nullable=False, default=50, server_default="50")
+    discussions: Mapped[int] = mapped_column(Integer, nullable=False, default=10, server_default="10")
+    demos: Mapped[int] = mapped_column(Integer, nullable=False, default=4, server_default="4")
+    decisions: Mapped[int] = mapped_column(Integer, nullable=False, default=2, server_default="2")
+    handovers: Mapped[int] = mapped_column(Integer, nullable=False, default=1, server_default="1")
 
 
 class SalesDailyPick(Base, UUIDPrimaryKeyMixin, TimestampMixin):
