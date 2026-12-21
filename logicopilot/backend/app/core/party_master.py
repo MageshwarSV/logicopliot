@@ -181,20 +181,27 @@ def ensure_role(db: Session, row: Ref, custom_field_id: str | None, mark_id: str
 # Some ERPs take a branch's parts in separate columns (eRoyal Impex: IEC_NO, ADDRESS1-5,
 # STATE_NAME, PIN). Kept on the tenant ADDRESS row's `details`; the master's upload / download
 # carry them as extra columns, and a job's Excel reads them as "Party ..." values (detail_values).
-DETAIL_KEYS = ("iec", "address1", "address2", "address3", "address4", "address5", "city", "state", "pin")
+# commercial_tax: the branch's own "Commercial Tax Details" Y/N in the ERP (eRoyal's Importer Master
+# "Status") - Y = it has GST state / registration details, N = it has none. A column naming "Party
+# Commercial Tax" sends this branch's own answer instead of one fixed Y for every importer.
+DETAIL_KEYS = ("iec", "address1", "address2", "address3", "address4", "address5", "city", "state", "pin",
+               "commercial_tax")
 DETAIL_HEADERS = {"iec": "IEC", "address1": "Address 1", "address2": "Address 2", "address3": "Address 3",
-                  "address4": "Address 4", "address5": "Address 5", "city": "City", "state": "State", "pin": "PIN"}
+                  "address4": "Address 4", "address5": "Address 5", "city": "City", "state": "State", "pin": "PIN",
+                  "commercial_tax": "Commercial Tax (Y/N)"}
 DETAIL_ALIASES = {
     "iec": {"iec", "iec no", "iec code", "iec_no"},
     "address1": {"address 1", "address1", "address line 1"}, "address2": {"address 2", "address2", "address line 2"},
     "address3": {"address 3", "address3", "address line 3"}, "address4": {"address 4", "address4", "address line 4"},
     "address5": {"address 5", "address5", "address line 5"},
     "city": {"city"}, "state": {"state", "state name"}, "pin": {"pin", "pincode", "pin code", "postal code"},
+    "commercial_tax": {"commercial tax (y/n)", "commercial tax", "commercial tax details", "commercial_tax"},
 }
 # The job values a tenant's Excel mapping can name - "Party Address 1" etc.
 DETAIL_FIELD_LABELS = {"iec": "Party IEC", "address1": "Party Address 1", "address2": "Party Address 2",
                        "address3": "Party Address 3", "address4": "Party Address 4", "address5": "Party Address 5",
-                       "city": "Party City", "state": "Party State", "pin": "Party PIN"}
+                       "city": "Party City", "state": "Party State", "pin": "Party PIN",
+                       "commercial_tax": "Party Commercial Tax"}
 EXTRA_FIELD_LABELS = ("Party GSTIN", "Party State Code", "Party Branch No")
 PARTY_FIELD_LABELS = tuple(DETAIL_FIELD_LABELS.values()) + EXTRA_FIELD_LABELS
 _NAME_FIELDS = ("erp consignee name",)
@@ -207,6 +214,9 @@ def clean_details(raw: dict | None) -> dict:
     out = {}
     for k in DETAIL_KEYS:
         v = " ".join(str((raw or {}).get(k) or "").split())
+        if k == "commercial_tax":
+            # Y or N only - "Yes"/"no"/"y" from an uploaded sheet read the same; anything else dropped
+            v = {"Y": "Y", "YES": "Y", "N": "N", "NO": "N"}.get(v.upper(), "")
         if v:
             out[k] = v[:255]
     return out

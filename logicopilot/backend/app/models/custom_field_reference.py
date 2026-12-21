@@ -67,7 +67,7 @@ class CustomFieldReferenceValue(Base, TimestampMixin):
     # party_master.ROLES). None = no roles set = offered on every template, as before roles.
     party_roles: Mapped[str | None] = mapped_column(String(120), nullable=True)
     # Tenant address rows only: the branch's ERP-specific parts some ERPs take in separate
-    # columns - {"iec", "address1".."address5", "city", "state", "pin"} (party_master.DETAIL_KEYS).
+    # columns - {"iec", "address1".."address5", "city", "state", "pin", "commercial_tax"} (party_master.DETAIL_KEYS).
     # None everywhere else. Read into a job's Excel as "Party IEC", "Party Address 1", ...
     details: Mapped[dict | None] = mapped_column(JSON, nullable=True)
 
