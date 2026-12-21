@@ -10,6 +10,9 @@ When we send (each to the one person it concerns, never to the whole team):
                 30 minutes before a meeting you go to
                 a call-back you own is due now
 Every message carries the app-icon number = the leads waiting in Focus.
+The same messages also reach the Cargora Support phone app (2026-12-21: a sales login sees only Sales
+there) through its Expo push (app/core/support_app.send_push) - only to that person's own phones; the
+desk's "every support phone" alerts never go to a sales login (support_app._tokens: role support).
 A push problem never breaks the request or the loop that triggered it."""
 from __future__ import annotations
 
@@ -107,18 +110,41 @@ def send_to(db: Session, subs: list, message: dict, client: httpx.Client | None 
     return sent, failed
 
 
+def app_users(db: Session, user_ids: list[str] | None = None) -> list[str]:
+    """Sales team members (sales role or Super Admin) with the Cargora Support phone app signed in."""
+    from app.models.support_app import SupportDevice
+    from app.models.user import SALES, SUPER_ADMIN, User
+
+    q = (db.query(SupportDevice.user_id).join(User, User.id == SupportDevice.user_id)
+         .filter(User.is_active.is_(True), User.role.in_((SALES, SUPER_ADMIN))))
+    if user_ids is not None:
+        q = q.filter(SupportDevice.user_id.in_(user_ids))
+    return [u for (u,) in q.distinct().all() if u]
+
+
+def _to_app(db: Session, uid: str, title: str, body: str, url: str) -> int:
+    from app.core import support_app
+
+    return support_app.send_push(db, title, body, {"sales_url": url}, user_ids=[uid])
+
+
 def notify(db: Session, user_ids: list[str], title: str, body: str, url: str = "/sales/", tag: str = "",
            client: httpx.Client | None = None, now: datetime | None = None) -> int:
-    """Send to every phone of these people, each with their own icon number. Never raises."""
+    """Send to every phone of these people (the web app's and the Support phone app's), each with their
+    own icon number. Never raises."""
     from app.models.sales import SalesPushSubscription
 
     total = 0
     try:
-        for uid in dict.fromkeys(u for u in user_ids if u):
+        people = list(dict.fromkeys(u for u in user_ids if u))
+        with_app = set(app_users(db, people)) if people else set()
+        for uid in people:
             subs = db.query(SalesPushSubscription).filter(SalesPushSubscription.user_id == uid).all()
             if subs:
                 msg = {"title": title, "body": body, "url": url, "tag": tag, "badge": badge_for(db, uid, now)}
                 total += send_to(db, subs, msg, client)[0]
+            if uid in with_app:
+                total += _to_app(db, uid, title, body, url)
     except Exception:  # noqa: BLE001 - a push problem must not break what triggered it
         log.exception("sales push failed")
         db.rollback()
@@ -128,7 +154,7 @@ def notify(db: Session, user_ids: list[str], title: str, body: str, url: str = "
 def notify_later(session_factory: sessionmaker, user_ids: list[str], title: str, body: str, url: str = "/sales/",
                  tag: str = "") -> None:
     """For BackgroundTasks: after the reply has gone, in its own session."""
-    if not configured() or not any(user_ids):
+    if not any(user_ids):
         return
     db = session_factory()
     try:
@@ -160,10 +186,9 @@ def check_once(db: Session, now: datetime | None = None, client: httpx.Client | 
     so two processes or a restart never send it twice. Returns how many notifications went out."""
     from app.models.sales import SalesAppointment, SalesFollowUp, SalesLead, SalesPushSubscription
 
-    if not configured():
-        return 0
     now = _aware(now) or datetime.now(timezone.utc)
-    users = [u for (u,) in db.query(SalesPushSubscription.user_id).distinct().all() if u]
+    web = [u for (u,) in db.query(SalesPushSubscription.user_id).distinct().all() if u] if configured() else []
+    users = list(dict.fromkeys(web + app_users(db)))
     if not users:
         return 0
     start, end = _day_bounds(now)
@@ -245,7 +270,8 @@ def _take_lock() -> bool:
 
 
 def start_loop() -> None:
-    """main.py, website / all-in-one processes. Idempotent; never raises. Does nothing without keys."""
+    """main.py, website / all-in-one processes. Idempotent; never raises. Runs without web-push keys too:
+    the Support phone app's sales logins get the same reminders (check_once finds nobody -> one quick query)."""
     global _started
     from app.core.process_role import role
 
@@ -260,7 +286,7 @@ def start_loop() -> None:
         time.sleep(60)
         while True:
             try:
-                if configured() and _take_lock():
+                if _take_lock():
                     db = SessionLocal()
                     try:
                         check_once(db)
