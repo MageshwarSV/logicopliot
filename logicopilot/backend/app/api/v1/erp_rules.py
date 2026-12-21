@@ -91,10 +91,11 @@ def _clean(rule: dict) -> dict | None:
 
 @router.get("/masters/{kind}")
 def masters(kind: str, _u: User = Depends(get_current_user)) -> list[dict]:
-    """The country / currency list for the job screen's search dropdown (any signed-in user)."""
+    """The country / currency list for the job screen's search dropdown (any signed-in user).
+    "country_name": the countries by NAME, for a box whose ERP columns take names (eRoyal)."""
     from app.core.erp_masters import master_list
 
-    if kind not in ("country", "currency"):
+    if kind not in ("country", "country_name", "currency"):
         raise HTTPException(status_code=404, detail="Unknown list")
     return master_list(kind)
 
