@@ -41,6 +41,7 @@ class IntakeSourceOut(BaseModel):
     shipment_check: str = "off"      # off / watch / on (app/core/shipment_check.py)
     possible_misses_today: int = 0   # skipped mails of the last 24 h naming a number Cargora has not seen
     ai_check: str = "off"            # off / watch / on (app/core/mail_ai.py)
+    ignore_list: list[str] = []      # subject words / senders (with "@") never sent on - checked first
     ai_today: dict = {}              # AI answers of the last 24 h: {"yes": n, "no": n, "unsure": n}
     suggestions_open: int = 0        # suggested rules waiting for a person
     last_forward_at: datetime | None
@@ -50,6 +51,41 @@ class IntakeSourceOut(BaseModel):
     forwarded_today: int = 0
     watch_today: int = 0
     forward_to: list[str] = []       # the Cargora mailboxes its active rules copy into (the list table)
+
+
+def clean_ignore_list(v):
+    """Trimmed, no blanks or repeats, at most 100 entries. A subject word must have 4+ letters or digits (a short
+    one like "RE" or "AWB" would stop real pre-alerts); a sender needs "@" and something around it."""
+    if v is None:
+        return None
+    out: list[str] = []
+    for raw in v:
+        e = " ".join(str(raw or "").split())[:120]
+        if not e:
+            continue
+        if "@" in e:
+            if len(e.replace("@", "").strip()) < 4:
+                raise ValueError(f'"{e}" is too short for a sender - give the address or "@domain.com"')
+            e = e.lower()
+        else:
+            if sum(ch.isalnum() for ch in e) < 4:
+                raise ValueError(f'"{e}" is too short - a word on the ignore list needs at least 4 letters')
+            e = e.upper()
+        if e not in out:
+            out.append(e)
+    if len(out) > 100:
+        raise ValueError("at most 100 entries on the ignore list")
+    return out
+
+
+class IgnoreTestIn(BaseModel):
+    ignore_list: list[str]
+    days: int = 30
+
+    @field_validator("ignore_list")
+    @classmethod
+    def _ignore(cls, v):
+        return clean_ignore_list(v)
 
 
 class IntakeSourceIn(BaseModel):
@@ -94,6 +130,7 @@ class IntakeSourceUpdate(BaseModel):
     clear_start: bool = False                # true = no start time (from the next check on)
     shipment_check: str | None = None        # off / watch / on
     ai_check: str | None = None              # off / watch / on
+    ignore_list: list[str] | None = None     # replace the ignore list (subject words / senders with "@")
     shipment_type: str | None = None         # change it (the active rules must already fit the new type)
 
     @field_validator("shipment_type")
@@ -109,6 +146,11 @@ class IntakeSourceUpdate(BaseModel):
         if v is not None and v != 0 and v not in CHECK_EVERY_CHOICES:
             raise ValueError(f"check every must be one of {CHECK_EVERY_CHOICES} minutes")
         return v
+
+    @field_validator("ignore_list")
+    @classmethod
+    def _ignore(cls, v):
+        return clean_ignore_list(v)
 
     @field_validator("ai_check")
     @classmethod

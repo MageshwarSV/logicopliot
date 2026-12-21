@@ -13,7 +13,7 @@ from app.core.mail_crypto import encrypt_secret
 from app.models.connected_mailbox import ConnectedMailbox
 from app.models.mail_intake import MailIntakeLog, MailIntakeRule, MailIntakeSource, MailRuleSuggestion
 from app.models.user import SUPER_ADMIN, User
-from app.schemas.mail_intake import (IntakeLogOut, IntakeRuleIn, IntakeRuleOut, IntakeRuleUpdate, IntakeSourceIn,
+from app.schemas.mail_intake import (IgnoreTestIn, IntakeLogOut, IntakeRuleIn, IntakeRuleOut, IntakeRuleUpdate, IntakeSourceIn,
                                      IntakeSourceOut, IntakeSourceUpdate, RuleSuggestionApprove, RuleSuggestionOut)
 
 router = APIRouter(prefix="/mail-intake", tags=["mail intake"])
@@ -235,6 +235,8 @@ def update_source(source_id: str, payload: IntakeSourceUpdate, db: Session = Dep
         s.shipment_check = data["shipment_check"]
     if data.get("ai_check"):
         s.ai_check = data["ai_check"]
+    if data.get("ignore_list") is not None:
+        s.ignore_list = data["ignore_list"]
     if "check_every_minutes" in data:
         s.check_every_minutes = data["check_every_minutes"] or None
     if data.get("start_from") or data.get("clear_start"):
@@ -245,6 +247,36 @@ def update_source(source_id: str, payload: IntakeSourceUpdate, db: Session = Dep
     db.commit()
     db.refresh(s)
     return _source_out(db, s)
+
+
+@router.post("/sources/{source_id}/ignore-test")
+def ignore_test(source_id: str, payload: IgnoreTestIn, db: Session = Depends(get_db),
+                _: User = Depends(require_role(SUPER_ADMIN))) -> dict:
+    """Read-only: what this ignore list would have stopped in the mailbox's log of the last days - how many mails,
+    and every one of them that was sent on to Cargora (a rule or the AI check took it). Check those before saving:
+    a real pre-alert among them would be missed. Reads only the log - no mail is downloaded, no AI is asked."""
+    from app.core.mail_intake import ignored
+
+    s = _source_or_404(db, source_id)
+    days = max(1, min(int(payload.days or 30), 60))
+    since = datetime.now(timezone.utc) - timedelta(days=days)
+    out: dict = {"days": days, "looked": 0, "would_ignore": 0, "by_entry": {}, "was_sent_on": [], "examples": []}
+    for row in (db.query(MailIntakeLog).filter(MailIntakeLog.source_id == s.id, MailIntakeLog.created_at >= since)
+                .order_by(MailIntakeLog.created_at.desc())):
+        out["looked"] += 1
+        why = ignored(payload.ignore_list, row.sender, row.subject)
+        if not why:
+            continue
+        out["would_ignore"] += 1
+        out["by_entry"][why] = out["by_entry"].get(why, 0) + 1
+        item = {"at": row.created_at.isoformat(), "sender": row.sender, "subject": row.subject[:200],
+                "decision": row.decision, "rule": row.rule_name, "why": why}
+        if row.decision in ("forwarded", "watch", "waiting"):
+            out["was_sent_on"].append(item)
+        elif len(out["examples"]) < 20:
+            out["examples"].append(item)
+    out["was_sent_on"] = out["was_sent_on"][:100]
+    return out
 
 
 @router.post("/sources/{source_id}/recheck")

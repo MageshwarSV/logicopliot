@@ -52,6 +52,8 @@ export interface IntakeSource {
   possible_misses_today: number;
   /** AI check: off / watch / on - asks the AI about mails no rule took (app/core/mail_ai.py). */
   ai_check?: AiCheck;
+  /** Ignore list: subject words, or senders (with "@"), never sent on - checked first, before the rules and the AI. */
+  ignore_list?: string[];
   /** AI answers of the last 24 h. */
   ai_today?: Partial<Record<AiAnswer, number>>;
   /** Suggested rules waiting for a person. */
@@ -163,8 +165,20 @@ export async function addSource(tenantId: string, email: string, appPassword: st
 }
 export async function updateSource(id: string, patch: { name?: string; mode?: IntakeMode; app_password?: string; check_every_minutes?: number;
   start_from?: string; clear_start?: boolean; shipment_type?: string; shipment_check?: ShipmentCheck;
-  ai_check?: AiCheck }): Promise<IntakeSource> {
+  ai_check?: AiCheck; ignore_list?: string[] }): Promise<IntakeSource> {
   const { data } = await apiClient.patch<IntakeSource>(`/mail-intake/sources/${id}`, patch);
+  return data;
+}
+export interface IgnoreTestRow { at: string; sender: string; subject: string; decision: string; rule: string; why: string }
+export interface IgnoreTest {
+  days: number; looked: number; would_ignore: number; by_entry: Record<string, number>;
+  /** Mails the list would have stopped that WERE sent on to Cargora - check each is not a real pre-alert. */
+  was_sent_on: IgnoreTestRow[];
+  examples: IgnoreTestRow[];
+}
+/** Read-only: what this ignore list would have stopped in the mailbox's log of the last days. */
+export async function testIgnoreList(id: string, ignoreList: string[], days = 30): Promise<IgnoreTest> {
+  const { data } = await apiClient.post<IgnoreTest>(`/mail-intake/sources/${id}/ignore-test`, { ignore_list: ignoreList, days });
   return data;
 }
 export async function deleteSource(id: string): Promise<void> {

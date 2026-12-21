@@ -22,6 +22,7 @@ import * as api from "../../api/mailIntake";
 import * as tenantsApi from "../../api/tenants";
 import type { Tenant } from "../../types/tenant";
 import { MailGapCheck } from "./MailGapCheck";
+import { MailIgnoreList } from "./MailIgnoreList";
 
 /** Super Admin > Mail intake: a customer's own mailbox (e.g. airimport@...) is read on its own interval and
  *  each mail matching a rule is copied, unchanged, into one of Cargora's mailboxes - no forwarding by hand.
@@ -743,9 +744,13 @@ export function MailIntakePage() {
                   </div>
                 </Block>
 
+                <MailIgnoreList key={selected.id} source={selected}
+                  onSaved={(msg) => { setNotice(msg); loadSources().catch(() => undefined); }} />
+
                 <Block title="AI check" icon={<Sparkles />}>
                   <p className="mb-3 text-sm text-slate-600">The rules decide first. The AI is asked only about a mail no rule took that
-                    comes from outside the customer, carries documents (PDF, Excel, Word, zip) and names no shipment Cargora already has.
+                    comes from outside the customer, carries documents (PDF, Excel, Word, zip) and names no shipment Cargora already has -
+                    and never about a mail a rule for that sender refused for one of its skip words (ARRIVAL, LANDING ...): a person already said no.
                     It reads the sender, subject, file names and the start of the body - never the documents - and answers: new pre-alert
                     yes / no / unsure. At most 300 mails a day. Its yes answers become suggested rules (Suggested rules tab), so it is
                     needed less over time.</p>
