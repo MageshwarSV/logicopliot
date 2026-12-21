@@ -102,7 +102,10 @@ export type Pipeline = {
 };
 export type Week = { from: string; calls: number; connected: number; demos: number; moved_forward: number; won: number };
 export type FollowUpList = { followups: FollowUp[]; counts: Record<"today" | "overdue" | "upcoming", number> };
-export type LeadList = { leads: Lead[]; total: number; stages: Record<Stage, number>; fits: Record<ErpFit, number> };
+export type LeadList = {
+  leads: Lead[]; total: number; stages: Record<Stage, number>; fits: Record<ErpFit, number>;
+  areas: { name: string; count: number }[]; sources: { key: string; count: number }[];
+};
 export type CardFields = {
   company: string; contact_name: string; contact_role: string; phone: string; alt_phone: string; email: string;
   website: string; city: string; area: string; address: string;
@@ -138,6 +141,13 @@ export function whatsapp(phone: string, text?: string) {
   const d = digits(phone);
   const msg = text ? `?text=${encodeURIComponent(text)}` : "";
   if (d) Linking.openURL(`https://wa.me/${d.length === 10 ? `91${d}` : d}${msg}`).catch(() => undefined);
+}
+
+/** Is this time already past (late)? Read through here so screens don't call the clock while drawing. */
+export function isPast(iso: string | null | undefined, orNow = false): boolean {
+  if (!iso) return false;
+  const t = new Date(iso).getTime();
+  return orNow ? t <= Date.now() : t < Date.now();
 }
 
 /** A day `days` from today (India time) at `hour`:00, as ISO - never in the past (15 min from now at the earliest). */

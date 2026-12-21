@@ -9,7 +9,7 @@ import { Alert, KeyboardAvoidingView, Platform, ScrollView, Text, View } from "r
 
 import { api } from "../../../lib/api";
 import {
-  KIND_LABEL, NO_ANSWER_WHATSAPP, RESULTS, whatsapp, type CallResult, type Kind, type LeadFull,
+  KIND_LABEL, NO_ANSWER_WHATSAPP, RESULTS, isPast, whatsapp, type CallResult, type Kind, type LeadFull,
 } from "../../../lib/sales";
 import { ErpChips, Field, NextStepPicker, type NextPick } from "../../../lib/salesUi";
 import { Button, Card, Chip, ErrorLine, Icon, Label, T, s, useColors, when } from "../../../lib/ui";
@@ -38,7 +38,7 @@ export default function AfterCall() {
   const ends = isCall && !!result && ENDS.includes(result as CallResult);
   const misses = (lead?.no_answer_count ?? 0) + (result === "no_answer" ? 1 : 0);
   const tryWhatsapp = isCall && result === "no_answer" && misses >= NO_ANSWER_WHATSAPP && !!lead?.phone;
-  const due = lead?.followups.find((f) => f.status === "open" && (fu ? f.id === fu : new Date(f.due_at).getTime() <= Date.now()));
+  const due = lead?.followups.find((f) => f.status === "open" && (fu ? f.id === fu : isPast(f.due_at, true)));
 
   const pickResult = (r: CallResult) => {
     setResult(r);

@@ -1,16 +1,17 @@
-// Shared pieces of the Sales screens: the coloured band at the top (with the Super Admin's Support /
-// Sales switch), a labelled text field, and the lead picker the Log tab opens.
+// Shared pieces of the Sales screens: the coloured band with the avatar (Me), a labelled text field, the
+// lead card (swipe to Call / Log), the ERP picker, the next step picker, sheets and tabs, and the hook that
+// opens the after-call sheet when the person comes back from a call.
 import { router } from "expo-router";
-import { ReactNode, useEffect, useState } from "react";
-import { AppState, FlatList, KeyboardAvoidingView, Modal, Platform, ScrollView, Image, Pressable, RefreshControl, Text, TextInput, View, type TextInputProps } from "react-native";
+import { ReactNode, useEffect, useRef, useState } from "react";
+import { Animated, AppState, Image, KeyboardAvoidingView, Modal, PanResponder, Platform, Pressable, ScrollView, Text, TextInput, View, type TextInputProps } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 import { useAuth } from "./auth";
 import { shade, usePortalColour } from "./portalColour";
 import {
-  FIT_LABEL, FIT_TONE, NEXT_STEPS, STAGE_LABEL, STAGE_TONE, STEP_ICON, STEP_LABEL, dayAt, takeEndedCall,
-  type ErpFit, type NextStep, type Lead, type LeadList, type SalesErp } from "./sales";
-import { Card, Chip, Empty, ErrorLine, Icon, T, agoIso, s, useColors, when as whenText } from "./ui";
+  FIT_LABEL, FIT_TONE, INTEREST_LABEL, INTEREST_TONE, NEXT_STEPS, OPEN_STAGES, STAGE_LABEL, STEP_ICON, STEP_LABEL,
+  callLead, dayAt, isPast, takeEndedCall, whatsapp, type ErpFit, type Lead, type NextStep, type SalesErp } from "./sales";
+import { Card, Chip, Icon, T, agoIso, s, useColors, when as whenText } from "./ui";
 import { useLoad } from "./useLoad";
 
 /** The other side of the app, for the Super Admin only. */
@@ -93,24 +94,84 @@ export function ErpBadge({ erp, fit }: { erp: string; fit: ErpFit }) {
   return <Chip label={erp || "ERP ?"} tone={erp ? FIT_TONE[fit] : "amber"} icon={fit === "ready" ? "checkmark-circle" : undefined} />;
 }
 
+/** A lead in a list (spec section 3): company + ERP, person · role · area, interest · stage · next step,
+ *  last contact with Call / WhatsApp. Swipe right = Call, swipe left = Log (the after-call sheet). */
 export function LeadCard({ lead, onPress }: { lead: Lead; onPress: () => void }) {
   const c = useColors();
-  const nf = lead.next_followup;
-  const late = nf && new Date(nf.due_at).getTime() < Date.now();
+  const late = isPast(lead.next_step_at);
+  const last = lead.last_contact_at ? `Last contact ${agoIso(lead.last_contact_at)}` : "Never contacted";
+  const open = OPEN_STAGES.includes(lead.stage);
   return (
-    <Card onPress={onPress} tone={late ? "amber" : undefined}>
-      <View style={[s.row, { justifyContent: "space-between", alignItems: "flex-start" }]}>
-        <Text style={{ color: c.text, fontSize: T.title, fontWeight: "700", flex: 1 }} numberOfLines={2}>{lead.company}</Text>
-        <ErpBadge erp={lead.erp} fit={lead.erp_fit} />
-      </View>
-      <Text style={{ color: c.sub, fontSize: T.caption, marginTop: 4 }} numberOfLines={1}>
-        {[lead.contact_name, lead.area || lead.city].filter(Boolean).join(" · ") || "—"}
-      </Text>
-      <View style={[s.row, { flexWrap: "wrap", marginTop: 12 }]}>
-        <Chip label={STAGE_LABEL[lead.stage]} tone={STAGE_TONE[lead.stage] ?? "brand"} />
-        {nf ? <Chip icon="time" tone={late ? "amber" : undefined} label={`Next ${agoOrIn(nf.due_at)}`} /> : null}
-      </View>
-    </Card>
+    <SwipeRow onRight={lead.phone ? () => callLead(lead.id, lead.phone, late ? lead.next_followup?.id : undefined) : undefined}
+      onLeft={open ? () => router.push(`/sales/log/${lead.id}`) : undefined}>
+      <Card onPress={onPress} tone={late ? "amber" : undefined}>
+        <View style={[s.row, { justifyContent: "space-between", alignItems: "flex-start" }]}>
+          <Text style={{ color: c.text, fontSize: T.title, fontWeight: "700", flex: 1 }} numberOfLines={2}>{lead.company}</Text>
+          <ErpBadge erp={lead.erp} fit={lead.erp_fit} />
+        </View>
+        <Text style={{ color: c.sub, fontSize: T.caption, marginTop: 4 }} numberOfLines={1}>
+          {[lead.contact_name, lead.contact_role, lead.area || lead.city].filter(Boolean).join(" · ") || "—"}
+        </Text>
+        <View style={[s.row, { marginTop: 8, gap: 4 }]}>
+          {lead.interest ? <View style={{ width: 8, height: 8, borderRadius: 4, backgroundColor: c[INTEREST_TONE[lead.interest]] }} /> : null}
+          <Text style={{ color: late ? c.amber : c.text, fontSize: T.caption, fontWeight: "700", flex: 1 }} numberOfLines={1}>
+            {[lead.interest ? INTEREST_LABEL[lead.interest] : "", STAGE_LABEL[lead.stage],
+              open ? `Next: ${nextLine(lead.next_step_type, lead.next_step_at)}` : ""].filter(Boolean).join(" · ")}
+          </Text>
+        </View>
+        <View style={[s.row, { justifyContent: "space-between", marginTop: 8 }]}>
+          <Text style={{ color: c.sub, fontSize: T.caption }}>{last}</Text>
+          {lead.phone ? (
+            <View style={[s.row, { gap: 16 }]}>
+              <Pressable onPress={() => callLead(lead.id, lead.phone)} hitSlop={10} accessibilityLabel="Call"><Icon name="call" size={20} color={c.brand} /></Pressable>
+              <Pressable onPress={() => whatsapp(lead.phone)} hitSlop={10} accessibilityLabel="WhatsApp"><Icon name="logo-whatsapp" size={20} color={c.green} /></Pressable>
+            </View>
+          ) : null}
+        </View>
+      </Card>
+    </SwipeRow>
+  );
+}
+
+const SWIPE = 88;
+/** Swipe a row sideways (React Native's own PanResponder - no extra library, so it ships by OTA). */
+export function SwipeRow({ children, onRight, onLeft }: { children: ReactNode; onRight?: () => void; onLeft?: () => void }) {
+  const c = useColors();
+  const [x] = useState(() => new Animated.Value(0));
+  const [dir, setDir] = useState<"right" | "left" | null>(null);
+  const rightRef = useRef(onRight);
+  const leftRef = useRef(onLeft);
+  useEffect(() => { rightRef.current = onRight; leftRef.current = onLeft; }, [onRight, onLeft]);
+  // The refs are read only inside the touch handlers (never while drawing) - the rule cannot see that.
+  // eslint-disable-next-line react-hooks/refs
+  const [pan] = useState(() => PanResponder.create({
+    onMoveShouldSetPanResponder: (_e, g) => Math.abs(g.dx) > 16 && Math.abs(g.dx) > Math.abs(g.dy) * 2,
+    onPanResponderMove: (_e, g) => {
+      const dx = (g.dx > 0 && !rightRef.current) || (g.dx < 0 && !leftRef.current) ? g.dx / 6 : g.dx;
+      x.setValue(Math.max(-140, Math.min(140, dx)));
+      setDir(g.dx > 0 ? "right" : g.dx < 0 ? "left" : null);
+    },
+    onPanResponderRelease: (_e, g) => {
+      if (g.dx > SWIPE) rightRef.current?.();
+      else if (g.dx < -SWIPE) leftRef.current?.();
+      Animated.spring(x, { toValue: 0, useNativeDriver: true, bounciness: 6 }).start(() => setDir(null));
+    },
+    onPanResponderTerminate: () => { Animated.spring(x, { toValue: 0, useNativeDriver: true }).start(() => setDir(null)); },
+  }));
+  return (
+    <View>
+      {dir ? (
+        <View style={{ position: "absolute", top: 0, bottom: 12, left: 0, right: 0, borderRadius: 16, flexDirection: "row",
+          alignItems: "center", justifyContent: dir === "right" ? "flex-start" : "flex-end", paddingHorizontal: 24,
+          backgroundColor: dir === "right" ? c.greenSoft : c.brandSoft }}>
+          <Icon name={dir === "right" ? "call" : "create"} size={22} color={dir === "right" ? c.green : c.brand} />
+          <Text style={{ color: dir === "right" ? c.green : c.brand, fontSize: T.body, fontWeight: "700", marginHorizontal: 8 }}>
+            {dir === "right" ? (onRight ? "Call" : "") : (onLeft ? "Log" : "")}
+          </Text>
+        </View>
+      ) : null}
+      <Animated.View style={{ transform: [{ translateX: x }] }} {...pan.panHandlers}>{children}</Animated.View>
+    </View>
   );
 }
 
@@ -153,30 +214,9 @@ export function ErpChips({ value, onChange }: { value: string; onChange: (v: str
   );
 }
 
-/** Search open leads; tapping one calls onPick. */
-export function LeadPicker({ header, onPick }: { header?: ReactNode; onPick: (l: Lead) => void }) {
-  const c = useColors();
-  const [text, setText] = useState("");
-  const [q, setQ] = useState("");
-  useEffect(() => { const t = setTimeout(() => setQ(text.trim()), 300); return () => clearTimeout(t); }, [text]);
-  const { data, error, refreshing, reload } = useLoad<LeadList>(`/sales/leads?stage=open${q ? `&q=${encodeURIComponent(q)}` : ""}`);
-  return (
-    <FlatList
-      data={(data?.leads ?? []).slice(0, 100)}
-      keyExtractor={(l) => l.id}
-      keyboardShouldPersistTaps="handled"
-      contentContainerStyle={{ padding: 16, paddingBottom: 32 }}
-      refreshControl={<RefreshControl refreshing={refreshing} onRefresh={reload} tintColor={c.brand} />}
-      ListHeaderComponent={<View>{header}<SearchBox value={text} onChange={setText} placeholder="Company, mobile, person, city" /><ErrorLine text={error} /></View>}
-      ListEmptyComponent={data ? <Empty icon="search" text="No open lead found" hint="Try part of the company name or the mobile number." /> : null}
-      renderItem={({ item }) => <LeadCard lead={item} onPress={() => onPick(item)} />}
-    />
-  );
-}
-
 export const openLead = (id: string) => router.push(`/sales/lead/${id}`);
 
-/** The next step and when - a lead always has one. Quick days (Today evening, Tomorrow, In 3 days, Next week)
+/** The next step and when - a lead always has one. To clear it after a save, give it a new `key`. Quick days (Today evening, Tomorrow, In 3 days, Next week)
  *  or "Pick a day" (the next two weeks) with a time. `when` is ISO, "" until picked. */
 export type NextPick = { step: NextStep | ""; when: string };
 const QUICK: { key: string; label: string; days: number; hour: number }[] = [
@@ -195,7 +235,6 @@ export function NextStepPicker({ value, onChange, title = "Next step" }: { value
   const [quick, setQuick] = useState<string>("");
   const [day, setDay] = useState<number | null>(null);
   const [hour, setHour] = useState(11);
-  useEffect(() => { if (!value.when) { setQuick(""); setDay(null); } }, [value.when]);   // the form was cleared
   const pickQuick = (q: (typeof QUICK)[number]) => { setQuick(q.key); setDay(null); onChange({ ...value, when: dayAt(q.days, q.hour) }); };
   const pickDay = (d: number, h = hour) => { setQuick("pick"); setDay(d); setHour(h); onChange({ ...value, when: dayAt(d, h) }); };
   const head = (t: string) => <Text style={{ color: c.sub, fontSize: T.caption, fontWeight: "700", marginBottom: 4 }}>{t}</Text>;

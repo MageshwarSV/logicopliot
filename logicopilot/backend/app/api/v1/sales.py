@@ -18,6 +18,8 @@ Levels are enforced here, on every call - never only on the screen.
   POST /sales/leads/{id}/after-call       the phone app's after-call sheet: what happened + next step (required)
   GET  /sales/today                       the phone app's Today: due now (best to call first), meetings, going cold
   POST /sales/leads/{id}/contacts         a person at the lead; PUT / DELETE /sales/contacts/{id}
+  GET  /sales/pipeline, /sales/me/week    the phone app's Pipeline and Me
+  GET  /sales/lead-check                  Add lead: is this company / mobile already in the CRM
   POST /sales/leads/{id}/stage            move along the pipeline (not won / lost)
   POST /sales/leads/{id}/won | lost       close it (won: the deal -> a SalesCustomer; lost: a reason)
   POST /sales/leads/{id}/reopen           a lost lead back to Contacted (manager / admin)
@@ -704,7 +706,11 @@ def add_lead(payload: LeadIn, db: Session = Depends(get_db), ctx: Ctx = Depends(
 
 @router.get("/leads")
 def list_leads(q: str = "", stage: str = "", owner: str = "", city: str = "", source: str = "", stream: str = "",
-               erp: str = "", fit: str = "", created_from: str = "", created_to: str = "", db: Session = Depends(get_db), ctx: Ctx = Depends(_ctx)) -> dict:
+               erp: str = "", fit: str = "", created_from: str = "", created_to: str = "", interest: str = "",
+               area: str = "", contact: str = "", sort: str = "", db: Session = Depends(get_db), ctx: Ctx = Depends(_ctx)) -> dict:
+    """The lead list (website + phone). Phone filters (2026-12-22): interest (hot / warm / cold), area, contact
+    (never = no contact yet, 7 / 30 = no contact in that many days); sort best (call_score) / az / recent
+    (the default). areas / sources: what there is to pick, with counts."""
     query = _scoped(db.query(SalesLead), ctx)
     base = query
     if stage == "open":
@@ -741,10 +747,24 @@ def list_leads(q: str = "", stage: str = "", owner: str = "", city: str = "", so
     rows = query.order_by(SalesLead.created_at.desc()).limit(3000).all()
     if stream:
         rows = [r for r in rows if stream in _streams_list(r.streams)]
+    if interest in ("hot", "warm", "cold"):
+        rows = [r for r in rows if r.interest == interest]
+    if area.strip():
+        rows = [r for r in rows if (r.area or "").strip().lower() == area.strip().lower()]
+    now = datetime.now(timezone.utc)
+    if contact == "never":
+        rows = [r for r in rows if r.last_contact_at is None]
+    elif contact in ("7", "30"):
+        cut = now - timedelta(days=int(contact))
+        rows = [r for r in rows if r.last_contact_at is None or _aware(r.last_contact_at) < cut]
     if q.strip():
         words = q.lower().split()
         rows = [r for r in rows if all(w in f"{r.company} {r.phone} {r.contact_name} {r.city} {r.area} {r.email} {r.erp}".lower()
                                        for w in words)]
+    if sort == "best":
+        rows.sort(key=lambda r: (-call_score(r, now)[0], r.company.lower()))
+    elif sort == "az":
+        rows.sort(key=lambda r: r.company.lower())
     shown = rows[:500]
     nxt = _next_open(db, [r.id for r in shown])
     counts = Counter(s for (s,) in base.with_entities(SalesLead.stage).all())
@@ -753,10 +773,25 @@ def list_leads(q: str = "", stage: str = "", owner: str = "", city: str = "", so
     for (e,) in base.with_entities(SalesLead.erp).distinct().all():
         if (e or "").strip():
             erps.setdefault(e.strip().lower(), e.strip())
+    areas = Counter((a or "").strip() for (a,) in base.with_entities(SalesLead.area).all() if (a or "").strip())
+    sources = Counter(x for (x,) in base.with_entities(SalesLead.source).all() if x)
     return {"leads": [lead_out(r, nxt.get(r.id)) for r in shown], "total": len(rows),
+            "areas": [{"name": a, "count": n} for a, n in areas.most_common(40)],
+            "sources": [{"key": k, "count": n} for k, n in sources.most_common()],
             "stages": {s: counts.get(s, 0) for s in STAGES}, "cities": cities,
             "erps": sorted(erps.values(), key=str.lower),
             "fits": {f: fits.get(f, 0) for f in (*ERP_FITS, "unknown")}}
+
+
+@router.get("/lead-check")
+def lead_check(company: str = "", phone: str = "", db: Session = Depends(get_db), ctx: Ctx = Depends(_ctx)) -> dict:
+    """Add lead, while typing (2026-12-22): a lead we already have with this company or mobile - "Already in
+    CRM: X. Open it?". Someone else's lead is named but not opened (the app shows who has it)."""
+    dup = _duplicate(db, company, phone) if (len(company_key(company)) >= 3 or len(phone_key(phone)) >= 10) else None
+    if dup is None:
+        return {"lead": None}
+    return {"lead": {"id": dup.id if _visible(dup, ctx) else None, "company": dup.company, "owner_name": dup.owner_name,
+                     "stage": dup.stage, "phone_match": len(phone_key(phone)) >= 8 and dup.phone_key == phone_key(phone)}}
 
 
 @router.get("/leads/{lead_id}")

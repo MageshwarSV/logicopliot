@@ -10,7 +10,7 @@ import { Alert, Linking, Pressable, RefreshControl, ScrollView, Text, TextInput,
 import { api } from "../../../lib/api";
 import {
   FIT_LABEL, INTEREST_LABEL, INTEREST_TONE, KIND_LABEL, LOST_REASONS, OPEN_STAGES, SOURCE_LABEL, STAGE_LABEL, STAGE_TONE,
-  STEP_LABEL, callLead, openMap, whatsapp, type Contact, type LeadFull, type Stage,
+  STEP_LABEL, callLead, isPast, openMap, whatsapp, type Contact, type LeadFull, type Stage,
 } from "../../../lib/sales";
 import { ErpBadge, ErpChips, Field, NextStepPicker, Segments, Sheet, agoOrIn, type NextPick } from "../../../lib/salesUi";
 import { Button, Card, Chip, ErrorLine, Icon, type IconName, Label, Section, T, Timeline, s, useColors, when } from "../../../lib/ui";
@@ -51,7 +51,7 @@ export default function LeadScreen() {
 
   const open = OPEN_STAGES.includes(l.stage);
   const nf = l.next_followup;
-  const late = !!nf && new Date(nf.due_at).getTime() < Date.now();
+  const late = !!nf && isPast(nf.due_at);
   const place = l.address || [l.company, l.area, l.city].filter(Boolean).join(", ");
 
   const move = (stage: Stage) => {
@@ -65,15 +65,6 @@ export default function LeadScreen() {
       { text: "Move", onPress: () => void run(() => api(`/sales/leads/${l.id}/stage`, { method: "POST", body: { stage } })) },
     ]);
   };
-
-  const HeadButton = ({ icon, label, onPress, disabled }: { icon: IconName; label: string; onPress: () => void; disabled?: boolean }) => (
-    <Pressable onPress={onPress} disabled={disabled} accessibilityRole="button" accessibilityLabel={label}
-      style={({ pressed }) => ({ flex: 1, alignItems: "center", gap: 4, paddingVertical: 8, borderRadius: 12,
-        backgroundColor: c.brandSoft, opacity: disabled ? 0.4 : pressed ? 0.8 : 1 })}>
-      <Icon name={icon} size={20} color={c.brand} />
-      <Text style={{ color: c.brand, fontSize: T.caption, fontWeight: "700" }}>{label}</Text>
-    </Pressable>
-  );
 
   return (
     <View style={{ flex: 1, backgroundColor: c.bg }}>
@@ -165,6 +156,24 @@ export default function LeadScreen() {
   );
 }
 
+function HeadButton({ icon, label, onPress, disabled }: { icon: IconName; label: string; onPress: () => void; disabled?: boolean }) {
+  const c = useColors();
+  return (
+    <Pressable onPress={onPress} disabled={disabled} accessibilityRole="button" accessibilityLabel={label}
+      style={({ pressed }) => ({ flex: 1, alignItems: "center", gap: 4, paddingVertical: 8, borderRadius: 12,
+        backgroundColor: c.brandSoft, opacity: disabled ? 0.4 : pressed ? 0.8 : 1 })}>
+      <Icon name={icon} size={20} color={c.brand} />
+      <Text style={{ color: c.brand, fontSize: T.caption, fontWeight: "700" }}>{label}</Text>
+    </Pressable>
+  );
+}
+
+function Line({ label, value }: { label: string; value?: string | number | null }) {
+  const c = useColors();
+  if (!value && value !== 0) return null;
+  return <View style={{ marginTop: 12 }}><Label text={label} /><Text style={{ color: c.text, fontSize: T.body }}>{value}</Text></View>;
+}
+
 type Run = (fn: () => Promise<unknown>, close?: boolean) => Promise<boolean>;
 type SheetProps = { l: LeadFull; busy: boolean; onClose: () => void; run: Run };
 
@@ -199,9 +208,6 @@ function ActivityTab({ l, run, busy }: { l: LeadFull; run: Run; busy: boolean })
 
 function DetailsTab({ l, onEdit, onPerson }: { l: LeadFull; onEdit: () => void; onPerson: (p: Contact | null) => void }) {
   const c = useColors();
-  const Line = ({ label, value }: { label: string; value?: string | number | null }) => (value || value === 0) ? (
-    <View style={{ marginTop: 12 }}><Label text={label} /><Text style={{ color: c.text, fontSize: T.body }}>{value}</Text></View>
-  ) : null;
   return (
     <View style={{ marginTop: 8 }}>
       <Section title={`People · ${l.contacts.length}`} right={

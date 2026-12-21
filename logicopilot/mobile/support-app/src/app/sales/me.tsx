@@ -10,12 +10,9 @@ import { ModeSwitch } from "../../lib/salesUi";
 import { Button, Card, ErrorLine, Icon, type IconName, Label, Section, T, s, useColors } from "../../lib/ui";
 import { useLoad } from "../../lib/useLoad";
 
-export default function Me() {
+function Stat({ icon, value, label }: { icon: IconName; value?: number; label: string }) {
   const c = useColors();
-  const { email, role, pushProblem, pushDenied, retryPush, signOut } = useAuth();
-  const { data: w, error, refreshing, reload } = useLoad<Week>("/sales/me/week");
-
-  const Stat = ({ icon, value, label }: { icon: IconName; value?: number; label: string }) => (
+  return (
     <View style={{ width: "50%", padding: 4 }}>
       <View style={{ backgroundColor: c.card, borderRadius: 16, padding: 16, borderWidth: 1, borderColor: c.line }}>
         <Icon name={icon} size={16} color={c.brand} />
@@ -24,6 +21,12 @@ export default function Me() {
       </View>
     </View>
   );
+}
+
+export default function Me() {
+  const c = useColors();
+  const { email, role, pushProblem, pushDenied, retryPush, signOut } = useAuth();
+  const { data: w, error, refreshing, reload } = useLoad<Week>("/sales/me/week");
 
   return (
     <ScrollView style={{ backgroundColor: c.bg }} contentContainerStyle={{ padding: 16, paddingBottom: 48 }}
