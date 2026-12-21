@@ -7,7 +7,7 @@ import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 import { useAuth } from "./auth";
 import { shade, usePortalColour } from "./portalColour";
-import { STAGE_LABEL, STAGE_TONE, type Lead, type LeadList } from "./sales";
+import { FIT_LABEL, FIT_TONE, STAGE_LABEL, STAGE_TONE, type ErpFit, type Lead, type LeadList, type SalesErp } from "./sales";
 import { Card, Chip, Empty, ErrorLine, Icon, T, agoIso, s, useColors } from "./ui";
 import { useLoad } from "./useLoad";
 
@@ -73,15 +73,23 @@ export function SearchBox({ value, onChange, placeholder }: { value: string; onC
   );
 }
 
+/** The lead's ERP, coloured by ERP fit: green Ready, amber Coming, grey Other; "ERP ?" when not known. */
+export function ErpBadge({ erp, fit }: { erp: string; fit: ErpFit }) {
+  return <Chip label={erp || "ERP ?"} tone={erp ? FIT_TONE[fit] : "amber"} icon={fit === "ready" ? "checkmark-circle" : undefined} />;
+}
+
 export function LeadCard({ lead, onPress }: { lead: Lead; onPress: () => void }) {
   const c = useColors();
   const nf = lead.next_followup;
   const late = nf && new Date(nf.due_at).getTime() < Date.now();
   return (
     <Card onPress={onPress} tone={late ? "amber" : undefined}>
-      <Text style={{ color: c.text, fontSize: T.title, fontWeight: "700" }} numberOfLines={2}>{lead.company}</Text>
+      <View style={[s.row, { justifyContent: "space-between", alignItems: "flex-start" }]}>
+        <Text style={{ color: c.text, fontSize: T.title, fontWeight: "700", flex: 1 }} numberOfLines={2}>{lead.company}</Text>
+        <ErpBadge erp={lead.erp} fit={lead.erp_fit} />
+      </View>
       <Text style={{ color: c.sub, fontSize: T.caption, marginTop: 4 }} numberOfLines={1}>
-        {[lead.contact_name, lead.city, lead.erp].filter(Boolean).join(" · ") || "—"}
+        {[lead.contact_name, lead.area || lead.city].filter(Boolean).join(" · ") || "—"}
       </Text>
       <View style={[s.row, { flexWrap: "wrap", marginTop: 12 }]}>
         <Chip label={STAGE_LABEL[lead.stage]} tone={STAGE_TONE[lead.stage] ?? "brand"} />
@@ -99,6 +107,35 @@ export function agoOrIn(iso: string): string {
   if (m < 1440) return `in ${Math.round(m / 60)} h`;
   const d = Math.round(m / 1440);
   return `in ${d} day${d > 1 ? "s" : ""}`;
+}
+
+/** Which ERP: the admin's ERP list (Ready first), "Other" with a typed name, or "Don't know". The value is
+ *  text; the server files it under the list by name or alias. */
+export function ErpChips({ value, onChange }: { value: string; onChange: (v: string) => void }) {
+  const c = useColors();
+  const { data } = useLoad<{ erps: SalesErp[] }>("/sales/erps");
+  const erps = [...(data?.erps ?? [])].sort((a, b) => ["ready", "coming", "other"].indexOf(a.fit) - ["ready", "coming", "other"].indexOf(b.fit));
+  const listed = erps.find((e) => e.name.toLowerCase() === value.trim().toLowerCase());
+  const [typing, setTyping] = useState(false);
+  const other = typing || (!!value.trim() && !!data && !listed);
+  return (
+    <View style={{ marginBottom: 12 }}>
+      <Text style={{ color: c.sub, fontSize: T.caption, fontWeight: "700", marginBottom: 4 }}>ERP THEY USE</Text>
+      <View style={[s.row, { flexWrap: "wrap" }]}>
+        {erps.map((e) => (
+          <Chip key={e.id} tone="brand" active={!other && listed?.id === e.id} icon={e.fit === "ready" ? "checkmark-circle" : undefined}
+            label={`${e.name} · ${FIT_LABEL[e.fit]}`} onPress={() => { setTyping(false); onChange(e.name); }} />
+        ))}
+        <Chip tone="brand" active={other} label="Other" onPress={() => { setTyping(true); if (listed) onChange(""); }} />
+        <Chip tone="brand" active={!other && !value.trim()} label="Don't know" onPress={() => { setTyping(false); onChange(""); }} />
+      </View>
+      {other ? (
+        <TextInput value={value} onChangeText={onChange} placeholder="The ERP's name" placeholderTextColor={c.sub}
+          style={{ marginTop: 8, borderWidth: 1, borderColor: c.line, backgroundColor: c.card, color: c.text, borderRadius: 12,
+            paddingHorizontal: 14, paddingVertical: 12, fontSize: T.title }} />
+      ) : null}
+    </View>
+  );
 }
 
 /** Search open leads; tapping one calls onPick. */

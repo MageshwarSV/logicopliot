@@ -25,6 +25,7 @@ export interface Lead {
   id: string; company: string; cb_license: string; city: string; area: string; address: string; phone: string; alt_phone: string;
   email: string; website: string; contact_name: string; contact_role: string; business_type: string; source: string; source_ref: string;
   stage: Stage; owner_id: string | null; owner_name: string; streams: string[]; jobs_month: number | null; erp: string;
+  erp_id: string | null; erp_fit: ErpFit;
   data_entry_staff: number | null; decision_maker: string; pain_points: string; interest: "" | "hot" | "warm" | "cold";
   referred_by: string; notes: string; do_not_call: boolean; lost_reason: string; lost_competitor: string; lost_remarks: string;
   no_followup_reason: string; won_at: string | null; next_followup: FollowUp | null; monthly_value: number;
@@ -94,7 +95,15 @@ export interface Reports {
   expected_revenue: { total: number; leads: { lead_id: string; company: string; stage: Stage; owner_name: string; est_revenue: number; expected_close: string | null }[] };
   monthly: { month: string; leads: number; demos: number; won: number; revenue: number }[];
 }
-export interface LeadFilters { q?: string; stage?: string; owner?: string; city?: string; source?: string; stream?: string; erp?: string; created_from?: string; created_to?: string }
+export interface LeadFilters { q?: string; stage?: string; owner?: string; city?: string; source?: string; stream?: string; erp?: string; fit?: string; created_from?: string; created_to?: string }
+
+/** The ERP list (2026-12-21): ERP fit = how fast Cargora goes live on that ERP. A lead's erp_fit also has "unknown". */
+export type ErpFit = "ready" | "coming" | "other" | "unknown";
+export interface SalesErp {
+  id: string; name: string; aliases: string[]; fit: Exclude<ErpFit, "unknown">; pitch: string; reference_customer: string;
+  golive_days: number | null; sort_order: number; updated_by_name: string; leads: number;
+}
+export type ErpIn = Pick<SalesErp, "name" | "aliases" | "fit" | "pitch" | "reference_customer" | "golive_days" | "sort_order">;
 
 const base = "/sales";
 const d = <T,>(p: Promise<{ data: T }>) => p.then((r) => r.data);
@@ -105,7 +114,11 @@ export const setLevel = (userId: string, level: Level) => d(apiClient.put<{ team
 export const getDashboard = () => d(apiClient.get<Dashboard>(`${base}/dashboard`));
 
 export const listLeads = (p: LeadFilters = {}) =>
-  d(apiClient.get<{ leads: Lead[]; total: number; stages: Record<Stage, number>; cities: string[]; erps: string[] }>(`${base}/leads`, { params: p }));
+  d(apiClient.get<{ leads: Lead[]; total: number; stages: Record<Stage, number>; cities: string[]; erps: string[]; fits: Record<ErpFit, number> }>(`${base}/leads`, { params: p }));
+export const listErps = () => d(apiClient.get<{ erps: SalesErp[] }>(`${base}/erps`)).then((r) => r.erps);
+export const addErp = (b: ErpIn) => d(apiClient.post<SalesErp & { leads_changed: number }>(`${base}/erps`, b));
+export const editErp = (id: string, b: ErpIn) => d(apiClient.put<SalesErp & { leads_changed: number }>(`${base}/erps/${id}`, b));
+export const deleteErp = (id: string) => d(apiClient.delete<{ ok: boolean; leads_changed: number }>(`${base}/erps/${id}`));
 export const getLead = (id: string) => d(apiClient.get<LeadFull>(`${base}/leads/${id}`));
 export const addLead = (b: LeadIn) => d(apiClient.post<Lead>(`${base}/leads`, b));
 export const patchLead = (id: string, b: LeadPatch & { force?: boolean }) => d(apiClient.patch<LeadFull>(`${base}/leads/${id}`, b));

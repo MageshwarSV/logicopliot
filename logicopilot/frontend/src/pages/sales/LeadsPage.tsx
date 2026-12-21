@@ -10,11 +10,11 @@ import { FilterBar, FilterField, FilterSelect } from "../../components/ui/Filter
 import { Input, Select } from "../../components/ui/Input";
 import { Modal } from "../../components/ui/Modal";
 import {
-  BUSINESS_LABEL, ErrorText, LeadActions, SOURCE_LABEL, STAGE_LABEL, StagePill, StreamPicker, TextArea, apiError, istDateTime, isOverdue,
+  BUSINESS_LABEL, ErpPicker, ErpPill, ErrorText, FIT_LABEL, LeadActions, SOURCE_LABEL, STAGE_LABEL, StagePill, StreamPicker, TextArea, apiError, istDateTime, isOverdue,
   num, useLoad, useSales,
 } from "./crm";
 
-const FILTER_KEYS = ["q", "stage", "owner", "city", "source", "stream", "erp", "created_from", "created_to"] as const;
+const FILTER_KEYS = ["q", "fit", "stage", "owner", "city", "source", "stream", "erp", "created_from", "created_to"] as const;
 
 export function LeadsPage() {
   const [params, setParams] = useSearchParams();
@@ -84,6 +84,13 @@ export function LeadsPage() {
             {S.STREAMS.map((s) => <option key={s} value={s}>{s}</option>)}
           </FilterSelect>
         </FilterField>
+        <FilterField label="ERP fit" width="w-40">
+          <FilterSelect value={filters.fit} onChange={(e) => set("fit", e.target.value)}>
+            <option value="">All</option>
+            {(["ready", "coming", "other", "unknown"] as const).map((k) => (
+              <option key={k} value={k}>{FIT_LABEL[k]}{data?.fits ? ` (${data.fits[k] ?? 0})` : ""}</option>))}
+          </FilterSelect>
+        </FilterField>
         <FilterField label="ERP" width="w-40">
           <FilterSelect value={filters.erp} onChange={(e) => set("erp", e.target.value)}>
             <option value="">All</option>
@@ -114,7 +121,7 @@ export function LeadsPage() {
               { header: "Contact", render: (l) => l.contact_name || "-" },
               { header: "Mobile", render: (l) => l.phone || "-" },
               { header: "City", render: (l) => l.city || "-" },
-              { header: "ERP", render: (l) => l.erp || "-" },
+              { header: "ERP", render: (l) => <ErpPill erp={l.erp} fit={l.erp_fit} /> },
               { header: "Jobs / month", render: (l) => l.jobs_month ?? "-" },
               { header: "Shipment types", render: (l) => l.streams.length ? (
                 <div className="flex flex-wrap gap-1">{l.streams.map((s) => <span key={s} className="rounded-md bg-brand-50 px-1.5 py-0.5 text-xs font-medium text-brand-700">{s.replace("Import", "Imp").replace("Export", "Exp")}</span>)}</div>
@@ -200,7 +207,7 @@ export function LeadFormModal({ lead, onClose, onSaved }: { lead?: S.Lead; onClo
         </Group>
         <Group title="Business">
           <Input label="Monthly job volume" value={f.jobs_month} onChange={up("jobs_month")} inputMode="numeric" />
-          <Input label="Current ERP" value={f.erp} onChange={up("erp")} placeholder="Live IMPEX, Softlink…" />
+          <ErpPicker value={f.erp} onChange={(erp) => setF({ ...f, erp })} />
           <Input label="Documentation operators" value={f.data_entry_staff} onChange={up("data_entry_staff")} inputMode="numeric" />
           <div className="sm:col-span-2"><StreamPicker value={f.streams} onChange={(streams) => setF({ ...f, streams })} /></div>
           <div className="sm:col-span-2"><TextArea label="Current challenges / pain points" value={f.pain_points} onChange={up("pain_points")} /></div>

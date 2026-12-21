@@ -9,6 +9,7 @@ the Super Admin reach it, and each sales user has a level (SalesMember):
 Levels are enforced here, on every call - never only on the screen.
 
   GET  /sales/me                          who am I, my level
+  GET  /sales/erps, POST|PUT|DELETE /sales/erps/{id}   the ERP list (admin changes; leads are re-filed); leads have erp_fit
   GET  /sales/team, PUT /sales/team/{id}  the team and their levels (admin changes)
   GET  /sales/dashboard                   KPIs, pipeline, today's work, recent leads, people
   GET  /sales/leads, POST /sales/leads    the list (filters) / add a lead (a likely duplicate is a 409 unless force)
@@ -42,8 +43,9 @@ from app.core.deps import get_db, require_role
 from app.core import sales_collector, sales_push
 from app.core.config import get_settings
 from app.models.sales import (BUSINESS_TYPES, DEMO_OUTCOMES, FOLLOWUP_KINDS, LEVELS, LOST_REASONS, ONBOARDING, OPEN_STAGES, ACTIVE_STAGES,
-                              SOURCES, STAGES, STREAMS, SalesActivity, SalesAppointment, SalesCollectRun, SalesCustomer,
-                              SalesFollowUp, SalesLead, SalesMember, SalesProposal, SalesPushSubscription)
+                              ERP_FITS, SOURCES, STAGES, STREAMS, SalesActivity, SalesAppointment, SalesCollectRun, SalesCustomer,
+                              SalesErp, SalesFollowUp, SalesLead, SalesMember, SalesProposal, SalesPushSubscription)
+from app.core import sales_erp
 from app.models.user import SALES, SUPER_ADMIN, User
 
 router = APIRouter(prefix="/sales", tags=["sales"])
@@ -309,7 +311,8 @@ def lead_out(lead: SalesLead, nxt: SalesFollowUp | None = None) -> dict:
         "website": lead.website, "contact_name": lead.contact_name, "contact_role": lead.contact_role,
         "business_type": lead.business_type, "source": lead.source, "source_ref": lead.source_ref, "stage": lead.stage,
         "owner_id": lead.owner_id, "owner_name": lead.owner_name, "streams": _streams_list(lead.streams),
-        "jobs_month": jobs_total(lead) or None, "erp": lead.erp, "data_entry_staff": lead.data_entry_staff,
+        "jobs_month": jobs_total(lead) or None, "erp": lead.erp, "erp_id": lead.erp_id, "erp_fit": lead.erp_fit or "unknown",
+        "data_entry_staff": lead.data_entry_staff,
         "decision_maker": lead.decision_maker, "pain_points": lead.pain_points, "interest": lead.interest,
         "referred_by": lead.referred_by or "", "notes": lead.notes, "do_not_call": lead.do_not_call,
         "lost_reason": lead.lost_reason, "lost_competitor": lead.lost_competitor, "lost_remarks": lead.lost_remarks,
@@ -378,6 +381,84 @@ def _notify(background: BackgroundTasks, db: Session, people: list[str], title: 
     people = [p for p in dict.fromkeys(people) if p]
     if people:
         background.add_task(sales_push.notify_later, _sessions(db), people, title, body, url, tag)
+
+
+# ------------------------------------------------------------------ ERP list (2026-12-21)
+
+class ErpIn(BaseModel):
+    name: str
+    aliases: list[str] = []
+    fit: str = "other"
+    pitch: str = ""
+    reference_customer: str = ""
+    golive_days: int | None = None
+    sort_order: int = 0
+
+
+@router.get("/erps")
+def list_erps(db: Session = Depends(get_db), _c: Ctx = Depends(_ctx)) -> dict:
+    """The ERP list with how many leads are on each - every team member reads it (the ERP picker, Pitch)."""
+    used = Counter(e for (e,) in db.query(SalesLead.erp_id).filter(SalesLead.erp_id.isnot(None)).all())
+    return {"erps": [sales_erp.erp_out(e, used.get(e.id, 0)) for e in sales_erp.all_erps(db)], "fits": list(ERP_FITS)}
+
+
+def _erp_admin(ctx: Ctx) -> None:
+    if ctx.level != "admin":
+        raise HTTPException(status_code=403, detail="Only a Sales admin changes the ERP list.")
+
+
+def _erp_save(db: Session, e: SalesErp, p: ErpIn, ctx: Ctx) -> dict:
+    name = p.name.strip()[:100]
+    if not name:
+        raise HTTPException(status_code=400, detail="Give the ERP's name.")
+    if p.fit not in ERP_FITS:
+        raise HTTPException(status_code=400, detail="ERP fit is ready, coming or other.")
+    if p.golive_days is not None and p.golive_days < 0:
+        raise HTTPException(status_code=400, detail="Go-live days cannot be negative.")
+    aliases = list(dict.fromkeys(a.strip()[:100] for a in p.aliases if a.strip() and sales_erp.key(a) != sales_erp.key(name)))
+    mine = {sales_erp.key(name), *(sales_erp.key(a) for a in aliases)}
+    for other in db.query(SalesErp).filter(SalesErp.id != e.id).all():
+        clash = mine & {sales_erp.key(other.name), *(sales_erp.key(a) for a in (other.aliases or []))}
+        if clash:
+            raise HTTPException(status_code=400, detail=f"That name is already used by {other.name}.")
+    e.name, e.aliases, e.fit, e.pitch = name, aliases, p.fit, p.pitch.strip()
+    e.reference_customer, e.golive_days, e.sort_order = p.reference_customer.strip()[:255], p.golive_days, p.sort_order
+    e.updated_by_name = ctx.name
+    db.add(e)
+    db.flush()
+    moved = sales_erp.resolve_all(db)
+    db.commit()
+    return {**sales_erp.erp_out(e, db.query(SalesLead).filter(SalesLead.erp_id == e.id).count()), "leads_changed": moved}
+
+
+@router.post("/erps")
+def add_erp(p: ErpIn, db: Session = Depends(get_db), ctx: Ctx = Depends(_ctx)) -> dict:
+    _erp_admin(ctx)
+    return _erp_save(db, SalesErp(), p, ctx)
+
+
+@router.put("/erps/{erp_id}")
+def edit_erp(erp_id: str, p: ErpIn, db: Session = Depends(get_db), ctx: Ctx = Depends(_ctx)) -> dict:
+    """Saving re-files every lead (a new alias picks up leads typed that way; a fit change moves them)."""
+    _erp_admin(ctx)
+    e = db.get(SalesErp, erp_id)
+    if e is None:
+        raise HTTPException(status_code=404, detail="No such ERP")
+    return _erp_save(db, e, p, ctx)
+
+
+@router.delete("/erps/{erp_id}")
+def delete_erp(erp_id: str, db: Session = Depends(get_db), ctx: Ctx = Depends(_ctx)) -> dict:
+    """Its leads keep the ERP's name as typed text (fit "other") - nothing is lost."""
+    _erp_admin(ctx)
+    e = db.get(SalesErp, erp_id)
+    if e is None:
+        raise HTTPException(status_code=404, detail="No such ERP")
+    db.delete(e)
+    db.flush()
+    moved = sales_erp.resolve_all(db)
+    db.commit()
+    return {"ok": True, "leads_changed": moved}
 
 
 # ------------------------------------------------------------------ me, team
@@ -576,7 +657,7 @@ def add_lead(payload: LeadIn, db: Session = Depends(get_db), ctx: Ctx = Depends(
 
 @router.get("/leads")
 def list_leads(q: str = "", stage: str = "", owner: str = "", city: str = "", source: str = "", stream: str = "",
-               erp: str = "", created_from: str = "", created_to: str = "", db: Session = Depends(get_db), ctx: Ctx = Depends(_ctx)) -> dict:
+               erp: str = "", fit: str = "", created_from: str = "", created_to: str = "", db: Session = Depends(get_db), ctx: Ctx = Depends(_ctx)) -> dict:
     query = _scoped(db.query(SalesLead), ctx)
     base = query
     if stage == "open":
@@ -599,11 +680,17 @@ def list_leads(q: str = "", stage: str = "", owner: str = "", city: str = "", so
         query = query.filter(func.trim(SalesLead.erp) == "")
     elif erp.strip():                      # typed by hand - "Live IMPEX" and "live impex" are one ERP
         query = query.filter(func.lower(func.trim(SalesLead.erp)) == erp.strip().lower())
+    fit_base = query                       # the "ERP fit" counts: every other filter applied, not fit itself
+    if fit in (*ERP_FITS, "unknown"):
+        query = query.filter(SalesLead.erp_fit == fit)
     start, end = _range(created_from, created_to)
     if start:
         query = query.filter(SalesLead.created_at >= start)
+        fit_base = fit_base.filter(SalesLead.created_at >= start)
     if end:
         query = query.filter(SalesLead.created_at < end)
+        fit_base = fit_base.filter(SalesLead.created_at < end)
+    fits = Counter(f for (f,) in fit_base.with_entities(SalesLead.erp_fit).all())
     rows = query.order_by(SalesLead.created_at.desc()).limit(3000).all()
     if stream:
         rows = [r for r in rows if stream in _streams_list(r.streams)]
@@ -621,7 +708,8 @@ def list_leads(q: str = "", stage: str = "", owner: str = "", city: str = "", so
             erps.setdefault(e.strip().lower(), e.strip())
     return {"leads": [lead_out(r, nxt.get(r.id)) for r in shown], "total": len(rows),
             "stages": {s: counts.get(s, 0) for s in STAGES}, "cities": cities,
-            "erps": sorted(erps.values(), key=str.lower)}
+            "erps": sorted(erps.values(), key=str.lower),
+            "fits": {f: fits.get(f, 0) for f in (*ERP_FITS, "unknown")}}
 
 
 @router.get("/leads/{lead_id}")

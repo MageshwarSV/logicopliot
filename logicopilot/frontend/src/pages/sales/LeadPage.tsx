@@ -13,7 +13,7 @@ import { Select } from "../../components/ui/Input";
 import { Pill } from "../../components/ui/StatusBadge";
 import { Tabs } from "../../components/ui/Tabs";
 import {
-  BUSINESS_LABEL, ErrorText, KIND_ICON, KIND_LABEL, LOST_LABEL, ONBOARDING_LABEL, OUTCOME_LABEL, PLAN_LABEL, SOURCE_LABEL, STAGE_LABEL,
+  BUSINESS_LABEL, ErpPill, ErrorText, KIND_ICON, KIND_LABEL, LOST_LABEL, ONBOARDING_LABEL, OUTCOME_LABEL, PLAN_LABEL, SOURCE_LABEL, STAGE_LABEL,
   Section, StagePill, TextArea, apiError, istDate, istDateTime, isOverdue, plainDate, rupees, telOf, todayIst, useLoad, useSales, waOf,
 } from "./crm";
 import { LeadFormModal } from "./LeadsPage";
@@ -229,7 +229,7 @@ function Overview({ lead }: { lead: S.LeadFull }) {
           <Pair k="Shipment types" v={lead.streams.length ? lead.streams.join(", ") : "-"} />
           <Pair k="Jobs a month" v={lead.jobs_month ?? "-"} />
           <Pair k="Estimated value" v={lead.monthly_value ? `${rupees(lead.monthly_value)} a month` : "-"} />
-          <Pair k="Current ERP" v={lead.erp || "-"} />
+          <Pair k="Current ERP" v={<ErpPill erp={lead.erp} fit={lead.erp_fit} />} />
           <Pair k="Documentation operators" v={lead.data_entry_staff ?? "-"} />
           <Pair k="Pain points / requirements" v={lead.pain_points || "-"} />
         </dl>

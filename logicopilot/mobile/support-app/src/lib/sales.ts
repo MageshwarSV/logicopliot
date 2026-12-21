@@ -24,6 +24,15 @@ export const KIND_ICON = { call: "call", whatsapp: "logo-whatsapp", email: "mail
 /** Quick outcomes after a talk (the note says the rest). */
 export const OUTCOMES = ["Interested", "Asked for a quote", "Call back later", "Not now", "No answer"];
 
+/** ERP fit (2026-12-21): how fast Cargora goes live on the lead's ERP - the admin's ERP list on the website. */
+export type ErpFit = "ready" | "coming" | "other" | "unknown";
+export const FIT_LABEL: Record<ErpFit, string> = { ready: "Ready", coming: "Coming", other: "Other", unknown: "Unknown" };
+export const FIT_TONE: Record<ErpFit, Tone | undefined> = { ready: "green", coming: "amber", other: undefined, unknown: undefined };
+export type SalesErp = {
+  id: string; name: string; aliases: string[]; fit: Exclude<ErpFit, "unknown">; pitch: string; reference_customer: string;
+  golive_days: number | null; leads: number;
+};
+
 export type FollowUp = {
   id: string; lead_id: string; kind: Kind; due_at: string; owner_id: string | null; owner_name: string;
   note: string; status: "open" | "done" | "cancelled"; outcome: string; next_action: string;
@@ -32,13 +41,13 @@ export type FollowUp = {
 export type Lead = {
   id: string; company: string; city: string; area: string; address: string; phone: string; alt_phone: string;
   email: string; website: string; contact_name: string; contact_role: string; stage: Stage; owner_name: string;
-  erp: string; streams: string[]; interest: string; notes: string; next_followup: FollowUp | null; no_followup_reason: string;
+  erp: string; erp_fit: ErpFit; streams: string[]; interest: string; notes: string; next_followup: FollowUp | null; no_followup_reason: string;
   created_at: string; updated_at: string;
 };
 export type Activity = { id: string; kind: string; outcome: string; note: string; by: string; at: string };
 export type LeadFull = Lead & { activities: Activity[]; followups: FollowUp[] };
 export type FollowUpList = { followups: FollowUp[]; counts: Record<"today" | "overdue" | "upcoming", number> };
-export type LeadList = { leads: Lead[]; total: number; stages: Record<Stage, number> };
+export type LeadList = { leads: Lead[]; total: number; stages: Record<Stage, number>; fits: Record<ErpFit, number> };
 export type CardFields = {
   company: string; contact_name: string; contact_role: string; phone: string; alt_phone: string; email: string;
   website: string; city: string; area: string; address: string;

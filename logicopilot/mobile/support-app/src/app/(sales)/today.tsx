@@ -2,7 +2,7 @@
 // WhatsApp and Done (what was discussed + the next step). The same lists as the website's Follow-ups.
 import { router } from "expo-router";
 import { useState } from "react";
-import { Pressable, RefreshControl, ScrollView, Text, View } from "react-native";
+import { Linking, Pressable, RefreshControl, ScrollView, Text, View } from "react-native";
 
 import { BUILD_LABEL } from "../../lib/api";
 import { useAuth } from "../../lib/auth";
@@ -52,7 +52,7 @@ function FollowUpCard({ f }: { f: FollowUp }) {
 
 export default function Today() {
   const c = useColors();
-  const { email, pushProblem, signOut } = useAuth();
+  const { email, pushProblem, pushDenied, retryPush, signOut } = useAuth();
   const [tab, setTab] = useState<View_>("due");
   const late = useLoad<FollowUpList>("/sales/followups?view=overdue&owner=me");
   const today = useLoad<FollowUpList>("/sales/followups?view=today&owner=me");
@@ -81,7 +81,16 @@ export default function Today() {
           <Tile k="upcoming" n={laterN} label="coming up" />
         </View>
         <ErrorLine text={error} />
-        {pushProblem ? <Text style={{ color: c.sub, fontSize: T.caption, marginTop: 8 }}>{pushProblem}</Text> : null}
+        {pushProblem ? (
+          <Card tone="amber">
+            <Text style={{ color: c.text, fontSize: T.body }}>{pushProblem}</Text>
+            <View style={[s.row, { marginTop: 12 }]}>
+              {pushDenied
+                ? <Button icon="notifications" label="Turn on reminders" onPress={() => Linking.openSettings().catch(() => undefined)} />
+                : <Button kind="secondary" icon="refresh" label="Try again" onPress={retryPush} />}
+            </View>
+          </Card>
+        ) : null}
 
         {tab === "due" ? (
           <>

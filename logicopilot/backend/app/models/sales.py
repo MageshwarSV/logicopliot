@@ -42,6 +42,27 @@ ONBOARDING = ("not_started", "in_progress", "live")
 STREAMS = ("Air Import", "Air Export", "Sea Import", "Sea Export")
 
 
+ERP_FITS = ("ready", "coming", "other")     # an ERP's fit; a lead's erp_fit also has "unknown" (no ERP given)
+
+
+class SalesErp(Base, UUIDPrimaryKeyMixin, TimestampMixin):
+    """The ERP list the Sales admin keeps (website Sales > ERP list, 2026-12-21): which ERP a customs broker
+    uses decides how fast Cargora goes live there. fit: ready (we file into it today) | coming | other.
+    aliases: other names people type ("Logi-Sys Pro", "Softlink" -> Live IMPEX). pitch / reference_customer /
+    golive_days: what the salesperson says (the app's Pitch tab)."""
+
+    __tablename__ = "sales_erps"
+
+    name: Mapped[str] = mapped_column(String(100), nullable=False, unique=True)
+    aliases: Mapped[list] = mapped_column(JSON, nullable=False, default=list)
+    fit: Mapped[str] = mapped_column(String(10), nullable=False, default="other")
+    pitch: Mapped[str] = mapped_column(Text, nullable=False, default="")
+    reference_customer: Mapped[str] = mapped_column(String(255), nullable=False, default="")
+    golive_days: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    sort_order: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    updated_by_name: Mapped[str] = mapped_column(String(255), nullable=False, default="")
+
+
 class SalesLead(Base, UUIDPrimaryKeyMixin, TimestampMixin):
     """streams: {"Air Import": 200, "Sea Import": 150} - jobs per month per stream, asked on the call.
     source: manual | agent | import (+ source_ref: where the agent found it). score: worked out on save
@@ -70,6 +91,10 @@ class SalesLead(Base, UUIDPrimaryKeyMixin, TimestampMixin):
     streams: Mapped[dict] = mapped_column(JSON, nullable=False, default=dict)   # {"Air Import": true, ...} = does this work
     jobs_month: Mapped[int | None] = mapped_column(Integer, nullable=True)        # total jobs a month, all streams together
     erp: Mapped[str] = mapped_column(String(100), nullable=False, default="")
+    # 2026-12-21 the ERP list (SalesErp): set on every save from `erp` by name or alias (app/core/sales_erp.py).
+    # erp_fit: ready | coming | other (typed, not in the list) | unknown (blank) - the "ERP fit" filter.
+    erp_id: Mapped[str | None] = mapped_column(String(36), nullable=True, index=True)
+    erp_fit: Mapped[str] = mapped_column(String(10), nullable=False, default="unknown", index=True)
     data_entry_staff: Mapped[int | None] = mapped_column(Integer, nullable=True)
     decision_maker: Mapped[str] = mapped_column(String(255), nullable=False, default="")
     interest: Mapped[str] = mapped_column(String(10), nullable=False, default="")       # hot | warm | cold

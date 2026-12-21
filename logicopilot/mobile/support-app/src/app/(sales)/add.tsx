@@ -8,7 +8,7 @@ import { Alert, KeyboardAvoidingView, Platform, ScrollView, Text, View } from "r
 
 import { ApiError, api, upload } from "../../lib/api";
 import type { CardFields, Lead } from "../../lib/sales";
-import { Field } from "../../lib/salesUi";
+import { ErpChips, Field } from "../../lib/salesUi";
 import { Button, Card, ErrorLine, Icon, T, s, useColors } from "../../lib/ui";
 
 const EMPTY: CardFields & { erp: string; notes: string } = {
@@ -90,6 +90,7 @@ export default function AddLead() {
 
         <Field label="Company" required value={f.company} onChangeText={set("company")} placeholder="Company name" />
         <Field label="Mobile" required value={f.phone} onChangeText={set("phone")} keyboardType="phone-pad" placeholder="10-digit mobile" />
+        <ErpChips value={f.erp} onChange={set("erp")} />
         <Field label="Contact person" value={f.contact_name} onChangeText={set("contact_name")} />
         <Field label="Designation" value={f.contact_role} onChangeText={set("contact_role")} />
         <Field label="Email" value={f.email} onChangeText={set("email")} keyboardType="email-address" autoCapitalize="none" />
@@ -97,7 +98,6 @@ export default function AddLead() {
         <Field label="City" value={f.city} onChangeText={set("city")} />
         <Field label="Area" value={f.area} onChangeText={set("area")} />
         <Field label="Address" value={f.address} onChangeText={set("address")} multiline />
-        <Field label="ERP they use" value={f.erp} onChangeText={set("erp")} placeholder="e.g. Live IMPEX" />
         <Field label="Notes" value={f.notes} onChangeText={set("notes")} multiline placeholder="What they need, who decides…" />
         <ErrorLine text={error} />
         <View style={s.row}>

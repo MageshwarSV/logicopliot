@@ -1,5 +1,6 @@
 import * as SecureStore from "expo-secure-store";
-import { ReactNode, createContext, useCallback, useContext, useEffect, useState } from "react";
+import { ReactNode, createContext, useCallback, useContext, useEffect, useRef, useState } from "react";
+import { AppState } from "react-native";
 
 import * as Api from "./api";
 import { registerForPush } from "./push";
@@ -21,6 +22,9 @@ type AuthState = {
   email: string;
   server: string;
   pushProblem: string | null;
+  /** The phone's own notification permission is off: only phone settings can turn it on. */
+  pushDenied: boolean;
+  retryPush: () => void;
   remember: boolean;
   signIn: (server: string, email: string, password: string, remember: boolean) => Promise<void>;
   signOut: () => Promise<void>;
@@ -35,6 +39,8 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const [server, setServer] = useState(Api.DEFAULT_SERVER);
   const [pushToken, setPushToken] = useState<string | null>(null);
   const [pushProblem, setPushProblem] = useState<string | null>(null);
+  const [pushDenied, setPushDenied] = useState(false);
+  const signedInRef = useRef(false);
   const [remember, setRemember] = useState(true);
   const [role, setRole] = useState("");
   const [mode, setMode] = useState<Mode>("support");
@@ -53,7 +59,19 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     const r = await registerForPush();
     setPushToken(r.token);
     setPushProblem(r.problem);
+    setPushDenied(!!r.denied);
   }, []);
+
+  // A failed registration is tried again each time the app comes back to the front (2026-12-22: a sales
+  // phone refused before the server allowed sales logins kept the old error until the app was restarted;
+  // turning notifications on in phone settings and coming back also lands here).
+  useEffect(() => { signedInRef.current = signedIn; }, [signedIn]);
+  useEffect(() => {
+    const sub = AppState.addEventListener("change", (st) => {
+      if (st === "active" && signedInRef.current && pushProblem) startPush();
+    });
+    return () => sub.remove();
+  }, [pushProblem, startPush]);
 
   useEffect(() => {
     Api.setSignedOutHandler(() => setSignedIn(false));
@@ -90,7 +108,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   }, [pushToken]);
 
   return (
-    <Ctx.Provider value={{ ready, signedIn, email, server, pushProblem, remember, signIn, signOut, role, mode, switchMode }}>{children}</Ctx.Provider>
+    <Ctx.Provider value={{ ready, signedIn, email, server, pushProblem, pushDenied, retryPush: startPush, remember, signIn, signOut, role, mode, switchMode }}>{children}</Ctx.Provider>
   );
 }
 
