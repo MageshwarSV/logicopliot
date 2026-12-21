@@ -37,7 +37,7 @@ export function DashboardPage() {
         <StatCard label="New leads" value={k.new} icon={<UserPlus className="h-5 w-5" />} tone="emerald" onClick={() => nav("/sales/leads?stage=new")} />
         <StatCard label="Demos scheduled" value={k.demos_scheduled} icon={<CalendarClock className="h-5 w-5" />} tone="violet" onClick={() => nav("/sales/demos")} />
         <StatCard label="Demos completed" value={k.demos_completed} icon={<CalendarCheck2 className="h-5 w-5" />} tone="cyan" onClick={() => nav("/sales/demos?view=completed")} />
-        <StatCard label="Active opportunities" value={k.active} icon={<Layers className="h-5 w-5" />} tone="accent" onClick={() => nav("/sales/leads?stage=open")} />
+        <StatCard label="Active opportunities" value={k.active} icon={<Layers className="h-5 w-5" />} tone="accent" onClick={() => nav("/sales/leads?stage=active")} />
         <StatCard label="Won (customers)" value={k.won} icon={<Trophy className="h-5 w-5" />} tone="emerald" onClick={() => nav("/sales/customers")} />
       </div>
 

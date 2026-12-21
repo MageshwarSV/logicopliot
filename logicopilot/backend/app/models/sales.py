@@ -30,6 +30,8 @@ from app.models.mixins import TimestampMixin, UUIDPrimaryKeyMixin
 # The pipeline the founder set on 2026-12-11. On Hold and Implementation Pending are set by hand.
 STAGES = ("new", "discussion", "demo_scheduled", "decision_pending", "on_hold", "implementation_pending", "won", "lost")
 OPEN_STAGES = STAGES[:6]
+# "Active opportunities" on the dashboard: a demo is booked or a decision / go-live is pending.
+ACTIVE_STAGES = ("demo_scheduled", "decision_pending", "implementation_pending")
 SOURCES = ("reference", "website", "whatsapp", "linkedin", "cold_call", "event", "other", "agent", "import")
 BUSINESS_TYPES = ("cha", "customs_broker", "freight_forwarder", "logistics")
 LEVELS = ("admin", "manager", "executive")

@@ -45,6 +45,7 @@ export function LeadsPage() {
           <FilterSelect value={filters.stage} onChange={(e) => set("stage", e.target.value)}>
             <option value="">All</option>
             <option value="open">All open</option>
+            <option value="active">Active opportunities</option>
             {S.STAGES.map((s) => <option key={s} value={s}>{STAGE_LABEL[s]}{data ? ` (${data.stages[s] ?? 0})` : ""}</option>)}
           </FilterSelect>
         </FilterField>

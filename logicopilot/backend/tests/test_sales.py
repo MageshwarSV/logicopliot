@@ -194,3 +194,18 @@ def test_followup_views_and_overdue(client, db_session):
     assert client.patch(f"{API}/followups/{fid}", json={"status": "cancelled"}).status_code == 400   # why?
     client.patch(f"{API}/followups/{fid}", json={"status": "cancelled", "reason": "sent on WhatsApp instead"})
     assert client.get(f"{API}/followups", params={"view": "completed"}).json()["followups"][0]["status"] == "cancelled"
+
+
+def test_active_opportunities_card_opens_exactly_the_leads_it_counts(client, db_session):
+    """2026-12-21: the dashboard's Active opportunities card counted 2 but opened every open lead."""
+    from app.models.sales import SalesLead
+
+    _sales(client, db_session)
+    ids = [client.post(f"{API}/leads", json={"company": f"Co {i}", "phone": f"90000002{i:02d}"}).json()["id"]
+           for i in range(4)]
+    for lid, stage in zip(ids, ("new", "discussion", "decision_pending", "implementation_pending")):
+        db_session.get(SalesLead, lid).stage = stage
+    db_session.commit()
+    active = client.get(f"{API}/dashboard").json()["kpis"]["active"]
+    listed = {x["company"] for x in client.get(f"{API}/leads", params={"stage": "active"}).json()["leads"]}
+    assert active == 2 and listed == {"Co 2", "Co 3"}
