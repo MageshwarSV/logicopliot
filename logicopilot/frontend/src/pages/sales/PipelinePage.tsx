@@ -7,8 +7,7 @@ import * as S from "../../api/sales";
 import { Button } from "../../components/ui/Button";
 import { FilterBar, FilterField, FilterSelect } from "../../components/ui/FilterBar";
 import { presetRange } from "../../utils/dateRanges";
-import { ErrorText, STAGE_LABEL, apiError, istDateTime, isOverdue, useLoad, useSales } from "./crm";
-import { STAGE_WASH } from "./DashboardPage";
+import { ErrorText, STAGE_LABEL, STAGE_WASH, apiError, istDateTime, isOverdue, useLoad, useSales } from "./crm";
 import { LeadFormModal } from "./LeadsPage";
 import { LostModal, WonModal } from "./modals";
 

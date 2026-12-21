@@ -93,6 +93,20 @@ export interface Dashboard {
   sources_month: { source: string; leads: number }[];
   level: Level;
 }
+/** GET /sales/home - the website's Home (2026-12-22). */
+export interface HomeMeeting {
+  id: string; lead_id: string; at: string; company?: string; status: string; demo_type: string; place: string; note: string;
+  area: string; step?: string; followup?: boolean; with_name?: string;
+}
+export interface Home {
+  name: string; team: boolean;
+  tiles: { customers: number; customers_month: number; ready: number; open: number; total: number; calls: number; connected: number;
+    demos: number; demos_booked_today: number; no_next: number };
+  first_calls: number; work_first: Lead[]; pipeline: Record<Stage, number>; fits: { ready: number; coming: number; other: number };
+  meetings: HomeMeeting[]; past_demos: Demo[]; month: { leads: number; demos: number; won: number; value: number };
+  meetings_today: number; due_today: number;
+}
+export const getHome = () => d(apiClient.get<Home>(`${base}/home`));
 export interface Reports {
   by_source: { source: string; leads: number }[];
   by_person: { name: string; leads: number; demos: number; won: number; lost: number; revenue: number }[];

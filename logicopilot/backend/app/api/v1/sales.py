@@ -1603,6 +1603,79 @@ def my_week(db: Session = Depends(get_db), ctx: Ctx = Depends(_ctx)) -> dict:
             "moved_forward": forward, "won": won}
 
 
+@router.get("/home")
+def home(db: Session = Depends(get_db), ctx: Ctx = Depends(_ctx)) -> dict:
+    """The website's Home (2026-12-22, replaces the dashboard): five numbers, leads with no next step (and how
+    many of those are Ready-ERP leads never called - "Plan first calls"), the best leads to work first
+    (call_score), the pipeline and ERP fit of the open leads, meetings today and this week, past demos still
+    marked Scheduled (ask how they went), and one line for this month. A manager / admin sees the team."""
+    now = datetime.now(timezone.utc)
+    today0, today1 = _day_bounds(now)
+    week0 = today0 - timedelta(days=today0.weekday())
+    ist = now.astimezone(IST)
+    month0 = datetime(ist.year, ist.month, 1, tzinfo=IST)
+    leads = _scoped(db.query(SalesLead), ctx).all()
+    open_ = [r for r in leads if r.stage in OPEN_STAGES]
+    customers = [r for r in leads if r.stage in ("won", "implementation_pending")]
+    acts = db.query(SalesActivity).filter(SalesActivity.created_at >= week0, SalesActivity.kind == "call")
+    if not ctx.sees_all:
+        acts = acts.filter(SalesActivity.by_id == ctx.user.id)
+    calls = acts.all()
+    missed = ("no answer", "busy", "wrong number")
+    ids = {r.id for r in leads}
+    appts = [a for a in db.query(SalesAppointment).filter(SalesAppointment.lead_id.in_(ids)).all()] if ids else []
+    by_id = {r.id: r for r in leads}
+    no_next = [r for r in open_ if r.next_action_at is None]
+    first_calls = [r for r in no_next if r.erp_fit == "ready" and r.last_contact_at is None]
+    best = sorted((r for r in open_ if not r.do_not_call), key=lambda r: (-call_score(r, now)[0], r.company.lower()))[:8]
+    nxt = _next_open(db, [r.id for r in best])
+    week_end = today0 + timedelta(days=7)
+    meetings = [{**demo_out(a, by_id.get(a.lead_id)), "area": by_id[a.lead_id].area if a.lead_id in by_id else ""}
+                for a in sorted(appts, key=lambda a: _aware(a.at))
+                if a.status == "planned" and today0 <= _aware(a.at) < week_end]
+    fu_meet = (db.query(SalesFollowUp).filter(SalesFollowUp.lead_id.in_(ids), SalesFollowUp.status == "open",
+                                              SalesFollowUp.step.in_(MEETING_STEPS), SalesFollowUp.due_at >= today0,
+                                              SalesFollowUp.due_at < week_end).order_by(SalesFollowUp.due_at).all()) if ids else []
+    for f in fu_meet:
+        lead = by_id.get(f.lead_id)
+        if lead is not None:
+            meetings.append({"id": f"fu-{f.id}", "lead_id": f.lead_id, "at": _iso(f.due_at), "company": lead.company,
+                             "status": "planned", "demo_type": "", "place": "", "note": f.note, "area": lead.area,
+                             "step": f.step, "followup": True})
+    meetings.sort(key=lambda m: m["at"] or "")
+    past = [demo_out(a, by_id.get(a.lead_id)) for a in sorted(appts, key=lambda a: _aware(a.at))
+            if a.status == "planned" and _aware(a.at) < today0]
+    fits = Counter((r.erp_fit or "unknown") for r in open_)
+    won_month = [r for r in leads if r.won_at is not None and _aware(r.won_at) >= month0]
+    return {
+        "name": ctx.name, "team": ctx.sees_all,
+        "tiles": {
+            "customers": len(customers),
+            "customers_month": sum(1 for r in customers if (r.won_at is not None and _aware(r.won_at) >= month0)
+                                   or (r.stage == "implementation_pending" and r.stage_at is not None and _aware(r.stage_at) >= month0)),
+            "ready": sum(1 for r in open_ if r.erp_fit == "ready"), "open": len(open_), "total": len(leads),
+            "calls": len(calls), "connected": sum(1 for a in calls if not (a.outcome or "").lower().startswith(missed)),
+            "demos": sum(1 for a in appts if a.status != "cancelled" and week0 <= _aware(a.at) < week0 + timedelta(days=7)),
+            "demos_booked_today": sum(1 for a in appts if a.created_at is not None and _aware(a.created_at) >= today0),
+            "no_next": len(no_next),
+        },
+        "first_calls": len(first_calls),
+        "work_first": [lead_out(r, nxt.get(r.id)) for r in best],
+        "pipeline": {st: sum(1 for r in leads if r.stage == st) for st in STAGES},
+        "fits": {"ready": fits.get("ready", 0), "coming": fits.get("coming", 0),
+                 "other": fits.get("other", 0) + fits.get("unknown", 0)},
+        "meetings": meetings[:12],
+        "past_demos": past[:10],
+        "month": {"leads": sum(1 for r in leads if r.created_at is not None and _aware(r.created_at) >= month0),
+                  "demos": sum(1 for a in appts if a.status == "done" and _aware(a.at) >= month0),
+                  "won": len(won_month),
+                  "value": round(sum(float(c.est_revenue or 0) for c in db.query(SalesCustomer).filter(
+                      SalesCustomer.lead_id.in_([r.id for r in won_month])).all())) if won_month else 0},
+        "meetings_today": sum(1 for m in meetings if m["at"] and _aware(datetime.fromisoformat(m["at"])) < today1),
+        "due_today": sum(1 for r in open_ if r.next_action_at is not None and _aware(r.next_action_at) < today1),
+    }
+
+
 COLD_DAYS = 14                           # a hot / warm lead with no contact this long is "going cold"
 MEETING_STEPS = ("meeting", "demo")
 TALK_KINDS = ("call", "meeting", "whatsapp", "email", "note")

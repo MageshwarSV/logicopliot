@@ -8,7 +8,7 @@ import { useAuth } from "../../auth/useAuth";
 import { AppShell } from "../../components/AppShell";
 import { sideHead, sideLink } from "../../components/sideNav";
 import { SalesProvider, useSales } from "./crm";
-import { DashboardPage } from "./DashboardPage";
+import { HomePage } from "./HomePage";
 import { LeadsPage } from "./LeadsPage";
 import { LeadPage } from "./LeadPage";
 import { PipelinePage } from "./PipelinePage";
@@ -88,7 +88,7 @@ function Shell() {
         </div>
       }>
       <Routes>
-        <Route index element={<DashboardPage />} />
+        <Route index element={<HomePage />} />
         <Route path="leads" element={<LeadsPage />} />
         <Route path="pipeline" element={<PipelinePage />} />
         <Route path="lead/:id" element={<LeadPage />} />

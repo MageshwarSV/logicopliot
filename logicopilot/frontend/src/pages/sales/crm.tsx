@@ -46,6 +46,13 @@ export const ONBOARDING_LABEL: Record<string, string> = { not_started: "Not star
 export const LEVEL_LABEL: Record<S.Level, string> = { admin: "Admin", manager: "Sales Manager", executive: "Sales Executive" };
 export const PLAN_LABEL: Record<string, string> = { annual: "Annual", half_yearly: "Half-yearly", monthly: "Monthly" };
 
+/** Each stage's own wash (design tokens). */
+export const STAGE_WASH: Record<S.Stage, string> = {
+  new: "bg-brand-100 text-brand-900", discussion: "bg-brand-50 text-brand-900", demo_scheduled: "bg-cyan-100 text-cyan-900",
+  decision_pending: "bg-amber-100 text-amber-900", on_hold: "bg-slate-200 text-slate-800",
+  implementation_pending: "bg-accent-100 text-accent-900", won: "bg-emerald-100 text-emerald-900", lost: "bg-rose-100 text-rose-900",
+};
+
 export function StagePill({ stage }: { stage: S.Stage }) {
   return <Pill tone={STAGE_TONE[stage] ?? "slate"}>{STAGE_LABEL[stage] ?? stage}</Pill>;
 }
