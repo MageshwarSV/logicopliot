@@ -400,6 +400,12 @@ def upload_products(tenant_id: str = Form(...), file: UploadFile = File(...), db
 
     if db.get(Tenant, tenant_id) is None:
         raise HTTPException(status_code=404, detail="Company not found.")
+    return _import_out(new_upload(db, tenant_id, file, _who(user)["by_name"]), full=True, db=db)
+
+
+def new_upload(db: Session, tenant_id: str, file: UploadFile, by_name: str) -> ProductImport:
+    """Keep an uploaded product file, read its headings and first rows, suggest the mapping (the saved
+    one when this layout was mapped before). Shared by the Super Admin and the Tenant Admin."""
     name = (file.filename or "").strip() or "products.xlsx"
     ext = "." + name.rsplit(".", 1)[-1].lower() if "." in name else ""
     if ext not in (".xlsx", ".xlsm", ".csv"):
@@ -408,7 +414,7 @@ def upload_products(tenant_id: str = Form(...), file: UploadFile = File(...), db
     if len(content) > pi.MAX_UPLOAD_BYTES:
         raise HTTPException(status_code=422, detail="That file is too big (50 MB at most).")
     imp = ProductImport(tenant_id=tenant_id, kind="upload", file_name=name[:255], status="mapping",
-                        by_name=_who(user)["by_name"])
+                        by_name=by_name)
     db.add(imp)
     db.flush()
     path = pi.imports_dir() / f"{imp.id}{ext}"
@@ -429,7 +435,7 @@ def upload_products(tenant_id: str = Form(...), file: UploadFile = File(...), db
     imp.samples = {"head": head}
     imp.options = {"mapping_saved": bool(saved), "on_conflict": "keep", "importer": "", "duty_verified": False}
     db.commit()
-    return _import_out(imp, full=True, db=db)
+    return imp
 
 
 def _import(db: Session, iid: str) -> ProductImport:
@@ -455,6 +461,11 @@ class PreviewIn(BaseModel):
 def preview_import(iid: str, body: PreviewIn, db: Session = Depends(get_db), user: User = _SA):
     """Step 2 of an upload: count what loading it with this mapping would do."""
     imp = _import(db, iid)
+    run_preview(db, imp, body)
+    return _import_out(imp, full=True, db=db)
+
+
+def run_preview(db: Session, imp: ProductImport, body: PreviewIn) -> None:
     if imp.kind != "upload" or imp.status not in ("mapping", "ready", "failed"):
         raise HTTPException(status_code=409, detail="This import cannot be changed any more.")
     try:
@@ -470,13 +481,17 @@ def preview_import(iid: str, body: PreviewIn, db: Session = Depends(get_db), use
     db.commit()
     pi.start(db, imp.id, apply=False)
     db.refresh(imp)
-    return _import_out(imp, full=True, db=db)
 
 
 @router.post("/imports/{iid}/apply")
 def apply_import(iid: str, db: Session = Depends(get_db), user: User = _SA):
     """Load the previewed import into the Product Master (counted again at load time)."""
     imp = _import(db, iid)
+    run_apply(db, imp, _who(user)["by_name"])
+    return _import_out(imp, full=True, db=db)
+
+
+def run_apply(db: Session, imp: ProductImport, by_name: str) -> None:
     if imp.status != "ready":
         raise HTTPException(status_code=409, detail="Preview the import first.")
     from datetime import datetime, timedelta, timezone
@@ -487,13 +502,12 @@ def apply_import(iid: str, db: Session = Depends(get_db), user: User = _SA):
                                             ProductImport.status == "applying", ProductImport.updated_at > recent).first())
     if busy:
         raise HTTPException(status_code=409, detail="Another import of this company is loading. Try again when it is done.")
-    imp.status, imp.applied_by_name = "applying", _who(user)["by_name"]
+    imp.status, imp.applied_by_name = "applying", by_name
     if imp.kind == "upload":
         pi.remember_mapping(db, imp.tenant_id, imp.headers or [], imp.mapping or {}, imp.applied_by_name)
     db.commit()
     pi.start(db, imp.id, apply=True)
     db.refresh(imp)
-    return _import_out(imp, full=True, db=db)
 
 
 # ---------------------------------------------------------------- phase 5: the lookup engine
