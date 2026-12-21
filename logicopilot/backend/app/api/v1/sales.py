@@ -40,7 +40,7 @@ from sqlalchemy.orm import Session, sessionmaker
 from app.core.deps import get_db, require_role
 from app.core import sales_collector, sales_push
 from app.core.config import get_settings
-from app.models.sales import (BUSINESS_TYPES, DEMO_OUTCOMES, FOLLOWUP_KINDS, LEVELS, LOST_REASONS, ONBOARDING, OPEN_STAGES,
+from app.models.sales import (BUSINESS_TYPES, DEMO_OUTCOMES, FOLLOWUP_KINDS, LEVELS, LOST_REASONS, ONBOARDING, OPEN_STAGES, ACTIVE_STAGES,
                               SOURCES, STAGES, STREAMS, SalesActivity, SalesAppointment, SalesCollectRun, SalesCustomer,
                               SalesFollowUp, SalesLead, SalesMember, SalesProposal, SalesPushSubscription)
 from app.models.user import SALES, SUPER_ADMIN, User
@@ -463,7 +463,7 @@ def dashboard(db: Session = Depends(get_db), ctx: Ctx = Depends(_ctx)) -> dict:
         "kpis": {"total": len(leads), "new": stage_count.get("new", 0),
                  "demos_scheduled": sum(1 for a in demos if a.status == "planned"),
                  "demos_completed": sum(1 for a in demos if a.status == "done"),
-                 "active": sum(stage_count.get(s, 0) for s in ("demo_scheduled", "decision_pending", "implementation_pending")),
+                 "active": sum(stage_count.get(s, 0) for s in ACTIVE_STAGES),
                  "won": stage_count.get("won", 0)},
         "pipeline": pipeline,
         "today": {"calls_pending": sum(1 for f in open_due if f.kind == "call"), "demos": len(demos_today),
@@ -580,6 +580,8 @@ def list_leads(q: str = "", stage: str = "", owner: str = "", city: str = "", so
     base = query
     if stage == "open":
         query = query.filter(SalesLead.stage.in_(OPEN_STAGES))
+    elif stage == "active":
+        query = query.filter(SalesLead.stage.in_(ACTIVE_STAGES))
     elif stage:
         query = query.filter(SalesLead.stage == stage)
     if owner == "none":
