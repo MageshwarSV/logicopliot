@@ -135,6 +135,30 @@ def job_consignee(db: Session, job_id: str) -> str:
     return ""
 
 
+#: The job field that says WHICH SITE of the customer this shipment is for. One ERP consignee
+#: can be several plants: Allison ship returnable crates from Bangalore and not from Chennai
+#: under one name, and only this tells them apart ("ORAGADAM" is the Chennai plant).
+_BRANCH_LABEL = "ERP Importer Address / Branch Code"
+
+
+def job_branch(db: Session, job_id: str) -> str:
+    """This job's importer branch, as a rule's branch_key is matched against. Empty when the
+    template has no such field or it has not been filled yet."""
+    from app.models.job import JobFieldValue
+
+    db.flush()
+    fv = (db.query(JobFieldValue)
+          .filter(JobFieldValue.job_id == job_id,
+                  JobFieldValue.row_index.is_(None),
+                  JobFieldValue.label_name == _BRANCH_LABEL)
+          .all())
+    for f in fv:
+        value = (f.corrected_value or f.extracted_value or "").strip()
+        if value:
+            return value
+    return ""
+
+
 def consignee_candidates(db: Session, job_id: str) -> list[str]:
     """Every name this job carries for its customer, best first - see apply_to_job."""
     from app.models.job import JobFieldValue
@@ -232,27 +256,127 @@ def names_the_same_company(a: str, b: str) -> bool:
     return need >= _COMPANY_WORDS and ka[:need] == kb[:need]
 
 
-def rules_for(rules: list, consignee: str) -> list:
-    """The rules that apply to ONE job: this consignee's own, falling back to the rules left
-    open to every customer of the template.
+def _branch_ok(rule, branch: str) -> bool:
+    """A rule with no branch is for every site of the customer; one naming a branch applies
+    only there. Matched the same forgiving way as a name - case, spacing and punctuation."""
+    want = getattr(rule, "branch_key", "") or ""
+    return not want.strip() or names_the_same_company(want, branch)
 
-    A rule naming the consignee beats a template-wide rule for the same field, so a customer
-    with special wording can be given it without disturbing anyone else's.
+
+def _specificity(rule) -> int:
+    """How narrowly a rule is written: customer + branch beats customer, which beats branch,
+    which beats a rule left open to everyone."""
+    has_c = bool((getattr(rule, "consignee_key", "") or "").strip())
+    has_b = bool((getattr(rule, "branch_key", "") or "").strip())
+    return (2 if has_c else 0) + (1 if has_b else 0)
+
+
+def rules_for(rules: list, consignee: str, branch: str = "") -> list:
+    """The rules that apply to ONE job: this consignee's own at this branch, falling back to
+    the rules left open to every branch, then to every customer of the template.
+
+    A rule naming the consignee beats a template-wide rule for the same field, and one naming
+    the branch as well beats both - so one plant of a customer can be given its own answer
+    without disturbing the others. Skip rules (skip_rows) are not field rules and are left to
+    `skips_crates`.
     """
     key = consignee_match_key(consignee)
     chosen: dict[str, object] = {}
     for rule in rules:
+        if getattr(rule, "skip_rows", False):
+            continue
         rule_key = consignee_match_key(getattr(rule, "consignee_key", "") or "")
         if rule_key and rule_key != key:
             continue
+        if not _branch_ok(rule, branch):
+            continue
         current = chosen.get(rule.label_name)
-        if current is None or (rule_key and not consignee_match_key(
-                getattr(current, "consignee_key", "") or "")):
+        if current is None or _specificity(rule) > _specificity(current):
             chosen[rule.label_name] = rule
     return list(chosen.values())
 
 
-def apply_to_job(db: Session, job_id: str, rules: list, consignee: str) -> int:
+def skips_crates(rules: list, consignee: str, branch: str) -> bool:
+    """Does this customer, at this branch, declare NO returnable packaging at all?
+
+    Allison's Chennai plant (ORAGADAM) does not; their Bangalore one does, under the same ERP
+    consignee name. The row reader cannot know which it is - the consignee is a computed field
+    and the invoice itself names neither city - so the crate lines are read and then removed
+    here, once the branch is known. See jobs.run_extraction's own note on why narrowing the
+    read was tried and silently switched the whole feature off.
+    """
+    key = consignee_match_key(consignee)
+    for rule in rules:
+        if not getattr(rule, "skip_rows", False) or not getattr(rule, "is_active", True):
+            continue
+        rule_key = consignee_match_key(getattr(rule, "consignee_key", "") or "")
+        if rule_key and rule_key != key:
+            continue
+        if not _branch_ok(rule, branch):
+            continue
+        return True
+    return False
+
+
+def may_skip_once_branch_known(rules: list, consignee: str) -> bool:
+    """Could this customer turn out to declare no crates, once we know WHICH SITE it is?
+
+    True when a skip rule names this customer (or every customer) at some branch. The caller
+    uses it to leave the crate lines carrying the reader's own marker while the branch is
+    still unknown: a renamed line cannot be recognised again (is_returnable_row matches the
+    marker and nothing else), so renaming first and deciding later would mean the lines could
+    never be removed.
+    """
+    key = consignee_match_key(consignee)
+    for rule in rules:
+        if not getattr(rule, "skip_rows", False) or not getattr(rule, "is_active", True):
+            continue
+        rule_key = consignee_match_key(getattr(rule, "consignee_key", "") or "")
+        if not rule_key or rule_key == key:
+            return True
+    return False
+
+
+def remove_crate_rows(db: Session, job_id: str) -> int:
+    """Take this job's returnable-packaging lines off it entirely. Returns how many went.
+
+    For a site that ships no crates (skips_crates). The row reader still finds the table - the
+    crates ARE printed on the invoice, the customer simply does not declare them from here -
+    so the lines exist by the time the branch is known and are deleted rather than filled.
+
+    Only lines the reader marked as returnable packaging are touched, the same test the rules
+    use. Crate lines are appended after the real products, so removing them leaves the product
+    numbering as it was; nothing is renumbered. An operator who has already typed into a crate
+    line keeps it - that is a person saying the line belongs on the declaration after all.
+    """
+    from app.models.job import JobFieldValue
+
+    db.flush()
+    stored = (db.query(JobFieldValue)
+              .filter(JobFieldValue.job_id == job_id, JobFieldValue.row_index.isnot(None))
+              .all())
+    lines: dict[tuple, list] = {}
+    for fv in stored:
+        lines.setdefault((fv.job_document_id, fv.set_index, fv.row_index), []).append(fv)
+
+    gone = 0
+    for key, fvs in lines.items():
+        row = {fv.label_name: (fv.corrected_value or fv.extracted_value or "").strip() for fv in fvs}
+        if not is_returnable_row(row):
+            continue
+        if any((fv.corrected_value or "").strip() for fv in fvs):
+            logger.info("job %s: crate line %s kept - an operator has typed into it", job_id, key)
+            continue
+        for fv in fvs:
+            db.delete(fv)
+        gone += 1
+    if gone:
+        logger.warning("job %s: %d returnable-packaging line(s) removed - this customer does "
+                       "not declare crates from this branch", job_id, gone)
+    return gone
+
+
+def apply_to_job(db: Session, job_id: str, rules: list, consignee: str, branch: str = "") -> int:
     """Fill this job's crate lines from the customer's rules, writing the values back.
 
     Runs AFTER the fields that say who the customer is and BEFORE any composite field joins
@@ -264,7 +388,7 @@ def apply_to_job(db: Session, job_id: str, rules: list, consignee: str) -> int:
     """
     from app.models.job import JobFieldValue
 
-    picked = rules_for(rules, consignee)
+    picked = rules_for(rules, consignee, branch)
     if not picked:
         # The name this job is filed under is not always the name the rules were written
         # against, and WHEN this runs decides which one is available: "ERP Consignee Name" is
@@ -274,7 +398,7 @@ def apply_to_job(db: Session, job_id: str, rules: list, consignee: str) -> int:
         # not the customer missing the rule, so every name this job carries is tried before
         # giving up - the first that matches wins.
         for other in consignee_candidates(db, job_id):
-            picked = rules_for(rules, other)
+            picked = rules_for(rules, other, branch)
             if picked:
                 logger.info("returnable rules matched on %r rather than %r", other, consignee)
                 break

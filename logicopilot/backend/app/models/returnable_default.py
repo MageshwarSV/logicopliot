@@ -29,8 +29,8 @@ class ReturnableRowDefault(Base, UUIDPrimaryKeyMixin, TimestampMixin):
 
     __tablename__ = "returnable_row_defaults"
     __table_args__ = (
-        UniqueConstraint("group_id", "consignee_key", "label_name",
-                         name="uq_returnable_row_defaults_field"),
+        UniqueConstraint("group_id", "consignee_key", "branch_key", "label_name",
+                         name="uq_returnable_row_defaults_field_branch"),
     )
 
     tenant_id: Mapped[str] = mapped_column(
@@ -46,6 +46,20 @@ class ReturnableRowDefault(Base, UUIDPrimaryKeyMixin, TimestampMixin):
     #: A rule naming a consignee beats the template-wide rule for that same field.
     consignee_key: Mapped[str] = mapped_column(String(255), nullable=False, default="",
                                                server_default="", index=True)
+    #: WHICH BRANCH of that customer - the job's "ERP Importer Address / Branch Code"
+    #: ("ORAGADAM" for Allison's Chennai plant). Empty means every branch of the customer,
+    #: which is every rule written before this existed. One consignee is not one site: Allison
+    #: ship returnable crates from Bangalore and not from Chennai under the same ERP name, so
+    #: without this Chennai declared crates it does not ship. A rule naming a branch beats one
+    #: that does not, for the same customer and field.
+    branch_key: Mapped[str] = mapped_column(String(255), nullable=False, default="",
+                                            server_default="", index=True)
+    #: A rule that fills nothing: this customer, at this branch, does not declare returnable
+    #: packaging at all, and the crate lines the row reader found are REMOVED from the job.
+    #: The reader still looks - it cannot know whose job it is that early (see
+    #: jobs.run_extraction's own note) - so the lines are dropped once the branch is known.
+    skip_rows: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False,
+                                            server_default=false())
     #: The row field this rule fills - a field_marks.label_name of that template's documents.
     label_name: Mapped[str] = mapped_column(String(100), nullable=False)
     #: What to put in it. {another_label} is replaced with this same line's value for that field.

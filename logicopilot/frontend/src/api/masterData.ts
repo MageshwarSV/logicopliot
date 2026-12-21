@@ -257,6 +257,12 @@ export interface ReturnableField {
 export interface ReturnableRule {
   /** Whose crate lines this is for. "" = every customer of the template. */
   consignee_key: string;
+  /** WHICH SITE of that customer - the job's "ERP Importer Address / Branch Code"
+   *  ("ORAGADAM" is Allison's Chennai plant). "" = every branch of the customer. */
+  branch_key: string;
+  /** A rule that fills nothing: this customer, at this branch, declares NO returnable
+   *  packaging, and the crate lines are taken off the job. label_name is then empty. */
+  skip_rows: boolean;
   label_name: string;
   value_pattern: string;
   is_active: boolean;

@@ -37,7 +37,12 @@ MAX_RULES = 40
 class RuleIn(BaseModel):
     #: Whose crate lines this is for. "" = every customer of the template.
     consignee_key: str = Field(default="", max_length=255)
-    label_name: str = Field(min_length=1, max_length=100)
+    #: WHICH SITE of that customer ("ORAGADAM" is Allison's Chennai plant). "" = every branch.
+    branch_key: str = Field(default="", max_length=255)
+    #: A rule that fills nothing: this customer at this branch declares NO returnable
+    #: packaging, and the crate lines are removed from the job. label_name is then ignored.
+    skip_rows: bool = False
+    label_name: str = Field(default="", max_length=100)
     value_pattern: str = Field(default="", max_length=2000)
     is_active: bool = True
     always_apply: bool = False
@@ -138,7 +143,8 @@ def _consignee_groups(db: Session, group_id: str,
 
 
 def _as_json(rule: ReturnableRowDefault) -> dict:
-    return {"consignee_key": rule.consignee_key, "label_name": rule.label_name,
+    return {"consignee_key": rule.consignee_key, "branch_key": rule.branch_key,
+            "skip_rows": rule.skip_rows, "label_name": rule.label_name,
             "value_pattern": rule.value_pattern, "is_active": rule.is_active,
             "always_apply": rule.always_apply}
 
@@ -191,29 +197,41 @@ def save_rules(group_id: str, payload: RulesIn, db: Session = Depends(get_db),
     seen: set[tuple[str, str]] = set()
     for rule in payload.rules:
         label = rule.label_name.strip()
-        if label not in known:
+        if rule.skip_rows:
+            # A "declares no crates" rule names no field - it is about the whole table.
+            if not rule.consignee_key.strip() and not rule.branch_key.strip():
+                raise HTTPException(
+                    status_code=status.HTTP_400_BAD_REQUEST,
+                    detail="Say which customer or branch declares no returnable packaging - "
+                           "a blank one would switch it off for every customer of this template.")
+            label = ""
+        elif label not in known:
             raise HTTPException(
                 status_code=status.HTTP_400_BAD_REQUEST,
                 detail=f"'{label}' is not a per-row field of this template")
-        key = (rule.consignee_key.strip(), label)
+        key = (rule.consignee_key.strip(), rule.branch_key.strip(), label)
         if key in seen:
             raise HTTPException(
                 status_code=status.HTTP_400_BAD_REQUEST,
-                detail=f"'{label}' is listed twice for the same customer")
+                detail=f"'{label or 'declares no returnable packaging'}' is listed twice for "
+                       "the same customer and branch")
         seen.add(key)
 
-    existing = {(r.consignee_key, r.label_name): r for r in _all_rules(db, group.id)}
+    existing = {(r.consignee_key, r.branch_key, r.label_name): r for r in _all_rules(db, group.id)}
     for rule in payload.rules:
-        label = rule.label_name.strip()
+        label = "" if rule.skip_rows else rule.label_name.strip()
         who = rule.consignee_key.strip()
-        row = existing.pop((who, label), None)
+        where = rule.branch_key.strip()
+        row = existing.pop((who, where, label), None)
         if row is None:
             row = ReturnableRowDefault(tenant_id=user.tenant_id, group_id=group.id,
-                                       consignee_key=who, label_name=label)
+                                       consignee_key=who, branch_key=where, label_name=label)
             db.add(row)
-        row.value_pattern = rule.value_pattern.strip()
+        row.branch_key = where
+        row.skip_rows = rule.skip_rows
+        row.value_pattern = "" if rule.skip_rows else rule.value_pattern.strip()
         row.is_active = rule.is_active
-        row.always_apply = rule.always_apply
+        row.always_apply = False if rule.skip_rows else rule.always_apply
     for leftover in existing.values():          # taken off the screen
         db.delete(leftover)
     db.commit()
@@ -235,6 +253,7 @@ def preview(group_id: str, payload: PreviewIn, db: Session = Depends(get_db),
     # asking about exactly such a row, so it carries the marker.
     row["__preview_marker__"] = rd.RETURNABLE_ROW_DESCRIPTION
     rules = [ReturnableRowDefault(group_id=group_id, consignee_key=r.consignee_key.strip(),
+                                  branch_key=r.branch_key.strip(), skip_rows=r.skip_rows,
                                   label_name=r.label_name, value_pattern=r.value_pattern,
                                   is_active=r.is_active, always_apply=r.always_apply)
              for r in payload.rules if r.is_active]

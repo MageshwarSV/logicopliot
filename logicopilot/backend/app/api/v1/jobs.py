@@ -12964,10 +12964,31 @@ def run_extraction(
         if not _returnable_rules:
             return 0
         who = returnable_defaults.job_consignee(db, job.id)
-        filled = returnable_defaults.apply_to_job(db, job.id, _returnable_rules, who)
+        # WHICH SITE of the customer. One ERP consignee can be several plants, and they do
+        # not all declare crates: Allison ship them from Bangalore and not from Chennai
+        # (branch ORAGADAM) under one name. Known by now - it is a computed field, which is
+        # exactly why the crate READ upstream cannot narrow on it.
+        where = returnable_defaults.job_branch(db, job.id)
+        if returnable_defaults.skips_crates(_returnable_rules, who, where):
+            gone = returnable_defaults.remove_crate_rows(db, job.id)
+            logger.warning("job %s: %s at %r declares no returnable packaging - %d crate "
+                           "line(s) removed", job.reference, who or "(this customer)",
+                           where or "(no branch)", gone)
+            return 0
+        if not where and returnable_defaults.may_skip_once_branch_known(_returnable_rules, who):
+            # The branch is not known yet and this customer has a site that declares none.
+            # Leave the lines carrying the reader's marker: once the rules rename them
+            # ("DURABLE CONTAINERS...") is_returnable_row no longer recognises them and they
+            # could never be removed. _apply_returnable_defaults_late runs at the end of every
+            # extraction, by which time the ERP importer - and so the branch - is resolved.
+            logger.info("job %s: crate wording held back until the branch is known",
+                        job.reference)
+            return 0
+        filled = returnable_defaults.apply_to_job(db, job.id, _returnable_rules, who, where)
         if filled:
-            logger.warning("job %s: returnable packaging - %d value(s) from the rules for %r",
-                           job.reference, filled, who or "(every customer)")
+            logger.warning("job %s: returnable packaging - %d value(s) from the rules for %r"
+                           " at %r", job.reference, filled, who or "(every customer)",
+                           where or "(any branch)")
         return filled
 
     for cf in custom_fields:
@@ -13586,7 +13607,20 @@ def _apply_returnable_defaults_late(db: Session, job: Job) -> None:
         if not rules:
             return
         who = returnable_defaults.job_consignee(db, job.id)
-        filled = returnable_defaults.apply_to_job(db, job.id, rules, who)
+        # The branch is surest HERE - the ERP importer has just been resolved, so a site that
+        # declares no crates is caught even when the earlier pass ran before the branch was
+        # known. Removing them twice is harmless: the second time there is nothing left.
+        where = returnable_defaults.job_branch(db, job.id)
+        if returnable_defaults.skips_crates(rules, who, where):
+            gone = returnable_defaults.remove_crate_rows(db, job.id)
+            if gone:
+                rebuild_party_composites(db, job)
+                db.commit()
+                logger.warning("job %s: %s at %r declares no returnable packaging - %d crate "
+                               "line(s) removed", job.reference, who or "(this customer)",
+                               where or "(no branch)", gone)
+            return
+        filled = returnable_defaults.apply_to_job(db, job.id, rules, who, where)
         if not filled:
             return
         rebuilt = rebuild_party_composites(db, job)
