@@ -299,7 +299,15 @@ def check(db: Session, job, group, values: dict, rows: dict) -> list[dict]:
             row_ctx = {h: (line[k] if k < len(line) else "") for k, h in enumerate(headers)}
             flagged: set[int] = set()
             for ci, rule in wanted:
-                why = validate(line[ci] if ci < len(line) else "", rule, row_ctx)
+                cell = line[ci] if ci < len(line) else ""
+                # A column that sends the country NAME (transform country_name - eRoyal wants
+                # "CHINA", not "CN") is checked on the country itself: the name is turned back
+                # into its code first, so "CHINA" passes and "XYZ" still fails.
+                if rule.get("master") == "country" and cols[ci].get("transform") == "country_name":
+                    from app.core.erp_masters import normalize_country
+
+                    cell = normalize_country(cell)
+                why = validate(cell, rule, row_ctx)
                 if why:
                     flagged.add(ci)
                     header = headers[ci]
