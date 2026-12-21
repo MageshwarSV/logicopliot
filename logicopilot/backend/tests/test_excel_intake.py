@@ -351,3 +351,23 @@ def test_an_emptied_excel_slot_row_is_a_plain_slot_again(db_session):
     assert jd.source_kind == "pdf" and jd.sheet_name is None
     jd.source_kind = "excel"                                         # an old row left marked
     assert _slot_for_new_file(db_session, job, awb.id).source_kind == "pdf"
+
+
+def test_a_parked_sheet_is_billed_one_page_however_many_rows(db_session):
+    """21 Dec 2026: a DSR file's 5,000-row "DataSource" dropdown sheet (not on the ignore list by its name) was
+    billed 250 pages. Parked sheets now bill 1 page; a placed sheet still bills 20 rows = 1 page."""
+    group, inv, pl, ctx = _template(db_session, "sheet")
+    big_list = [["Code", "Name"]] + [[f"C{i}", f"Port {i}"] for i in range(2999)]          # 3,000 rows
+    big_pl = PACKING_ROWS + [[f"P{i}", "1", "2"] for i in range(57)]                      # 60 rows
+    raw = _mail([
+        ("invoice.pdf", _pdf("Invoice no MES2620601085")),
+        ("FDSR.xlsx", _xlsx(big_list, title="DataSource")),
+        ("pl-only.xlsx", _xlsx(big_pl)),
+    ])
+    result, _ = _run(db_session, ctx, raw, inv.id, {"pl-only": pl.id})
+    job = db_session.get(Job, result["job_id"])
+    parked = {u.original_filename: u.sheets for u in
+              db_session.query(UnclassifiedFile).filter(UnclassifiedFile.job_id == job.id).all()}
+    assert parked["FDSR.xlsx"][0]["rows"] == 3000
+    billed = sum(e.page_count for e in db_session.query(BillablePageEvent).filter(BillablePageEvent.job_id == job.id))
+    assert billed == 1 + 1 + 3          # PDF page + parked list sheet + placed packing list (60 rows / 20)
