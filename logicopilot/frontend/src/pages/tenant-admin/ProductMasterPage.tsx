@@ -6,10 +6,10 @@
 // the product's history. "Replace notification" ends every value on X the day before a date and
 // starts the same value on Y. Jobs do not read the Product Master yet: today's CTH Master is what
 // they use (docs/knowledge/modules/product-master.md).
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
-  AlertTriangle, Boxes, Building2, CheckCircle2, CircleSlash, History, Info, Pencil, Plus, Replace, Search, ShieldCheck, UserRound,
-  Route,
+  AlertTriangle, Boxes, Building2, CheckCircle2, CircleSlash, Download, FileSpreadsheet, History, Info, Pencil, Plus, Replace, Search,
+  ShieldCheck, Upload, UserRound, Route,
 } from "lucide-react";
 import { AppShell } from "../../components/AppShell";
 import { Alert } from "../../components/ui/Alert";
@@ -23,8 +23,9 @@ import { Pagination } from "../../components/ui/Pagination";
 import { Tabs } from "../../components/ui/Tabs";
 import { Toggle } from "../../components/ui/Toggle";
 import * as api from "../../api/productMaster";
+import { ImportModal, MY_OPS } from "../../components/productMaster/ProductImportModal";
 import type {
-  DutyInput, MyOverview, NotificationUse, NotnCheck, ProductDuty, ProductInput, ProductRow, ProductShow, ReplaceResult,
+  DutyInput, MyOverview, ProductImport, NotificationUse, NotnCheck, ProductDuty, ProductInput, ProductRow, ProductShow, ReplaceResult,
 } from "../../api/productMaster";
 import { apiError } from "../../api/onboardingTemplate";
 import { formatDate, formatDateTime } from "../../utils/dateTime";
@@ -79,6 +80,8 @@ export function ProductMasterPage() {
   const [done, setDone] = useState("");
   const [open, setOpen] = useState<{ id?: string } | null>(null);
   const [replacing, setReplacing] = useState(false);
+  const [excel, setExcel] = useState(false);
+  const [importId, setImportId] = useState<string | null>(null);
 
   const loadOverview = useCallback(async () => {
     try { setOv(await api.myOverview()); } catch (e) { setError(apiError(e, "Could not load the Product Master.")); }
@@ -103,6 +106,7 @@ export function ProductMasterPage() {
     <AppShell title="Product Master" icon={<Boxes className="h-5 w-5" />}
       subtitle="Your products in one list: CTH, descriptions and the duty notifications that go with each product."
       actions={<>
+        <Button variant="secondary" className="whitespace-nowrap" onClick={() => setExcel(true)}><FileSpreadsheet className="h-4 w-4" />Excel</Button>
         <Button variant="secondary" className="whitespace-nowrap" onClick={() => setReplacing(true)}><Replace className="h-4 w-4" />Replace notification</Button>
         <Button className="whitespace-nowrap" onClick={() => setOpen({})}><Plus className="h-4 w-4" />Add product</Button>
       </>}>
@@ -219,6 +223,8 @@ export function ProductMasterPage() {
 
       {open && ov && <ProductModal id={open.id} ov={ov} names={names} onClose={() => { setOpen(null); refresh(); }}
         onCreated={(id) => setOpen({ id })} />}
+      {excel && <ExcelModal onClose={() => setExcel(false)} onOpen={(id) => { setExcel(false); setImportId(id); }} />}
+      {importId && <ImportModal id={importId} ops={MY_OPS} onClose={() => { setImportId(null); refresh(); }} />}
       {replacing && ov && <ReplaceModal ov={ov} names={names} onClose={() => setReplacing(false)}
         onDone={(r, from, to) => { setReplacing(false); refresh(`${from} replaced by ${to} on ${r.count} duty values (${r.products} products).`); }} />}
     </AppShell>
@@ -524,6 +530,78 @@ function ReplaceModal({ ov, names, onClose, onDone }: {
           {!plan ? <Button onClick={() => void run(false)} isLoading={busy} disabled={!from || !to || !start}>Count</Button>
             : <Button onClick={() => void run(true)} isLoading={busy} disabled={!plan.count}><Replace className="h-4 w-4" />Replace on {plan.count}</Button>}
         </div>
+      </div>
+    </Modal>
+  );
+}
+
+const UPLOAD_STATUS: Record<ProductImport["status"], string> = {
+  mapping: "Columns to check", reading: "Counting…", ready: "Counted - not loaded", applying: "Loading…", done: "Loaded", failed: "Failed",
+};
+
+/** Excel in and out: the empty template, the company's products in the same layout, and an upload that
+ *  maps its columns, counts what it would do and loads only on "Load". */
+function ExcelModal({ onClose, onOpen }: { onClose: () => void; onOpen: (id: string) => void }) {
+  const [uploads, setUploads] = useState<ProductImport[] | null>(null);
+  const [busy, setBusy] = useState("");
+  const [error, setError] = useState("");
+  const file = useRef<HTMLInputElement | null>(null);
+  useEffect(() => { void api.myUploads().then(setUploads).catch(() => setUploads([])); }, []);
+
+  const go = async (key: string, fn: () => Promise<void>) => {
+    setBusy(key); setError("");
+    try { await fn(); } catch (e) { setError(apiError(e, "That did not work.")); }
+    setBusy("");
+  };
+  const upload = (f: File | undefined) => {
+    if (!f) return;
+    void go("upload", async () => { const imp = await api.myUploadProducts(f); onOpen(imp.id); });
+  };
+  const steps = [
+    { key: "template", icon: <Download className="h-5 w-5" />, title: "Download the template",
+      text: "Empty sheet with every column - part code, CTH and all duty notifications - two examples and how to fill.",
+      button: "Template", run: () => go("template", api.downloadTemplate) },
+    { key: "mine", icon: <Download className="h-5 w-5" />, title: "Download my products",
+      text: "Your products in the same layout. Change them and upload the file again to update.",
+      button: "My products", run: () => go("mine", api.downloadMyProducts) },
+    { key: "upload", icon: <Upload className="h-5 w-5" />, title: "Upload a file",
+      text: "Cargora matches the columns, counts what is new, changed or in conflict. Nothing changes until you press Load.",
+      button: "Choose file", run: () => file.current?.click() },
+  ];
+  return (
+    <Modal open onClose={busy ? () => undefined : onClose} title="Excel - template, download, upload" maxWidth="max-w-3xl">
+      <div className="grid gap-4">
+        <div className="grid gap-3 sm:grid-cols-3">
+          {steps.map((st) => (
+            <Card key={st.key} className="flex flex-col gap-3 p-4">
+              <span className="flex items-center gap-2 font-semibold text-ink"><span className="text-brand-600">{st.icon}</span>{st.title}</span>
+              <p className="flex-1 text-sm text-slate-600">{st.text}</p>
+              <Button variant={st.key === "upload" ? "primary" : "secondary"} onClick={st.run} isLoading={busy === st.key} disabled={!!busy && busy !== st.key}>
+                {st.button}</Button>
+            </Card>
+          ))}
+        </div>
+        <input ref={file} type="file" accept=".xlsx,.xlsm,.xls,.csv" className="hidden"
+          onChange={(e) => { upload(e.target.files?.[0]); e.target.value = ""; }} />
+        {error && <Alert>{error}</Alert>}
+        {(uploads?.length ?? 0) > 0 && (
+          <div className="rounded-xl border border-slate-200">
+            <p className="border-b border-slate-100 px-4 py-2 text-xs font-medium text-slate-500">Latest uploads</p>
+            <DataTable<ProductImport>
+              rows={uploads ?? []}
+              keyFor={(i) => i.id}
+              onRowClick={(i) => onOpen(i.id)}
+              columns={[
+                { header: "File", render: (i) => <span className="block w-56 truncate text-sm">{i.file_name}</span> },
+                { header: "Status", render: (i) => <span className="text-xs">{UPLOAD_STATUS[i.status]}</span> },
+                { header: "Rows", render: (i) => <span className="text-xs">{i.counts?.rows != null ? i.counts.rows.toLocaleString() : "—"}</span> },
+                { header: "By", render: (i) => <span className="text-xs">{i.applied_by_name || i.by_name}</span> },
+                { header: "When", render: (i) => <span className="text-xs">{formatDateTime(i.updated_at)}</span> },
+              ]}
+            />
+          </div>
+        )}
+        <div className="flex justify-end"><Button variant="secondary" onClick={onClose} disabled={!!busy}>Close</Button></div>
       </div>
     </Modal>
   );

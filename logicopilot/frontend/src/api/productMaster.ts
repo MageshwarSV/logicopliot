@@ -196,7 +196,8 @@ export async function uploadProducts(tenantId: string, file: File) {
 export async function getImport(id: string) {
   return (await apiClient.get<ProductImport>(`${BASE}/imports/${id}`)).data;
 }
-export async function previewImport(id: string, body: { mapping: Record<string, string>; importer: string; on_conflict: "keep" | "replace"; duty_verified?: boolean }) {
+export type PreviewBody = { mapping: Record<string, string>; importer: string; on_conflict: "keep" | "replace"; duty_verified?: boolean };
+export async function previewImport(id: string, body: PreviewBody) {
   return (await apiClient.post<ProductImport>(`${BASE}/imports/${id}/preview`, body)).data;
 }
 export async function applyImport(id: string) {
@@ -313,6 +314,37 @@ export interface ReplaceResult {
 }
 
 const MY = `${BASE}/my`;
+async function saveBlob(path: string, fallback: string) {
+  const r = await apiClient.get<Blob>(path, { responseType: "blob" });
+  const name = /filename="([^"]+)"/.exec(String(r.headers["content-disposition"] ?? ""))?.[1] ?? fallback;
+  const url = URL.createObjectURL(r.data);
+  const a = document.createElement("a");
+  a.href = url;
+  a.download = name;
+  a.click();
+  URL.revokeObjectURL(url);
+}
+/** The empty Excel template (every duty notification column, examples, how to fill). */
+export const downloadTemplate = () => saveBlob(`${MY}/template`, "Cargora_Product_Master_Template.xlsx");
+/** The company's active products in the template layout - change and upload again. */
+export const downloadMyProducts = () => saveBlob(`${MY}/download`, "Product_Master.xlsx");
+export async function myUploads() {
+  return (await apiClient.get<ProductImport[]>(`${MY}/imports`)).data;
+}
+export async function myUploadProducts(file: File) {
+  const f = new FormData();
+  f.append("file", file);
+  return (await apiClient.post<ProductImport>(`${MY}/imports/upload`, f)).data;
+}
+export async function myGetImport(id: string) {
+  return (await apiClient.get<ProductImport>(`${MY}/imports/${id}`)).data;
+}
+export async function myPreviewImport(id: string, body: PreviewBody) {
+  return (await apiClient.post<ProductImport>(`${MY}/imports/${id}/preview`, body)).data;
+}
+export async function myApplyImport(id: string) {
+  return (await apiClient.post<ProductImport>(`${MY}/imports/${id}/apply`)).data;
+}
 export async function myOverview() {
   return (await apiClient.get<MyOverview>(`${MY}/overview`)).data;
 }

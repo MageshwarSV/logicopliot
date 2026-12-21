@@ -9,7 +9,8 @@ from __future__ import annotations
 
 from datetime import date, timedelta
 
-from fastapi import APIRouter, Depends, HTTPException, Query
+from fastapi import APIRouter, Depends, File, HTTPException, Query, UploadFile
+from fastapi.responses import Response
 from pydantic import BaseModel
 from sqlalchemy import exists, func, not_, or_
 from sqlalchemy.orm import Session
@@ -420,3 +421,84 @@ def replace_notification(body: ReplaceIn, db: Session = Depends(get_db), user: U
                          {"id": new.id, **pm.treatment_dict(new)}, note=f"{body.from_number.strip()} replaced by {body.to_number.strip()}", **who)
     db.commit()
     return {**out, "applied": True}
+
+
+# ---------------------------------------------------------------- the Excel template, download, upload (21 Dec 2026)
+# The same upload engine as the Super Admin's (api/v1/product_master.py): keep the file, map its columns
+# (the template's map by themselves), count what it would do, load only on "Load". Only this company's.
+
+from app.api.v1.product_master import PreviewIn  # noqa: E402 - the same request as the Super Admin's
+
+XLSX = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+
+
+def _xlsx(content: bytes, name: str) -> Response:
+    return Response(content, media_type=XLSX, headers={"Content-Disposition": f'attachment; filename="{name}"'})
+
+
+@router.get("/template")
+def download_template(user: User = _READ):
+    """The empty Product Master template: every duty notification column, two example rows, how to fill."""
+    from app.core.product_template import build_template
+
+    return _xlsx(build_template(), "Cargora_Product_Master_Template.xlsx")
+
+
+@router.get("/download")
+def download_products(db: Session = Depends(get_db), user: User = _READ):
+    """This company's active products in the template layout - change and upload again to update."""
+    from app.core.product_template import build_products
+
+    return _xlsx(build_products(db, _tenant(user)), f"Product_Master_{date.today():%Y-%m-%d}.xlsx")
+
+
+def _my_import(db: Session, user: User, iid: str):
+    from app.models.product_master import ProductImport
+
+    imp = db.get(ProductImport, iid)
+    if imp is None or imp.tenant_id != _tenant(user) or imp.kind != "upload":
+        raise HTTPException(status_code=404, detail="Upload not found.")
+    return imp
+
+
+@router.get("/imports")
+def my_uploads(db: Session = Depends(get_db), user: User = _READ):
+    """This company's latest uploads (newest first)."""
+    from app.api.v1.product_master import _import_out
+    from app.models.product_master import ProductImport
+
+    rows = (db.query(ProductImport).filter(ProductImport.tenant_id == _tenant(user), ProductImport.kind == "upload")
+            .order_by(ProductImport.created_at.desc()).limit(10).all())
+    return [_import_out(i) for i in rows]
+
+
+@router.post("/imports/upload")
+def my_upload(file: UploadFile = File(...), db: Session = Depends(get_db), user: User = _WRITE):
+    from app.api.v1.product_master import _import_out, new_upload
+
+    return _import_out(new_upload(db, _tenant(user), file, _who(user)["by_name"]), full=True, db=db)
+
+
+@router.get("/imports/{iid}")
+def my_import(iid: str, db: Session = Depends(get_db), user: User = _READ):
+    from app.api.v1.product_master import _import_out
+
+    return _import_out(_my_import(db, user, iid), full=True, db=db)
+
+
+@router.post("/imports/{iid}/preview")
+def my_preview(iid: str, body: PreviewIn, db: Session = Depends(get_db), user: User = _WRITE):
+    from app.api.v1.product_master import _import_out, run_preview
+
+    imp = _my_import(db, user, iid)
+    run_preview(db, imp, body)
+    return _import_out(imp, full=True, db=db)
+
+
+@router.post("/imports/{iid}/apply")
+def my_apply(iid: str, db: Session = Depends(get_db), user: User = _WRITE):
+    from app.api.v1.product_master import _import_out, run_apply
+
+    imp = _my_import(db, user, iid)
+    run_apply(db, imp, _who(user)["by_name"])
+    return _import_out(imp, full=True, db=db)
