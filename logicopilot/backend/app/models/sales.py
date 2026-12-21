@@ -129,6 +129,7 @@ class SalesLead(Base, UUIDPrimaryKeyMixin, TimestampMixin):
     next_step_type: Mapped[str] = mapped_column(String(20), nullable=False, default="")       # NEXT_STEPS
     last_contact_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True, index=True)
     no_answer_count: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    stage_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)   # 2026-12-22 entered this stage (Pipeline: days in stage)
     created_by_id: Mapped[str | None] = mapped_column(String(36), nullable=True)
     updated_by_name: Mapped[str] = mapped_column(String(255), nullable=False, default="")
 

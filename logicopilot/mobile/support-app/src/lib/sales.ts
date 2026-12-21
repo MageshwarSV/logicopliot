@@ -92,6 +92,15 @@ export type TodayData = {
 };
 export const INTEREST_LABEL = { hot: "Hot", warm: "Warm", cold: "Cold" } as const;
 export const INTEREST_TONE = { hot: "red", warm: "amber", cold: "blue" } as const;
+export type PipeLead = {
+  id: string; company: string; erp: string; erp_fit: ErpFit; interest: Lead["interest"]; owner_name: string; jobs_month: number | null;
+  score: number; why: string[]; days_in_stage: number; next_step_type: NextStep | ""; next_step_at: string | null; phone: string;
+};
+export type Pipeline = {
+  stages: { stage: Stage; count: number; jobs_month: number; slow: boolean; leads: PipeLead[] }[];
+  customers: number; fits: Record<ErpFit, number>;
+};
+export type Week = { from: string; calls: number; connected: number; demos: number; moved_forward: number; won: number };
 export type FollowUpList = { followups: FollowUp[]; counts: Record<"today" | "overdue" | "upcoming", number> };
 export type LeadList = { leads: Lead[]; total: number; stages: Record<Stage, number>; fits: Record<ErpFit, number> };
 export type CardFields = {

@@ -5,7 +5,6 @@ import { router } from "expo-router";
 import { useRef } from "react";
 import { Linking, Pressable, RefreshControl, ScrollView, Text, View } from "react-native";
 
-import { BUILD_LABEL } from "../../lib/api";
 import { useAuth } from "../../lib/auth";
 import { usePortalColour } from "../../lib/portalColour";
 import { callLead, openMap, whatsapp, type DueLead, type Lead, type Meeting, type TodayData } from "../../lib/sales";
@@ -99,7 +98,7 @@ function MeetingRow({ m }: { m: Meeting }) {
 
 export default function Today() {
   const c = useColors();
-  const { email, pushProblem, pushDenied, retryPush, signOut } = useAuth();
+  const { email, pushProblem, pushDenied, retryPush } = useAuth();
   const { data, error, refreshing, reload } = useLoad<TodayData>("/sales/today");
   const scroll = useRef<ScrollView>(null);
   const at = useRef<Record<Part, number>>({ due: 0, meetings: 0, cold: 0 });
@@ -166,11 +165,6 @@ export default function Today() {
           {data?.meetings.map((m) => <MeetingRow key={`${m.lead_id}-${m.at}`} m={m} />)}
           {data && !data.meetings.length && <Empty icon="calendar-outline" text="No meetings today" />}
         </View>
-
-        <View style={[s.row, { marginTop: 24 }]}>
-          <Button kind="secondary" icon="log-out-outline" label="Log out" onPress={signOut} />
-        </View>
-        <Text style={{ color: c.sub, fontSize: T.caption, textAlign: "center", marginTop: 12 }}>{BUILD_LABEL}</Text>
       </View>
     </ScrollView>
   );

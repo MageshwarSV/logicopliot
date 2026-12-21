@@ -28,6 +28,19 @@ export function ModeSwitch() {
   );
 }
 
+/** The person's initial, top right - opens Me (this week, reminders, log out). */
+export function Avatar() {
+  const { email } = useAuth();
+  const letter = (email.trim()[0] || "?").toUpperCase();
+  return (
+    <Pressable onPress={() => router.push("/sales/me")} hitSlop={8} accessibilityRole="button" accessibilityLabel="Me"
+      style={({ pressed }) => ({ width: 40, height: 40, borderRadius: 20, alignItems: "center", justifyContent: "center",
+        backgroundColor: "rgba(255,255,255,0.22)", borderWidth: 2, borderColor: "rgba(255,255,255,0.6)", opacity: pressed ? 0.8 : 1 })}>
+      <Text style={{ color: "#FFFFFF", fontSize: T.title, fontWeight: "700" }}>{letter}</Text>
+    </Pressable>
+  );
+}
+
 /** Coloured band in the Sales portal colour, like the website's sidebar. */
 export function Band({ hello, title, children }: { hello: string; title: string; children?: ReactNode }) {
   const portal = usePortalColour();
@@ -42,7 +55,7 @@ export function Band({ hello, title, children }: { hello: string; title: string;
           <Text style={{ color: "rgba(255,255,255,0.8)", fontSize: T.body }}>{hello}</Text>
           <Text style={{ color: "#FFFFFF", fontSize: T.display, fontWeight: "700" }}>{title}</Text>
         </View>
-        <ModeSwitch />
+        <Avatar />
       </View>
       {children}
     </View>

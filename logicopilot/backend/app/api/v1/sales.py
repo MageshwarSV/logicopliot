@@ -258,7 +258,7 @@ def _set_stage(db: Session, lead: SalesLead, user: User | None, stage: str, why:
         return
     _log(db, lead, user, "stage", f"{STAGE_LABEL.get(lead.stage, lead.stage)} -> {STAGE_LABEL.get(stage, stage)}"
          + (f": {why}" if why else ""))
-    lead.stage = stage
+    lead.stage, lead.stage_at = stage, datetime.now(timezone.utc)
 
 
 def _advance(db: Session, lead: SalesLead, user: User | None, stage: str, why: str = "") -> None:
@@ -351,6 +351,7 @@ def lead_out(lead: SalesLead, nxt: SalesFollowUp | None = None) -> dict:
         "no_followup_reason": lead.no_followup_reason, "won_at": _iso(lead.won_at),
         "next_step_type": lead.next_step_type or "", "next_step_at": _iso(lead.next_action_at),
         "last_contact_at": _iso(lead.last_contact_at), "no_answer_count": lead.no_answer_count or 0,
+        "stage_at": _iso(lead.stage_at or lead.created_at),
         "next_followup": followup_out(nxt) if nxt else None, "monthly_value": monthly_value(lead),
         **dict(zip(("score", "why"), call_score(lead, datetime.now(timezone.utc)))),
         "created_by_name": lead.created_by_name, "updated_by_name": lead.updated_by_name,
@@ -1371,6 +1372,69 @@ def list_followups(view: str = "today", owner: str = "", db: Session = Depends(g
     rows = [f for f in rows if f.lead_id in leads and (_visible(leads[f.lead_id], ctx) or f.owner_id == ctx.user.id)]
     return {"followups": [followup_out(f, leads[f.lead_id]) for f in rows],
             "counts": {k: (v.count() if k != "completed" else None) for k, v in views.items()}}
+
+
+PIPE_STAGES = ("new", "discussion", "demo_scheduled", "decision_pending", "implementation_pending", "on_hold", "won")
+SLOW_STAGES = ("decision_pending", "implementation_pending")     # days in stage shown; over 14 = red in the app
+
+
+def _stage_days(lead: SalesLead, now: datetime) -> int:
+    since = lead.stage_at or lead.created_at
+    return max(0, (now - _aware(since)).days) if since else 0
+
+
+@router.get("/pipeline")
+def pipeline(fit: str = "", db: Session = Depends(get_db), ctx: Ctx = Depends(_ctx)) -> dict:
+    """The phone app's Pipeline (2026-12-22): each stage with its count, jobs a month and leads (best to call
+    first, 100 a stage), days in stage, the ERP fit counts and filter, and Customers = Won + Implementation
+    Pending (customers being set up are customers)."""
+    now = datetime.now(timezone.utc)
+    rows = _scoped(db.query(SalesLead), ctx).filter(SalesLead.stage.in_(PIPE_STAGES)).all()
+    fits = Counter(r.erp_fit or "unknown" for r in rows)
+    if fit in (*ERP_FITS, "unknown"):
+        rows = [r for r in rows if (r.erp_fit or "unknown") == fit]
+    stages = []
+    for st in PIPE_STAGES:
+        here = [r for r in rows if r.stage == st]
+        out = []
+        for r in here:
+            sc, why = call_score(r, now)
+            out.append({"id": r.id, "company": r.company, "erp": r.erp, "erp_fit": r.erp_fit or "unknown", "interest": r.interest,
+                        "owner_name": r.owner_name, "jobs_month": jobs_total(r) or None, "score": sc, "why": why,
+                        "days_in_stage": _stage_days(r, now), "next_step_type": r.next_step_type or "",
+                        "next_step_at": _iso(r.next_action_at), "phone": r.phone})
+        out.sort(key=lambda x: (-x["score"], x["company"].lower()))
+        stages.append({"stage": st, "count": len(here), "jobs_month": sum(jobs_total(r) for r in here),
+                       "slow": st in SLOW_STAGES, "leads": out[:100]})
+    return {"stages": stages, "customers": sum(1 for r in rows if r.stage in ("won", "implementation_pending")),
+            "fits": {f: fits.get(f, 0) for f in (*ERP_FITS, "unknown")}}
+
+
+@router.get("/me/week")
+def my_week(db: Session = Depends(get_db), ctx: Ctx = Depends(_ctx)) -> dict:
+    """The phone app's Me (2026-12-22): this week (from Monday, India time) - calls made, connected (spoke),
+    demos booked, leads moved forward, won. My own work only."""
+    now = datetime.now(timezone.utc)
+    today0, _ = _day_bounds(now)
+    start = today0 - timedelta(days=today0.weekday())
+    acts = db.query(SalesActivity).filter(SalesActivity.by_id == ctx.user.id, SalesActivity.created_at >= start).all()
+    calls = [a for a in acts if a.kind == "call"]
+    missed = ("no answer", "busy", "wrong number")
+    connected = [a for a in calls if not a.outcome.lower().startswith(missed)]
+    order = {STAGE_LABEL[st]: i for i, st in enumerate(STAGES)}
+    forward = 0
+    for a in acts:
+        if a.kind == "stage" and " -> " in a.note:
+            old, new = a.note.split(":")[0].split(" -> ", 1)
+            if new.strip() != "Lost" and order.get(new.strip(), -1) > order.get(old.strip(), 99):
+                forward += 1
+    demos = (db.query(SalesFollowUp).filter(SalesFollowUp.step == "demo", SalesFollowUp.created_at >= start,
+                                            SalesFollowUp.created_by_name == ctx.name).count()
+             + db.query(SalesAppointment).filter(SalesAppointment.created_at >= start,
+                                                 SalesAppointment.booked_by_name == ctx.name).count())
+    won = db.query(SalesLead).filter(SalesLead.won_at >= start, SalesLead.owner_id == ctx.user.id).count()
+    return {"from": _iso(start), "calls": len(calls), "connected": len(connected), "demos": demos,
+            "moved_forward": forward, "won": won}
 
 
 COLD_DAYS = 14                           # a hot / warm lead with no contact this long is "going cold"
