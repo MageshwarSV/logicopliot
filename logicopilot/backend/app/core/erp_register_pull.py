@@ -35,6 +35,10 @@ REPORTS = {"pending": "Pending Jobs", "completed": "Completed Jobs"}
 DATE_BOX = re.compile(r"^\s*\d{2}\.\d{2}\.\d{2}\s*-\s*\d{2}\.\d{2}\.\d{2}\s*$")
 STEP_WAIT_S = 30
 CAP = 200                  # Live IMPEX shows at most this many rows in one report
+# A branch-day that reaches CAP is read again in four pieces with the report's own filters
+# (Trans Mode: B any, A air, S sea; Job Type: A all, I import, E export) - seen 6 Dec 2026: Chennai
+# had more than 200 jobs on busy days and Sea Import was the part cut off
+SPLITS = (("A", "I", "Air Import"), ("A", "E", "Air Export"), ("S", "I", "Sea Import"), ("S", "E", "Sea Export"))
 
 
 @dataclass
@@ -213,7 +217,7 @@ def read_one_report(page, guard: ReportGuard, kind: str, date_from: date, date_t
             _only_branch(fr, b, folder, kind)
             rows = _generate_and_read(fr, page, guard, folder, f"{kind}-{day:%Y%m%d}-{b.replace(' ', '_')}")
             if len(rows) >= CAP:
-                warnings.append(f"{title} {day:%d %b} {b}: {len(rows)} rows - the ERP's limit, some may be missing")
+                rows = rows + _read_in_pieces(fr, page, guard, folder, kind, title, day, b, warnings)
             for r in rows:
                 if r["erp_job_no"] not in seen and (r["job_date"] is None or date_from <= r["job_date"] <= date_to):
                     seen.add(r["erp_job_no"])
@@ -230,6 +234,75 @@ def read_one_report(page, guard: ReportGuard, kind: str, date_from: date, date_t
                 other.close(run_before_unload=False)
     except Exception:  # noqa: BLE001
         pass
+    return out
+
+
+def _set_filter(fr, mode: str, job_type: str) -> None:
+    """The report's Trans Mode and Job Type boxes (sent with the next Generate; no reload of their own)."""
+    got = fr.evaluate("""([m, t]) => {
+        const a = document.getElementById('ddlMode'), b = document.getElementById('ddlJobType');
+        if (!a || !b) return null;
+        a.value = m; b.value = t;
+        return [a.value, b.value];
+    }""", [mode, job_type])
+    if got != [mode, job_type]:
+        raise RuntimeError(f"the report's Trans Mode / Job Type could not be set to {mode}/{job_type}: {got}")
+
+
+def _set_sort(fr, by: str) -> None:
+    """The report's "Sort by" box: J = Job No, P = Party (sent with the next Generate)."""
+    fr.evaluate("(v) => { const s = document.getElementById('ddlSortBy'); if (s) s.value = v; }", by)
+
+
+def missing_by_number(rows: list[dict]) -> int:
+    """Live IMPEX numbers jobs in order per branch and type (MAA/AI/04512/26-27): the numbers between a
+    day's first and last that were not read. (A cancelled job leaves a gap too, so it is "about".)"""
+    nums: dict[str, set[int]] = {}
+    for r in rows:
+        parts = str(r.get("erp_job_no") or "").split("/")
+        if len(parts) >= 3 and parts[2].isdigit():
+            nums.setdefault("/".join(parts[:2]), set()).add(int(parts[2]))
+    return sum(max(v) - min(v) + 1 - len(v) for v in nums.values() if v)
+
+
+def _read_in_pieces(fr, page, guard, folder: Path, kind: str, title: str, day: date, branch: str,
+                    warnings: list[str]) -> list[dict]:
+    """A branch-day that reached CAP, read again as Air/Sea x Import/Export. Each piece must hold only its
+    own shipment type (else the filter was not applied - noted, its rows still kept once). Filters are
+    put back to Any/All afterwards."""
+    out: list[dict] = []
+    try:
+        for mode, jt, stream in SPLITS:
+            _set_filter(fr, mode, jt)
+            _set_date(fr, day, day, folder, kind)
+            _only_branch(fr, branch, folder, kind)
+            got = _generate_and_read(fr, page, guard, folder, f"{kind}-{day:%Y%m%d}-{branch.replace(' ', '_')}-{mode}{jt}")
+            if len(got) >= CAP:                    # one type alone over the limit (Chennai Air Import):
+                _set_sort(fr, "P")                 # the same piece sorted by Party shows another 200
+                try:
+                    _set_filter(fr, mode, jt)
+                    _set_date(fr, day, day, folder, kind)
+                    _only_branch(fr, branch, folder, kind)
+                    more = _generate_and_read(fr, page, guard, folder,
+                                              f"{kind}-{day:%Y%m%d}-{branch.replace(' ', '_')}-{mode}{jt}-party")
+                finally:
+                    _set_sort(fr, "J")
+                have = {r["erp_job_no"] for r in got}
+                got = got + [r for r in more if r["erp_job_no"] not in have]
+            other = [r for r in got if r.get("stream") and r["stream"] != stream]
+            if other:
+                warnings.append(f"{title} {day:%d %b} {branch} {stream}: the ERP sent {len(other)} other jobs - "
+                                f"its filter may not have worked")
+            gap = missing_by_number(got) if len(got) >= CAP else 0
+            if gap:
+                warnings.append(f"{title} {day:%d %b} {branch} {stream}: {len(got)} read, about {gap} job numbers "
+                                f"between the first and last not read - the ERP's 200-row limit")
+            out += got
+    finally:
+        try:
+            _set_filter(fr, "B", "A")
+        except Exception:  # noqa: BLE001
+            pass
     return out
 
 
