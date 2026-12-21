@@ -35,6 +35,7 @@ export function ErpsPage() {
             { header: "ERP", render: (e) => <ErpPill erp={e.name} fit={e.fit} /> },
             { header: "ERP fit", render: (e) => FIT_LABEL[e.fit] },
             { header: "Also called", render: (e) => e.aliases.length ? <span className="text-sm text-slate-600">{e.aliases.join(", ")}</span> : "-" },
+            { header: "Pitch", render: (e) => e.pitch ? <span className="line-clamp-2 max-w-md text-sm text-slate-600">{e.pitch.split("\n").filter(Boolean).join(" · ")}</span> : "-" },
             { header: "Reference customer", render: (e) => e.reference_customer || "-" },
             { header: "Go-live", render: (e) => (e.golive_days != null ? `about ${e.golive_days} days` : "-") },
             { header: "Leads", render: (e) => e.leads },

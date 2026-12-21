@@ -16,11 +16,14 @@ Levels are enforced here, on every call - never only on the screen.
   GET|PATCH /sales/leads/{id}             one lead with activities, demos, follow-ups, proposals, customer
   POST /sales/leads/{id}/activity         a call / WhatsApp / email / meeting / note happened
   POST /sales/leads/{id}/after-call       the phone app's after-call sheet: what happened + next step (required)
-  GET  /sales/today                       the phone app's Today: due now (best to call first), meetings, going cold
+  GET  /sales/today                       the phone app's Today: due now (best to call first), meetings, going cold,
+                                          and today's batch of New leads to call (POST /sales/today/picks/{id}/skip)
+  PUT  /sales/team/{id}/targets           the Sales admin sets a person's New leads a day
   POST /sales/leads/{id}/contacts         a person at the lead; PUT / DELETE /sales/contacts/{id}
   GET  /sales/pipeline, /sales/me/week    the phone app's Pipeline and Me
   GET  /sales/lead-check                  Add lead: is this company / mobile already in the CRM
-  POST /sales/leads/{id}/stage            move along the pipeline (not won / lost)
+  POST /sales/leads/{id}/stage            move along the pipeline (not won / lost; Implementation Pending needs the hand-over)
+  POST /sales/leads/{id}/handover         hand over to Support: the customer record, a Support ticket and a push
   POST /sales/leads/{id}/won | lost       close it (won: the deal -> a SalesCustomer; lost: a reason)
   POST /sales/leads/{id}/reopen           a lost lead back to Contacted (manager / admin)
   POST /sales/leads/{id}/demos, GET /sales/demos, PATCH /sales/demos/{id}   schedule, list, reschedule / cancel / feedback
@@ -42,14 +45,16 @@ from zoneinfo import ZoneInfo
 from fastapi import APIRouter, BackgroundTasks, Depends, File, HTTPException, UploadFile
 from pydantic import BaseModel
 from sqlalchemy import and_, func, or_
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session, sessionmaker
 
 from app.core.deps import get_db, require_role
 from app.core import sales_collector, sales_push
 from app.core.config import get_settings
-from app.models.sales import (CALL_RESULTS, KIND_STEP, NEXT_STEPS, STEP_KIND, BUSINESS_TYPES, DEMO_OUTCOMES, FOLLOWUP_KINDS, LEVELS, LOST_REASONS, ONBOARDING, OPEN_STAGES, ACTIVE_STAGES,
+from app.models.sales import (CALL_RESULTS, DEMO_NEEDS, KIND_STEP, NEXT_STEPS, STEP_KIND, BUSINESS_TYPES, DEMO_OUTCOMES, FOLLOWUP_KINDS, LEVELS, LOST_REASONS, ONBOARDING, OPEN_STAGES, ACTIVE_STAGES,
                               ERP_FITS, SOURCES, STAGES, STREAMS, SalesActivity, SalesAppointment, SalesCollectRun, SalesCustomer,
-                              SalesContact, SalesErp, SalesFollowUp, SalesLead, SalesMember, SalesProposal, SalesPushSubscription)
+                              DAILY_NEW, PICK_LIVE, WEEKLY_TARGETS, SalesContact, SalesDailyPick, SalesErp, SalesFollowUp, SalesLead, SalesMember,
+                              SalesProposal, SalesPushSubscription, SalesTarget)
 from app.core import sales_erp
 from app.models.user import SALES, SUPER_ADMIN, User
 
@@ -292,12 +297,18 @@ def _when(d: datetime) -> str:
 
 
 def _sync_next(db: Session, lead: SalesLead) -> None:
-    """lead.next_action_at = its earliest open follow-up (lists, reminders). One planned clears the
+    """lead.next_action_at = its earliest open follow-up or planned demo (2026-12-22: a booked demo IS the
+    lead's next step - no separate follow-up for it) - for lists and reminders. One planned clears the
     'nothing planned because ...' reason."""
     db.flush()
     nxt = (db.query(SalesFollowUp).filter(SalesFollowUp.lead_id == lead.id, SalesFollowUp.status == "open")
            .order_by(SalesFollowUp.due_at).first())
-    if nxt is None:
+    demo = (db.query(SalesAppointment).filter(SalesAppointment.lead_id == lead.id, SalesAppointment.status == "planned")
+            .order_by(SalesAppointment.at).first())
+    if demo is not None and (nxt is None or _aware(demo.at) <= _aware(nxt.due_at)):
+        lead.next_action_at, lead.next_action_note, lead.next_step_type = demo.at, "Demo", "demo"
+        lead.no_followup_reason = ""
+    elif nxt is None:
         lead.next_action_at, lead.next_action_note, lead.next_step_type = None, "", ""
     else:
         lead.next_action_at, lead.next_action_note = nxt.due_at, (nxt.note or nxt.kind)[:500]
@@ -387,7 +398,9 @@ def customer_out(c: SalesCustomer, lead: SalesLead | None = None) -> dict:
            "price_page": _money(c.price_page), "est_revenue": _money(c.est_revenue),
            "start_date": c.start_date.isoformat() if c.start_date else None, "salesperson_id": c.salesperson_id,
            "salesperson_name": c.salesperson_name, "won_at": _iso(c.won_at), "handover_notes": c.handover_notes,
-           "onboarding": c.onboarding, "tenant_id": c.tenant_id, "created_by_name": c.created_by_name}
+           "onboarding": c.onboarding, "tenant_id": c.tenant_id, "created_by_name": c.created_by_name,
+           "handed_over_at": _iso(c.handed_over_at), "erp": c.erp, "jobs_month": c.jobs_month,
+           "setup_contact": c.setup_contact, "setup_phone": c.setup_phone, "support_item_id": c.support_item_id}
     if lead is not None:
         out.update({"phone": lead.phone, "email": lead.email})
     return out
@@ -512,7 +525,47 @@ def me(ctx: Ctx = Depends(_ctx)) -> dict:
 @router.get("/team")
 def team(db: Session = Depends(get_db), _c: Ctx = Depends(_ctx)) -> dict:
     rows = db.query(User).filter(User.role.in_((SALES, SUPER_ADMIN)), User.is_active.is_(True)).order_by(User.full_name).all()
-    return {"team": [{"id": u.id, "name": _name(u), "email": u.email, "role": u.role, "level": level_of(db, u)} for u in rows]}
+    targets = {t.user_id: t for t in db.query(SalesTarget).all()}
+    return {"team": [{"id": u.id, "name": _name(u), "email": u.email, "role": u.role, "level": level_of(db, u),
+                      "targets": targets_out(targets.get(u.id))} for u in rows]}
+
+
+def targets_out(t: SalesTarget | None) -> dict:
+    out = {"daily_new": t.daily_new if t is not None else DAILY_NEW}
+    out.update({k: (getattr(t, k) if t is not None else v) for k, v in WEEKLY_TARGETS.items()})
+    return out
+
+
+def _targets(db: Session, user_id: str) -> dict:
+    return targets_out(db.get(SalesTarget, user_id))
+
+
+class TargetsIn(BaseModel):
+    daily_new: int | None = None
+    calls: int | None = None
+    discussions: int | None = None
+    demos: int | None = None
+    decisions: int | None = None
+    handovers: int | None = None
+
+
+@router.put("/team/{user_id}/targets")
+def set_targets(user_id: str, payload: TargetsIn, db: Session = Depends(get_db), ctx: Ctx = Depends(_ctx)) -> dict:
+    """The Sales admin sets a person's numbers: New leads to call a day (0-50) and the weekly targets (0-500)."""
+    if ctx.level != "admin":
+        raise HTTPException(status_code=403, detail="Only the Sales admin sets targets.")
+    if _member(db, user_id) is None:
+        raise HTTPException(status_code=400, detail="Targets are for active sales users.")
+    t = db.get(SalesTarget, user_id) or SalesTarget(user_id=user_id)
+    for k, v in payload.model_dump(exclude_unset=True).items():
+        if v is None or not 0 <= v <= 500:
+            raise HTTPException(status_code=400, detail="A target is a number from 0 to 500.")
+        if k == "daily_new" and v > 50:
+            raise HTTPException(status_code=400, detail="New leads a day is at most 50.")
+        setattr(t, k, v)
+    db.add(t)
+    db.commit()
+    return team(db, ctx)
 
 
 class LevelIn(BaseModel):
@@ -707,7 +760,8 @@ def add_lead(payload: LeadIn, db: Session = Depends(get_db), ctx: Ctx = Depends(
 @router.get("/leads")
 def list_leads(q: str = "", stage: str = "", owner: str = "", city: str = "", source: str = "", stream: str = "",
                erp: str = "", fit: str = "", created_from: str = "", created_to: str = "", interest: str = "",
-               area: str = "", contact: str = "", sort: str = "", db: Session = Depends(get_db), ctx: Ctx = Depends(_ctx)) -> dict:
+               area: str = "", contact: str = "", sort: str = "", due: str = "",
+               db: Session = Depends(get_db), ctx: Ctx = Depends(_ctx)) -> dict:
     """The lead list (website + phone). Phone filters (2026-12-22): interest (hot / warm / cold), area, contact
     (never = no contact yet, 7 / 30 = no contact in that many days); sort best (call_score) / az / recent
     (the default). areas / sources: what there is to pick, with counts."""
@@ -757,6 +811,11 @@ def list_leads(q: str = "", stage: str = "", owner: str = "", city: str = "", so
     elif contact in ("7", "30"):
         cut = now - timedelta(days=int(contact))
         rows = [r for r in rows if r.last_contact_at is None or _aware(r.last_contact_at) < cut]
+    if due == "today":                 # next step due by the end of today (late ones too)
+        end_today = _ist_day_end(now)
+        rows = [r for r in rows if r.stage in OPEN_STAGES and r.next_action_at is not None and _aware(r.next_action_at) < end_today]
+    elif due == "none":                # open, nothing planned
+        rows = [r for r in rows if r.stage in OPEN_STAGES and r.next_action_at is None]
     if q.strip():
         words = q.lower().split()
         rows = [r for r in rows if all(w in f"{r.company} {r.phone} {r.contact_name} {r.city} {r.area} {r.email} {r.erp}".lower()
@@ -775,12 +834,139 @@ def list_leads(q: str = "", stage: str = "", owner: str = "", city: str = "", so
             erps.setdefault(e.strip().lower(), e.strip())
     areas = Counter((a or "").strip() for (a,) in base.with_entities(SalesLead.area).all() if (a or "").strip())
     sources = Counter(x for (x,) in base.with_entities(SalesLead.source).all() if x)
-    return {"leads": [lead_out(r, nxt.get(r.id)) for r in shown], "total": len(rows),
+    return {"leads": [lead_out(r, nxt.get(r.id)) for r in shown], "total": len(rows), "views": _view_counts(base, ctx, now),
             "areas": [{"name": a, "count": n} for a, n in areas.most_common(40)],
             "sources": [{"key": k, "count": n} for k, n in sources.most_common()],
             "stages": {s: counts.get(s, 0) for s in STAGES}, "cities": cities,
             "erps": sorted(erps.values(), key=str.lower),
             "fits": {f: fits.get(f, 0) for f in (*ERP_FITS, "unknown")}}
+
+
+def _view_counts(base, ctx: Ctx, now: datetime) -> dict:
+    """The website's saved-view tabs: how many leads each built-in view holds (the views are the same filters)."""
+    end_today = _ist_day_end(now)
+    out = {"best": 0, "due": 0, "never": 0, "mine": 0, "parrys": 0, "all": 0}
+    for stage, fit, nxt_at, last, owner, area in base.with_entities(
+            SalesLead.stage, SalesLead.erp_fit, SalesLead.next_action_at, SalesLead.last_contact_at,
+            SalesLead.owner_id, SalesLead.area).all():
+        out["all"] += 1
+        out["mine"] += owner == ctx.user.id
+        if stage not in OPEN_STAGES:
+            continue
+        out["best"] += fit == "ready"
+        out["due"] += nxt_at is not None and _aware(nxt_at) < end_today
+        out["never"] += last is None
+        out["parrys"] += (area or "").strip().lower() == "parrys"
+    return out
+
+
+def _ist_day_end(now: datetime) -> datetime:
+    d = _aware(now).astimezone(IST)
+    return datetime(d.year, d.month, d.day, tzinfo=IST) + timedelta(days=1)
+
+
+class BulkNext(BaseModel):
+    step: str = "call"
+    due_at: datetime | None = None      # one time for all - or spread from `start`, per_day a working day
+    start: str = ""                     # YYYY-MM-DD (IST)
+    per_day: int = 0
+    time: str = "10:00"                 # HH:MM (IST) for the spread
+
+
+class BulkIn(BaseModel):
+    ids: list[str]
+    owner_id: str | None = None
+    stage: str = ""
+    next: BulkNext | None = None
+    to_phone: bool = False              # on my Today list in the phone app (a call due now, mine)
+
+
+def _spread(n: int, start: str, per_day: int, at: str) -> list[datetime]:
+    """n due times, per_day a working day (Monday to Saturday) from `start` (IST), at `at`."""
+    try:
+        d = datetime.strptime(start, "%Y-%m-%d").date() if start else datetime.now(IST).date()
+        hh, mm = (int(x) for x in (at or "10:00").split(":")[:2])
+    except ValueError:
+        raise HTTPException(status_code=400, detail="Give the start date and time.")
+    out: list[datetime] = []
+    while len(out) < n:
+        if d.weekday() != 6:
+            out += [datetime(d.year, d.month, d.day, hh, mm, tzinfo=IST)] * min(per_day, n - len(out))
+        d += timedelta(days=1)
+    return out
+
+
+@router.post("/leads/bulk")
+def bulk_leads(payload: BulkIn, background: BackgroundTasks, db: Session = Depends(get_db), ctx: Ctx = Depends(_ctx)) -> dict:
+    """The website's bulk bar and Home's "Plan first calls" (2026-12-22), on up to 500 leads: give them a salesperson
+    (manager / admin), set one next step (the open ones are replaced - a lead has ONE next step; with start +
+    per_day the calls are spread over the working days), move them to an open stage, or put them on my Today list
+    in the phone app. Closed leads keep their stage and plans. Returns what changed."""
+    ids = list(dict.fromkeys(payload.ids))[:500]
+    if not ids:
+        raise HTTPException(status_code=400, detail="Pick at least one lead.")
+    owner = None
+    if payload.owner_id:
+        if not ctx.sees_all:
+            raise HTTPException(status_code=403, detail="Only a manager or admin can reassign leads.")
+        owner = _member(db, payload.owner_id)
+        if owner is None:
+            raise HTTPException(status_code=400, detail="Pick someone from the team.")
+    if payload.stage and payload.stage not in OPEN_STAGES:
+        raise HTTPException(status_code=400, detail="Use Won or Lost on the lead itself.")
+    if payload.stage == "implementation_pending":
+        raise HTTPException(status_code=400, detail="Implementation Pending needs the hand-over to Support - do it on each lead.")
+    nxt = payload.next
+    if nxt is not None:
+        if nxt.step not in NEXT_STEPS:
+            raise HTTPException(status_code=400, detail="Pick the next step.")
+        if nxt.due_at is None and nxt.per_day <= 0:
+            raise HTTPException(status_code=400, detail="Pick when.")
+    leads = [lead for lead in db.query(SalesLead).filter(SalesLead.id.in_(ids)).all() if _visible(lead, ctx)]
+    leads.sort(key=lambda r: ids.index(r.id))
+    out = {"leads": len(leads), "assigned": 0, "planned": 0, "moved": 0, "to_phone": 0, "closed_skipped": 0}
+    now = datetime.now(timezone.utc)
+    open_leads = [r for r in leads if r.stage in OPEN_STAGES]
+    out["closed_skipped"] = len(leads) - len(open_leads) if (nxt or payload.stage or payload.to_phone) else 0
+    times = (_spread(len(open_leads), nxt.start, nxt.per_day, nxt.time) if nxt is not None and nxt.per_day > 0
+             else [nxt.due_at] * len(open_leads) if nxt is not None else [])
+    for lead in leads:
+        lead.updated_by_name = ctx.name
+        if owner is not None and lead.owner_id != owner.id:
+            old = lead.owner_id
+            lead.owner_id, lead.owner_name = owner.id, _name(owner)
+            for f in db.query(SalesFollowUp).filter(SalesFollowUp.lead_id == lead.id, SalesFollowUp.status == "open",
+                                                    or_(SalesFollowUp.owner_id == old, SalesFollowUp.owner_id.is_(None))).all():
+                f.owner_id, f.owner_name = owner.id, _name(owner)
+            _log(db, lead, ctx.user, "assign", f"Assigned to {_name(owner)}")
+            out["assigned"] += 1
+        elif lead.owner_id is None and not ctx.sees_all:
+            lead.owner_id, lead.owner_name = ctx.user.id, ctx.name
+    for i, lead in enumerate(open_leads):
+        if payload.stage and payload.stage != lead.stage:
+            _set_stage(db, lead, ctx.user, payload.stage)
+            out["moved"] += 1
+        if nxt is not None:
+            for f in db.query(SalesFollowUp).filter(SalesFollowUp.lead_id == lead.id, SalesFollowUp.status == "open").all():
+                f.status, f.outcome, f.done_at, f.done_by_name = "cancelled", "Replaced by the next step", now, ctx.name
+            who = ctx.user if not ctx.sees_all or lead.owner_id is None else (_member(db, lead.owner_id) or ctx.user)
+            f = add_followup(db, lead, ctx.user, STEP_KIND[nxt.step], times[i], STEP_LABEL[nxt.step], who, step=nxt.step)
+            _log(db, lead, ctx.user, "followup", f"Next step: {STEP_LABEL[nxt.step]} on {_when(f.due_at)}")
+            out["planned"] += 1
+        if payload.to_phone:
+            end_today = _ist_day_end(now)
+            has = db.query(SalesFollowUp.id).filter(SalesFollowUp.lead_id == lead.id, SalesFollowUp.status == "open",
+                                                    SalesFollowUp.owner_id == ctx.user.id,
+                                                    SalesFollowUp.due_at < end_today).first()
+            if not has:
+                add_followup(db, lead, ctx.user, "call", now, "Sent to the phone from the website", ctx.user, step="call")
+                _log(db, lead, ctx.user, "followup", f"On {ctx.name}'s phone today")
+            out["to_phone"] += 1
+        lead.score = score(lead)
+    db.commit()
+    if owner is not None and owner.id != ctx.user.id and out["assigned"]:
+        _notify(background, db, [owner.id], "Leads for you", f"{ctx.name} gave you {out['assigned']} lead(s).", "/sales/leads", f"bulk-{now.timestamp():.0f}")
+    return out
 
 
 @router.get("/lead-check")
@@ -805,7 +991,8 @@ def get_lead(lead_id: str, db: Session = Depends(get_db), ctx: Ctx = Depends(_ct
     people = db.query(SalesContact).filter(SalesContact.lead_id == lead.id).order_by(SalesContact.created_at).all()
     erp = db.get(SalesErp, lead.erp_id) if lead.erp_id else None
     nxt = min((f for f in fus if f.status == "open"), key=lambda f: _aware(f.due_at), default=None)
-    return {**lead_out(lead, nxt),
+    planned = min((a for a in demos if a.status == "planned"), key=lambda a: _aware(a.at), default=None)
+    return {**lead_out(lead, nxt), "next_demo": demo_out(planned) if planned else None,
             "activities": [{"id": a.id, "kind": a.kind, "outcome": a.outcome, "note": a.note, "by": a.by_name,
                             "at": _iso(a.created_at)} for a in acts],
             "demos": [demo_out(a) for a in demos], "followups": [followup_out(f) for f in fus],
@@ -933,11 +1120,26 @@ def add_activity(lead_id: str, payload: ActivityIn, db: Session = Depends(get_db
     return get_lead(lead.id, db, ctx)
 
 
-STEP_LABEL = {"call": "Call", "demo": "Demo", "meeting": "Meeting", "send_details": "Send details", "wait": "Wait for them"}
+STEP_LABEL = {"call": "Call", "demo": "Demo", "meeting": "Meeting", "send_details": "Send details", "wait": "Wait for them",
+              "proposal": "Send proposal"}
 RESULT_LABEL = {"spoke": "Spoke", "no_answer": "No answer", "busy": "Busy, call back", "wrong_number": "Wrong number",
                 "not_interested": "Not interested"}
 KIND_LABEL_DONE = {"whatsapp": "WhatsApp sent", "email": "Email sent", "meeting": "Met", "note": "Note"}
 NO_ANSWER_WHATSAPP = 3                   # this many calls in a row with no answer: suggest WhatsApp instead
+
+
+class DemoIn(BaseModel):
+    at: datetime
+    demo_type: str = "online"
+    with_id: str | None = None           # conducted by (default: me)
+    place: str = ""
+    attendees: str = ""
+    streams: list[str] = []
+    erp: str = ""
+    manual_process: str = ""
+    jobs_month: int | None = None
+    pain_points: str = ""
+    note: str = ""
 
 
 class AfterCallIn(BaseModel):
@@ -950,10 +1152,12 @@ class AfterCallIn(BaseModel):
     followup_id: str | None = None       # the follow-up this call was for (Done on Today)
     no_next_reason: str = ""
     seconds: int | None = None           # how long the person was away on the call (the phone app measures it)
+    demo: DemoIn | None = None           # next step Demo (2026-12-22): book it - online / at their office, when, who joins
 
 
 @router.post("/leads/{lead_id}/after-call")
-def after_call(lead_id: str, payload: AfterCallIn, db: Session = Depends(get_db), ctx: Ctx = Depends(_ctx)) -> dict:
+def after_call(lead_id: str, payload: AfterCallIn, background: BackgroundTasks, db: Session = Depends(get_db),
+               ctx: Ctx = Depends(_ctx)) -> dict:
     """The phone app's after-call sheet in one save: what happened (an activity), the next step and when (a
     follow-up - a lead is never left without one), last contact and no-answer count, and the ERP if it was
     asked. The follow-up it was for, and any open one already due, are closed with this outcome; open ones
@@ -969,6 +1173,9 @@ def after_call(lead_id: str, payload: AfterCallIn, db: Session = Depends(get_db)
     if lead.stage not in OPEN_STAGES:
         raise HTTPException(status_code=400, detail="This lead is closed.")
     ends = payload.result in ("wrong_number", "not_interested")
+    booking = payload.next_step == "demo" and payload.demo is not None
+    if booking:
+        payload.when = payload.demo.at
     if payload.next_step:
         if payload.next_step not in NEXT_STEPS:
             raise HTTPException(status_code=400, detail="Pick the next step.")
@@ -992,7 +1199,8 @@ def after_call(lead_id: str, payload: AfterCallIn, db: Session = Depends(get_db)
     if payload.erp.strip() and not (lead.erp or "").strip():
         lead.erp = payload.erp.strip()[:100]
         _log(db, lead, ctx.user, "edit", "Changed: ERP")
-    if lead.owner_id is None and not ctx.sees_all:
+    picked = _pick_called(db, lead, ctx.user, now)
+    if lead.owner_id is None and (picked or not ctx.sees_all):     # calling a lead from my batch makes it mine
         lead.owner_id, lead.owner_name = ctx.user.id, ctx.name
     outcome = " - ".join(x for x in (said or KIND_LABEL_DONE.get(payload.kind, ""), payload.note.strip()) if x)
     q = db.query(SalesFollowUp).filter(SalesFollowUp.lead_id == lead.id, SalesFollowUp.status == "open")
@@ -1001,7 +1209,9 @@ def after_call(lead_id: str, payload: AfterCallIn, db: Session = Depends(get_db)
             f.status, f.outcome, f.done_at, f.done_by_name = "done", outcome[:2000], now, ctx.name
         else:
             f.status, f.outcome, f.done_at, f.done_by_name = "cancelled", "Replaced by the next step", now, ctx.name
-    if payload.next_step:
+    if booking:                # the demo itself is the next step (no follow-up for it)
+        _book_demo(db, lead, payload.demo, ctx, background)
+    elif payload.next_step:
         nf = add_followup(db, lead, ctx.user, STEP_KIND[payload.next_step], payload.when, STEP_LABEL[payload.next_step],
                           ctx.user if not ctx.sees_all or lead.owner_id is None else (_member(db, lead.owner_id) or ctx.user),
                           step=payload.next_step)
@@ -1098,8 +1308,124 @@ def set_stage(lead_id: str, payload: StageIn, db: Session = Depends(get_db), ctx
     lead = _lead_for(db, lead_id, ctx, write=True)
     if lead.stage not in OPEN_STAGES:
         raise HTTPException(status_code=400, detail="This lead is closed. Reopen it first.")
+    if payload.stage == "implementation_pending" and not _has_customer(db, lead):
+        raise HTTPException(status_code=400, detail="Hand over to Support first: fill in the hand-over form (price, start date, shipment types).")
     _set_stage(db, lead, ctx.user, payload.stage, payload.note.strip())
     db.commit()
+    return get_lead(lead.id, db, ctx)
+
+
+def _has_customer(db: Session, lead: SalesLead) -> bool:
+    return db.query(SalesCustomer.id).filter(SalesCustomer.lead_id == lead.id).first() is not None
+
+
+def _same_company_customer(db: Session, lead: SalesLead) -> SalesCustomer | None:
+    if not lead.company_key:
+        return None
+    return (db.query(SalesCustomer).join(SalesLead, SalesLead.id == SalesCustomer.lead_id)
+            .filter(SalesLead.company_key == lead.company_key, SalesLead.id != lead.id).first())
+
+
+class HandoverIn(BaseModel):
+    price_page: float
+    platform_fee: float = 0
+    plan: str = ""
+    start_date: str
+    streams: list[str] = []
+    erp: str = ""
+    jobs_month: int | None = None
+    setup_contact: str = ""
+    setup_phone: str = ""
+    notes: str = ""
+
+
+def _support_ticket(db: Session, lead: SalesLead, c: SalesCustomer, user: User) -> str | None:
+    """A Requirements & Defects item on the Support dashboard: set up this customer. Never fails the hand-over."""
+    from app.models.support_item import SupportItem, SupportItemNote
+    try:
+        with db.begin_nested():
+            last = db.query(SupportItem).order_by(SupportItem.number.desc()).with_for_update().first()
+            lines = [f"Handed over by {_name(user)} on {_when(c.handed_over_at or datetime.now(timezone.utc))}.",
+                     f"Price agreed: Rs {float(c.price_page):g} a page" + (f" + Rs {float(c.platform_fee):,.0f} a month" if c.platform_fee else ""),
+                     f"Start date: {c.start_date.strftime('%d %b %Y') if c.start_date else '-'}",
+                     f"Shipment types: {', '.join(c.streams or []) or '-'}",
+                     f"ERP: {c.erp or '-'}", f"Jobs a month: {c.jobs_month or '-'}",
+                     f"Client contact for setup: {' - '.join(x for x in (c.setup_contact, c.setup_phone) if x) or '-'}"]
+            if c.handover_notes:
+                lines += ["", "Notes from Sales:", c.handover_notes]
+            item = SupportItem(number=(last.number if last else 0) + 1, kind="requirement", priority="high", status="open",
+                               title=f"Set up new customer: {lead.company}"[:300], details="\n".join(lines),
+                               module="Customer setup", raised_by_id=user.id, raised_by_name=_name(user), source="form",
+                               due_date=c.start_date)
+            db.add(item)
+            db.flush()
+            db.add(SupportItemNote(item_id=item.id, kind="created", text="Raised by the Sales hand-over",
+                                   user_id=user.id, user_name=_name(user)))
+        return item.id
+    except Exception:  # noqa: BLE001 - the hand-over itself must still save
+        import logging
+        logging.getLogger(__name__).exception("sales hand-over: could not raise the Support ticket")
+        return None
+
+
+@router.post("/leads/{lead_id}/handover")
+def handover(lead_id: str, payload: HandoverIn, background: BackgroundTasks, db: Session = Depends(get_db),
+             ctx: Ctx = Depends(_ctx)) -> dict:
+    """Hand over to Support (2026-12-22) - sales' finish line: the agreed price, start date, shipment types, ERP,
+    jobs a month, the client's person for the setup and notes. Makes the customer record (the same one Won uses;
+    never a second for the lead or the company), moves the lead to Implementation Pending, closes its open
+    follow-ups, and tells Support: a ticket on the Support dashboard and a push to the Support phones."""
+    lead = _lead_for(db, lead_id, ctx, write=True)
+    if lead.stage not in OPEN_STAGES:
+        raise HTTPException(status_code=400, detail="This lead is closed.")
+    if _has_customer(db, lead):
+        raise HTTPException(status_code=409, detail="Already handed over to Support.")
+    same = _same_company_customer(db, lead)
+    if same is not None:
+        raise HTTPException(status_code=409, detail=f"{same.company} is already a customer (by {same.salesperson_name or 'someone'}).")
+    if payload.price_page <= 0:
+        raise HTTPException(status_code=400, detail="Give the price agreed a page.")
+    if payload.platform_fee < 0:
+        raise HTTPException(status_code=400, detail="The platform fee cannot be below zero.")
+    if payload.plan and payload.plan not in PLAN_KEYS:
+        raise HTTPException(status_code=400, detail="Pick the plan.")
+    start = _date_or_none(payload.start_date, "Start date")
+    if start is None:
+        raise HTTPException(status_code=400, detail="Give the start date.")
+    streams = _streams_in(payload.streams)
+    if not streams:
+        raise HTTPException(status_code=400, detail="Pick the shipment types they start with.")
+    if not payload.setup_contact.strip():
+        raise HTTPException(status_code=400, detail="Who at the client helps Support with the setup?")
+    now = datetime.now(timezone.utc)
+    if payload.erp.strip() and not (lead.erp or "").strip():
+        lead.erp = payload.erp.strip()[:100]
+    jobs = payload.jobs_month if payload.jobs_month and payload.jobs_month > 0 else (jobs_total(lead) or None)
+    if jobs and not lead.jobs_month:
+        lead.jobs_month = jobs
+    rev = payload.platform_fee + (jobs or 0) * PAGES_PER_JOB * payload.price_page
+    c = SalesCustomer(lead_id=lead.id, company=lead.company, contact_name=lead.contact_name, city=lead.city, streams=streams,
+                      plan=payload.plan, platform_fee=payload.platform_fee, price_page=payload.price_page, est_revenue=round(rev, 2),
+                      start_date=start, salesperson_id=lead.owner_id or ctx.user.id, salesperson_name=lead.owner_name or ctx.name,
+                      won_at=now, handed_over_at=now, handover_notes=payload.notes.strip(), created_by_name=ctx.name,
+                      erp=(payload.erp.strip() or lead.erp or "")[:100], jobs_month=jobs,
+                      setup_contact=payload.setup_contact.strip()[:255], setup_phone=payload.setup_phone.strip()[:50])
+    db.add(c)
+    db.flush()
+    c.support_item_id = _support_ticket(db, lead, c, ctx.user)
+    for f in db.query(SalesFollowUp).filter(SalesFollowUp.lead_id == lead.id, SalesFollowUp.status == "open").all():
+        f.status, f.outcome, f.done_at, f.done_by_name = "cancelled", "Handed over to Support", now, ctx.name
+    _set_stage(db, lead, ctx.user, "implementation_pending",
+               f"handed over to Support - Rs {payload.price_page:g}/page, starts {start.strftime('%d %b %Y')}")
+    _sync_next(db, lead)
+    lead.no_followup_reason = "Handed over to Support for the setup"
+    lead.score = score(lead)
+    db.commit()
+    from app.core.support_app import push_to_users_later
+    push_to_users_later(None, "New customer to set up", f"{lead.company} - starts {start.strftime('%d %b')}, from {ctx.name}",
+                        {"ticket_id": c.support_item_id} if c.support_item_id else {})
+    tell = [u.id for u in db.query(User).filter(User.role.in_((SALES, SUPER_ADMIN)), User.is_active.is_(True)).all() if u.id != ctx.user.id]
+    _notify(background, db, tell, "Handed over to Support", f"{lead.company} - by {ctx.name}", f"/sales/lead/{lead.id}", f"handover-{lead.id}")
     return get_lead(lead.id, db, ctx)
 
 
@@ -1131,19 +1457,22 @@ def mark_won(lead_id: str, payload: WonIn, background: BackgroundTasks, db: Sess
     streams = _streams_in(payload.streams)
     if not streams:
         raise HTTPException(status_code=400, detail="Pick the shipment types they are starting with.")
-    if db.query(SalesCustomer).filter(SalesCustomer.lead_id == lead.id).first():
-        raise HTTPException(status_code=409, detail="This lead is already a customer.")
-    same = (db.query(SalesCustomer).join(SalesLead, SalesLead.id == SalesCustomer.lead_id)
-            .filter(SalesLead.company_key == lead.company_key, SalesLead.id != lead.id).first()) if lead.company_key else None
+    c = db.query(SalesCustomer).filter(SalesCustomer.lead_id == lead.id).first()     # made at the hand-over
+    same = _same_company_customer(db, lead) if c is None else None
     if same is not None:
         raise HTTPException(status_code=409, detail=f"{same.company} is already a customer (won by {same.salesperson_name or 'someone'}).")
     now = datetime.now(timezone.utc)
     rev = payload.est_revenue if payload.est_revenue > 0 else payload.platform_fee + jobs_total(lead) * PAGES_PER_JOB * payload.price_page
-    c = SalesCustomer(lead_id=lead.id, company=lead.company, contact_name=lead.contact_name, city=lead.city, streams=streams,
-                      plan=payload.plan, platform_fee=payload.platform_fee, price_page=payload.price_page, est_revenue=round(rev, 2),
-                      start_date=start, salesperson_id=lead.owner_id, salesperson_name=lead.owner_name, won_at=now,
-                      handover_notes=payload.handover_notes.strip(), created_by_name=ctx.name)
-    db.add(c)
+    if c is None:
+        c = SalesCustomer(lead_id=lead.id, company=lead.company, contact_name=lead.contact_name, city=lead.city, won_at=now,
+                          salesperson_id=lead.owner_id, salesperson_name=lead.owner_name, created_by_name=ctx.name)
+        db.add(c)
+    elif c.handed_over_at is None:
+        c.won_at = now
+    c.streams, c.plan, c.platform_fee, c.price_page, c.est_revenue = streams, payload.plan, payload.platform_fee, payload.price_page, round(rev, 2)
+    c.start_date = start
+    if payload.handover_notes.strip():
+        c.handover_notes = "\n\n".join(x for x in (c.handover_notes, payload.handover_notes.strip()) if x)
     for f in db.query(SalesFollowUp).filter(SalesFollowUp.lead_id == lead.id, SalesFollowUp.status == "open").all():
         f.status, f.outcome, f.done_at, f.done_by_name = "cancelled", "Lead won", now, ctx.name
     _set_stage(db, lead, ctx.user, "won", f"{payload.plan}, Rs {payload.platform_fee:,.0f}/month + Rs {payload.price_page:g}/page, "
@@ -1202,20 +1531,6 @@ def reopen(lead_id: str, db: Session = Depends(get_db), ctx: Ctx = Depends(_ctx)
 
 # ------------------------------------------------------------------ demos
 
-class DemoIn(BaseModel):
-    at: datetime
-    demo_type: str = "online"
-    with_id: str | None = None           # conducted by (default: me)
-    place: str = ""
-    attendees: str = ""
-    streams: list[str] = []
-    erp: str = ""
-    manual_process: str = ""
-    jobs_month: int | None = None
-    pain_points: str = ""
-    note: str = ""
-
-
 def _demo_fields(a: SalesAppointment, p: DemoIn) -> None:
     if p.demo_type not in ("online", "in_person"):
         raise HTTPException(status_code=400, detail="A demo is online or in person.")
@@ -1225,10 +1540,9 @@ def _demo_fields(a: SalesAppointment, p: DemoIn) -> None:
     a.jobs_month = p.jobs_month if p.jobs_month and p.jobs_month > 0 else None
 
 
-@router.post("/leads/{lead_id}/demos")
-def schedule_demo(lead_id: str, payload: DemoIn, background: BackgroundTasks, db: Session = Depends(get_db),
-                  ctx: Ctx = Depends(_ctx)) -> dict:
-    lead = _lead_for(db, lead_id, ctx, write=True)
+def _book_demo(db: Session, lead: SalesLead, payload: DemoIn, ctx: Ctx, background: BackgroundTasks) -> SalesAppointment:
+    """Book a demo (the website, the phone's lead screen and its after-call sheet): an appointment, the lead to
+    Demo Scheduled, and the demo becomes the lead's next step. For an online demo `place` is the meeting link."""
     if lead.stage not in OPEN_STAGES:
         raise HTTPException(status_code=400, detail="This lead is closed.")
     who = _member(db, payload.with_id) if payload.with_id else ctx.user
@@ -1247,9 +1561,18 @@ def schedule_demo(lead_id: str, payload: DemoIn, background: BackgroundTasks, db
          + (f" - {a.note}" if a.note else ""))
     _advance(db, lead, ctx.user, "demo_scheduled")
     lead.no_followup_reason = ""
-    db.commit()
+    _sync_next(db, lead)
     if who.id != ctx.user.id:
         _notify(background, db, [who.id], "Demo booked for you", f"{lead.company}, {_when(payload.at)}", f"/sales/lead/{lead.id}", f"demo-{a.id}")
+    return a
+
+
+@router.post("/leads/{lead_id}/demos")
+def schedule_demo(lead_id: str, payload: DemoIn, background: BackgroundTasks, db: Session = Depends(get_db),
+                  ctx: Ctx = Depends(_ctx)) -> dict:
+    lead = _lead_for(db, lead_id, ctx, write=True)
+    a = _book_demo(db, lead, payload, ctx, background)
+    db.commit()
     return demo_out(a, lead)
 
 
@@ -1282,6 +1605,7 @@ class NextFollowUp(BaseModel):
     due_at: datetime
     note: str = ""
     owner_id: str | None = None
+    step: str = ""                       # NEXT_STEPS (the phone app); sets kind
 
 
 class DemoPatch(BaseModel):
@@ -1292,6 +1616,8 @@ class DemoPatch(BaseModel):
     feedback: str = ""
     details: DemoIn | None = None        # edit / feedback: the demo's fields as filled in afterwards
     next: NextFollowUp | None = None     # feedback: the follow-up to plan
+    needs: list[str] = []                # feedback: what they need to decide (DEMO_NEEDS)
+    decider: str = ""                    # feedback: who decides (copied to the lead's decision maker)
 
 
 @router.patch("/demos/{demo_id}")
@@ -1329,8 +1655,22 @@ def update_demo(demo_id: str, payload: DemoPatch, background: BackgroundTasks, d
         if payload.action == "feedback":
             if payload.outcome not in DEMO_OUTCOMES:
                 raise HTTPException(status_code=400, detail="Pick the demo outcome.")
-            a.outcome, a.outcome_note = payload.outcome, payload.feedback.strip()
+            bad = [n for n in payload.needs if n not in DEMO_NEEDS]
+            if bad:
+                raise HTTPException(status_code=400, detail="Pick what they need from the list.")
+            extra = []
+            if payload.needs:
+                extra.append("Needs: " + ", ".join(DEMO_NEEDS[n] for n in payload.needs))
+            if payload.decider.strip():
+                extra.append(f"Decides: {payload.decider.strip()}")
+                lead.decision_maker = payload.decider.strip()[:255]
+            a.outcome = payload.outcome
+            a.outcome_note = "\n".join(x for x in (payload.feedback.strip(), ". ".join(extra)) if x)
             a.status = "no_show" if payload.outcome == "no_show" else "done"
+            now = datetime.now(timezone.utc)
+            for f in db.query(SalesFollowUp).filter(SalesFollowUp.lead_id == lead.id, SalesFollowUp.status == "open",
+                                                    SalesFollowUp.step == "demo").all():
+                f.status, f.outcome, f.done_at, f.done_by_name = "done", f"Demo {payload.outcome.replace('_', ' ')}", now, ctx.name
             label = payload.outcome.replace("_", " ")
             _log(db, lead, ctx.user, "demo", f"Demo {('no show' if a.status == 'no_show' else 'done')} - {label}"
                  + (f": {a.outcome_note}" if a.outcome_note else ""), payload.outcome)
@@ -1341,9 +1681,12 @@ def update_demo(demo_id: str, payload: DemoPatch, background: BackgroundTasks, d
                     setattr(lead, k, getattr(a, k))
             if payload.next is not None and lead.stage in OPEN_STAGES:
                 owner = _member(db, payload.next.owner_id) if payload.next.owner_id else None
-                add_followup(db, lead, ctx.user, payload.next.kind, payload.next.due_at, payload.next.note, owner)
+                step = payload.next.step if payload.next.step in NEXT_STEPS else ""
+                kind = STEP_KIND[step] if step else payload.next.kind
+                add_followup(db, lead, ctx.user, kind, payload.next.due_at, payload.next.note or STEP_LABEL.get(step, ""), owner, step=step)
     else:
         raise HTTPException(status_code=400, detail="Action is reschedule, cancel, feedback or edit.")
+    _sync_next(db, lead)
     db.commit()
     return demo_out(a, lead)
 
@@ -1411,6 +1754,32 @@ def list_followups(view: str = "today", owner: str = "", db: Session = Depends(g
 
 PIPE_STAGES = ("new", "discussion", "demo_scheduled", "decision_pending", "implementation_pending", "on_hold", "won")
 SLOW_STAGES = ("decision_pending", "implementation_pending")     # days in stage shown; over 14 = red in the app
+SLOW_DAYS = 14
+DISCUSSION_DAYS = 7                      # 2026-12-22: in Discussion longer than this with no demo booked = stuck
+
+
+def _stuck(lead: SalesLead, days: int, demo: SalesAppointment | None, now: datetime) -> dict | None:
+    """Why a lead is stuck in its stage (2026-12-22), and what moves it: Discussion 7+ days with no demo booked
+    (Book demo); Demo Scheduled with the demo's time passed and no result (How did it go?); Decision /
+    Implementation 14+ days. None = moving fine."""
+    if lead.stage == "discussion" and days > DISCUSSION_DAYS and demo is None:
+        return {"text": f"{days} days, no demo booked", "action": "book_demo"}
+    if lead.stage == "demo_scheduled" and demo is not None and _aware(demo.at) <= now - DEMO_RESULT_AFTER:
+        return {"text": f"Demo was {_aware(demo.at).astimezone(IST).strftime('%d %b')} - no result", "action": "demo_result",
+                "demo": {"id": demo.id, "at": _iso(demo.at), "demo_type": demo.demo_type}}
+    if lead.stage in SLOW_STAGES and days > SLOW_DAYS:
+        return {"text": f"{days} days in this stage", "action": ""}
+    return None
+
+
+def _planned_demos(db: Session, lead_ids: list[str]) -> dict[str, SalesAppointment]:
+    if not lead_ids:
+        return {}
+    out: dict[str, SalesAppointment] = {}
+    for a in (db.query(SalesAppointment).filter(SalesAppointment.lead_id.in_(lead_ids), SalesAppointment.status == "planned")
+              .order_by(SalesAppointment.at).all()):
+        out.setdefault(a.lead_id, a)
+    return out
 
 
 def _stage_days(lead: SalesLead, now: datetime) -> int:
@@ -1426,6 +1795,8 @@ def pipeline(fit: str = "", db: Session = Depends(get_db), ctx: Ctx = Depends(_c
     now = datetime.now(timezone.utc)
     rows = _scoped(db.query(SalesLead), ctx).filter(SalesLead.stage.in_(PIPE_STAGES)).all()
     fits = Counter(r.erp_fit or "unknown" for r in rows)
+    custs = {r[0] for r in db.query(SalesCustomer.lead_id).all()}
+    demos = _planned_demos(db, [r.id for r in rows if r.stage in ("discussion", "demo_scheduled")])
     if fit in (*ERP_FITS, "unknown"):
         rows = [r for r in rows if (r.erp_fit or "unknown") == fit]
     stages = []
@@ -1434,15 +1805,74 @@ def pipeline(fit: str = "", db: Session = Depends(get_db), ctx: Ctx = Depends(_c
         out = []
         for r in here:
             sc, why = call_score(r, now)
+            days = _stage_days(r, now)
             out.append({"id": r.id, "company": r.company, "erp": r.erp, "erp_fit": r.erp_fit or "unknown", "interest": r.interest,
                         "owner_name": r.owner_name, "jobs_month": jobs_total(r) or None, "score": sc, "why": why,
-                        "days_in_stage": _stage_days(r, now), "next_step_type": r.next_step_type or "",
-                        "next_step_at": _iso(r.next_action_at), "phone": r.phone})
-        out.sort(key=lambda x: (-x["score"], x["company"].lower()))
+                        "days_in_stage": days, "next_step_type": r.next_step_type or "",
+                        "next_step_at": _iso(r.next_action_at), "phone": r.phone, "customer": r.id in custs,
+                        "stuck": _stuck(r, days, demos.get(r.id), now)})
+        out.sort(key=lambda x: (x["stuck"] is None, -x["score"], x["company"].lower()))     # stuck ones first
         stages.append({"stage": st, "count": len(here), "jobs_month": sum(jobs_total(r) for r in here),
-                       "slow": st in SLOW_STAGES, "leads": out[:100]})
+                       "slow": st in SLOW_STAGES, "stuck": sum(1 for x in out if x["stuck"]), "leads": out[:100]})
     return {"stages": stages, "customers": sum(1 for r in rows if r.stage in ("won", "implementation_pending")),
             "fits": {f: fits.get(f, 0) for f in (*ERP_FITS, "unknown")}}
+
+
+def _week_start(now: datetime) -> datetime:
+    today0, _ = _day_bounds(now)
+    return today0 - timedelta(days=today0.weekday())
+
+
+def _moved_to(acts: list[SalesActivity], label: str) -> int:
+    """Leads this person moved INTO this stage in the week (stage activities "Old -> New[: why]"), one per lead."""
+    leads = set()
+    for a in acts:
+        if a.kind == "stage" and " -> " in a.note and a.note.split(" -> ", 1)[1].split(":")[0].strip() == label:
+            leads.add(a.lead_id)
+    return len(leads)
+
+
+def week_progress(db: Session, ctx: Ctx, now: datetime) -> dict:
+    """This week's targets (Monday, India time): {key: {"done", "target"}} - counted from what happened in the
+    week (calls made, leads moved to Discussion / Decision Pending / handed over, demos booked)."""
+    start = _week_start(now)
+    acts = db.query(SalesActivity).filter(SalesActivity.by_id == ctx.user.id, SalesActivity.created_at >= start).all()
+    demos = db.query(SalesAppointment).filter(SalesAppointment.created_at >= start,
+                                              SalesAppointment.booked_by_name == ctx.name).count()
+    done = {"calls": sum(1 for a in acts if a.kind == "call"), "discussions": _moved_to(acts, "Discussion"), "demos": demos,
+            "decisions": _moved_to(acts, "Decision Pending"), "handovers": _moved_to(acts, "Implementation Pending")}
+    want = _targets(db, ctx.user.id)
+    return {k: {"done": done[k], "target": want[k]} for k in WEEKLY_TARGETS}
+
+
+def _week_hint(db: Session, ctx: Ctx, prog: dict, now: datetime) -> dict | None:
+    """What to do to catch up on the first target that is behind (by how far through the week we are):
+    demos -> my Discussion leads with no demo booked; decisions -> my demos with no result yet; discussions ->
+    today's New leads. Returns {text, action, leads: [{id, company}]} or None."""
+    day = (now.astimezone(IST).weekday() + 1) / 7
+    behind = [k for k in ("demos", "decisions", "discussions")
+              if prog[k]["target"] and prog[k]["done"] < prog[k]["target"] * day]
+    for k in behind:
+        if k == "demos":
+            planned = {r[0] for r in db.query(SalesAppointment.lead_id).filter(SalesAppointment.status == "planned").all()}
+            rows = [l for l in _mine(db.query(SalesLead), ctx).filter(SalesLead.stage == "discussion").all() if l.id not in planned]
+            if rows:
+                rows.sort(key=lambda l: (l.next_step_type != "send_details", -call_score(l, now)[0]))
+                asked = sum(1 for l in rows if l.next_step_type == "send_details")
+                text = (f"{asked} lead{'s' if asked != 1 else ''} in Discussion said \"send details\" - book a demo with them."
+                        if asked else f"{len(rows)} lead{'s' if len(rows) != 1 else ''} in Discussion with no demo booked - book one.")
+                return {"text": text, "action": "book_demo", "target": "demos",
+                        "leads": [{"id": l.id, "company": l.company, "phone": l.phone} for l in rows[:10]]}
+        if k == "decisions":
+            res = _demos_no_result(db, ctx, now)
+            if res:
+                return {"text": f"{len(res)} demo{'s' if len(res) != 1 else ''} with no result yet - say how {'they' if len(res) != 1 else 'it'} went.",
+                        "action": "demo_result", "target": "decisions",
+                        "leads": [{"id": d["lead_id"], "company": d["company"], "phone": d["phone"]} for d in res[:10]]}
+        if k == "discussions":
+            return {"text": "Call today's New leads - a call that connects moves the lead to Discussion.", "action": "call_new",
+                    "target": "discussions", "leads": []}
+    return None
 
 
 @router.get("/me/week")
@@ -1468,8 +1898,82 @@ def my_week(db: Session = Depends(get_db), ctx: Ctx = Depends(_ctx)) -> dict:
              + db.query(SalesAppointment).filter(SalesAppointment.created_at >= start,
                                                  SalesAppointment.booked_by_name == ctx.name).count())
     won = db.query(SalesLead).filter(SalesLead.won_at >= start, SalesLead.owner_id == ctx.user.id).count()
+    prog = week_progress(db, ctx, now)
     return {"from": _iso(start), "calls": len(calls), "connected": len(connected), "demos": demos,
-            "moved_forward": forward, "won": won}
+            "moved_forward": forward, "won": won, "targets": prog, "hint": _week_hint(db, ctx, prog, now)}
+
+
+@router.get("/home")
+def home(db: Session = Depends(get_db), ctx: Ctx = Depends(_ctx)) -> dict:
+    """The website's Home (2026-12-22, replaces the dashboard): five numbers, leads with no next step (and how
+    many of those are Ready-ERP leads never called - "Plan first calls"), the best leads to work first
+    (call_score), the pipeline and ERP fit of the open leads, meetings today and this week, past demos still
+    marked Scheduled (ask how they went), and one line for this month. A manager / admin sees the team."""
+    now = datetime.now(timezone.utc)
+    today0, today1 = _day_bounds(now)
+    week0 = today0 - timedelta(days=today0.weekday())
+    ist = now.astimezone(IST)
+    month0 = datetime(ist.year, ist.month, 1, tzinfo=IST)
+    leads = _scoped(db.query(SalesLead), ctx).all()
+    open_ = [r for r in leads if r.stage in OPEN_STAGES]
+    customers = [r for r in leads if r.stage in ("won", "implementation_pending")]
+    acts = db.query(SalesActivity).filter(SalesActivity.created_at >= week0, SalesActivity.kind == "call")
+    if not ctx.sees_all:
+        acts = acts.filter(SalesActivity.by_id == ctx.user.id)
+    calls = acts.all()
+    missed = ("no answer", "busy", "wrong number")
+    ids = {r.id for r in leads}
+    appts = [a for a in db.query(SalesAppointment).filter(SalesAppointment.lead_id.in_(ids)).all()] if ids else []
+    by_id = {r.id: r for r in leads}
+    no_next = [r for r in open_ if r.next_action_at is None]
+    first_calls = [r for r in no_next if r.erp_fit == "ready" and r.last_contact_at is None]
+    best = sorted((r for r in open_ if not r.do_not_call), key=lambda r: (-call_score(r, now)[0], r.company.lower()))[:8]
+    nxt = _next_open(db, [r.id for r in best])
+    week_end = today0 + timedelta(days=7)
+    meetings = [{**demo_out(a, by_id.get(a.lead_id)), "area": by_id[a.lead_id].area if a.lead_id in by_id else ""}
+                for a in sorted(appts, key=lambda a: _aware(a.at))
+                if a.status == "planned" and today0 <= _aware(a.at) < week_end]
+    fu_meet = (db.query(SalesFollowUp).filter(SalesFollowUp.lead_id.in_(ids), SalesFollowUp.status == "open",
+                                              SalesFollowUp.step.in_(MEETING_STEPS), SalesFollowUp.due_at >= today0,
+                                              SalesFollowUp.due_at < week_end).order_by(SalesFollowUp.due_at).all()) if ids else []
+    for f in fu_meet:
+        lead = by_id.get(f.lead_id)
+        if lead is not None:
+            meetings.append({"id": f"fu-{f.id}", "lead_id": f.lead_id, "at": _iso(f.due_at), "company": lead.company,
+                             "status": "planned", "demo_type": "", "place": "", "note": f.note, "area": lead.area,
+                             "step": f.step, "followup": True})
+    meetings.sort(key=lambda m: m["at"] or "")
+    past = [demo_out(a, by_id.get(a.lead_id)) for a in sorted(appts, key=lambda a: _aware(a.at))
+            if a.status == "planned" and _aware(a.at) < today0]
+    fits = Counter((r.erp_fit or "unknown") for r in open_)
+    won_month = [r for r in leads if r.won_at is not None and _aware(r.won_at) >= month0]
+    return {
+        "name": ctx.name, "team": ctx.sees_all,
+        "tiles": {
+            "customers": len(customers),
+            "customers_month": sum(1 for r in customers if (r.won_at is not None and _aware(r.won_at) >= month0)
+                                   or (r.stage == "implementation_pending" and r.stage_at is not None and _aware(r.stage_at) >= month0)),
+            "ready": sum(1 for r in open_ if r.erp_fit == "ready"), "open": len(open_), "total": len(leads),
+            "calls": len(calls), "connected": sum(1 for a in calls if not (a.outcome or "").lower().startswith(missed)),
+            "demos": sum(1 for a in appts if a.status != "cancelled" and week0 <= _aware(a.at) < week0 + timedelta(days=7)),
+            "demos_booked_today": sum(1 for a in appts if a.created_at is not None and _aware(a.created_at) >= today0),
+            "no_next": len(no_next),
+        },
+        "first_calls": len(first_calls),
+        "work_first": [lead_out(r, nxt.get(r.id)) for r in best],
+        "pipeline": {st: sum(1 for r in leads if r.stage == st) for st in STAGES},
+        "fits": {"ready": fits.get("ready", 0), "coming": fits.get("coming", 0),
+                 "other": fits.get("other", 0) + fits.get("unknown", 0)},
+        "meetings": meetings[:12],
+        "past_demos": past[:10],
+        "month": {"leads": sum(1 for r in leads if r.created_at is not None and _aware(r.created_at) >= month0),
+                  "demos": sum(1 for a in appts if a.status == "done" and _aware(a.at) >= month0),
+                  "won": len(won_month),
+                  "value": round(sum(float(c.est_revenue or 0) for c in db.query(SalesCustomer).filter(
+                      SalesCustomer.lead_id.in_([r.id for r in won_month])).all())) if won_month else 0},
+        "meetings_today": sum(1 for m in meetings if m["at"] and _aware(datetime.fromisoformat(m["at"])) < today1),
+        "due_today": sum(1 for r in open_ if r.next_action_at is not None and _aware(r.next_action_at) < today1),
+    }
 
 
 COLD_DAYS = 14                           # a hot / warm lead with no contact this long is "going cold"
@@ -1480,6 +1984,92 @@ TALK_KINDS = ("call", "meeting", "whatsapp", "email", "note")
 def _mine(q, ctx: Ctx):
     """My leads for the phone's Today: my own and unassigned ones (a manager / admin too - not the whole team)."""
     return q.filter(or_(SalesLead.owner_id == ctx.user.id, SalesLead.owner_id.is_(None)))
+
+
+def _ist_today(now: datetime) -> date:
+    return now.astimezone(IST).date()
+
+
+def _new_batch(db: Session, ctx: Ctx, now: datetime) -> tuple[list[tuple[SalesDailyPick, SalesLead]], int, int]:
+    """Today's batch of never-called New leads for this person (2026-12-22): topped up to their daily_new
+    (SalesTarget, default 10) from their own and unassigned New leads nobody has called, best score first (so
+    Ready-ERP leads come first). A lead is held by one person a day (the partial unique index - two phones
+    loading at once cannot both get it); one they skipped is not handed to them again that day. A pick whose
+    lead was taken by someone else or moved on is let go (gone) and replaced. Returns (open picks with their
+    leads, done today, the day's number)."""
+    day = _ist_today(now)
+    want = _targets(db, ctx.user.id)["daily_new"]
+    mine = db.query(SalesDailyPick).filter(SalesDailyPick.day == day, SalesDailyPick.user_id == ctx.user.id).all()
+    leads = {l.id: l for l in db.query(SalesLead).filter(SalesLead.id.in_({p.lead_id for p in mine})).all()} if mine else {}
+    for p in mine:
+        l = leads.get(p.lead_id)
+        if p.status == "open" and (l is None or l.stage != "new" or l.do_not_call or l.owner_id not in (None, ctx.user.id)):
+            p.status = "gone"
+    live = [p for p in mine if p.status in PICK_LIVE]
+    need = want - len(live)
+    if need > 0:
+        held = {r[0] for r in db.query(SalesDailyPick.lead_id).filter(SalesDailyPick.day == day,
+                                                                      SalesDailyPick.status.in_(PICK_LIVE)).all()}
+        held |= {p.lead_id for p in mine}
+        _, end = _day_bounds(now)
+        cands = (_mine(db.query(SalesLead), ctx)
+                 .filter(SalesLead.stage == "new", SalesLead.do_not_call.is_(False), SalesLead.last_contact_at.is_(None),
+                         SalesLead.no_answer_count == 0,
+                         or_(SalesLead.next_action_at.is_(None), SalesLead.next_action_at >= end))   # not already due today
+                 .all())
+        cands = sorted((l for l in cands if l.id not in held), key=lambda l: (-call_score(l, now)[0], l.company.lower()))
+        for l in cands:
+            if need <= 0:
+                break
+            p = SalesDailyPick(day=day, user_id=ctx.user.id, lead_id=l.id, status="open")
+            try:
+                with db.begin_nested():
+                    db.add(p)
+            except IntegrityError:          # another phone took it a moment ago
+                continue
+            leads[l.id] = l
+            live.append(p)
+            need -= 1
+    db.commit()
+    opened = [(p, leads[p.lead_id]) for p in live if p.status == "open" and p.lead_id in leads]
+    opened.sort(key=lambda x: (-call_score(x[1], now)[0], x[1].company.lower()))
+    return opened, sum(1 for p in live if p.status == "called"), want
+
+
+def _pick_called(db: Session, lead: SalesLead, user: User, now: datetime) -> bool:
+    """The lead was called / contacted from the batch: its pick is done. True if it was in today's batch."""
+    n = (db.query(SalesDailyPick).filter(SalesDailyPick.day == _ist_today(now), SalesDailyPick.user_id == user.id,
+                                         SalesDailyPick.lead_id == lead.id, SalesDailyPick.status == "open")
+         .update({"status": "called"}, synchronize_session=False))
+    return n > 0
+
+
+DEMO_RESULT_AFTER = timedelta(hours=1)    # a demo still "planned" this long after its start: ask how it went
+
+
+def _demos_no_result(db: Session, ctx: Ctx, now: datetime) -> list[dict]:
+    """My booked demos whose time has passed with no result yet (2026-12-22) - Today asks "How did it go?".
+    Mine = I conduct it, or the lead is mine."""
+    rows = (db.query(SalesAppointment, SalesLead).join(SalesLead, SalesLead.id == SalesAppointment.lead_id)
+            .filter(SalesAppointment.status == "planned", SalesAppointment.at <= now - DEMO_RESULT_AFTER,
+                    SalesLead.stage.in_(OPEN_STAGES),
+                    or_(SalesAppointment.with_id == ctx.user.id, SalesLead.owner_id == ctx.user.id))
+            .order_by(SalesAppointment.at).all())
+    return [{**demo_out(a, l), "erp": l.erp, "erp_fit": l.erp_fit or "unknown", "decision_maker": l.decision_maker}
+            for a, l in rows]
+
+
+@router.post("/today/picks/{pick_id}/skip")
+def skip_pick(pick_id: str, db: Session = Depends(get_db), ctx: Ctx = Depends(_ctx)) -> dict:
+    """Skip a New lead in today's batch: it goes back to the pool (someone else may get it today, not me) and
+    the batch is topped up with the next best."""
+    p = db.get(SalesDailyPick, pick_id)
+    if p is None or p.user_id != ctx.user.id:
+        raise HTTPException(status_code=404, detail="Not in your list today.")
+    if p.status == "open":
+        p.status = "skipped"
+        db.commit()
+    return today(db, ctx)
 
 
 @router.get("/today")
@@ -1512,7 +2102,7 @@ def today(db: Session = Depends(get_db), ctx: Ctx = Depends(_ctx)) -> dict:
             met.add(l.id)
             meetings.append({"lead_id": l.id, "company": l.company, "at": _iso(a.at), "place": a.place or l.address,
                              "what": "Demo", "contact_name": l.contact_name, "phone": l.phone, "erp": l.erp,
-                             "erp_fit": l.erp_fit or "unknown", "followup_id": None})
+                             "erp_fit": l.erp_fit or "unknown", "followup_id": None, "demo_id": a.id})
     due = []
     for lid, f in first.items():
         step = f.step or KIND_STEP.get(f.kind, "call")
@@ -1545,8 +2135,25 @@ def today(db: Session = Depends(get_db), ctx: Ctx = Depends(_ctx)) -> dict:
         since = _aware(l.last_contact_at) if l.last_contact_at else None
         cold_out.append({**lead_out(l), "cold_days": (now - since).days if since else None})
     cold_out.sort(key=lambda r: -r["score"])
-    return {"call_first": rows[0] if rows else None, "due": rows, "meetings": meetings, "cold": cold_out[:5],
-            "counts": {"due": len(rows), "meetings": len(meetings), "cold": len(cold_out)}}
+    batch, done, want = _new_batch(db, ctx, now)
+    results = _demos_no_result(db, ctx, now)
+    no_result_ids = {d["id"] for d in results}
+    meetings = [m for m in meetings if m.get("demo_id") not in no_result_ids]
+    in_due = {r["id"] for r in rows}
+    disc = [l for l in _mine(db.query(SalesLead), ctx).filter(SalesLead.stage == "discussion").all() if l.id not in in_due]
+    dd = _planned_demos(db, [l.id for l in disc])
+    stuck = []
+    for l in disc:
+        why = _stuck(l, _stage_days(l, now), dd.get(l.id), now)
+        if why:
+            stuck.append({**lead_out(l), "stuck": why})
+    stuck.sort(key=lambda r: -r["score"])
+    prog = week_progress(db, ctx, now)
+    return {"demo_results": results, "stuck": stuck[:10], "week": {k: prog[k] for k in ("discussions", "demos", "decisions")},"call_first": rows[0] if rows else None, "due": rows, "meetings": meetings, "cold": cold_out[:5],
+            "new_leads": [{**lead_out(l), "pick_id": p.id} for p, l in batch],
+            "new_batch": {"done": done, "target": want},
+            "counts": {"due": len(rows), "meetings": len(meetings), "cold": len(cold_out), "new": len(batch),
+                       "demo_results": len(results), "stuck": len(stuck)}}
 
 
 class FollowUpPatch(BaseModel):

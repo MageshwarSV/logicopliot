@@ -12,6 +12,8 @@ SalesFollowUp     one planned contact with a lead: who, when, call / WhatsApp / 
 SalesProposal     one version of the commercial offer (plan, platform fee, price a page, pages a month)
 SalesCustomer     a won lead: the agreed deal and the onboarding handover (one per lead)
 SalesMember       a sales user's level in the CRM: admin / manager / executive
+SalesTarget       a salesperson's daily New-leads batch size (and weekly targets), set by the Sales admin
+SalesDailyPick    one New lead handed to one salesperson to call on one day (the phone's Today batch)
 
 The CRM (2026-12-11): a SalesAppointment is a demo (online or in person, its outcome and feedback);
 SalesLead.next_action_at is a copy of the lead's earliest open follow-up, kept for lists and phone
@@ -20,7 +22,7 @@ from __future__ import annotations
 
 from datetime import date, datetime
 
-from sqlalchemy import JSON, Boolean, Date, DateTime, ForeignKey, Integer, Numeric, String, Text, UniqueConstraint
+from sqlalchemy import JSON, Boolean, Date, DateTime, ForeignKey, Index, Integer, Numeric, String, Text, UniqueConstraint, text
 from sqlalchemy.orm import Mapped, mapped_column
 
 from app.db.base_class import Base
@@ -38,8 +40,10 @@ LEVELS = ("admin", "manager", "executive")
 FOLLOWUP_KINDS = ("call", "whatsapp", "email", "meeting")
 # 2026-12-22 the after-call sheet: what happened on a call, and the next step (a lead always has one).
 CALL_RESULTS = ("spoke", "no_answer", "busy", "wrong_number", "not_interested")
-NEXT_STEPS = ("call", "demo", "meeting", "send_details", "wait")
-STEP_KIND = {"call": "call", "demo": "meeting", "meeting": "meeting", "send_details": "whatsapp", "wait": "call"}
+NEXT_STEPS = ("call", "demo", "meeting", "send_details", "wait", "proposal")       # proposal: 2026-12-22, after a demo
+STEP_KIND = {"call": "call", "demo": "meeting", "meeting": "meeting", "send_details": "whatsapp", "wait": "call", "proposal": "email"}
+# After a demo (2026-12-22): what the lead needs before deciding (the phone's "How did the demo go?")
+DEMO_NEEDS = {"proposal": "Price / proposal", "trial": "Trial", "reference": "Talk to a customer", "md_approval": "MD approval"}
 KIND_STEP = {"call": "call", "meeting": "meeting", "whatsapp": "send_details", "email": "send_details"}
 DEMO_OUTCOMES = ("very_interested", "interested", "another_demo", "technical_discussion", "not_interested", "no_show")
 LOST_REASONS = ("pricing", "existing_solution", "no_budget", "not_interested", "requirements_not_met", "no_response", "other")
@@ -298,9 +302,11 @@ class SalesProposal(Base, UUIDPrimaryKeyMixin, TimestampMixin):
 
 
 class SalesCustomer(Base, UUIDPrimaryKeyMixin, TimestampMixin):
-    """A won lead and its deal - the handover to onboarding. One per lead; the lead keeps its whole
-    history. tenant_id links the Cargora customer account once the Super Admin has set it up -
-    nothing is created in the product automatically."""
+    """A customer and its deal - the hand-over to Support for the setup. One per lead; the lead keeps its whole
+    history. Made when the lead is handed over to Support at Implementation Pending (2026-12-22: sales' finish
+    line), or at Won when there was no hand-over; Won then updates the same record. won_at = when it became a
+    customer (the hand-over, else Won). tenant_id links the Cargora customer account once the Super Admin has
+    set it up - nothing is created in the product automatically."""
 
     __tablename__ = "sales_customers"
 
@@ -321,6 +327,14 @@ class SalesCustomer(Base, UUIDPrimaryKeyMixin, TimestampMixin):
     onboarding: Mapped[str] = mapped_column(String(20), nullable=False, default="not_started")   # ONBOARDING
     tenant_id: Mapped[str | None] = mapped_column(String(36), nullable=True)
     created_by_name: Mapped[str] = mapped_column(String(255), nullable=False, default="")
+    # the hand-over to Support (2026-12-22): when, the ERP and volume, who at the client helps with the setup,
+    # and the Support ticket (Requirements & Defects) raised for it
+    handed_over_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    erp: Mapped[str] = mapped_column(String(100), nullable=False, default="", server_default="")
+    jobs_month: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    setup_contact: Mapped[str] = mapped_column(String(255), nullable=False, default="", server_default="")
+    setup_phone: Mapped[str] = mapped_column(String(50), nullable=False, default="", server_default="")
+    support_item_id: Mapped[str | None] = mapped_column(String(36), nullable=True)
 
 
 class SalesMember(Base, TimestampMixin):
@@ -330,3 +344,46 @@ class SalesMember(Base, TimestampMixin):
 
     user_id: Mapped[str] = mapped_column(String(36), ForeignKey("users.id", ondelete="CASCADE"), primary_key=True)
     level: Mapped[str] = mapped_column(String(20), nullable=False, default="executive")
+
+
+
+DAILY_NEW = 10                            # New leads to call a day, when the Sales admin has set nothing
+# Weekly targets (2026-12-22), Monday to Sunday India time, counted from what happened in the week (stage changes,
+# demos booked), not from where leads are now. Defaults when the Sales admin has set nothing.
+WEEKLY_TARGETS = {"calls": 50, "discussions": 10, "demos": 4, "decisions": 2, "handovers": 1}
+PICK_LIVE = ("open", "called")            # a pick in these holds its lead for that day; skipped / gone free it
+
+
+class SalesTarget(Base, TimestampMixin):
+    """A salesperson's numbers, set by the Sales admin on the website (Sales > Team). No row = the defaults.
+    daily_new: how many never-called New leads the phone's Today hands them each day (2026-12-22).
+    calls / discussions / demos / decisions / handovers: weekly targets - calls made, leads moved to Discussion,
+    demos booked, leads moved to Decision Pending, leads handed over to Support (WEEKLY_TARGETS)."""
+
+    __tablename__ = "sales_targets"
+
+    user_id: Mapped[str] = mapped_column(String(36), ForeignKey("users.id", ondelete="CASCADE"), primary_key=True)
+    daily_new: Mapped[int] = mapped_column(Integer, nullable=False, default=DAILY_NEW, server_default=str(DAILY_NEW))
+    calls: Mapped[int] = mapped_column(Integer, nullable=False, default=50, server_default="50")
+    discussions: Mapped[int] = mapped_column(Integer, nullable=False, default=10, server_default="10")
+    demos: Mapped[int] = mapped_column(Integer, nullable=False, default=4, server_default="4")
+    decisions: Mapped[int] = mapped_column(Integer, nullable=False, default=2, server_default="2")
+    handovers: Mapped[int] = mapped_column(Integer, nullable=False, default=1, server_default="1")
+
+
+class SalesDailyPick(Base, UUIDPrimaryKeyMixin, TimestampMixin):
+    """One never-called New lead handed to one person to call on one day (India date) - the phone's
+    "New leads to call today" (2026-12-22). status: open (to call) | called (done) | skipped (back to the pool;
+    not handed to the same person again that day) | gone (taken by someone else, or no longer New).
+    A lead is held by one person a day: the partial unique index allows one open / called pick per lead and day."""
+
+    __tablename__ = "sales_daily_picks"
+    __table_args__ = (
+        Index("uq_sales_daily_pick_live", "day", "lead_id", unique=True,
+              postgresql_where=text("status IN ('open', 'called')"), sqlite_where=text("status IN ('open', 'called')")),
+    )
+
+    day: Mapped[date] = mapped_column(Date, nullable=False, index=True)
+    user_id: Mapped[str] = mapped_column(String(36), nullable=False, index=True)
+    lead_id: Mapped[str] = mapped_column(String(36), ForeignKey("sales_leads.id", ondelete="CASCADE"), nullable=False, index=True)
+    status: Mapped[str] = mapped_column(String(10), nullable=False, default="open")

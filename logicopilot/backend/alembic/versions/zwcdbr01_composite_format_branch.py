@@ -1,13 +1,13 @@
 """Combined Description formats saved per ERP branch too ("" = all branches)
 
 Revision ID: zwcdbr01
-Revises: zvtblrun01 (production: mail table runs)
+Revises: zvmint01 (mail intake)
 """
 import sqlalchemy as sa
 from alembic import op
 
 revision = "zwcdbr01"
-down_revision = "zvtblrun01"
+down_revision = "zvmint01"
 branch_labels = None
 depends_on = None
 

@@ -1,38 +1,51 @@
-/** One lead: header with quick actions, the status, and five tabs - Overview, Activities, Demos,
- * Follow-ups, Commercials (backend GET /sales/leads/{id}). */
-import { useState, type ReactNode } from "react";
+/** One lead (2026-12-22 redesign): the header (ERP, stage, interest, score, owner, Won / Lost, a clickable stage
+ * bar, quick actions), the Activity timeline on the left (activities + demos in one list, "Add a note or log a
+ * call" on top) with Details and Commercials, and on the right the ONE Next step, People and the Pitch for the
+ * lead's ERP (from the ERP list). Backend GET /sales/leads/{id}. */
+import { useRef, useState, type ReactNode } from "react";
 import { Link, useParams } from "react-router-dom";
 import {
-  ArrowLeft, CalendarPlus, CheckCircle2, Mail, MessageCircle, Pencil, Phone, Presentation, RotateCcw, Trophy, XCircle,
+  ArrowLeft, CalendarClock, Check, Mail, MessageCircle, NotebookPen, Pause, Pencil, Phone, Plus, Presentation, RotateCcw, Star, Trash2, Trophy, XCircle,
 } from "lucide-react";
 import * as S from "../../api/sales";
 import { Button } from "../../components/ui/Button";
 import { Card } from "../../components/ui/Card";
 import { EmptyState } from "../../components/ui/EmptyState";
-import { Select } from "../../components/ui/Input";
+import { Input, Select } from "../../components/ui/Input";
+import { Modal } from "../../components/ui/Modal";
 import { Pill } from "../../components/ui/StatusBadge";
 import { Tabs } from "../../components/ui/Tabs";
 import {
-  BUSINESS_LABEL, ErpPill, ErrorText, KIND_ICON, KIND_LABEL, LOST_LABEL, ONBOARDING_LABEL, OUTCOME_LABEL, PLAN_LABEL, SOURCE_LABEL, STAGE_LABEL,
-  Section, StagePill, TextArea, apiError, istDate, istDateTime, isOverdue, plainDate, rupees, telOf, todayIst, useLoad, useSales, waOf,
+  BUSINESS_LABEL, ErpPill, ErrorText, FIT_LABEL, KIND_LABEL, LOST_LABEL, ONBOARDING_LABEL, OUTCOME_LABEL, PLAN_LABEL, SOURCE_LABEL, STAGE_LABEL,
+  Section, StagePill, TextArea, apiError, istDate, istDateTime, plainDate, rupees, telOf, todayIst, useLoad, useSales, waOf,
 } from "./crm";
 import { LeadFormModal } from "./LeadsPage";
+import { INTEREST_LABEL, NextStepModal, STEP_LABEL, ScoreBadge, dueText } from "./leadParts";
 import {
-  CancelFollowUpModal, DemoFeedbackModal, DemoModal, DemoMoveModal, FollowUpDoneModal, FollowUpModal, LostModal, ProposalModal, WonModal,
+  DemoFeedbackModal, DemoModal, DemoMoveModal, FollowUpDoneModal, FollowUpModal, HandoverModal, LostModal, ProposalModal, WonModal,
 } from "./modals";
 
 type Dialog =
   | { k: "edit" } | { k: "demo"; demo?: S.Demo } | { k: "feedback"; demo: S.Demo } | { k: "move"; demo: S.Demo; cancel?: boolean }
-  | { k: "fu"; fu?: S.FollowUp } | { k: "fuDone"; fu: S.FollowUp } | { k: "fuCancel"; fu: S.FollowUp }
-  | { k: "proposal" } | { k: "won" } | { k: "lost" } | null;
+  | { k: "fu"; fu?: S.FollowUp } | { k: "fuDone"; fu: S.FollowUp } | { k: "next" } | { k: "person"; person?: S.Contact }
+  | { k: "proposal" } | { k: "won" } | { k: "lost" } | { k: "handover" } | null;
+
+/** The stage bar: the way forward (On Hold and Lost are buttons). */
+const BAR: { stage: S.Stage; label: string }[] = [
+  { stage: "new", label: "New" }, { stage: "discussion", label: "Discussion" }, { stage: "demo_scheduled", label: "Demo" },
+  { stage: "decision_pending", label: "Decision" }, { stage: "implementation_pending", label: "Implementation" }, { stage: "won", label: "Won" },
+];
+const INTEREST_TONE = { hot: "rose", warm: "amber", cold: "slate" } as const;
 
 export function LeadPage() {
   const { id = "" } = useParams();
   const { me } = useSales();
   const { data: lead, error, reload, setData } = useLoad(() => S.getLead(id), [id]);
-  const [tab, setTab] = useState("overview");
+  const [tab, setTab] = useState("activity");
   const [dialog, setDialog] = useState<Dialog>(null);
   const [msg, setMsg] = useState<string | null>(null);
+  const composer = useRef<HTMLTextAreaElement>(null);
+  const [kind, setKind] = useState("note");
   if (error) return <div className="space-y-3"><BackLink /><ErrorText msg={error} /></div>;
   if (!lead) return <p className="text-sm text-slate-500">Loading…</p>;
   const open = S.OPEN_STAGES.includes(lead.stage);
@@ -40,6 +53,17 @@ export function LeadPage() {
   const run = async (f: () => Promise<S.LeadFull>) => { setMsg(null); try { setData(await f()); } catch (e) { setMsg(apiError(e, "Could not save.")); } };
   const lastProposal = lead.proposals[0];
   const wa = waOf(lead.phone);
+  const at = BAR.findIndex((b) => b.stage === lead.stage);
+  const logCall = () => { setTab("activity"); setKind("call"); setTimeout(() => composer.current?.focus(), 50); };
+  const line = [lead.address || [lead.area, lead.city].filter(Boolean).join(", "), lead.website,
+    lead.jobs_month ? `~${lead.jobs_month} jobs/month` : "", lead.streams.join(", "), lead.business_type ? BUSINESS_LABEL[lead.business_type] : ""]
+    .filter(Boolean).join(" · ");
+  const pickStage = (s: S.Stage) => {
+    if (!open || s === lead.stage) return;
+    if (s === "won") setDialog({ k: "won" });
+    else if (s === "implementation_pending" && !lead.customer) setDialog({ k: "handover" });   // sales ends here
+    else void run(() => S.setStage(lead.id, s));
+  };
 
   return (
     <div className="space-y-5">
@@ -49,43 +73,47 @@ export function LeadPage() {
           <div className="min-w-0">
             <div className="flex flex-wrap items-center gap-2">
               <h2 className="text-2xl font-bold text-ink">{lead.company}</h2>
+              {lead.erp ? <ErpPill erp={`${lead.erp}${lead.erp_fit !== "unknown" ? ` · ${FIT_LABEL[lead.erp_fit]}` : ""}`} fit={lead.erp_fit} /> : <Pill>ERP ?</Pill>}
               <StagePill stage={lead.stage} />
-              {lead.business_type && <Pill>{BUSINESS_LABEL[lead.business_type]}</Pill>}
+              {lead.interest && <Pill tone={INTEREST_TONE[lead.interest]}>{INTEREST_LABEL[lead.interest]}</Pill>}
             </div>
-            <p className="mt-1 text-sm text-slate-600">
-              {[lead.contact_name && `${lead.contact_name}${lead.contact_role ? ` (${lead.contact_role})` : ""}`, lead.phone, lead.email].filter(Boolean).join(" · ") || "No contact yet"}
-            </p>
-            <p className="mt-1 text-sm text-slate-500">
-              Salesperson: <b className="text-slate-700">{lead.owner_name || "Unassigned"}</b>
-              {lead.next_followup && <> · Next: <span className={isOverdue(lead.next_followup.due_at) ? "font-semibold text-rose-600" : ""}>
-                {KIND_LABEL[lead.next_followup.kind]} {istDateTime(lead.next_followup.due_at)}</span></>}
-              {open && !lead.next_followup && (lead.no_followup_reason
-                ? <> · No follow-up: {lead.no_followup_reason}</>
-                : <> · <span className="font-semibold text-amber-700">No next follow-up planned</span></>)}
-            </p>
+            <p className="mt-1 text-sm text-slate-600">{line || "No address or size yet - Edit to add them."}</p>
           </div>
-          {open && (
-            <div className="flex items-end gap-2">
-              <div className="w-52">
-                <Select label="Status" value={lead.stage} onChange={(e) => void run(() => S.setStage(lead.id, e.target.value as S.Stage))}>
-                  {S.OPEN_STAGES.map((s) => <option key={s} value={s}>{STAGE_LABEL[s]}</option>)}
-                </Select>
-              </div>
+          <div className="flex flex-wrap items-center gap-3">
+            <span className="inline-flex items-center gap-2 text-sm text-slate-600"><ScoreBadge score={lead.score} />Owner <b className="text-ink">{lead.owner_name || "nobody yet"}</b></span>
+            {open && <>
               <Button variant="accent" onClick={() => setDialog({ k: "won" })}><span className="inline-flex items-center gap-1.5"><Trophy className="h-4 w-4" />Won</span></Button>
               <Button variant="secondary" onClick={() => setDialog({ k: "lost" })}><span className="inline-flex items-center gap-1.5"><XCircle className="h-4 w-4" />Lost</span></Button>
-            </div>
-          )}
-          {lead.stage === "lost" && me?.sees_all && (
-            <Button variant="secondary" onClick={() => void run(() => S.reopenLead(lead.id))}><span className="inline-flex items-center gap-1.5"><RotateCcw className="h-4 w-4" />Reopen</span></Button>
-          )}
+              {lead.stage !== "on_hold" && <Button variant="ghost" onClick={() => void run(() => S.setStage(lead.id, "on_hold"))}><span className="inline-flex items-center gap-1.5"><Pause className="h-4 w-4" />On hold</span></Button>}
+            </>}
+            {lead.stage === "lost" && me?.sees_all && (
+              <Button variant="secondary" onClick={() => void run(() => S.reopenLead(lead.id))}><span className="inline-flex items-center gap-1.5"><RotateCcw className="h-4 w-4" />Reopen</span></Button>
+            )}
+          </div>
         </div>
-        <div className="mt-4 flex flex-wrap gap-2 border-t border-slate-100 pt-4">
-          {lead.phone && <QuickLink href={telOf(lead.phone)} icon={<Phone className="h-4 w-4" />}>Call</QuickLink>}
+
+        <div className="mt-4 grid grid-cols-6 gap-1" role="group" aria-label="Stage">
+          {BAR.map((b, i) => {
+            const now = i === at;
+            const past = at >= 0 && i < at;
+            return (
+              <button key={b.stage} type="button" disabled={!open} onClick={() => pickStage(b.stage)}
+                title={open ? `Move to ${STAGE_LABEL[b.stage]}` : STAGE_LABEL[b.stage]}
+                className={`truncate rounded-md px-2 py-1.5 text-xs font-semibold transition ${now ? "bg-brand-600 text-white" : past ? "bg-brand-100 text-brand-800" : "bg-slate-100 text-slate-500"} ${open && !now ? "hover:bg-brand-200" : ""}`}>
+                {b.label}
+              </button>
+            );
+          })}
+        </div>
+        {lead.stage === "on_hold" && <p className="mt-2 text-sm text-slate-600">On hold - any next step moves it again.</p>}
+
+        <div className="mt-4 flex flex-wrap gap-2">
+          {lead.phone && <a href={telOf(lead.phone)} className="inline-flex items-center gap-1.5 rounded-lg bg-brand-600 px-3 py-1.5 text-sm font-semibold text-white hover:bg-brand-700"><Phone className="h-4 w-4" />Call</a>}
           {wa && <QuickLink href={wa} external icon={<MessageCircle className="h-4 w-4" />}>WhatsApp</QuickLink>}
           {lead.email && <QuickLink href={`mailto:${lead.email}`} icon={<Mail className="h-4 w-4" />}>Email</QuickLink>}
-          {open && <Button size="sm" variant="secondary" onClick={() => setDialog({ k: "demo" })}><span className="inline-flex items-center gap-1.5"><Presentation className="h-4 w-4" />Schedule demo</span></Button>}
-          {open && <Button size="sm" variant="secondary" onClick={() => setDialog({ k: "fu" })}><span className="inline-flex items-center gap-1.5"><CalendarPlus className="h-4 w-4" />Add follow-up</span></Button>}
-          <Button size="sm" variant="secondary" onClick={() => setDialog({ k: "edit" })}><span className="inline-flex items-center gap-1.5"><Pencil className="h-4 w-4" />Edit lead</span></Button>
+          {open && <Button size="sm" variant="secondary" onClick={() => setDialog({ k: "demo" })}><span className="inline-flex items-center gap-1.5"><Presentation className="h-4 w-4" />Book demo / meeting</span></Button>}
+          <Button size="sm" variant="secondary" onClick={logCall}><span className="inline-flex items-center gap-1.5"><NotebookPen className="h-4 w-4" />Log call</span></Button>
+          <Button size="sm" variant="secondary" onClick={() => setDialog({ k: "edit" })}><span className="inline-flex items-center gap-1.5"><Pencil className="h-4 w-4" />Edit</span></Button>
         </div>
         {lead.stage === "lost" && (
           <p className="mt-4 rounded-lg bg-rose-50 px-3.5 py-2.5 text-sm text-rose-700">
@@ -95,90 +123,34 @@ export function LeadPage() {
         <ErrorText msg={msg} />
       </Card>
 
-      <Tabs value={tab} onChange={setTab} items={[
-        { key: "overview", label: "Overview" },
-        { key: "activities", label: "Activities", count: lead.activities.length },
-        { key: "demos", label: "Demos", count: lead.demos.length },
-        { key: "followups", label: "Follow-ups", count: lead.followups.filter((f) => f.status === "open").length },
-        { key: "commercials", label: "Commercials", count: lead.proposals.length },
-      ]} />
+      <div className="grid gap-5 lg:grid-cols-3">
+        <div className="space-y-4 lg:col-span-2">
+          <Tabs value={tab} onChange={setTab} items={[
+            { key: "activity", label: "Activity", count: lead.activities.length + lead.demos.length },
+            { key: "details", label: "Details" },
+            { key: "commercials", label: "Commercials", count: lead.proposals.length },
+          ]} />
+          {tab === "activity" && <Timeline lead={lead} onSaved={setData} composer={composer} kind={kind} setKind={setKind} onDemo={(d) => setDialog(d)} />}
+          {tab === "details" && <Overview lead={lead} />}
+          {tab === "commercials" && <Commercials lead={lead} onNew={() => setDialog({ k: "proposal" })} onChanged={reload} onHandover={() => pickStage("implementation_pending")} />}
+        </div>
+        <div className="space-y-4">
+          <NextStepBox lead={lead} onDone={(fu) => setDialog({ k: "fuDone", fu: { ...fu, company: lead.company } })}
+            onMove={(fu) => setDialog({ k: "fu", fu })} onSet={() => setDialog({ k: "next" })} />
+          <People lead={lead} onAdd={() => setDialog({ k: "person" })} onEdit={(p) => setDialog({ k: "person", person: p })} />
+          <Pitch lead={lead} />
+        </div>
+      </div>
 
-      {tab === "overview" && <Overview lead={lead} />}
-      {tab === "activities" && <Activities lead={lead} onSaved={setData} />}
-      {tab === "demos" && (
-        <Section title="Demos" actions={open && <Button size="sm" onClick={() => setDialog({ k: "demo" })}>Schedule demo</Button>}>
-          {lead.demos.length === 0 ? <EmptyState title="No demos yet" /> : (
-            <ul className="space-y-3">
-              {lead.demos.map((d) => (
-                <li key={d.id} className="rounded-xl border border-slate-200 p-4">
-                  <div className="flex flex-wrap items-center justify-between gap-2">
-                    <div className="flex flex-wrap items-center gap-2">
-                      <span className="font-semibold text-ink">{istDateTime(d.at)}</span>
-                      <Pill tone={d.status === "planned" ? "violet" : d.status === "done" ? "emerald" : "slate"}>{d.status === "planned" ? "Scheduled" : d.status === "done" ? "Completed" : d.status === "no_show" ? "No show" : "Cancelled"}</Pill>
-                      <span className="text-sm text-slate-500">{d.demo_type === "online" ? "Online" : "In person"} · {d.with_name}</span>
-                    </div>
-                    <div className="flex gap-2">
-                      {d.status === "planned" && <>
-                        <Button size="sm" onClick={() => setDialog({ k: "feedback", demo: d })}>Add feedback</Button>
-                        <Button size="sm" variant="secondary" onClick={() => setDialog({ k: "move", demo: d })}>Reschedule</Button>
-                        <Button size="sm" variant="ghost" onClick={() => setDialog({ k: "move", demo: d, cancel: true })}>Cancel</Button>
-                      </>}
-                      <Button size="sm" variant="ghost" onClick={() => setDialog({ k: "demo", demo: d })}>Details</Button>
-                    </div>
-                  </div>
-                  {d.outcome && <p className="mt-2 text-sm"><b>{OUTCOME_LABEL[d.outcome]}</b>{d.outcome_note ? ` - ${d.outcome_note}` : ""}</p>}
-                  {!d.outcome && d.outcome_note && <p className="mt-2 text-sm text-slate-600">{d.outcome_note}</p>}
-                  <dl className="mt-2 grid gap-x-6 gap-y-1 text-sm text-slate-600 sm:grid-cols-2">
-                    {d.attendees && <Pair k="Attendees" v={d.attendees} />}
-                    {d.streams.length > 0 && <Pair k="Shown" v={d.streams.join(", ")} />}
-                    {d.place && <Pair k={d.demo_type === "online" ? "Link" : "Place"} v={d.place} />}
-                    {d.note && <Pair k="Notes" v={d.note} />}
-                  </dl>
-                </li>
-              ))}
-            </ul>
-          )}
-        </Section>
-      )}
-      {tab === "followups" && (
-        <Section title="Follow-ups" actions={open && <Button size="sm" onClick={() => setDialog({ k: "fu" })}>Add follow-up</Button>}>
-          {lead.followups.length === 0 ? <EmptyState title="No follow-ups yet" /> : (
-            <ul className="divide-y divide-slate-100">
-              {lead.followups.map((f) => (
-                <li key={f.id} className="flex flex-wrap items-center gap-3 py-3">
-                  <FuIcon kind={f.kind} />
-                  <div className="min-w-0 flex-1">
-                    <div className="text-sm">
-                      <b className="text-ink">{KIND_LABEL[f.kind]}</b>{" "}
-                      <span className={f.status === "open" && isOverdue(f.due_at) ? "font-semibold text-rose-600" : "text-slate-600"}>{istDateTime(f.due_at)}</span>
-                      <span className="text-slate-500"> · {f.owner_name || "Unassigned"}</span>
-                    </div>
-                    {f.note && <div className="text-sm text-slate-600">{f.note}</div>}
-                    {f.status !== "open" && <div className="text-sm text-slate-500">{f.status === "done" ? "Done" : "Cancelled"} {istDateTime(f.done_at)} by {f.done_by_name}: {f.outcome}</div>}
-                  </div>
-                  {f.status === "open" ? (
-                    <div className="flex gap-2">
-                      {isOverdue(f.due_at) && <Pill tone="rose">Overdue</Pill>}
-                      <Button size="sm" onClick={() => setDialog({ k: "fuDone", fu: { ...f, company: lead.company } })}><span className="inline-flex items-center gap-1"><CheckCircle2 className="h-4 w-4" />Done</span></Button>
-                      <Button size="sm" variant="secondary" onClick={() => setDialog({ k: "fu", fu: f })}>Change</Button>
-                      <Button size="sm" variant="ghost" onClick={() => setDialog({ k: "fuCancel", fu: f })}>Cancel</Button>
-                    </div>
-                  ) : <Pill tone={f.status === "done" ? "emerald" : "slate"}>{f.status === "done" ? "Completed" : "Cancelled"}</Pill>}
-                </li>
-              ))}
-            </ul>
-          )}
-        </Section>
-      )}
-      {tab === "commercials" && <Commercials lead={lead} onNew={() => setDialog({ k: "proposal" })} onChanged={reload} />}
-
+      {dialog?.k === "handover" && <HandoverModal lead={lead} onClose={() => setDialog(null)} onDone={done} />}
       {dialog?.k === "edit" && <LeadFormModal lead={lead} onClose={() => setDialog(null)} onSaved={done} />}
       {dialog?.k === "demo" && <DemoModal lead={lead} demo={dialog.demo} onClose={() => setDialog(null)} onDone={done} />}
-      {dialog?.k === "feedback" && <DemoFeedbackModal demo={{ ...dialog.demo, company: lead.company }} onClose={() => setDialog(null)} onDone={done} />}
+      {dialog?.k === "feedback" && <DemoFeedbackModal demo={{ ...dialog.demo, company: lead.company }} decider={lead.decision_maker} onClose={() => setDialog(null)} onDone={done} />}
       {dialog?.k === "move" && <DemoMoveModal demo={dialog.demo} cancel={dialog.cancel} onClose={() => setDialog(null)} onDone={done} />}
       {dialog?.k === "fu" && <FollowUpModal leadId={lead.id} followup={dialog.fu} onClose={() => setDialog(null)} onDone={done} />}
       {dialog?.k === "fuDone" && <FollowUpDoneModal followup={dialog.fu} onClose={() => setDialog(null)} onDone={done} />}
-      {dialog?.k === "fuCancel" && <CancelFollowUpModal followup={dialog.fu} onClose={() => setDialog(null)} onDone={done} />}
+      {dialog?.k === "next" && <NextStepModal ids={[lead.id]} onClose={() => setDialog(null)} onDone={done} />}
+      {dialog?.k === "person" && <PersonModal lead={lead} person={dialog.person} onClose={() => setDialog(null)} onDone={done} />}
       {dialog?.k === "proposal" && <ProposalModal lead={lead} last={lastProposal} onClose={() => setDialog(null)} onDone={done} />}
       {dialog?.k === "won" && <WonModal lead={lead} last={lastProposal} onClose={() => setDialog(null)} onDone={done} />}
       {dialog?.k === "lost" && <LostModal lead={lead} onClose={() => setDialog(null)} onDone={done} />}
@@ -187,7 +159,7 @@ export function LeadPage() {
 }
 
 function BackLink() {
-  return <Link to="/sales/leads" className="inline-flex items-center gap-1.5 text-sm font-medium text-brand-600 hover:text-brand-700"><ArrowLeft className="h-4 w-4" />All leads</Link>;
+  return <Link to="/sales/leads" className="inline-flex items-center gap-1.5 text-sm font-medium text-brand-600 hover:text-brand-700"><ArrowLeft className="h-4 w-4" />Leads</Link>;
 }
 
 function QuickLink({ href, icon, children, external }: { href: string; icon: ReactNode; children: ReactNode; external?: boolean }) {
@@ -203,11 +175,208 @@ function Pair({ k, v }: { k: string; v: ReactNode }) {
   return <div className="flex gap-2"><dt className="shrink-0 text-slate-500">{k}:</dt><dd className="min-w-0 break-words text-slate-800">{v}</dd></div>;
 }
 
-function FuIcon({ kind }: { kind: string }) {
-  const I = KIND_ICON[kind] ?? Phone;
-  return <span className="grid h-9 w-9 shrink-0 place-items-center rounded-full bg-brand-50 text-brand-600"><I className="h-4 w-4" /></span>;
+/** The ONE next step: what and when (red when late), Done / Reschedule; an open lead without one says so in red. */
+function NextStepBox({ lead, onDone, onMove, onSet }: { lead: S.LeadFull; onDone: (f: S.FollowUp) => void; onMove: (f: S.FollowUp) => void; onSet: () => void }) {
+  const open = S.OPEN_STAGES.includes(lead.stage);
+  const f = lead.next_followup;
+  if (!open) return null;
+  if (!f) {
+    return (
+      <Card className="border-rose-200 bg-rose-50 p-4">
+        <p className="text-xs font-semibold uppercase tracking-wider text-rose-700">Next step</p>
+        <p className="mt-1 font-semibold text-rose-800">None - every open lead needs one.</p>
+        {lead.no_followup_reason && <p className="mt-1 text-sm text-rose-700">Reason given: {lead.no_followup_reason}</p>}
+        <Button size="sm" className="mt-3" onClick={onSet}><span className="inline-flex items-center gap-1.5"><Plus className="h-4 w-4" />Set next step</span></Button>
+      </Card>
+    );
+  }
+  const due = dueText(f.due_at);
+  const label = STEP_LABEL[f.step ?? (lead.next_step_type || "call") as S.NextStep];
+  const what = f.note && f.note !== label ? `${label}: ${f.note}` : label;
+  return (
+    <Card className={`p-4 ${due.late ? "border-rose-200 bg-rose-50" : "border-brand-200 bg-brand-50"}`}>
+      <p className={`text-xs font-semibold uppercase tracking-wider ${due.late ? "text-rose-700" : "text-brand-700"}`}>Next step</p>
+      <p className="mt-1 font-semibold text-ink">{what}</p>
+      <p className={`text-sm ${due.late ? "font-semibold text-rose-700" : "text-slate-600"}`}>
+        {due.late ? `Was due ${istDateTime(f.due_at)} · ${due.text}` : istDateTime(f.due_at)}{f.owner_name ? ` · ${f.owner_name}` : ""}
+      </p>
+      <div className="mt-3 flex gap-2">
+        <Button size="sm" onClick={() => onDone(f)}><span className="inline-flex items-center gap-1"><Check className="h-4 w-4" />Done</span></Button>
+        <Button size="sm" variant="secondary" onClick={() => onMove(f)}><span className="inline-flex items-center gap-1"><CalendarClock className="h-4 w-4" />Reschedule</span></Button>
+      </div>
+    </Card>
+  );
 }
 
+function People({ lead, onAdd, onEdit }: { lead: S.LeadFull; onAdd: () => void; onEdit: (p: S.Contact) => void }) {
+  const icon = "grid h-8 w-8 place-items-center rounded-lg text-slate-500 hover:bg-slate-100";
+  return (
+    <Section title="People" actions={<Button size="sm" variant="ghost" onClick={onAdd}><span className="inline-flex items-center gap-1"><Plus className="h-4 w-4" />Add</span></Button>}>
+      {lead.contacts.length === 0 ? <p className="text-sm text-slate-500">Nobody yet{lead.contact_name ? ` - main contact: ${lead.contact_name}` : ""}.</p> : (
+        <ul className="divide-y divide-slate-100">
+          {lead.contacts.map((p) => {
+            const w = waOf(p.phone);
+            return (
+              <li key={p.id} className="flex items-start gap-2 py-2.5">
+                <button type="button" className="min-w-0 flex-1 text-left" onClick={() => onEdit(p)}>
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    <span className="font-semibold text-ink">{p.name}</span>
+                    {p.is_decision_maker && <Pill tone="amber"><Star className="h-3 w-3" />Decision maker</Pill>}
+                  </div>
+                  <div className="text-sm text-slate-500">{[p.role, p.phone, p.email].filter(Boolean).join(" · ")}</div>
+                </button>
+                {p.phone && <a href={telOf(p.phone)} className={icon} aria-label={`Call ${p.name}`}><Phone className="h-4 w-4" /></a>}
+                {w && <a href={w} target="_blank" rel="noreferrer" className={icon} aria-label={`WhatsApp ${p.name}`}><MessageCircle className="h-4 w-4" /></a>}
+                {p.email && <a href={`mailto:${p.email}`} className={icon} aria-label={`Email ${p.name}`}><Mail className="h-4 w-4" /></a>}
+              </li>
+            );
+          })}
+        </ul>
+      )}
+    </Section>
+  );
+}
+
+function PersonModal({ lead, person, onClose, onDone }: { lead: S.LeadFull; person?: S.Contact; onClose: () => void; onDone: () => void }) {
+  const [f, setF] = useState<S.ContactIn>({ name: person?.name ?? "", role: person?.role ?? "", phone: person?.phone ?? "", email: person?.email ?? "",
+    is_decision_maker: person?.is_decision_maker ?? false });
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const go = async (fn: () => Promise<unknown>) => {
+    setBusy(true); setError(null);
+    try { await fn(); onDone(); } catch (e) { setError(apiError(e, "Could not save.")); setBusy(false); }
+  };
+  return (
+    <Modal open onClose={busy ? () => undefined : onClose} title={person ? person.name : `Add a person - ${lead.company}`} maxWidth="max-w-lg">
+      <div className="grid gap-4">
+        <div className="grid gap-4 sm:grid-cols-2">
+          <Input label="Name *" value={f.name} onChange={(e) => setF({ ...f, name: e.target.value })} autoFocus />
+          <Input label="Designation" value={f.role} onChange={(e) => setF({ ...f, role: e.target.value })} placeholder="MD, Operations head…" />
+          <Input label="Mobile" inputMode="tel" value={f.phone} onChange={(e) => setF({ ...f, phone: e.target.value })} />
+          <Input label="Email" type="email" value={f.email} onChange={(e) => setF({ ...f, email: e.target.value })} />
+        </div>
+        <label className="flex items-center gap-2 text-sm text-slate-700">
+          <input type="checkbox" className="h-4 w-4 accent-brand-600" checked={f.is_decision_maker} onChange={(e) => setF({ ...f, is_decision_maker: e.target.checked })} />
+          Decision maker (one per lead)
+        </label>
+        <ErrorText msg={error} />
+        <div className="flex justify-between gap-2">
+          {person ? <Button variant="secondary" disabled={busy} onClick={() => window.confirm(`Remove ${person.name}?`) && void go(() => S.deleteContact(person.id))}>
+            <span className="inline-flex items-center gap-1.5"><Trash2 className="h-4 w-4" />Remove</span></Button> : <span />}
+          <div className="flex gap-2">
+            <Button variant="secondary" onClick={onClose} disabled={busy}>Cancel</Button>
+            <Button isLoading={busy} disabled={!f.name.trim()} onClick={() => void go(() => person ? S.editContact(person.id, f) : S.addContact(lead.id, f))}>Save</Button>
+          </div>
+        </div>
+      </div>
+    </Modal>
+  );
+}
+
+/** What to say, from the ERP list - the lead's ERP decides it. */
+function Pitch({ lead }: { lead: S.LeadFull }) {
+  const e = lead.erp_info;
+  if (!e) {
+    return (
+      <Section title="Pitch">
+        <p className="text-sm text-slate-600">{lead.erp ? `${lead.erp} is not on the ERP list yet - add it under Setup > ERP list.` : "Ask which ERP they use: it decides the pitch and how fast they go live."}</p>
+      </Section>
+    );
+  }
+  const points = e.pitch.split("\n").map((x) => x.trim()).filter(Boolean);
+  return (
+    <Section title={`Pitch for ${e.name}`}>
+      {points.length ? <ul className="list-disc space-y-1 pl-5 text-sm text-slate-700">{points.map((x) => <li key={x}>{x}</li>)}</ul>
+        : <p className="text-sm text-slate-500">No pitch written yet (Setup &gt; ERP list).</p>}
+      {(e.reference_customer || e.golive_days != null) && (
+        <p className="mt-3 rounded-lg bg-emerald-50 px-3 py-2 text-sm text-emerald-800">
+          <Trophy className="mr-1 inline h-4 w-4" />
+          {e.reference_customer && <>Reference: <b>{e.reference_customer}</b></>}{e.reference_customer && e.golive_days != null && " · "}
+          {e.golive_days != null && <>live in about {e.golive_days} days</>}
+        </p>
+      )}
+      {(e.demo_url || e.brochure_url) && (
+        <div className="mt-3 flex flex-wrap gap-3 text-sm">
+          {e.demo_url && <a className="font-medium text-brand-700 hover:underline" href={e.demo_url} target="_blank" rel="noreferrer">Demo video</a>}
+          {e.brochure_url && <a className="font-medium text-brand-700 hover:underline" href={e.brochure_url} target="_blank" rel="noreferrer">Brochure</a>}
+        </div>
+      )}
+    </Section>
+  );
+}
+
+type Item = { at: string; key: string; node: ReactNode };
+const DEMO_STATUS: Record<S.Demo["status"], string> = { planned: "Scheduled", done: "Completed", no_show: "No show", cancelled: "Cancelled" };
+
+/** Everything that happened, newest first: activities (calls, notes, stage changes, follow-ups planned) and demos
+ * (with their buttons), and "Add a note or log a call" on top. */
+function Timeline({ lead, onSaved, composer, kind, setKind, onDemo }: {
+  lead: S.LeadFull; onSaved: (l: S.LeadFull) => void; composer: React.RefObject<HTMLTextAreaElement | null>; kind: string; setKind: (k: string) => void;
+  onDemo: (d: Dialog) => void;
+}) {
+  const [note, setNote] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  async function save() {
+    setBusy(true); setError(null);
+    try { onSaved(await S.addActivity(lead.id, { kind, note })); setNote(""); setKind("note"); }
+    catch (e) { setError(apiError(e, "Could not save.")); } finally { setBusy(false); }
+  }
+  const items: Item[] = [
+    ...lead.activities.map((a) => ({ at: a.at ?? "", key: `a-${a.id}`, node: (
+      <>
+        <p className="text-xs text-slate-500">{istDateTime(a.at)} · {KIND_LABEL[a.kind] ?? a.kind} · {a.by}</p>
+        <p className="whitespace-pre-line break-words text-sm text-slate-800">{a.note || (a.outcome ? OUTCOME_LABEL[a.outcome] ?? a.outcome : "")}</p>
+      </>) })),
+    ...lead.demos.map((d) => ({ at: d.at, key: `d-${d.id}`, node: (
+      <>
+        <p className="text-xs text-slate-500">{istDateTime(d.at)} · {d.demo_type === "online" ? "Online demo" : "In-person demo"} · {d.with_name}</p>
+        <div className="flex flex-wrap items-center gap-2">
+          <p className="text-sm font-semibold text-ink">Demo {d.attendees ? `to ${d.attendees}` : ""}</p>
+          <Pill tone={d.status === "planned" ? "violet" : d.status === "done" ? "emerald" : "slate"}>{DEMO_STATUS[d.status]}</Pill>
+        </div>
+        {d.outcome && <p className="text-sm"><b>{OUTCOME_LABEL[d.outcome]}</b>{d.outcome_note ? ` - ${d.outcome_note}` : ""}</p>}
+        {!d.outcome && (d.outcome_note || d.note) && <p className="text-sm text-slate-600">{d.outcome_note || d.note}</p>}
+        {d.status === "planned" && (
+          <div className="mt-2 flex flex-wrap gap-2">
+            <Button size="sm" onClick={() => onDemo({ k: "feedback", demo: d })}>{new Date(d.at).getTime() < Date.now() ? "How did it go?" : "Add feedback"}</Button>
+            <Button size="sm" variant="secondary" onClick={() => onDemo({ k: "move", demo: d })}>Reschedule</Button>
+            <Button size="sm" variant="ghost" onClick={() => onDemo({ k: "move", demo: d, cancel: true })}>Cancel</Button>
+            <Button size="sm" variant="ghost" onClick={() => onDemo({ k: "demo", demo: d })}>Details</Button>
+          </div>
+        )}
+      </>) })),
+  ].sort((a, b) => b.at.localeCompare(a.at));
+  return (
+    <Card className="p-5">
+      <div className="space-y-2 rounded-xl border border-slate-200 p-3">
+        <textarea ref={composer} rows={note ? 3 : 1} value={note} onChange={(e) => setNote(e.target.value)} placeholder="Add a note or log a call…"
+          className="w-full resize-none border-0 p-1 text-sm outline-none placeholder:text-slate-400" />
+        {(note || kind !== "note") && (
+          <div className="flex flex-wrap items-center gap-2">
+            <div className="w-40"><Select label="What" value={kind} onChange={(e) => setKind(e.target.value)}>
+              {["note", "call", "whatsapp", "email", "meeting"].map((k) => <option key={k} value={k}>{KIND_LABEL[k]}</option>)}
+            </Select></div>
+            <Button size="sm" className="mt-6" isLoading={busy} disabled={!note.trim()} onClick={() => void save()}>Save</Button>
+          </div>
+        )}
+        <ErrorText msg={error} />
+      </div>
+      {items.length === 0 ? <div className="mt-4"><EmptyState title="Nothing yet" /></div> : (
+        <ol className="mt-4 space-y-4 border-l-2 border-slate-100 pl-4">
+          {items.map((it) => (
+            <li key={it.key} className="relative">
+              <span className="absolute -left-[1.4rem] top-1.5 h-2.5 w-2.5 rounded-full bg-brand-500" />
+              {it.node}
+            </li>
+          ))}
+        </ol>
+      )}
+    </Card>
+  );
+}
+
+/** Details (the old Overview). */
 function Overview({ lead }: { lead: S.LeadFull }) {
   return (
     <div className="grid gap-5 lg:grid-cols-2">
@@ -259,46 +428,7 @@ function Overview({ lead }: { lead: S.LeadFull }) {
   );
 }
 
-function Activities({ lead, onSaved }: { lead: S.LeadFull; onSaved: (l: S.LeadFull) => void }) {
-  const [kind, setKind] = useState("call");
-  const [note, setNote] = useState("");
-  const [busy, setBusy] = useState(false);
-  const [error, setError] = useState<string | null>(null);
-  async function save() {
-    setBusy(true); setError(null);
-    try { onSaved(await S.addActivity(lead.id, { kind, note })); setNote(""); }
-    catch (e) { setError(apiError(e, "Could not save.")); } finally { setBusy(false); }
-  }
-  return (
-    <div className="grid gap-5 lg:grid-cols-3">
-      <Section title="Log an activity" className="lg:col-span-1">
-        <div className="space-y-3">
-          <Select label="What happened" value={kind} onChange={(e) => setKind(e.target.value)}>
-            {["call", "whatsapp", "email", "meeting", "note"].map((k) => <option key={k} value={k}>{KIND_LABEL[k]}</option>)}
-          </Select>
-          <TextArea label="Notes" value={note} onChange={(e) => setNote(e.target.value)} rows={4} />
-          <ErrorText msg={error} />
-          <Button className="w-full" isLoading={busy} disabled={!note.trim()} onClick={() => void save()}>Save</Button>
-        </div>
-      </Section>
-      <Section title="History" className="lg:col-span-2">
-        <ol className="space-y-3">
-          {lead.activities.map((a) => (
-            <li key={a.id} className="flex gap-3">
-              <Pill tone={a.kind === "stage" ? "violet" : a.kind === "note" ? "slate" : "brand"} className="mt-0.5 shrink-0">{KIND_LABEL[a.kind] ?? a.kind}</Pill>
-              <div className="min-w-0">
-                <p className="whitespace-pre-line break-words text-sm text-slate-800">{a.note || (a.outcome ? OUTCOME_LABEL[a.outcome] ?? a.outcome : "")}</p>
-                <p className="text-xs text-slate-500">{istDateTime(a.at)} · {a.by}</p>
-              </div>
-            </li>
-          ))}
-        </ol>
-      </Section>
-    </div>
-  );
-}
-
-function Commercials({ lead, onNew, onChanged }: { lead: S.LeadFull; onNew: () => void; onChanged: () => void }) {
+function Commercials({ lead, onNew, onChanged, onHandover }: { lead: S.LeadFull; onNew: () => void; onChanged: () => void; onHandover: () => void }) {
   const [notes, setNotes] = useState<Record<string, string>>({});
   const [error, setError] = useState<string | null>(null);
   const open = S.OPEN_STAGES.includes(lead.stage);
@@ -338,7 +468,7 @@ function Commercials({ lead, onNew, onChanged }: { lead: S.LeadFull; onNew: () =
                   <div className="mt-3 space-y-2 border-t border-slate-100 pt-3">
                     <div className="flex flex-wrap gap-2">
                       {!p.shared_at && <Button size="sm" variant="secondary" onClick={() => void save(p, { shared_at: todayIst() })}>Mark shared today</Button>}
-                      {lead.stage !== "implementation_pending" && <Button size="sm" variant="secondary" onClick={async () => { await S.setStage(lead.id, "implementation_pending").catch((e) => setError(apiError(e, "Could not save."))); onChanged(); }}>Agreed - implementation pending</Button>}
+                      {lead.stage !== "implementation_pending" && <Button size="sm" variant="secondary" onClick={onHandover}>Agreed - hand over to Support</Button>}
                     </div>
                     <TextArea label="Negotiation notes" value={notes[p.id] ?? p.notes} onChange={(e) => setNotes({ ...notes, [p.id]: e.target.value })} rows={2} />
                     {(notes[p.id] ?? p.notes) !== p.notes && <Button size="sm" onClick={() => void save(p, { notes: notes[p.id] })}>Save notes</Button>}

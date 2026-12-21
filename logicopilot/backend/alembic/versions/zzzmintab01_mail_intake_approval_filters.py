@@ -4,13 +4,13 @@ that was approved) and more rule conditions (body words, has an attachment, atta
 Revises zzmerge07 on main. Production: re-link down_revision to production's head when promoting.
 
 Revision ID: zzzmintab01
-Revises: zzmintst01
+Revises: zzmerge07
 """
 import sqlalchemy as sa
 from alembic import op
 
 revision = "zzzmintab01"
-down_revision = "zzmintst01"
+down_revision = "zzmerge07"
 branch_labels = None
 depends_on = None
 

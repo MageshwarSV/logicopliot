@@ -16,7 +16,11 @@ Notifications.setNotificationHandler({
   }),
 });
 
-export async function registerForPush(): Promise<{ token: string | null; problem: string | null }> {
+/** denied = the phone's own notification permission is off (only phone settings can turn it on);
+ *  otherwise a problem is the server or the network, and trying again later can work. */
+export type PushResult = { token: string | null; problem: string | null; denied?: boolean };
+
+export async function registerForPush(): Promise<PushResult> {
   if (!Device.isDevice) return { token: null, problem: "Alerts work on a real phone only." };
   if (Platform.OS === "android") {
     await Notifications.setNotificationChannelAsync("alerts", {
@@ -27,7 +31,7 @@ export async function registerForPush(): Promise<{ token: string | null; problem
   }
   let { status } = await Notifications.getPermissionsAsync();
   if (status !== "granted") status = (await Notifications.requestPermissionsAsync()).status;
-  if (status !== "granted") return { token: null, problem: "Notifications are turned off for this app in phone settings." };
+  if (status !== "granted") return { token: null, problem: "Reminders are turned off for this app in phone settings.", denied: true };
 
   const projectId =
     (Constants.expoConfig?.extra as { eas?: { projectId?: string } } | undefined)?.eas?.projectId ??
@@ -38,6 +42,6 @@ export async function registerForPush(): Promise<{ token: string | null; problem
     await api("/support/app/devices", { method: "POST", body: { token, platform: Platform.OS } });
     return { token, problem: null };
   } catch (e) {
-    return { token: null, problem: `Could not turn on alerts: ${(e as Error).message}` };
+    return { token: null, problem: `Could not turn on reminders: ${(e as Error).message}` };
   }
 }

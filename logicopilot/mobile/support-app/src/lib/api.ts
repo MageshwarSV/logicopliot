@@ -13,6 +13,9 @@ const K_EMAIL = "cargora.email";
 // iOS Keychain), so the app can sign in again by itself when the server's session ends. Cleared
 // on Log out or when Remember me is unticked.
 const K_PASS = "cargora.pass";
+// The login's role (support / super_admin / sales): a sales login sees only Sales (2026-12-21).
+const K_ROLE = "cargora.role";
+export const APP_ROLES = ["support", "super_admin", "sales"];
 
 export const BUILD_LABEL: string =
   (Constants.expoConfig?.extra as { buildLabel?: string } | undefined)?.buildLabel ?? "dev";
@@ -46,13 +49,14 @@ export function getServer() {
   return server;
 }
 
-export async function loadSession(): Promise<{ server: string; signedIn: boolean; email: string; remember: boolean }> {
+export async function loadSession(): Promise<{ server: string; signedIn: boolean; email: string; remember: boolean; role: string }> {
   server = (await SecureStore.getItemAsync(K_SERVER)) || DEFAULT_SERVER;
   access = await SecureStore.getItemAsync(K_ACCESS);
   refresh = await SecureStore.getItemAsync(K_REFRESH);
   const email = (await SecureStore.getItemAsync(K_EMAIL)) || "";
   const remembered = !!(await SecureStore.getItemAsync(K_PASS));
-  return { server, signedIn: !!refresh || remembered, email, remember: remembered || !email };
+  const role = (await SecureStore.getItemAsync(K_ROLE)) || "";
+  return { server, signedIn: !!refresh || remembered, email, remember: remembered || !email, role };
 }
 
 async function saveTokens(a: string | null, r: string | null) {
@@ -93,12 +97,13 @@ export async function login(serverUrl: string, email: string, password: string, 
   if (!res.ok) throw new ApiError(res.status, await detail(res));
   const body = await res.json();
   const user: Me = body.user;
-  if (user.role !== "support" && user.role !== "super_admin") {
-    throw new ApiError(403, "This app is for the Production Support login only.");
+  if (!APP_ROLES.includes(user.role)) {
+    throw new ApiError(403, "This app is for Production Support and Sales logins only.");
   }
   server = s;
   await SecureStore.setItemAsync(K_SERVER, s);
   await SecureStore.setItemAsync(K_EMAIL, email.trim());
+  await SecureStore.setItemAsync(K_ROLE, user.role);
   if (remember) await SecureStore.setItemAsync(K_PASS, password);
   else await SecureStore.deleteItemAsync(K_PASS);
   await saveTokens(body.tokens.access_token, body.tokens.refresh_token);
@@ -222,6 +227,13 @@ export function authedSource(path: string) {
   };
 }
 
+/** The role of a session kept from before the app remembered it (OTA 11): asked once. */
+export async function fetchRole(): Promise<string> {
+  const me = await api<Me>("/auth/me");
+  await SecureStore.setItemAsync(K_ROLE, me.role);
+  return me.role;
+}
+
 /** Called once at start: no session but Remember me is on - sign in by itself. With no
  *  signal the remembered password still counts: open the app, and sign in once it's back. */
 export async function ensureSession(): Promise<boolean> {
@@ -244,4 +256,5 @@ export async function logout(pushToken: string | null) {
   }
   await saveTokens(null, null);
   await SecureStore.deleteItemAsync(K_PASS);
+  await SecureStore.deleteItemAsync(K_ROLE);
 }

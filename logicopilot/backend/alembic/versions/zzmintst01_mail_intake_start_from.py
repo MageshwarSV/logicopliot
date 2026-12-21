@@ -4,13 +4,13 @@ arrived before it is never copied; empty = from the first check, as before.
 Revises zymintsw01 (production's head) so production can take it on its own; main joins it in zzmerge07.
 
 Revision ID: zzmintst01
-Revises: zxjobact01
+Revises: zymintsw01
 """
 import sqlalchemy as sa
 from alembic import op
 
 revision = "zzmintst01"
-down_revision = "zxjobact01"
+down_revision = "zymintsw01"
 branch_labels = None
 depends_on = None
 

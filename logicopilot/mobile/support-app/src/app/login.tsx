@@ -48,7 +48,7 @@ export default function Login() {
           <Text style={[s.h1, { color: c.text }]}>Cargora Support</Text>
         </View>
         <Text style={{ color: c.sub, marginBottom: 32, fontSize: T.body }}>
-          Production Support login - every customer&apos;s jobs, what failed and why.
+          Production Support and Sales logins - jobs and alerts for Support; leads and follow-ups for Sales.
         </Text>
 
         <TextInput style={input} placeholder="Email" placeholderTextColor={c.sub} autoCapitalize="none"

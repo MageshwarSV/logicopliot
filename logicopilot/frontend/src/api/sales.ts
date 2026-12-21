@@ -16,7 +16,7 @@ export const ONBOARDING = ["not_started", "in_progress", "live"] as const;
 export type Level = "admin" | "manager" | "executive";
 
 export interface FollowUp {
-  id: string; lead_id: string; kind: FollowUpKind; due_at: string; owner_id: string | null; owner_name: string; note: string;
+  id: string; lead_id: string; kind: FollowUpKind; due_at: string; owner_id: string | null; owner_name: string; note: string; step?: NextStep;
   status: "open" | "done" | "cancelled"; outcome: string; next_action: string; done_at: string | null; done_by_name: string;
   created_by_name: string; created_at: string | null;
   company?: string; contact_name?: string; phone?: string; stage?: Stage;
@@ -29,6 +29,9 @@ export interface Lead {
   data_entry_staff: number | null; decision_maker: string; pain_points: string; interest: "" | "hot" | "warm" | "cold";
   referred_by: string; notes: string; do_not_call: boolean; lost_reason: string; lost_competitor: string; lost_remarks: string;
   no_followup_reason: string; won_at: string | null; next_followup: FollowUp | null; monthly_value: number;
+  /** 2026-12-22: the phone app's call score (0-100) and why, the ONE next step, last contact, days in stage. */
+  score: number; why: string[]; next_step_type: NextStep | ""; next_step_at: string | null; last_contact_at: string | null;
+  no_answer_count: number; stage_at: string | null; branches?: number | null;
   created_by_name: string; updated_by_name: string; created_at: string | null; updated_at: string | null;
 }
 export interface Demo {
@@ -48,11 +51,25 @@ export interface Customer {
   platform_fee: number; price_page: number; est_revenue: number; start_date: string | null; salesperson_id: string | null;
   salesperson_name: string; won_at: string | null; handover_notes: string; onboarding: (typeof ONBOARDING)[number];
   tenant_id: string | null; created_by_name: string; phone?: string; email?: string;
+  /** the hand-over to Support at Implementation Pending (2026-12-22) */
+  handed_over_at: string | null; erp: string; jobs_month: number | null; setup_contact: string; setup_phone: string;
+  support_item_id: string | null;
+}
+export interface HandoverIn {
+  price_page: number; platform_fee: number; start_date: string; streams: string[]; erp: string; jobs_month: number | null;
+  setup_contact: string; setup_phone: string; notes: string;
 }
 export interface Activity { id: string; kind: string; outcome: string; note: string; by: string; at: string | null }
-export type LeadFull = Lead & { activities: Activity[]; demos: Demo[]; followups: FollowUp[]; proposals: Proposal[]; customer: Customer | null };
+export interface Contact { id: string; lead_id: string; name: string; role: string; phone: string; email: string; is_decision_maker: boolean; added_by_name: string }
+export type ContactIn = Pick<Contact, "name" | "role" | "phone" | "email" | "is_decision_maker">;
+export type LeadFull = Lead & {
+  activities: Activity[]; demos: Demo[]; followups: FollowUp[]; proposals: Proposal[]; customer: Customer | null;
+  contacts: Contact[]; erp_info: SalesErp | null;
+};
 export interface Me { id: string; name: string; role: string; level: Level; sees_all: boolean }
-export interface Member { id: string; name: string; email: string; role: string; level: Level }
+/** Set by the Sales admin per person (Sales > Team): New leads the phone hands them a day, and weekly targets. */
+export interface Targets { daily_new: number; calls: number; discussions: number; demos: number; decisions: number; handovers: number }
+export interface Member { id: string; name: string; email: string; role: string; level: Level; targets: Targets }
 
 export interface LeadIn {
   company: string; phone: string; website?: string; city?: string; business_type?: string; contact_name?: string; contact_role?: string;
@@ -85,6 +102,20 @@ export interface Dashboard {
   sources_month: { source: string; leads: number }[];
   level: Level;
 }
+/** GET /sales/home - the website's Home (2026-12-22). */
+export interface HomeMeeting {
+  id: string; lead_id: string; at: string; company?: string; status: string; demo_type: string; place: string; note: string;
+  area: string; step?: string; followup?: boolean; with_name?: string;
+}
+export interface Home {
+  name: string; team: boolean;
+  tiles: { customers: number; customers_month: number; ready: number; open: number; total: number; calls: number; connected: number;
+    demos: number; demos_booked_today: number; no_next: number };
+  first_calls: number; work_first: Lead[]; pipeline: Record<Stage, number>; fits: { ready: number; coming: number; other: number };
+  meetings: HomeMeeting[]; past_demos: Demo[]; month: { leads: number; demos: number; won: number; value: number };
+  meetings_today: number; due_today: number;
+}
+export const getHome = () => d(apiClient.get<Home>(`${base}/home`));
 export interface Reports {
   by_source: { source: string; leads: number }[];
   by_person: { name: string; leads: number; demos: number; won: number; lost: number; revenue: number }[];
@@ -95,7 +126,16 @@ export interface Reports {
   expected_revenue: { total: number; leads: { lead_id: string; company: string; stage: Stage; owner_name: string; est_revenue: number; expected_close: string | null }[] };
   monthly: { month: string; leads: number; demos: number; won: number; revenue: number }[];
 }
-export interface LeadFilters { q?: string; stage?: string; owner?: string; city?: string; source?: string; stream?: string; erp?: string; fit?: string; created_from?: string; created_to?: string }
+export const NEXT_STEPS = ["call", "demo", "meeting", "send_details", "proposal", "wait"] as const;
+/** After a demo: what they need to decide (the server's DEMO_NEEDS). */
+export const DEMO_NEEDS: { key: string; label: string }[] = [
+  { key: "proposal", label: "Price / proposal" }, { key: "trial", label: "Trial" },
+  { key: "reference", label: "Talk to a customer" }, { key: "md_approval", label: "MD approval" },
+];
+export type NextStep = (typeof NEXT_STEPS)[number];
+export interface LeadFilters { q?: string; stage?: string; owner?: string; city?: string; source?: string; stream?: string; erp?: string; fit?: string; created_from?: string; created_to?: string;
+  interest?: string; area?: string; contact?: string; sort?: string; due?: string }
+export type ViewCounts = Record<"best" | "due" | "never" | "mine" | "parrys" | "all", number>;
 
 /** The ERP list (2026-12-21): ERP fit = how fast Cargora goes live on that ERP. A lead's erp_fit also has "unknown". */
 export type ErpFit = "ready" | "coming" | "other" | "unknown";
@@ -110,19 +150,33 @@ const d = <T,>(p: Promise<{ data: T }>) => p.then((r) => r.data);
 
 export const getMe = () => d(apiClient.get<Me>(`${base}/me`));
 export const getTeam = () => d(apiClient.get<{ team: Member[] }>(`${base}/team`)).then((r) => r.team);
+export const setTargets = (userId: string, t: Partial<Targets>) => d(apiClient.put<{ team: Member[] }>(`${base}/team/${userId}/targets`, t)).then((r) => r.team);
 export const setLevel = (userId: string, level: Level) => d(apiClient.put<{ team: Member[] }>(`${base}/team/${userId}`, { level })).then((r) => r.team);
 export const getDashboard = () => d(apiClient.get<Dashboard>(`${base}/dashboard`));
 
 export const listLeads = (p: LeadFilters = {}) =>
-  d(apiClient.get<{ leads: Lead[]; total: number; stages: Record<Stage, number>; cities: string[]; erps: string[]; fits: Record<ErpFit, number> }>(`${base}/leads`, { params: p }));
+  d(apiClient.get<{ leads: Lead[]; total: number; stages: Record<Stage, number>; cities: string[]; erps: string[]; fits: Record<ErpFit, number>;
+    areas: { name: string; count: number }[]; sources: { key: string; count: number }[]; views: ViewCounts }>(`${base}/leads`, { params: p }));
+/** Bulk bar + Home's "Plan first calls": owner, one next step (spread per working day with start + per_day), stage, my phone. */
+export interface BulkIn {
+  ids: string[]; owner_id?: string; stage?: string; to_phone?: boolean;
+  next?: { step: NextStep; due_at?: string; start?: string; per_day?: number; time?: string };
+}
+export const bulkLeads = (b: BulkIn) =>
+  d(apiClient.post<{ leads: number; assigned: number; planned: number; moved: number; to_phone: number; closed_skipped: number }>(`${base}/leads/bulk`, b));
 export const listErps = () => d(apiClient.get<{ erps: SalesErp[] }>(`${base}/erps`)).then((r) => r.erps);
 export const addErp = (b: ErpIn) => d(apiClient.post<SalesErp & { leads_changed: number }>(`${base}/erps`, b));
 export const editErp = (id: string, b: ErpIn) => d(apiClient.put<SalesErp & { leads_changed: number }>(`${base}/erps/${id}`, b));
 export const deleteErp = (id: string) => d(apiClient.delete<{ ok: boolean; leads_changed: number }>(`${base}/erps/${id}`));
 export const getLead = (id: string) => d(apiClient.get<LeadFull>(`${base}/leads/${id}`));
+/** Hand over to Support: the customer record, a Support ticket and a push; the lead moves to Implementation Pending. */
+export const handOver = (id: string, b: HandoverIn) => d(apiClient.post<LeadFull>(`${base}/leads/${id}/handover`, b));
 export const addLead = (b: LeadIn) => d(apiClient.post<Lead>(`${base}/leads`, b));
 export const patchLead = (id: string, b: LeadPatch & { force?: boolean }) => d(apiClient.patch<LeadFull>(`${base}/leads/${id}`, b));
 export const addActivity = (id: string, b: { kind: string; note: string; outcome?: string }) => d(apiClient.post<LeadFull>(`${base}/leads/${id}/activity`, b));
+export const addContact = (leadId: string, b: ContactIn) => d(apiClient.post<Contact>(`${base}/leads/${leadId}/contacts`, b));
+export const editContact = (id: string, b: ContactIn) => d(apiClient.put<Contact>(`${base}/contacts/${id}`, b));
+export const deleteContact = (id: string) => d(apiClient.delete<{ ok: boolean }>(`${base}/contacts/${id}`));
 export const setStage = (id: string, stage: Stage, note = "") => d(apiClient.post<LeadFull>(`${base}/leads/${id}/stage`, { stage, note }));
 export const markWon = (id: string, b: { plan: string; platform_fee: number; price_page: number; est_revenue: number; start_date: string; streams: string[]; handover_notes: string }) =>
   d(apiClient.post<LeadFull>(`${base}/leads/${id}/won`, b));
@@ -131,7 +185,7 @@ export const reopenLead = (id: string) => d(apiClient.post<LeadFull>(`${base}/le
 
 export const scheduleDemo = (leadId: string, b: DemoIn) => d(apiClient.post<Demo>(`${base}/leads/${leadId}/demos`, b));
 export const listDemos = (view: string) => d(apiClient.get<{ demos: Demo[]; counts: Record<string, number> }>(`${base}/demos`, { params: { view } }));
-export const updateDemo = (id: string, b: { action: "reschedule" | "cancel" | "feedback" | "edit"; at?: string; reason?: string; outcome?: string; feedback?: string; details?: DemoIn; next?: NextFollowUp | null }) =>
+export const updateDemo = (id: string, b: { action: "reschedule" | "cancel" | "feedback" | "edit"; at?: string; reason?: string; outcome?: string; feedback?: string; details?: DemoIn; next?: NextFollowUp | null; needs?: string[]; decider?: string }) =>
   d(apiClient.patch<Demo>(`${base}/demos/${id}`, b));
 
 export const planFollowUp = (leadId: string, b: NextFollowUp) => d(apiClient.post<FollowUp>(`${base}/leads/${leadId}/followups`, b));

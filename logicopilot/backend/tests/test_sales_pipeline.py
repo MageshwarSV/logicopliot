@@ -20,7 +20,8 @@ def test_pipeline_counts_customers_and_days_in_stage(client, db_session):
     b = client.post(f"{BASE}/leads", json={"company": "B Co", "phone": "9840000042", "jobs_month": 50}).json()
     c = client.post(f"{BASE}/leads", json={"company": "C Co", "phone": "9840000043"}).json()
     client.post(f"{BASE}/leads/{a['id']}/stage", json={"stage": "decision_pending"})
-    client.post(f"{BASE}/leads/{b['id']}/stage", json={"stage": "implementation_pending"})
+    client.post(f"{BASE}/leads/{b['id']}/handover", json={"price_page": 2.5, "start_date": "2027-01-05",
+                                                          "streams": ["Air Import"], "setup_contact": "Elango"})
     row = db_session.get(SalesLead, a["id"])
     row.stage_at = datetime.now(timezone.utc) - timedelta(days=20)
     db_session.commit()

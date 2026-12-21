@@ -1,14 +1,18 @@
 // Home: is everything OK (the one thing to see first), today's numbers, open problems, mail
 // intake and the latest alerts. Tiles and cards open the list behind them.
 import { router } from "expo-router";
+import { Image } from "react-native";
 import { Pressable, RefreshControl, ScrollView, Text, View } from "react-native";
+import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 import { BUILD_LABEL } from "../../lib/api";
+import { shade, usePortalColour } from "../../lib/portalColour";
 import { useAuth } from "../../lib/auth";
 import type { Home, MailIntake } from "../../lib/types";
 import {
   Button, Card, Chip, ErrorLine, Icon, type IconName, KIND_LABEL, Section, T, type Tone, agoIso, s, useColors, when,
 } from "../../lib/ui";
+import { ModeSwitch } from "../../lib/salesUi";
 import { useLoad } from "../../lib/useLoad";
 
 function greeting(): string {
@@ -86,19 +90,38 @@ export default function HomeScreen() {
   const { email, server, pushProblem, signOut } = useAuth();
   const { data, error, refreshing, reload } = useLoad<Home>("/support/app/home");
   const mail = useLoad<MailIntake>("/support/mail-intake");
+  const insets = useSafeAreaInsets();          // Home has no header bar - start below the status bar
+  const portal = usePortalColour();
   const h = data?.health;
   const allOk = h && h.problems.length === 0;
   const tone: Tone | undefined = !h ? undefined : h.status === "down" ? "red" : allOk ? "green" : "amber";
 
   return (
-    <ScrollView contentContainerStyle={{ padding: 16, paddingBottom: 32 }}
-      refreshControl={<RefreshControl refreshing={refreshing} onRefresh={() => { reload(); mail.reload(); }} tintColor={c.brand} />}>
-      <Text style={{ color: c.sub, fontSize: T.body }}>{greeting()}{firstName(email) ? `, ${firstName(email)}` : ""}</Text>
-      <Text style={{ color: c.text, fontSize: T.display, fontWeight: "700", marginBottom: 16 }}>Production Support</Text>
+    <ScrollView contentContainerStyle={{ paddingBottom: 32 }} style={{ backgroundColor: c.bg }}
+      refreshControl={<RefreshControl refreshing={refreshing} onRefresh={() => { reload(); mail.reload(); }}
+        tintColor="#FFFFFF" colors={[portal]} progressViewOffset={insets.top} />}>
+      {/* Coloured band in the Support portal colour, like the website's sidebar. */}
+      <View style={{ backgroundColor: portal, paddingTop: insets.top + 16, paddingHorizontal: 16, paddingBottom: 48,
+        borderBottomLeftRadius: 24, borderBottomRightRadius: 24 }}>
+        <View style={[s.row, { gap: 12 }]}>
+          <Image source={require("../../../assets/icon.png")} style={{ width: 40, height: 40, borderRadius: 12,
+            borderWidth: 2, borderColor: shade(portal, 0.25) }} />
+          <View style={{ flex: 1 }}>
+            <Text style={{ color: "rgba(255,255,255,0.8)", fontSize: T.body }}>
+              {greeting()}{firstName(email) ? `, ${firstName(email)}` : ""}
+            </Text>
+            <Text style={{ color: "#FFFFFF", fontSize: T.display, fontWeight: "700" }}>Cargora Support</Text>
+          </View>
+          <ModeSwitch />
+        </View>
+      </View>
+
+      <View style={{ paddingHorizontal: 16, marginTop: -32 }}>
       <ErrorLine text={error} />
 
       {h && tone && (
-        <View style={{ backgroundColor: c[`${tone}Soft` as const], borderRadius: 16, padding: 16, marginBottom: 12 }}>
+        <View style={{ backgroundColor: c.card, borderRadius: 16, padding: 16, marginBottom: 12, shadowColor: "#000000",
+          shadowOpacity: 0.12, shadowRadius: 16, shadowOffset: { width: 0, height: 6 }, elevation: 6 }}>
           <View style={s.row}>
             <View style={{ width: 40, height: 40, borderRadius: 20, backgroundColor: c[tone], alignItems: "center", justifyContent: "center" }}>
               <Icon name={allOk ? "checkmark" : h.status === "down" ? "close" : "alert"} size={24} color="#FFFFFF" />
@@ -192,6 +215,7 @@ export default function HomeScreen() {
           <Button label="Log out" kind="secondary" icon="log-out-outline" onPress={signOut} />
         </View>
       </Card>
+      </View>
     </ScrollView>
   );
 }

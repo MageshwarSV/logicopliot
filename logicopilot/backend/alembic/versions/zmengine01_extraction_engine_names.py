@@ -10,12 +10,12 @@ The code accepts either name wherever it reads this column (core/extraction_engi
 this migration is tidying what is stored, not a flag day: a row this misses still works.
 
 Revision ID: zmengine01
-Revises: zymintsw01
+Revises: zlerpext01
 """
 from alembic import op
 
 revision = "zmengine01"
-down_revision = "zymintsw01"
+down_revision = "zlerpext01"
 branch_labels = None
 depends_on = None
 

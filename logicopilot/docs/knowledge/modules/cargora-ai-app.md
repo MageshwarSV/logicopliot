@@ -11,7 +11,7 @@ summary: The phone app for customer staff (operators, managers, tenant admins) -
 ## What it is
 One phone app for the people at a customer company - operators, managers and the tenant admin -
 who sign in with their own Cargora login. It is the former **Cargora Operator** app
-(`logicopilot/mobile/operator-app`), being renamed **Cargora AI**. The separate Manager app is
+(`logicopilot/mobile/operator-app`), renamed **Cargora AI**. The separate Manager app is
 retired once this one is ready.
 
 The menu, in the Operations portal colour (Cargora Navy, set under Platform Settings > Design
@@ -19,7 +19,9 @@ System): **Home - Jobs - My work - Help**. Built in steps (decided 19 Dec 2026):
 1. **Help** - tickets to Axiora's support team (built).
 2. **Home + Jobs + My work** (built).
 3. Pushes that follow My work, replies pushed to customers, the manager's team view (built).
-4. A new APK named "Cargora AI".
+4. A new APK named **Cargora AI** with a Cargora Navy icon, so it is easy to tell from the white
+   Cargora Support icon (built 19 Dec 2026, versionCode 3; same package, so it installs over the
+   old Cargora Operator app).
 
 Container tracking is stopped, so the old Shipments tab is gone; the old To do tab lives inside Jobs.
 

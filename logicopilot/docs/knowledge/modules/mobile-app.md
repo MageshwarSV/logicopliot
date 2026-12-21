@@ -43,11 +43,17 @@ All paths are under `logicopilot/mobile/support-app`. Navigation is Expo Router 
 Restyled with the mobile-app-ui-design guidance; shared pieces live in `src/lib/ui.tsx`:
 - Cargora's colours (the website's brand blue and ink); blue only for actions and the current
   choice, red / amber / green only for what is wrong or done.
+- The bottom menu, every screen's heading bar and Home's top band ("Cargora Support" and the
+  greeting) are in the **Support portal colour** - the same colour as the website's Production Support sidebar. It is read from
+  `GET /portal-themes` (set by the SaaS Admin in Platform Settings > Design System; production uses
+  orange-rust) and remembered on the phone (`src/lib/portalColour.ts`). Change it there, not in the app.
 - Four text sizes (`T.caption` 12, `T.body` 14, `T.title` 16, `T.display` 24) and two weights;
   numbers are bigger than their labels. Spacing on an 8-point grid.
 - White cards with a soft shadow; a coloured bar on the left marks a problem (`Card tone`).
 - Icons from `@expo/vector-icons` (Ionicons) on the tabs and buttons - no emoji as icons.
 - The main action sits in the thumb zone: **New ticket** is a round button at the bottom right.
+- The tab bar's height adds the phone's own bottom inset (Android buttons / gesture bar), from
+  `useSafeAreaInsets` - never give it a fixed height, or the tabs go behind those buttons.
 - Ticket history and a job's timeline are drawn as a timeline (`Timeline`); empty lists say why
   and what to do (`Empty`).
 New screens use these pieces instead of their own colours or sizes.

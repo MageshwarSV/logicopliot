@@ -239,6 +239,50 @@ def check_rule(rule: RuleView, sender: str, subject: str, to: list | None = None
     return True, why
 
 
+# Reply / forward markers in a rule's skip words: they say "not this rule", not "never a pre-alert" -
+# a reply can still bring a new shipment's documents (e030bb18), so they never stop the AI check.
+_REPLY_MARKS = {"RE:", "FW:", "FWD:"}
+
+
+def _has_word(word: str, text: str) -> bool:
+    """`word` in `text` as a whole word (or phrase): "MBL" is not found in "ASSEMBLY", "OOC" not in "FOOCON"."""
+    return re.search(r"(?<![A-Z0-9])" + re.escape(word) + r"(?![A-Z0-9])", text) is not None
+
+
+def ignored(ignore_list: list | None, sender: str, subject: str) -> str | None:
+    """Why this mail is on the mailbox's ignore list ("subject has ..." / "sender ..."), or None.
+    Entries with "@" are senders (part of the From address); the rest are subject words, matched as whole
+    words, ignoring case and extra spaces. Reads the subject and sender only - nothing is downloaded."""
+    s, frm = _norm(subject), (sender or "").strip().lower()
+    for raw in ignore_list or []:
+        e = (raw or "").strip()
+        if not e:
+            continue
+        if "@" in e:
+            if e.lower() in frm:
+                return f"sender {e.lower()}"
+        elif _has_word(_norm(e), s):
+            return f'subject has "{_norm(e)}"'
+    return None
+
+
+def refused_by_skip_word(rules: list[RuleView], sender: str, subject: str) -> str | None:
+    """A rule of this mailbox that would take mail from this sender refused this one for a skip word
+    ("never if") a person wrote - "ARRIVAL", "LANDING" ... Then the AI check is not asked: a person already
+    said no to such mail (21 Dec 2026: the AI forwarded Expeditors arrival alerts the rules had skipped).
+    Reply markers (RE: / FW:) never count. Returns "<rule>: <word>" or None."""
+    s, frm = _norm(subject), (sender or "").lower()
+    for r in rules:
+        if any(b in frm for b in r.senders_blocked):
+            continue
+        if r.senders_allowed and not any(a in frm for a in r.senders_allowed):
+            continue
+        for w in r.never_if:
+            if w not in _REPLY_MARKS and _has_word(w, s):
+                return f'{r.name}: "{w}"'
+    return None
+
+
 def first_match(rules: list[RuleView], sender: str, subject: str, own_addresses: set[str],
                 to: list | None = None, full=None) -> tuple[RuleView | None, str]:
     """The first rule (already in priority order) that matches - or None and the closest reason."""
@@ -671,6 +715,17 @@ def check_source(db: Session, source, *, connect=None, connect_dest=None) -> dic
                 source.last_uid = uid
                 continue
             counts["looked"] += 1
+            why_ignored = ignored(getattr(source, "ignore_list", None), h["sender"], h["subject"])
+            if why_ignored:
+                # on the ignore list: not downloaded, not shown to the AI, never sent on
+                db.add(MailIntakeLog(tenant_id=source.tenant_id, source_id=source.id, message_id=mid, uid=uid,
+                                     sender=h["sender"][:320], subject=h["subject"][:500], created_at=_now(),
+                                     decision="skipped", reason=f"ignore list: {why_ignored}"[:2000]))
+                counts["skipped"] += 1
+                counts["ignored"] = counts.get("ignored", 0) + 1
+                source.last_uid = uid
+                db.commit()
+                continue
             cache: dict = {}
 
             def full(_uid=uid, _c=cache):
@@ -722,8 +777,12 @@ def check_source(db: Session, source, *, connect=None, connect_dest=None) -> dic
                 log.flag = sc.FLAG_WOULD_HOLD
                 log.reason = (log.reason + f" | shipment check (Watch) would hold it: {held}")[:2000]
             ai_forward = None
-            if rule is None and ai_left > 0 and not answers and sc.outside(h["sender"], source.email, own) \
-                    and not (nums and known.find(nums)):
+            skip_word = refused_by_skip_word(approved, h["sender"], h["subject"]) \
+                if rule is None and ai_left > 0 else None
+            if skip_word:
+                log.reason = (log.reason + f" | AI check not asked: a skip word of {skip_word}")[:2000]
+            if rule is None and ai_left > 0 and not answers and not skip_word \
+                    and sc.outside(h["sender"], source.email, own) and not (nums and known.find(nums)):
                 parts = full()
                 files = mail_ai.documents(parts)
                 if files:
@@ -972,6 +1031,9 @@ def test_source(db: Session, source, days: int = 30, *, connect=None) -> dict:
                         _c["parts"] = None
                 return _c["parts"]
 
+            if ignored(getattr(source, "ignore_list", None), h["sender"], h["subject"]):
+                result["ignored"] = result.get("ignored", 0) + 1
+                continue
             rule, why = first_match(rules, h["sender"], h["subject"], own, h.get("to"), full)
             if rule:
                 result["would_forward"] += 1

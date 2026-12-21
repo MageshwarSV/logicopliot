@@ -7,6 +7,8 @@ AI check - one switch per customer mailbox: off (default) / watch / on.
     * is not a reply in a thread already sent on,
     * names no shipment number Cargora already has (a job, or a mail forwarded), and
     * carries real documents (pdf / Excel / Word / zip - a pre-alert without documents makes no job anyway).
+  Never about a mail on the mailbox's ignore list (not even downloaded), nor about one a rule for that sender
+  refused for a skip word (ARRIVAL, LANDING ...) - a person already said no (mail_intake.refused_by_skip_word).
   It reads the sender, the subject, To / Cc, the attachment NAMES and the start of the body - never the documents
   - and answers: new pre-alert yes / no / unsure, with a reason in a few words. The answer is kept on the log row.
   On (and the mailbox On): a yes is forwarded to the mailbox's one Cargora mailbox. Watch: only logged.
@@ -79,8 +81,11 @@ def destination(db: Session, source) -> object | None:
 _SYSTEM = (
     "You sort the mail of a customs broker / freight forwarder's shared mailbox. Decide if ONE mail is a NEW "
     "pre-alert: an agent, airline, courier, forwarder or shipper telling the broker about a shipment that is coming "
-    "(or has arrived) and sending its shipping documents - air waybill / house AWB / bill of lading, commercial "
-    "invoice, packing list - so the broker can open a job for it.\n"
+    "and sending its shipping documents - the commercial invoice (with the air waybill / house AWB / bill of "
+    "lading, packing list) - so the broker can open a job for it. A job cannot be made without the invoice.\n"
+    "Answer \"no\" for an arrival alert / arrival notice, a landing or \"arriving tomorrow\" list, a cargo or "
+    "tracking status, or a mail that sends only the air waybill / bill of lading - unless the attachment names "
+    "clearly show a commercial invoice too.\n"
     "Answer \"no\" for everything else: replies and questions about a job already open, checklists or drafts for "
     "approval, OOC / BOE / out-of-charge copies, duty or payment mails, the broker's own invoices, delivery or "
     "tracking updates, rate quotes, marketing, newsletters, automatic replies.\n"

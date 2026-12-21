@@ -38,6 +38,7 @@ CLASSIFY_PREVIEW_ROWS = 60
 
 REASON_IGNORED = "on the ignore list"
 REASON_NOT_A_DOCUMENT = "not recognised as a customs document"
+PARKED_SHEET_PAGES = 1     # a sheet parked in Unclassified (or on the ignore list) is billed 1 page
 
 
 def is_sheet_mode(group) -> bool:
@@ -144,10 +145,14 @@ def intake_excel_files(db, job, group, files: list[tuple[str, bytes]], cand_slot
         parked: list[dict] = []
         if is_ignored(name, patterns):
             parked = [{"name": s.name, "rows": s.data_rows, "reason": REASON_IGNORED} for s in sheets]
-            out.billable_pages += len(sheets)                       # 1 page per sheet
+            out.billable_pages += PARKED_SHEET_PAGES * len(sheets)   # 1 page per sheet
         else:
             for sheet in sheets:
-                out.billable_pages += sheet.billable_pages
+                # Billing (21 Dec 2026): a sheet placed in a slot is billed by its rows (20 rows = 1 page);
+                # a sheet parked in Unclassified - not a customs document, the PDF version used, ... - is
+                # billed 1 page, as an ignore-list file is. DSR templates carry a 5,000-row "DataSource"
+                # dropdown sheet that was billed 250 pages each (JOB-84624C: 1,077 pages).
+                out.billable_pages += PARKED_SHEET_PAGES
                 label = f"{name} - {sheet.name}"
                 try:
                     claims = classify(label, sheet_text(sheet, CLASSIFY_PREVIEW_ROWS), None, cand_slots)
@@ -170,6 +175,7 @@ def intake_excel_files(db, job, group, files: list[tuple[str, bytes]], cand_slot
                                    "reason": f"PDF version used: {number}",
                                    "suggested_key": key})
                     continue
+                out.billable_pages += sheet.billable_pages - PARKED_SHEET_PAGES    # placed: by its rows
                 jd = slots[key]
                 if jd.file_path:
                     jd = JobDocument(tenant_id=job.tenant_id, job_id=job.id, template_document_id=key,

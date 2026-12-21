@@ -63,6 +63,10 @@ class MailIntakeSource(Base, UUIDPrimaryKeyMixin, TimestampMixin):
     # documents, about a shipment Cargora has not seen): new pre-alert yes / no / unsure. On (and the mailbox On)
     # forwards a yes; Watch only logs the answer.
     ai_check: Mapped[str] = mapped_column(String(10), nullable=False, default="off", server_default="off")
+    # Ignore list (21 Dec 2026): subject words, or senders (an entry with "@"), that this mailbox never sends on -
+    # checked first, on the subject and sender only, before the rules and the AI check: such a mail is not
+    # downloaded, not shown to the AI and makes no job (Expeditors "Arrival-Alert", DHL "Tomorrow Landing").
+    ignore_list: Mapped[list] = mapped_column(JSON, nullable=False, default=list, server_default="[]")
     # Where reading got to: the IMAP UID of the last mail looked at, and the folder's UIDVALIDITY
     # (if that changes the UIDs mean something else, so reading starts again from the newest mail).
     last_uid: Mapped[int | None] = mapped_column(Integer, nullable=True)
