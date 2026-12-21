@@ -1,17 +1,19 @@
-// Sales > Today: my follow-ups that are late and due today (then upcoming), each with one-tap Call /
-// WhatsApp and Done (what was discussed + the next step). The same lists as the website's Follow-ups.
+// Sales > Today (2026-12-22, redesign spec section 2): what to do now. Three counters (Due now / Meetings /
+// Going cold - tap to jump), the one lead to call first and why, the rest due today best-to-call first,
+// hot / warm leads going cold, and today's meetings with a map. All from GET /sales/today.
 import { router } from "expo-router";
-import { useState } from "react";
+import { useRef } from "react";
 import { Linking, Pressable, RefreshControl, ScrollView, Text, View } from "react-native";
 
 import { BUILD_LABEL } from "../../lib/api";
 import { useAuth } from "../../lib/auth";
-import { STEP_ICON, STEP_LABEL, callLead, whatsapp, type FollowUp, type FollowUpList } from "../../lib/sales";
-import { Band, agoOrIn, openLead } from "../../lib/salesUi";
-import { Button, Card, Empty, ErrorLine, Icon, Section, T, s, useColors, when } from "../../lib/ui";
+import { usePortalColour } from "../../lib/portalColour";
+import { callLead, openMap, whatsapp, type DueLead, type Lead, type Meeting, type TodayData } from "../../lib/sales";
+import { Band, ErpBadge, WhyTags, nextLine, openLead } from "../../lib/salesUi";
+import { Button, Card, Empty, ErrorLine, Icon, type IconName, Section, T, s, useColors } from "../../lib/ui";
 import { useLoad } from "../../lib/useLoad";
 
-type View_ = "due" | "upcoming";
+type Part = "due" | "meetings" | "cold";
 
 function greeting(): string {
   const h = Number(new Date().toLocaleString("en-IN", { timeZone: "Asia/Kolkata", hour: "numeric", hour12: false }));
@@ -21,30 +23,75 @@ function firstName(email: string): string {
   const n = (email.split("@")[0] || "").split(/[.+_-]/)[0];
   return n ? n[0].toUpperCase() + n.slice(1) : "";
 }
+const timeOf = (iso: string) =>
+  new Date(iso).toLocaleTimeString("en-IN", { timeZone: "Asia/Kolkata", hour: "numeric", minute: "2-digit" });
+const doneFor = (l: Lead) => router.push(`/sales/log/${l.id}${l.next_followup ? `?fu=${l.next_followup.id}` : ""}`);
 
-function FollowUpCard({ f }: { f: FollowUp }) {
+/** The single most important lead now: big, with the reason it is first. */
+function CallFirst({ l }: { l: DueLead }) {
   const c = useColors();
-  const late = new Date(f.due_at).getTime() < Date.now();
+  const portal = usePortalColour();
   return (
-    <Card tone={late ? "amber" : undefined} onPress={() => openLead(f.lead_id)}>
-      <View style={[s.row, { justifyContent: "space-between" }]}>
-        <View style={s.row}>
-          <Icon name={STEP_ICON[f.step] ?? "call"} size={16} color={late ? c.amber : c.brand} />
-          <Text style={{ color: late ? c.amber : c.brand, fontSize: T.caption, fontWeight: "700" }}>
-            {STEP_LABEL[f.step] ?? f.kind} · {late ? `late, ${agoOrIn(f.due_at)}` : when(f.due_at)}
-          </Text>
+    <Pressable onPress={() => openLead(l.id)} style={({ pressed }) => ({ opacity: pressed ? 0.9 : 1 })}>
+      <View style={{ backgroundColor: c.card, borderRadius: 24, padding: 24, marginTop: 16, borderWidth: 2, borderColor: portal,
+        shadowColor: c.shadow, shadowOpacity: 0.12, shadowRadius: 16, shadowOffset: { width: 0, height: 8 }, elevation: 4 }}>
+        <View style={[s.row, { justifyContent: "space-between" }]}>
+          <View style={s.row}>
+            <Icon name="flash" size={16} color={c.brand} />
+            <Text style={{ color: c.brand, fontSize: T.caption, fontWeight: "700" }}>CALL FIRST</Text>
+          </View>
+          <ErpBadge erp={l.erp} fit={l.erp_fit} />
+        </View>
+        <Text style={{ color: c.text, fontSize: T.display, fontWeight: "700", marginTop: 12 }} numberOfLines={2}>{l.company}</Text>
+        {l.contact_name ? <Text style={{ color: c.sub, fontSize: T.body, marginTop: 4 }}>{[l.contact_name, l.contact_role].filter(Boolean).join(", ")}</Text> : null}
+        <Text style={{ color: c.text, fontSize: T.body, fontWeight: "700", marginTop: 12 }}>{nextLine(l.next_step_type, l.next_step_at)}</Text>
+        {l.last_note ? <Text style={{ color: c.sub, fontSize: T.body, marginTop: 4 }} numberOfLines={3}>"{l.last_note}"</Text> : null}
+        <WhyTags why={l.why} />
+        <View style={[s.row, { marginTop: 16 }]}>
+          <Button icon="call" label="Call" onPress={() => callLead(l.id, l.phone, l.next_followup?.id)} disabled={!l.phone} />
+          <Button kind="secondary" icon="logo-whatsapp" label="WhatsApp" onPress={() => whatsapp(l.phone)} disabled={!l.phone} />
+          <Button kind="secondary" icon="checkmark" label="Done" onPress={() => doneFor(l)} />
         </View>
       </View>
-      <Text style={{ color: c.text, fontSize: T.title, fontWeight: "700", marginTop: 8 }} numberOfLines={2}>{f.company}</Text>
-      {(f.contact_name || f.note) ? (
-        <Text style={{ color: c.sub, fontSize: T.body, marginTop: 4 }} numberOfLines={2}>
-          {[f.contact_name, f.note].filter(Boolean).join(" · ")}
-        </Text>
-      ) : null}
+    </Pressable>
+  );
+}
+
+/** One row of the due list / going cold: company, ERP, next step, why; Call, WhatsApp, Done. */
+function LeadRow({ l, line, late }: { l: Lead; line: string; late?: boolean }) {
+  const c = useColors();
+  return (
+    <Card onPress={() => openLead(l.id)} tone={late ? "amber" : undefined}>
+      <View style={[s.row, { justifyContent: "space-between", alignItems: "flex-start" }]}>
+        <Text style={{ color: c.text, fontSize: T.title, fontWeight: "700", flex: 1 }} numberOfLines={2}>{l.company}</Text>
+        <ErpBadge erp={l.erp} fit={l.erp_fit} />
+      </View>
+      <Text style={{ color: late ? c.amber : c.sub, fontSize: T.caption, fontWeight: "700", marginTop: 4 }}>{line}</Text>
+      <WhyTags why={l.why} />
       <View style={[s.row, { marginTop: 12 }]}>
-        <Button kind="secondary" icon="call" label="Call" onPress={() => callLead(f.lead_id, f.phone ?? "", f.id)} disabled={!f.phone} />
-        <Button kind="secondary" icon="logo-whatsapp" label="WhatsApp" onPress={() => whatsapp(f.phone ?? "")} disabled={!f.phone} />
-        <Button icon="checkmark" label="Done" onPress={() => router.push(`/sales/log/${f.lead_id}?fu=${f.id}`)} />
+        <Button kind="secondary" icon="call" label="Call" onPress={() => callLead(l.id, l.phone, l.next_followup?.id)} disabled={!l.phone} />
+        <Button kind="secondary" icon="logo-whatsapp" label="WhatsApp" onPress={() => whatsapp(l.phone)} disabled={!l.phone} />
+        <Button kind="secondary" icon="checkmark" label="Done" onPress={() => doneFor(l)} />
+      </View>
+    </Card>
+  );
+}
+
+function MeetingRow({ m }: { m: Meeting }) {
+  const c = useColors();
+  return (
+    <Card onPress={() => openLead(m.lead_id)}>
+      <View style={[s.row, { justifyContent: "space-between" }]}>
+        <Text style={{ color: c.brand, fontSize: T.title, fontWeight: "700" }}>{timeOf(m.at)} · {m.what}</Text>
+        <ErpBadge erp={m.erp} fit={m.erp_fit} />
+      </View>
+      <Text style={{ color: c.text, fontSize: T.title, fontWeight: "700", marginTop: 8 }} numberOfLines={2}>{m.company}</Text>
+      <Text style={{ color: c.sub, fontSize: T.body, marginTop: 4 }} numberOfLines={2}>
+        {[m.contact_name, m.place].filter(Boolean).join(" · ") || "No place given"}
+      </Text>
+      <View style={[s.row, { marginTop: 12 }]}>
+        <Button kind="secondary" icon="map" label="Map" onPress={() => openMap(m.place || m.company)} />
+        <Button kind="secondary" icon="call" label="Call" onPress={() => callLead(m.lead_id, m.phone, m.followup_id ?? undefined)} disabled={!m.phone} />
       </View>
     </Card>
   );
@@ -53,32 +100,34 @@ function FollowUpCard({ f }: { f: FollowUp }) {
 export default function Today() {
   const c = useColors();
   const { email, pushProblem, pushDenied, retryPush, signOut } = useAuth();
-  const [tab, setTab] = useState<View_>("due");
-  const late = useLoad<FollowUpList>("/sales/followups?view=overdue&owner=me");
-  const today = useLoad<FollowUpList>("/sales/followups?view=today&owner=me");
-  const later = useLoad<FollowUpList>("/sales/followups?view=upcoming&owner=me");
-  const counts = today.data?.counts ?? late.data?.counts;
-  const lateN = counts?.overdue ?? 0, todayN = counts?.today ?? 0, laterN = counts?.upcoming ?? 0;
-  const reload = () => { late.reload(); today.reload(); later.reload(); };
-  const error = late.error || today.error || later.error;
+  const { data, error, refreshing, reload } = useLoad<TodayData>("/sales/today");
+  const scroll = useRef<ScrollView>(null);
+  const at = useRef<Record<Part, number>>({ due: 0, meetings: 0, cold: 0 });
+  const mark = (p: Part) => (e: { nativeEvent: { layout: { y: number } } }) => { at.current[p] = e.nativeEvent.layout.y; };
+  // the sections sit in the padded column that starts under the band (~170 px)
+  const jump = (p: Part) => scroll.current?.scrollTo({ y: Math.max(at.current[p] + 120, 0), animated: true });
+  const n = data?.counts;
+  const rest = (data?.due ?? []).slice(1);
 
-  const Tile = ({ k, n, label, tone }: { k: View_; n: number; label: string; tone?: "amber" }) => (
-    <Pressable onPress={() => setTab(k)} style={({ pressed }) => ({ flex: 1, backgroundColor: c.card, borderRadius: 16, padding: 16,
-      borderWidth: 2, borderColor: tab === k ? c.brand : c.line, opacity: pressed ? 0.85 : 1,
+  const Tile = ({ p, value, label, icon, tone }: { p: Part; value?: number; label: string; icon: IconName; tone?: "amber" | "blue" }) => (
+    <Pressable onPress={() => jump(p)} style={({ pressed }) => ({ flex: 1, backgroundColor: c.card, borderRadius: 16, padding: 16,
+      borderWidth: 1, borderColor: c.line, opacity: pressed ? 0.85 : 1,
       shadowColor: c.shadow, shadowOpacity: 0.08, shadowRadius: 12, shadowOffset: { width: 0, height: 4 }, elevation: 2 })}>
-      <Text style={{ color: tone ? c[tone] : c.text, fontSize: T.display, fontWeight: "700" }}>{n}</Text>
-      <Text style={{ color: c.sub, fontSize: T.caption }}>{label}</Text>
+      <Icon name={icon} size={16} color={tone && value ? c[tone] : c.brand} />
+      <Text style={{ color: tone && value ? c[tone] : c.text, fontSize: T.display, fontWeight: "700", marginTop: 4 }}>{value ?? "–"}</Text>
+      <Text style={{ color: c.sub, fontSize: T.caption }} numberOfLines={1}>{label}</Text>
     </Pressable>
   );
 
   return (
-    <ScrollView style={{ backgroundColor: c.bg }} contentContainerStyle={{ paddingBottom: 32 }}
-      refreshControl={<RefreshControl refreshing={late.refreshing || today.refreshing} onRefresh={reload} tintColor="#FFFFFF" />}>
-      <Band hello={`${greeting()}${firstName(email) ? `, ${firstName(email)}` : ""}`} title="Sales" />
+    <ScrollView ref={scroll} style={{ backgroundColor: c.bg }} contentContainerStyle={{ paddingBottom: 32 }}
+      refreshControl={<RefreshControl refreshing={refreshing} onRefresh={reload} tintColor="#FFFFFF" />}>
+      <Band hello={`${greeting()}${firstName(email) ? `, ${firstName(email)}` : ""}`} title="Today" />
       <View style={{ paddingHorizontal: 16, marginTop: -32 }}>
-        <View style={[s.row, { gap: 12, alignItems: "stretch" }]}>
-          <Tile k="due" n={lateN + todayN} label={lateN ? `due now · ${lateN} late` : "due today"} tone={lateN ? "amber" : undefined} />
-          <Tile k="upcoming" n={laterN} label="coming up" />
+        <View style={[s.row, { gap: 8, alignItems: "stretch" }]}>
+          <Tile p="due" value={n?.due} label="Due now" icon="call" />
+          <Tile p="meetings" value={n?.meetings} label="Meetings" icon="people" />
+          <Tile p="cold" value={n?.cold} label="Going cold" icon="snow" tone="blue" />
         </View>
         <ErrorLine text={error} />
         {pushProblem ? (
@@ -92,23 +141,31 @@ export default function Today() {
           </Card>
         ) : null}
 
-        {tab === "due" ? (
-          <>
-            {(late.data?.followups.length ?? 0) > 0 && <Section title="Late" />}
-            {late.data?.followups.map((f) => <FollowUpCard key={f.id} f={f} />)}
-            <Section title="Today" />
-            {today.data?.followups.map((f) => <FollowUpCard key={f.id} f={f} />)}
-            {today.data && late.data && !today.data.followups.length && !late.data.followups.length && (
-              <Empty text="Nothing due today" hint="Add a lead, or log a call - the next follow-up shows here on its day." />
-            )}
-          </>
-        ) : (
-          <>
-            <Section title="Coming up" />
-            {later.data?.followups.slice(0, 50).map((f) => <FollowUpCard key={f.id} f={f} />)}
-            {later.data && !later.data.followups.length && <Empty icon="calendar-outline" text="Nothing planned yet" />}
-          </>
-        )}
+        {data?.call_first ? <CallFirst l={data.call_first} /> : null}
+
+        <View onLayout={mark("due")}>
+          {rest.length ? <Section title={`Due now · ${rest.length} more`} /> : null}
+          {rest.map((l) => (
+            <LeadRow key={l.id} l={l} line={nextLine(l.next_step_type, l.next_step_at)}
+              late={!!l.next_step_at && new Date(l.next_step_at).getTime() < Date.now()} />
+          ))}
+          {data && !data.due.length && (
+            <Empty text="Nothing due now" hint="Every lead's next step shows here on its day. Add a lead with ＋." />
+          )}
+        </View>
+
+        <View onLayout={mark("cold")}>
+          {data?.cold.length ? <Section title={`Going cold${n && n.cold > data.cold.length ? ` · best ${data.cold.length} of ${n.cold}` : ""}`} /> : null}
+          {data?.cold.map((l) => (
+            <LeadRow key={l.id} l={l} line={l.cold_days != null ? `Last spoke ${l.cold_days} days ago` : "Never spoken to"} />
+          ))}
+        </View>
+
+        <View onLayout={mark("meetings")}>
+          <Section title="Meetings today" />
+          {data?.meetings.map((m) => <MeetingRow key={`${m.lead_id}-${m.at}`} m={m} />)}
+          {data && !data.meetings.length && <Empty icon="calendar-outline" text="No meetings today" />}
+        </View>
 
         <View style={[s.row, { marginTop: 24 }]}>
           <Button kind="secondary" icon="log-out-outline" label="Log out" onPress={signOut} />

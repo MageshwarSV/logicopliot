@@ -59,12 +59,26 @@ export type FollowUp = {
 export type Lead = {
   id: string; company: string; city: string; area: string; address: string; phone: string; alt_phone: string;
   email: string; website: string; contact_name: string; contact_role: string; stage: Stage; owner_name: string;
-  erp: string; erp_fit: ErpFit; streams: string[]; interest: string; notes: string; next_followup: FollowUp | null; no_followup_reason: string;
+  erp: string; erp_fit: ErpFit; streams: string[]; notes: string; next_followup: FollowUp | null; no_followup_reason: string;
   next_step_type: NextStep | ""; next_step_at: string | null; last_contact_at: string | null; no_answer_count: number;
+  score: number; why: string[]; interest: "" | "hot" | "warm" | "cold"; source: string; referred_by: string;
+  jobs_month: number | null; data_entry_staff: number | null;
   created_at: string; updated_at: string;
 };
 export type Activity = { id: string; kind: string; outcome: string; note: string; by: string; at: string };
 export type LeadFull = Lead & { activities: Activity[]; followups: FollowUp[] };
+/** GET /sales/today: due now (best to call first), meetings today, hot / warm leads going cold. */
+export type DueLead = Lead & { last_note: string };
+export type Meeting = {
+  lead_id: string; company: string; at: string; place: string; what: string; contact_name: string; phone: string;
+  erp: string; erp_fit: ErpFit; followup_id: string | null;
+};
+export type TodayData = {
+  call_first: DueLead | null; due: DueLead[]; meetings: Meeting[]; cold: (Lead & { cold_days: number | null })[];
+  counts: { due: number; meetings: number; cold: number };
+};
+export const INTEREST_LABEL = { hot: "Hot", warm: "Warm", cold: "Cold" } as const;
+export const INTEREST_TONE = { hot: "red", warm: "amber", cold: "blue" } as const;
 export type FollowUpList = { followups: FollowUp[]; counts: Record<"today" | "overdue" | "upcoming", number> };
 export type LeadList = { leads: Lead[]; total: number; stages: Record<Stage, number>; fits: Record<ErpFit, number> };
 export type CardFields = {
@@ -92,6 +106,10 @@ export function takeEndedCall(): (Pending & { secs: number }) | null {
   if (!p) return null;
   const secs = Math.round((Date.now() - p.at) / 1000);
   return secs >= 8 && secs < 3 * 3600 ? { ...p, secs } : null;
+}
+/** Google Maps for a place (the address, or the company name and city). */
+export function openMap(place: string) {
+  if (place.trim()) Linking.openURL(`https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(place.trim())}`).catch(() => undefined);
 }
 /** WhatsApp chat with the number (India: 91 in front of a 10-digit mobile). */
 export function whatsapp(phone: string) {

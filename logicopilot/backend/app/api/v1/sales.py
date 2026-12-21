@@ -37,7 +37,7 @@ from zoneinfo import ZoneInfo
 
 from fastapi import APIRouter, BackgroundTasks, Depends, File, HTTPException, UploadFile
 from pydantic import BaseModel
-from sqlalchemy import func, or_
+from sqlalchemy import and_, func, or_
 from sqlalchemy.orm import Session, sessionmaker
 
 from app.core.deps import get_db, require_role
@@ -101,18 +101,46 @@ def monthly_value(lead: SalesLead) -> float:
     return round(jobs_total(lead) * PAGES_PER_JOB * PRICE_PER_PAGE, 2)
 
 
+SCORE_FIT = {"ready": (40, "ERP ready"), "coming": (20, "ERP coming"), "unknown": (10, "Ask the ERP")}
+SCORE_INTEREST = {"hot": (25, "Hot"), "warm": (10, "Warm")}
+SCORE_STAGE = {"decision_pending": (20, "Decision"), "demo_scheduled": (15, "Demo"), "discussion": (5, "")}
+SCORED_OUT = ("lost", "won", "on_hold")
+
+
+def call_score(lead: SalesLead, now: datetime | None = None) -> tuple[int, list[str]]:
+    """"Best to call" (2026-12-22, Sales app spec section 7), 0-100, and why - the tags the app shows.
+    ERP fit ready 40 / coming 20 / unknown 10; interest hot 25 / warm 10; stage decision 20 / demo 15 /
+    discussion 5; next step due today or late 15 (only with `now`); 100+ jobs a month or 10+ data-entry
+    staff 10; referral 5; 3+ calls with no answer -10. Won / lost / on hold / do-not-call: 0."""
+    if lead.stage in SCORED_OUT or lead.do_not_call:
+        return 0, []
+    pts, why = 0, []
+    for table, k in ((SCORE_FIT, lead.erp_fit or "unknown"), (SCORE_INTEREST, lead.interest), (SCORE_STAGE, lead.stage)):
+        p, tag = table.get(k, (0, ""))
+        pts += p
+        if tag:
+            why.append(tag)
+    if now is not None and lead.next_action_at is not None:
+        _, end = _day_bounds(now)
+        due = _aware(lead.next_action_at)
+        if due < end:
+            pts += 15
+            why.append("Late" if due < _day_bounds(now)[0] else "Due today")
+    if jobs_total(lead) >= 100 or (lead.data_entry_staff or 0) >= 10:
+        pts += 10
+        why.append("100+ jobs" if jobs_total(lead) >= 100 else "10+ staff")
+    if lead.source == "reference" or (lead.referred_by or "").strip():
+        pts += 5
+        why.append("Referral")
+    if (lead.no_answer_count or 0) >= 3:
+        pts -= 10
+        why.append(f"{lead.no_answer_count} no answers")
+    return max(0, min(pts, 100)), why
+
+
 def score(lead: SalesLead) -> int:
-    """Who to call first: volume (up to 50), Live IMPEX / Softlink (20 - our robot already works
-    there), Air Import (10 - our templates fit), interest (hot 20 / warm 10). Lost / do-not-call = 0."""
-    if lead.stage == "lost" or lead.do_not_call:
-        return 0
-    s = min(jobs_total(lead) // 10, 50)
-    if re.search(r"impex|softlink", lead.erp or "", re.I):
-        s += 20
-    if (lead.streams or {}).get("Air Import"):
-        s += 10
-    s += {"hot": 20, "warm": 10}.get(lead.interest, 0)
-    return s
+    """The stored score (website sorting): call_score without the due-today part, which changes by the hour."""
+    return call_score(lead)[0]
 
 
 def _aware(d: datetime) -> datetime:
@@ -322,6 +350,7 @@ def lead_out(lead: SalesLead, nxt: SalesFollowUp | None = None) -> dict:
         "next_step_type": lead.next_step_type or "", "next_step_at": _iso(lead.next_action_at),
         "last_contact_at": _iso(lead.last_contact_at), "no_answer_count": lead.no_answer_count or 0,
         "next_followup": followup_out(nxt) if nxt else None, "monthly_value": monthly_value(lead),
+        **dict(zip(("score", "why"), call_score(lead, datetime.now(timezone.utc)))),
         "created_by_name": lead.created_by_name, "updated_by_name": lead.updated_by_name,
         "created_at": _iso(lead.created_at), "updated_at": _iso(lead.updated_at),
     }
@@ -1259,6 +1288,83 @@ def list_followups(view: str = "today", owner: str = "", db: Session = Depends(g
     rows = [f for f in rows if f.lead_id in leads and (_visible(leads[f.lead_id], ctx) or f.owner_id == ctx.user.id)]
     return {"followups": [followup_out(f, leads[f.lead_id]) for f in rows],
             "counts": {k: (v.count() if k != "completed" else None) for k, v in views.items()}}
+
+
+COLD_DAYS = 14                           # a hot / warm lead with no contact this long is "going cold"
+MEETING_STEPS = ("meeting", "demo")
+TALK_KINDS = ("call", "meeting", "whatsapp", "email", "note")
+
+
+def _mine(q, ctx: Ctx):
+    """My leads for the phone's Today: my own and unassigned ones (a manager / admin too - not the whole team)."""
+    return q.filter(or_(SalesLead.owner_id == ctx.user.id, SalesLead.owner_id.is_(None)))
+
+
+@router.get("/today")
+def today(db: Session = Depends(get_db), ctx: Ctx = Depends(_ctx)) -> dict:
+    """The phone app's Today (2026-12-22): calls due now (late + today, one per lead, best to call first -
+    call_score), meetings / demos today (booked demos and meeting follow-ups), and hot / warm leads going
+    cold (no contact in COLD_DAYS days, the best 5 + how many). call_first = the top of the due list, with
+    the last thing said on the lead (last_note) - why it is first."""
+    now = datetime.now(timezone.utc)
+    start, end = _day_bounds(now)
+    fus = (db.query(SalesFollowUp)
+           .filter(SalesFollowUp.status == "open", SalesFollowUp.due_at < end,
+                   or_(SalesFollowUp.owner_id == ctx.user.id, SalesFollowUp.owner_id.is_(None)))
+           .order_by(SalesFollowUp.due_at).limit(800).all())
+    appts = (db.query(SalesAppointment)
+             .filter(SalesAppointment.status == "planned", SalesAppointment.at >= start, SalesAppointment.at < end,
+                     or_(SalesAppointment.with_id == ctx.user.id, SalesAppointment.with_id.is_(None)))
+             .order_by(SalesAppointment.at).all())
+    ids = {f.lead_id for f in fus} | {a.lead_id for a in appts}
+    leads = {l.id: l for l in db.query(SalesLead).filter(SalesLead.id.in_(ids)).all()} if ids else {}
+    first: dict[str, SalesFollowUp] = {}
+    for f in fus:
+        l = leads.get(f.lead_id)
+        if l is not None and l.stage in OPEN_STAGES and (_visible(l, ctx) or f.owner_id == ctx.user.id):
+            first.setdefault(l.id, f)
+    meetings, met = [], set()
+    for a in appts:
+        l = leads.get(a.lead_id)
+        if l is not None and l.stage in OPEN_STAGES:
+            met.add(l.id)
+            meetings.append({"lead_id": l.id, "company": l.company, "at": _iso(a.at), "place": a.place or l.address,
+                             "what": "Demo", "contact_name": l.contact_name, "phone": l.phone, "erp": l.erp,
+                             "erp_fit": l.erp_fit or "unknown", "followup_id": None})
+    due = []
+    for lid, f in first.items():
+        step = f.step or KIND_STEP.get(f.kind, "call")
+        if step in MEETING_STEPS and _aware(f.due_at) >= start:
+            if lid not in met:
+                l = leads[lid]
+                meetings.append({"lead_id": lid, "company": l.company, "at": _iso(f.due_at), "place": l.address,
+                                 "what": STEP_LABEL.get(step, "Meeting"), "contact_name": l.contact_name, "phone": l.phone,
+                                 "erp": l.erp, "erp_fit": l.erp_fit or "unknown", "followup_id": f.id})
+            continue
+        due.append(lid)
+    meetings.sort(key=lambda m: m["at"] or "")
+    notes: dict[str, str] = {}
+    if due:
+        for a in (db.query(SalesActivity).filter(SalesActivity.lead_id.in_(due), SalesActivity.kind.in_(TALK_KINDS),
+                                                 SalesActivity.note != "")
+                  .order_by(SalesActivity.created_at.desc()).all()):
+            notes.setdefault(a.lead_id, a.note[:160])
+    rows = [{**lead_out(leads[lid], first[lid]), "last_note": notes.get(lid, "")} for lid in due]
+    rows.sort(key=lambda r: (-r["score"], r["next_followup"]["due_at"] or ""))
+    cutoff = now - timedelta(days=COLD_DAYS)
+    cold_q = (_mine(_scoped(db.query(SalesLead), ctx), ctx)
+              .filter(SalesLead.stage.in_([st for st in OPEN_STAGES if st != "on_hold"]),
+                      SalesLead.interest.in_(("hot", "warm")), SalesLead.do_not_call.is_(False),
+                      or_(SalesLead.last_contact_at < cutoff,
+                          and_(SalesLead.last_contact_at.is_(None), SalesLead.created_at < cutoff))))
+    cold = cold_q.all()
+    cold_out = []
+    for l in cold:
+        since = _aware(l.last_contact_at) if l.last_contact_at else None
+        cold_out.append({**lead_out(l), "cold_days": (now - since).days if since else None})
+    cold_out.sort(key=lambda r: -r["score"])
+    return {"call_first": rows[0] if rows else None, "due": rows, "meetings": meetings, "cold": cold_out[:5],
+            "counts": {"due": len(rows), "meetings": len(meetings), "cold": len(cold_out)}}
 
 
 class FollowUpPatch(BaseModel):

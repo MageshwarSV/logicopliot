@@ -227,3 +227,25 @@ export function useAfterCall() {
     return () => sub.remove();
   }, []);
 }
+
+/** Why a lead is high on "Best to call" - small tags (from the server's score). */
+export function WhyTags({ why }: { why: string[] }) {
+  const c = useColors();
+  if (!why.length) return null;
+  return (
+    <View style={[s.row, { flexWrap: "wrap", gap: 4, marginTop: 8 }]}>
+      {why.map((w) => (
+        <View key={w} style={{ backgroundColor: c.brandSoft, borderRadius: 8, paddingHorizontal: 8, paddingVertical: 2 }}>
+          <Text style={{ color: c.brand, fontSize: T.caption, fontWeight: "700" }}>{w}</Text>
+        </View>
+      ))}
+    </View>
+  );
+}
+
+/** "Call · late since 18 Dec" / "Demo · today 3:00 pm" - a lead's next step in one line. */
+export function nextLine(step: string, at: string | null | undefined): string {
+  const label = STEP_LABEL[step as NextStep] ?? "Next step";
+  if (!at) return `${label} · not planned`;
+  return new Date(at).getTime() < Date.now() ? `${label} · late, ${agoOrIn(at)}` : `${label} · ${whenText(at)}`;
+}
