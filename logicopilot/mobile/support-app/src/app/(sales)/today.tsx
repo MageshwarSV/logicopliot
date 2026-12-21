@@ -13,7 +13,7 @@ import { usePortalColour } from "../../lib/portalColour";
 import {
   callLead, isPast, openMap, whatsapp, type DemoNoResult, type DueLead, type Lead, type Meeting, type NewLead, type TodayData,
 } from "../../lib/sales";
-import { Band, DemoFeedbackSheet, ErpBadge, WhyTags, nextLine, openLead } from "../../lib/salesUi";
+import { Band, DemoFeedbackSheet, ErpBadge, WhyTags, bookDemoFor, nextLine, openLead } from "../../lib/salesUi";
 import { Button, Card, Empty, ErrorLine, Icon, type IconName, Section, T, s, useColors, when } from "../../lib/ui";
 import { useLoad } from "../../lib/useLoad";
 
@@ -231,6 +231,21 @@ export default function Today() {
 
         {data?.demo_results.length ? <Section title="Demo done? · No result yet" /> : null}
         {data?.demo_results.map((d) => <DemoNoResultCard key={d.id} d={d} onAsk={() => setAsking(d)} />)}
+
+        {data?.stuck.length ? <Section title={`Stuck in Discussion · ${data.counts.stuck}`} /> : null}
+        {data?.stuck.map((l) => (
+          <Card key={l.id} onPress={() => openLead(l.id)} tone="red">
+            <View style={[s.row, { justifyContent: "space-between", alignItems: "flex-start" }]}>
+              <Text style={{ color: c.text, fontSize: T.title, fontWeight: "700", flex: 1 }} numberOfLines={2}>{l.company}</Text>
+              <ErpBadge erp={l.erp} fit={l.erp_fit} />
+            </View>
+            <Text style={{ color: c.red, fontSize: T.caption, fontWeight: "700", marginTop: 4 }}>{l.stuck.text}</Text>
+            <View style={[s.row, { marginTop: 12 }]}>
+              <Button icon="desktop-outline" label="Book demo" onPress={() => bookDemoFor(l.id)} />
+              <Button kind="secondary" icon="call" label="Call" onPress={() => callLead(l.id, l.phone, l.next_followup?.id)} disabled={!l.phone} />
+            </View>
+          </Card>
+        ))}
 
         {data?.call_first ? <CallFirst l={data.call_first} /> : null}
 

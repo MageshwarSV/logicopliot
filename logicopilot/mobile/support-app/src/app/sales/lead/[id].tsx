@@ -29,12 +29,12 @@ const rupees = (n: number) => `₹${n.toLocaleString("en-IN")}`;
 
 export default function LeadScreen() {
   const c = useColors();
-  const { id } = useLocalSearchParams<{ id: string }>();
+  const { id, do: doNow } = useLocalSearchParams<{ id: string; do?: string }>();
   const { data: l, error, refreshing, reload } = useLoad<LeadFull>(`/sales/leads/${id}`);
   const [tab, setTab] = useState<Tab>("activity");
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState<string | null>(null);
-  const [sheet, setSheet] = useState<null | "next" | "more" | "edit" | "erp" | "demo" | "result" | "handover" | { person: Contact | null }>(null);
+  const [sheet, setSheet] = useState<null | "next" | "more" | "edit" | "erp" | "demo" | "result" | "handover" | { person: Contact | null }>(doNow === "demo" ? "demo" : null);
 
   const run = async (fn: () => Promise<unknown>, close = true) => {
     setBusy(true); setErr(null);

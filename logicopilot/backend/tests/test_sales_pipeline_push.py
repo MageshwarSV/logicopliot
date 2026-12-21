@@ -181,3 +181,26 @@ def test_week_targets_count_stage_changes_and_hint_what_to_do(client, db_session
     db_session.add(SalesTarget(user_id=u.id, demos=1))
     db_session.commit()
     assert client.get(f"{BASE}/me/week").json()["targets"]["demos"]["target"] == 1
+
+
+def test_stuck_leads_are_flagged_in_every_stage(client, db_session):
+    from app.models.sales import SalesAppointment
+    _sales(client, db_session)
+    a = client.post(f"{BASE}/leads", json={"company": "Indo Overseas", "phone": "9840000501"}).json()
+    b = client.post(f"{BASE}/leads", json={"company": "V Unit Logistics", "phone": "9840000502"}).json()
+    client.post(f"{BASE}/leads/{a['id']}/after-call", json={"result": "spoke", "next_step": "call",
+                                                           "when": (datetime.now(timezone.utc) + timedelta(days=3)).isoformat()})
+    client.post(f"{BASE}/leads/{b['id']}/after-call", json={"result": "spoke", "next_step": "demo",
+                                                           "demo": {"at": _soon(), "demo_type": "online"}})
+    la = db_session.get(SalesLead, a["id"])
+    la.stage_at = datetime.now(timezone.utc) - timedelta(days=12)
+    demo = db_session.query(SalesAppointment).filter_by(lead_id=b["id"]).one()
+    demo.at = datetime.now(timezone.utc) - timedelta(days=2)
+    db_session.commit()
+    p = {st["stage"]: st for st in client.get(f"{BASE}/pipeline").json()["stages"]}
+    assert p["discussion"]["leads"][0]["stuck"] == {"text": "12 days, no demo booked", "action": "book_demo"}
+    s = p["demo_scheduled"]["leads"][0]["stuck"]
+    assert s["action"] == "demo_result" and s["demo"]["id"] == demo.id and p["demo_scheduled"]["stuck"] == 1
+    t = client.get(f"{BASE}/today").json()
+    assert [r["company"] for r in t["stuck"]] == ["Indo Overseas"] and t["counts"]["stuck"] == 1
+    assert [d["company"] for d in t["demo_results"]] == ["V Unit Logistics"]

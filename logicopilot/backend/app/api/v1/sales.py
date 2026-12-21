@@ -1754,6 +1754,32 @@ def list_followups(view: str = "today", owner: str = "", db: Session = Depends(g
 
 PIPE_STAGES = ("new", "discussion", "demo_scheduled", "decision_pending", "implementation_pending", "on_hold", "won")
 SLOW_STAGES = ("decision_pending", "implementation_pending")     # days in stage shown; over 14 = red in the app
+SLOW_DAYS = 14
+DISCUSSION_DAYS = 7                      # 2026-12-22: in Discussion longer than this with no demo booked = stuck
+
+
+def _stuck(lead: SalesLead, days: int, demo: SalesAppointment | None, now: datetime) -> dict | None:
+    """Why a lead is stuck in its stage (2026-12-22), and what moves it: Discussion 7+ days with no demo booked
+    (Book demo); Demo Scheduled with the demo's time passed and no result (How did it go?); Decision /
+    Implementation 14+ days. None = moving fine."""
+    if lead.stage == "discussion" and days > DISCUSSION_DAYS and demo is None:
+        return {"text": f"{days} days, no demo booked", "action": "book_demo"}
+    if lead.stage == "demo_scheduled" and demo is not None and _aware(demo.at) <= now - DEMO_RESULT_AFTER:
+        return {"text": f"Demo was {_aware(demo.at).astimezone(IST).strftime('%d %b')} - no result", "action": "demo_result",
+                "demo": {"id": demo.id, "at": _iso(demo.at), "demo_type": demo.demo_type}}
+    if lead.stage in SLOW_STAGES and days > SLOW_DAYS:
+        return {"text": f"{days} days in this stage", "action": ""}
+    return None
+
+
+def _planned_demos(db: Session, lead_ids: list[str]) -> dict[str, SalesAppointment]:
+    if not lead_ids:
+        return {}
+    out: dict[str, SalesAppointment] = {}
+    for a in (db.query(SalesAppointment).filter(SalesAppointment.lead_id.in_(lead_ids), SalesAppointment.status == "planned")
+              .order_by(SalesAppointment.at).all()):
+        out.setdefault(a.lead_id, a)
+    return out
 
 
 def _stage_days(lead: SalesLead, now: datetime) -> int:
@@ -1770,6 +1796,7 @@ def pipeline(fit: str = "", db: Session = Depends(get_db), ctx: Ctx = Depends(_c
     rows = _scoped(db.query(SalesLead), ctx).filter(SalesLead.stage.in_(PIPE_STAGES)).all()
     fits = Counter(r.erp_fit or "unknown" for r in rows)
     custs = {r[0] for r in db.query(SalesCustomer.lead_id).all()}
+    demos = _planned_demos(db, [r.id for r in rows if r.stage in ("discussion", "demo_scheduled")])
     if fit in (*ERP_FITS, "unknown"):
         rows = [r for r in rows if (r.erp_fit or "unknown") == fit]
     stages = []
@@ -1778,13 +1805,15 @@ def pipeline(fit: str = "", db: Session = Depends(get_db), ctx: Ctx = Depends(_c
         out = []
         for r in here:
             sc, why = call_score(r, now)
+            days = _stage_days(r, now)
             out.append({"id": r.id, "company": r.company, "erp": r.erp, "erp_fit": r.erp_fit or "unknown", "interest": r.interest,
                         "owner_name": r.owner_name, "jobs_month": jobs_total(r) or None, "score": sc, "why": why,
-                        "days_in_stage": _stage_days(r, now), "next_step_type": r.next_step_type or "",
-                        "next_step_at": _iso(r.next_action_at), "phone": r.phone, "customer": r.id in custs})
-        out.sort(key=lambda x: (-x["score"], x["company"].lower()))
+                        "days_in_stage": days, "next_step_type": r.next_step_type or "",
+                        "next_step_at": _iso(r.next_action_at), "phone": r.phone, "customer": r.id in custs,
+                        "stuck": _stuck(r, days, demos.get(r.id), now)})
+        out.sort(key=lambda x: (x["stuck"] is None, -x["score"], x["company"].lower()))     # stuck ones first
         stages.append({"stage": st, "count": len(here), "jobs_month": sum(jobs_total(r) for r in here),
-                       "slow": st in SLOW_STAGES, "leads": out[:100]})
+                       "slow": st in SLOW_STAGES, "stuck": sum(1 for x in out if x["stuck"]), "leads": out[:100]})
     return {"stages": stages, "customers": sum(1 for r in rows if r.stage in ("won", "implementation_pending")),
             "fits": {f: fits.get(f, 0) for f in (*ERP_FITS, "unknown")}}
 
@@ -2110,12 +2139,21 @@ def today(db: Session = Depends(get_db), ctx: Ctx = Depends(_ctx)) -> dict:
     results = _demos_no_result(db, ctx, now)
     no_result_ids = {d["id"] for d in results}
     meetings = [m for m in meetings if m.get("demo_id") not in no_result_ids]
+    in_due = {r["id"] for r in rows}
+    disc = [l for l in _mine(db.query(SalesLead), ctx).filter(SalesLead.stage == "discussion").all() if l.id not in in_due]
+    dd = _planned_demos(db, [l.id for l in disc])
+    stuck = []
+    for l in disc:
+        why = _stuck(l, _stage_days(l, now), dd.get(l.id), now)
+        if why:
+            stuck.append({**lead_out(l), "stuck": why})
+    stuck.sort(key=lambda r: -r["score"])
     prog = week_progress(db, ctx, now)
-    return {"demo_results": results, "week": {k: prog[k] for k in ("discussions", "demos", "decisions")},"call_first": rows[0] if rows else None, "due": rows, "meetings": meetings, "cold": cold_out[:5],
+    return {"demo_results": results, "stuck": stuck[:10], "week": {k: prog[k] for k in ("discussions", "demos", "decisions")},"call_first": rows[0] if rows else None, "due": rows, "meetings": meetings, "cold": cold_out[:5],
             "new_leads": [{**lead_out(l), "pick_id": p.id} for p, l in batch],
             "new_batch": {"done": done, "target": want},
             "counts": {"due": len(rows), "meetings": len(meetings), "cold": len(cold_out), "new": len(batch),
-                       "demo_results": len(results)}}
+                       "demo_results": len(results), "stuck": len(stuck)}}
 
 
 class FollowUpPatch(BaseModel):

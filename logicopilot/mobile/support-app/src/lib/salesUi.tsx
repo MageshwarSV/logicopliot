@@ -216,6 +216,8 @@ export function ErpChips({ value, onChange }: { value: string; onChange: (v: str
 }
 
 export const openLead = (id: string) => router.push(`/sales/lead/${id}`);
+/** Open the lead with "Book a demo" already open. */
+export const bookDemoFor = (id: string) => router.push(`/sales/lead/${id}?do=demo`);
 
 /** The next step and when - a lead always has one. To clear it after a save, give it a new `key`. Quick days (Today evening, Tomorrow, In 3 days, Next week)
  *  or "Pick a day" (the next two weeks) with a time. `when` is ISO, "" until picked. */

@@ -113,8 +113,8 @@ export type NewLead = Lead & { pick_id: string };
 export type TodayData = {
   call_first: DueLead | null; due: DueLead[]; meetings: Meeting[]; cold: (Lead & { cold_days: number | null })[];
   new_leads: NewLead[]; new_batch: { done: number; target: number }; demo_results: DemoNoResult[];
-  week: Record<"discussions" | "demos" | "decisions", Progress>;
-  counts: { due: number; meetings: number; cold: number; new: number; demo_results: number };
+  week: Record<"discussions" | "demos" | "decisions", Progress>; stuck: (Lead & { stuck: Stuck })[];
+  counts: { due: number; meetings: number; cold: number; new: number; demo_results: number; stuck: number };
 };
 export const INTEREST_LABEL = { hot: "Hot", warm: "Warm", cold: "Cold" } as const;
 export const INTEREST_TONE = { hot: "red", warm: "amber", cold: "blue" } as const;
@@ -122,9 +122,12 @@ export type PipeLead = {
   id: string; company: string; erp: string; erp_fit: ErpFit; interest: Lead["interest"]; owner_name: string; jobs_month: number | null;
   score: number; why: string[]; days_in_stage: number; next_step_type: NextStep | ""; next_step_at: string | null; phone: string;
   customer: boolean;
+  stuck: Stuck | null;
 };
+/** Why a lead is stuck in its stage, and what moves it (server: _stuck). */
+export type Stuck = { text: string; action: "book_demo" | "demo_result" | ""; demo?: { id: string; at: string; demo_type: string } };
 export type Pipeline = {
-  stages: { stage: Stage; count: number; jobs_month: number; slow: boolean; leads: PipeLead[] }[];
+  stages: { stage: Stage; count: number; jobs_month: number; slow: boolean; stuck: number; leads: PipeLead[] }[];
   customers: number; fits: Record<ErpFit, number>;
 };
 /** Weekly targets (set by the Sales admin on the website), counted from what happened this week. */
