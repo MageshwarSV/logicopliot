@@ -10,8 +10,8 @@ import { api } from "./api";
 import { useAuth } from "./auth";
 import { shade, usePortalColour } from "./portalColour";
 import {
-  DEMO_NEEDS, DEMO_RESULTS, FIT_LABEL, FIT_TONE, INTEREST_LABEL, INTEREST_TONE, NEXT_STEPS, OPEN_STAGES, STAGE_LABEL, STEP_ICON, STEP_LABEL,
-  callLead, dayAt, isPast, takeEndedCall, whatsapp, type ErpFit, type Lead, type NextStep, type SalesErp } from "./sales";
+  DEMO_NEEDS, DEMO_RESULTS, FIT_LABEL, FIT_TONE, SHIPMENT_TYPES, INTEREST_LABEL, INTEREST_TONE, NEXT_STEPS, OPEN_STAGES, STAGE_LABEL, STEP_ICON, STEP_LABEL,
+  callLead, dayAt, isPast, takeEndedCall, whatsapp, type ErpFit, type Lead, type LeadFull, type NextStep, type SalesErp } from "./sales";
 import { Button, Card, Chip, ErrorLine, Icon, T, agoIso, s, useColors, when as whenText } from "./ui";
 import { useLoad } from "./useLoad";
 
@@ -486,5 +486,107 @@ export function DemoFeedbackSheet({ demo, company, decider: was = "", onClose, o
       <ErrorLine text={err} />
       <View style={s.row}><Button icon="checkmark" label="Save" onPress={() => void save()} busy={busy} /></View>
     </Sheet>
+  );
+}
+
+/** A date `days` from today in India, as YYYY-MM-DD. */
+function istDay(days: number): string {
+  const ist = new Date(Date.now() + 330 * 60000 + days * 86400000);
+  return ist.toISOString().slice(0, 10);
+}
+const dayName = (iso: string) => new Date(`${iso}T12:00:00Z`).toLocaleDateString("en-IN", { weekday: "short", day: "numeric", month: "short", year: "numeric" });
+function firstOfNextMonth(): string {
+  const ist = new Date(Date.now() + 330 * 60000);
+  return new Date(Date.UTC(ist.getUTCFullYear(), ist.getUTCMonth() + 1, 1)).toISOString().slice(0, 10);
+}
+const shiftDay = (iso: string, by: number) => new Date(Date.parse(`${iso}T12:00:00Z`) + by * 86400000).toISOString().slice(0, 10);
+
+/** Hand over to Support (2026-12-22) - moving a lead to Implementation Pending, where sales ends: the price
+ *  agreed, start date, shipment types, ERP, jobs a month, who at the client helps with the setup, and notes.
+ *  Saving makes the customer record and alerts the Support team (POST /sales/leads/{id}/handover). */
+export function HandoverSheet({ leadId, onClose, onDone }: { leadId: string; onClose: () => void; onDone: () => void }) {
+  const { data: l, error } = useLoad<LeadFull>(`/sales/leads/${leadId}`);
+  return (
+    <Sheet open title={l ? `Hand over · ${l.company}` : "Hand over to Support"} onClose={onClose}>
+      <ErrorLine text={error} />
+      {l ? <HandoverForm l={l} onDone={onDone} /> : null}
+    </Sheet>
+  );
+}
+
+function HandoverForm({ l, onDone }: { l: LeadFull; onDone: () => void }) {
+  const c = useColors();
+  const people = [...l.contacts.map((p) => ({ name: p.name, phone: p.phone })), { name: l.contact_name, phone: l.phone }]
+    .filter((p, i, all) => p.name.trim() && all.findIndex((x) => x.name === p.name) === i);
+  const [price, setPrice] = useState(String(l.pricing.price_page || ""));
+  const [fee, setFee] = useState("");
+  const [start, setStart] = useState(istDay(14));
+  const [streams, setStreams] = useState<string[]>(l.streams);
+  const [erp, setErp] = useState(l.erp);
+  const [jobs, setJobs] = useState(l.jobs_month ? String(l.jobs_month) : "");
+  const [who, setWho] = useState(people[0]?.name ?? "");
+  const [phone, setPhone] = useState(people[0]?.phone ?? "");
+  const [notes, setNotes] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [err, setErr] = useState<string | null>(null);
+  const save = async () => {
+    const p = Number(price.replace(/[^0-9.]/g, ""));
+    if (!(p > 0)) { setErr("Give the price agreed a page."); return; }
+    if (!streams.length) { setErr("Pick the shipment types they start with."); return; }
+    if (!who.trim()) { setErr("Who at the client helps Support with the setup?"); return; }
+    setBusy(true); setErr(null);
+    try {
+      await api(`/sales/leads/${l.id}/handover`, { method: "POST", body: {
+        price_page: p, platform_fee: Number(fee.replace(/[^0-9.]/g, "")) || 0, start_date: start, streams, erp: erp.trim(),
+        jobs_month: Number(jobs.replace(/\D/g, "")) || null, setup_contact: who.trim(), setup_phone: phone.trim(), notes: notes.trim(),
+      } });
+      onDone();
+    } catch (e) {
+      setErr((e as Error).message);
+    } finally {
+      setBusy(false);
+    }
+  };
+  const head = (t: string) => <Text style={{ color: c.sub, fontSize: T.caption, fontWeight: "700", marginBottom: 4, marginTop: 4 }}>{t}</Text>;
+  return (
+    <View>
+      <Text style={{ color: c.sub, fontSize: T.body, marginBottom: 12 }}>{"Sales' job ends here. Support gets this to start the setup."}</Text>
+      <Field label="Price agreed (₹ a page)" required value={price} onChangeText={setPrice} keyboardType="decimal-pad" />
+      <Field label="Platform fee (₹ a month, if agreed)" value={fee} onChangeText={setFee} keyboardType="number-pad" />
+      {head("START DATE *")}
+      <View style={[s.row, { flexWrap: "wrap" }]}>
+        <Chip tone="brand" active={start === istDay(7)} label="In 1 week" onPress={() => setStart(istDay(7))} />
+        <Chip tone="brand" active={start === istDay(14)} label="In 2 weeks" onPress={() => setStart(istDay(14))} />
+        <Chip tone="brand" active={start === firstOfNextMonth()} label="1st of next month" onPress={() => setStart(firstOfNextMonth())} />
+      </View>
+      <View style={[s.row, { marginTop: 8, marginBottom: 12 }]}>
+        <Chip tone="brand" icon="remove" label="Day" onPress={() => setStart((d) => (d > istDay(0) ? shiftDay(d, -1) : d))} />
+        <Text style={{ color: c.text, fontSize: T.title, fontWeight: "700", flex: 1, textAlign: "center" }}>{dayName(start)}</Text>
+        <Chip tone="brand" icon="add" label="Day" onPress={() => setStart((d) => shiftDay(d, 1))} />
+      </View>
+      {head("SHIPMENT TYPES *")}
+      <View style={[s.row, { flexWrap: "wrap", marginBottom: 12 }]}>
+        {SHIPMENT_TYPES.map((t) => (
+          <Chip key={t} tone="brand" active={streams.includes(t)} label={t}
+            onPress={() => setStreams((x) => (x.includes(t) ? x.filter((y) => y !== t) : [...x, t]))} />
+        ))}
+      </View>
+      <ErpChips value={erp} onChange={setErp} />
+      <Field label="Jobs a month" value={jobs} onChangeText={setJobs} keyboardType="number-pad" />
+      {head("CLIENT CONTACT FOR SETUP *")}
+      {people.length ? (
+        <View style={[s.row, { flexWrap: "wrap", marginBottom: 8 }]}>
+          {people.map((p) => <Chip key={p.name} tone="brand" active={who === p.name} label={p.name} onPress={() => { setWho(p.name); setPhone(p.phone); }} />)}
+        </View>
+      ) : null}
+      <Field label="Name" required value={who} onChangeText={setWho} />
+      <Field label="Phone" value={phone} onChangeText={setPhone} keyboardType="phone-pad" />
+      <Field label="Notes for Support" value={notes} onChangeText={setNotes} multiline placeholder="What goes live first, sample documents, who sends them…" />
+      <Card tone="green">
+        <Text style={{ color: c.text, fontSize: T.body }}>→ Moves the lead to <Text style={{ fontWeight: "700" }}>Implementation Pending</Text>, makes the customer record and alerts the Support team.</Text>
+      </Card>
+      <ErrorLine text={err} />
+      <View style={s.row}><Button icon="people-circle-outline" label="Hand over to Support" onPress={() => void save()} busy={busy} /></View>
+    </View>
   );
 }

@@ -51,6 +51,13 @@ export interface Customer {
   platform_fee: number; price_page: number; est_revenue: number; start_date: string | null; salesperson_id: string | null;
   salesperson_name: string; won_at: string | null; handover_notes: string; onboarding: (typeof ONBOARDING)[number];
   tenant_id: string | null; created_by_name: string; phone?: string; email?: string;
+  /** the hand-over to Support at Implementation Pending (2026-12-22) */
+  handed_over_at: string | null; erp: string; jobs_month: number | null; setup_contact: string; setup_phone: string;
+  support_item_id: string | null;
+}
+export interface HandoverIn {
+  price_page: number; platform_fee: number; start_date: string; streams: string[]; erp: string; jobs_month: number | null;
+  setup_contact: string; setup_phone: string; notes: string;
 }
 export interface Activity { id: string; kind: string; outcome: string; note: string; by: string; at: string | null }
 export interface Contact { id: string; lead_id: string; name: string; role: string; phone: string; email: string; is_decision_maker: boolean; added_by_name: string }
@@ -162,6 +169,8 @@ export const addErp = (b: ErpIn) => d(apiClient.post<SalesErp & { leads_changed:
 export const editErp = (id: string, b: ErpIn) => d(apiClient.put<SalesErp & { leads_changed: number }>(`${base}/erps/${id}`, b));
 export const deleteErp = (id: string) => d(apiClient.delete<{ ok: boolean; leads_changed: number }>(`${base}/erps/${id}`));
 export const getLead = (id: string) => d(apiClient.get<LeadFull>(`${base}/leads/${id}`));
+/** Hand over to Support: the customer record, a Support ticket and a push; the lead moves to Implementation Pending. */
+export const handOver = (id: string, b: HandoverIn) => d(apiClient.post<LeadFull>(`${base}/leads/${id}/handover`, b));
 export const addLead = (b: LeadIn) => d(apiClient.post<Lead>(`${base}/leads`, b));
 export const patchLead = (id: string, b: LeadPatch & { force?: boolean }) => d(apiClient.patch<LeadFull>(`${base}/leads/${id}`, b));
 export const addActivity = (id: string, b: { kind: string; note: string; outcome?: string }) => d(apiClient.post<LeadFull>(`${base}/leads/${id}/activity`, b));

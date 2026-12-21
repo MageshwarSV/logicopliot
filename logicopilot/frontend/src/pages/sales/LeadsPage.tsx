@@ -221,7 +221,7 @@ export function LeadsPage() {
             <select aria-label="Change stage" disabled={busy} value="" onChange={(e) => e.target.value && void bulk({ stage: e.target.value }, (r) => `${r.moved} lead(s) moved to ${STAGE_LABEL[e.target.value as S.Stage]}.`)}
               className="rounded-lg border border-white/20 bg-white/10 px-3 py-1.5 text-sm font-medium text-white">
               <option value="" className="text-ink">Change stage…</option>
-              {S.OPEN_STAGES.map((s) => <option key={s} value={s} className="text-ink">{STAGE_LABEL[s]}</option>)}
+              {S.OPEN_STAGES.filter((s) => s !== "implementation_pending").map((s) => <option key={s} value={s} className="text-ink">{STAGE_LABEL[s]}</option>)}
             </select>
             <button type="button" disabled={busy} className="inline-flex items-center gap-1.5 rounded-lg border border-white/20 bg-white/10 px-3 py-1.5 font-medium hover:bg-white/20"
               onClick={() => void bulk({ to_phone: true }, (r) => `${r.to_phone} lead(s) on your phone's Today list.`)}><Smartphone className="h-4 w-4" />Send to my phone</button>

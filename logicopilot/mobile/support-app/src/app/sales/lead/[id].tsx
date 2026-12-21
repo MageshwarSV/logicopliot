@@ -13,7 +13,7 @@ import {
   STEP_LABEL, callLead, isPast, openMap, whatsapp, type Contact, type LeadFull, type Stage,
 } from "../../../lib/sales";
 import {
-  DemoFeedbackSheet, DemoFields, ErpBadge, ErpChips, Field, NEW_DEMO, NextStepPicker, Segments, Sheet, agoOrIn, demoBody, demoMessage, demoReady,
+  DemoFeedbackSheet, DemoFields, ErpBadge, HandoverSheet, ErpChips, Field, NEW_DEMO, NextStepPicker, Segments, Sheet, agoOrIn, demoBody, demoMessage, demoReady,
   type DemoPick, type NextPick,
 } from "../../../lib/salesUi";
 import { Button, Card, Chip, ErrorLine, Icon, type IconName, Label, Section, T, Timeline, s, useColors, when } from "../../../lib/ui";
@@ -34,7 +34,7 @@ export default function LeadScreen() {
   const [tab, setTab] = useState<Tab>("activity");
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState<string | null>(null);
-  const [sheet, setSheet] = useState<null | "next" | "more" | "edit" | "erp" | "demo" | "result" | { person: Contact | null }>(null);
+  const [sheet, setSheet] = useState<null | "next" | "more" | "edit" | "erp" | "demo" | "result" | "handover" | { person: Contact | null }>(null);
 
   const run = async (fn: () => Promise<unknown>, close = true) => {
     setBusy(true); setErr(null);
@@ -62,6 +62,10 @@ export default function LeadScreen() {
     if (stage === l.stage || !open) return;
     if (stage === "won") {
       Alert.alert("Close as Won on the website", "Won needs the deal (plan and price), so it is closed in the website's Sales portal.");
+      return;
+    }
+    if (stage === "implementation_pending" && !l.customer) {      // sales ends here: hand over to Support
+      setSheet("handover");
       return;
     }
     Alert.alert("Move the lead", `${STAGE_LABEL[l.stage]} → ${STAGE_LABEL[stage]}?`, [
@@ -175,6 +179,9 @@ export default function LeadScreen() {
       {sheet === "edit" ? <EditSheet l={l} busy={busy} onClose={() => setSheet(null)} run={run} /> : null}
       {sheet === "erp" ? <ErpSheet l={l} busy={busy} onClose={() => setSheet(null)} run={run} /> : null}
       {sheet === "demo" ? <DemoSheet l={l} busy={busy} onClose={() => setSheet(null)} run={run} /> : null}
+      {sheet === "handover" ? (
+        <HandoverSheet leadId={l.id} onClose={() => setSheet(null)} onDone={() => { setSheet(null); reload(); }} />
+      ) : null}
       {sheet === "result" && l.next_demo ? (
         <DemoFeedbackSheet demo={l.next_demo} company={l.company} decider={l.decision_maker}
           onClose={() => setSheet(null)} onDone={() => { setSheet(null); reload(); }} />

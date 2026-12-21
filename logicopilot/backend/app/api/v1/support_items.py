@@ -54,7 +54,7 @@ MAX_FILE_BYTES = 15 * 1024 * 1024
 MAX_VOICE_BYTES = 25 * 1024 * 1024        # OpenAI's own limit per recording
 MAX_QUESTIONS = 3                          # the AI asks at most this many, then drafts anyway
 MODULES = ("Mail intake", "Extraction", "Job screen", "ERP entry", "Checklist", "Billing", "Reports",
-           "Skills", "Tracking", "Mobile app", "Login & users", "Other")
+           "Skills", "Tracking", "Mobile app", "Login & users", "Customer setup", "Other")   # Customer setup: the Sales hand-over
 STATUS_LABEL = {"open": "Open", "in_progress": "In Progress", "fixed": "Fixed"}
 _ORDER = {s: i for i, s in enumerate(STATUSES)}
 

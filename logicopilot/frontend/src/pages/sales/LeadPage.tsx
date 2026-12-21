@@ -22,13 +22,13 @@ import {
 import { LeadFormModal } from "./LeadsPage";
 import { INTEREST_LABEL, NextStepModal, STEP_LABEL, ScoreBadge, dueText } from "./leadParts";
 import {
-  DemoFeedbackModal, DemoModal, DemoMoveModal, FollowUpDoneModal, FollowUpModal, LostModal, ProposalModal, WonModal,
+  DemoFeedbackModal, DemoModal, DemoMoveModal, FollowUpDoneModal, FollowUpModal, HandoverModal, LostModal, ProposalModal, WonModal,
 } from "./modals";
 
 type Dialog =
   | { k: "edit" } | { k: "demo"; demo?: S.Demo } | { k: "feedback"; demo: S.Demo } | { k: "move"; demo: S.Demo; cancel?: boolean }
   | { k: "fu"; fu?: S.FollowUp } | { k: "fuDone"; fu: S.FollowUp } | { k: "next" } | { k: "person"; person?: S.Contact }
-  | { k: "proposal" } | { k: "won" } | { k: "lost" } | null;
+  | { k: "proposal" } | { k: "won" } | { k: "lost" } | { k: "handover" } | null;
 
 /** The stage bar: the way forward (On Hold and Lost are buttons). */
 const BAR: { stage: S.Stage; label: string }[] = [
@@ -61,6 +61,7 @@ export function LeadPage() {
   const pickStage = (s: S.Stage) => {
     if (!open || s === lead.stage) return;
     if (s === "won") setDialog({ k: "won" });
+    else if (s === "implementation_pending" && !lead.customer) setDialog({ k: "handover" });   // sales ends here
     else void run(() => S.setStage(lead.id, s));
   };
 
@@ -131,7 +132,7 @@ export function LeadPage() {
           ]} />
           {tab === "activity" && <Timeline lead={lead} onSaved={setData} composer={composer} kind={kind} setKind={setKind} onDemo={(d) => setDialog(d)} />}
           {tab === "details" && <Overview lead={lead} />}
-          {tab === "commercials" && <Commercials lead={lead} onNew={() => setDialog({ k: "proposal" })} onChanged={reload} />}
+          {tab === "commercials" && <Commercials lead={lead} onNew={() => setDialog({ k: "proposal" })} onChanged={reload} onHandover={() => pickStage("implementation_pending")} />}
         </div>
         <div className="space-y-4">
           <NextStepBox lead={lead} onDone={(fu) => setDialog({ k: "fuDone", fu: { ...fu, company: lead.company } })}
@@ -141,6 +142,7 @@ export function LeadPage() {
         </div>
       </div>
 
+      {dialog?.k === "handover" && <HandoverModal lead={lead} onClose={() => setDialog(null)} onDone={done} />}
       {dialog?.k === "edit" && <LeadFormModal lead={lead} onClose={() => setDialog(null)} onSaved={done} />}
       {dialog?.k === "demo" && <DemoModal lead={lead} demo={dialog.demo} onClose={() => setDialog(null)} onDone={done} />}
       {dialog?.k === "feedback" && <DemoFeedbackModal demo={{ ...dialog.demo, company: lead.company }} decider={lead.decision_maker} onClose={() => setDialog(null)} onDone={done} />}
@@ -426,7 +428,7 @@ function Overview({ lead }: { lead: S.LeadFull }) {
   );
 }
 
-function Commercials({ lead, onNew, onChanged }: { lead: S.LeadFull; onNew: () => void; onChanged: () => void }) {
+function Commercials({ lead, onNew, onChanged, onHandover }: { lead: S.LeadFull; onNew: () => void; onChanged: () => void; onHandover: () => void }) {
   const [notes, setNotes] = useState<Record<string, string>>({});
   const [error, setError] = useState<string | null>(null);
   const open = S.OPEN_STAGES.includes(lead.stage);
@@ -466,7 +468,7 @@ function Commercials({ lead, onNew, onChanged }: { lead: S.LeadFull; onNew: () =
                   <div className="mt-3 space-y-2 border-t border-slate-100 pt-3">
                     <div className="flex flex-wrap gap-2">
                       {!p.shared_at && <Button size="sm" variant="secondary" onClick={() => void save(p, { shared_at: todayIst() })}>Mark shared today</Button>}
-                      {lead.stage !== "implementation_pending" && <Button size="sm" variant="secondary" onClick={async () => { await S.setStage(lead.id, "implementation_pending").catch((e) => setError(apiError(e, "Could not save."))); onChanged(); }}>Agreed - implementation pending</Button>}
+                      {lead.stage !== "implementation_pending" && <Button size="sm" variant="secondary" onClick={onHandover}>Agreed - hand over to Support</Button>}
                     </div>
                     <TextArea label="Negotiation notes" value={notes[p.id] ?? p.notes} onChange={(e) => setNotes({ ...notes, [p.id]: e.target.value })} rows={2} />
                     {(notes[p.id] ?? p.notes) !== p.notes && <Button size="sm" onClick={() => void save(p, { notes: notes[p.id] })}>Save notes</Button>}

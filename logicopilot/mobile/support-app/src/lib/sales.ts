@@ -89,7 +89,10 @@ export type DemoNoResult = Demo & { company: string; phone: string; erp: string;
 export type LeadFull = Lead & {
   activities: Activity[]; followups: FollowUp[]; contacts: Contact[]; erp_info: SalesErp | null; pricing: Pricing;
   next_demo: Demo | null;
+  /** made at the hand-over to Support (Implementation Pending) or at Won */
+  customer: { id: string; handed_over_at: string | null; start_date: string | null; setup_contact: string } | null;
 };
+export const SHIPMENT_TYPES = ["Air Import", "Air Export", "Sea Import", "Sea Export"];
 export const LOST_REASONS: { key: string; label: string }[] = [
   { key: "not_interested", label: "Not interested" }, { key: "existing_solution", label: "Has a solution" },
   { key: "pricing", label: "Price" }, { key: "no_budget", label: "No budget" },
@@ -117,6 +120,7 @@ export const INTEREST_TONE = { hot: "red", warm: "amber", cold: "blue" } as cons
 export type PipeLead = {
   id: string; company: string; erp: string; erp_fit: ErpFit; interest: Lead["interest"]; owner_name: string; jobs_month: number | null;
   score: number; why: string[]; days_in_stage: number; next_step_type: NextStep | ""; next_step_at: string | null; phone: string;
+  customer: boolean;
 };
 export type Pipeline = {
   stages: { stage: Stage; count: number; jobs_month: number; slow: boolean; leads: PipeLead[] }[];

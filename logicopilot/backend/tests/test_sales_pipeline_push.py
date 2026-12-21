@@ -122,3 +122,39 @@ def test_a_past_demo_asks_how_it_went_and_feedback_moves_to_decision(client, db_
     assert client.get(f"{BASE}/today").json()["demo_results"] == []
     bad = client.patch(f"{BASE}/demos/{a.id}", json={"action": "feedback", "outcome": "interested", "needs": ["coffee"]})
     assert bad.status_code == 400
+
+
+def test_hand_over_to_support_makes_one_customer_a_ticket_and_won_reuses_it(client, db_session, monkeypatch):
+    from app.core import support_app
+    from app.models.sales import SalesCustomer
+    from app.models.support_item import SupportItem
+    pushed = []
+    monkeypatch.setattr(support_app, "push_to_users_later", lambda ids, title, body, data=None: pushed.append((ids, title, body)))
+    _sales(client, db_session)
+    lead = client.post(f"{BASE}/leads", json={"company": "Ryan Logitech Pvt Ltd", "phone": "9840000301"}).json()
+
+    r = client.post(f"{BASE}/leads/{lead['id']}/stage", json={"stage": "implementation_pending"})
+    assert r.status_code == 400 and "Hand over" in r.json()["detail"]
+    body = {"price_page": 2.5, "start_date": "2027-01-05", "streams": ["Air Import", "Sea Import"], "erp": "Live IMPEX",
+            "jobs_month": 150, "setup_contact": "Elango", "setup_phone": "8754571166", "notes": "Air Import live first"}
+    assert client.post(f"{BASE}/leads/{lead['id']}/handover", json={**body, "setup_contact": ""}).status_code == 400
+    r = client.post(f"{BASE}/leads/{lead['id']}/handover", json=body)
+    assert r.status_code == 200, r.text
+    out = r.json()
+    assert out["stage"] == "implementation_pending" and out["customer"]["setup_contact"] == "Elango"
+    assert out["customer"]["est_revenue"] == 150 * 10 * 2.5 and out["next_followup"] is None
+    item = db_session.query(SupportItem).one()
+    assert item.title == "Set up new customer: Ryan Logitech Pvt Ltd" and "Elango - 8754571166" in item.details
+    assert pushed and pushed[0][0] is None and pushed[0][1] == "New customer to set up"
+    assert client.post(f"{BASE}/leads/{lead['id']}/handover", json=body).status_code == 409
+    assert client.post(f"{BASE}/leads/{lead['id']}/stage", json={"stage": "decision_pending"}).status_code == 200
+    assert client.post(f"{BASE}/leads/{lead['id']}/stage", json={"stage": "implementation_pending"}).status_code == 200
+
+    # Won later: the same record, with the deal
+    r = client.post(f"{BASE}/leads/{lead['id']}/won", json={"plan": "annual", "platform_fee": 5000, "price_page": 2.5,
+                                                            "start_date": "2027-01-05", "streams": ["Air Import"]})
+    assert r.status_code == 200, r.text
+    assert db_session.query(SalesCustomer).filter_by(lead_id=lead["id"]).count() == 1
+    c = db_session.query(SalesCustomer).filter_by(lead_id=lead["id"]).one()
+    db_session.refresh(c)
+    assert c.plan == "annual" and float(c.platform_fee) == 5000 and c.setup_contact == "Elango"

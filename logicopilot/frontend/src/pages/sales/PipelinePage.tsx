@@ -9,7 +9,7 @@ import { FilterBar, FilterField, FilterSelect } from "../../components/ui/Filter
 import { presetRange } from "../../utils/dateRanges";
 import { ErrorText, STAGE_LABEL, STAGE_WASH, apiError, istDateTime, isOverdue, useLoad, useSales } from "./crm";
 import { LeadFormModal } from "./LeadsPage";
-import { LostModal, WonModal } from "./modals";
+import { HandoverModal, LostModal, WonModal } from "./modals";
 
 export function PipelinePage() {
   const { me, team } = useSales();
@@ -24,6 +24,7 @@ export function PipelinePage() {
   const [over, setOver] = useState<S.Stage | null>(null);
   const [adding, setAdding] = useState<S.Stage | null>(null);
   const [closing, setClosing] = useState<{ k: "won" | "lost"; lead: S.Lead } | null>(null);
+  const [handing, setHanding] = useState<S.Lead | null>(null);
   const cols = useMemo(() => {
     const by: Record<string, S.Lead[]> = Object.fromEntries(S.STAGES.map((s) => [s, []]));
     (data?.leads ?? []).forEach((l) => by[l.stage]?.push(l));
@@ -36,6 +37,10 @@ export function PipelinePage() {
     if (to === "won" || to === "lost") { setClosing({ k: to, lead }); return; }
     if (!S.OPEN_STAGES.includes(lead.stage)) { setMsg(`${lead.company} is ${STAGE_LABEL[lead.stage]} - a Sales Manager reopens it from the lead's page.`); return; }
     setMsg(null);
+    if (to === "implementation_pending") {        // sales ends here: moves straight on if already handed over, else the form
+      try { await S.setStage(id, to); reload(); } catch { setHanding(lead); }
+      return;
+    }
     setData((d) => d && { ...d, leads: d.leads.map((l) => (l.id === id ? { ...l, stage: to } : l)) });   // move at once, then save
     try { await S.setStage(id, to); } catch (e) { setMsg(apiError(e, "Could not move the lead.")); }
     reload();
@@ -100,10 +105,12 @@ export function PipelinePage() {
         </div>
       </div>
       {adding && <LeadFormModal onClose={() => setAdding(null)} onSaved={(id) => {
-        const to = adding; setAdding(null);
+        const to = adding === "implementation_pending" ? "decision_pending" : adding; setAdding(null);
         void (to !== "new" ? S.setStage(id, to).catch((e) => setMsg(apiError(e, "Added, but could not set its stage."))) : Promise.resolve()).then(reload);
+        if (adding === "implementation_pending") void S.getLead(id).then(setHanding);
       }} />}
       {closing?.k === "won" && <WonModal lead={closing.lead} onClose={() => setClosing(null)} onDone={() => { setClosing(null); nav(`/sales/lead/${closing.lead.id}`); }} />}
+      {handing && <HandoverModal lead={handing} onClose={() => { setHanding(null); reload(); }} onDone={() => { setHanding(null); reload(); }} />}
       {closing?.k === "lost" && <LostModal lead={closing.lead} onClose={() => setClosing(null)} onDone={() => { setClosing(null); reload(); }} />}
     </div>
   );

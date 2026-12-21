@@ -303,7 +303,7 @@ export function WonModal({ lead, last, onClose, onDone }: { lead: S.Lead; last?:
           est_revenue: Number(f.est_revenue) || 0, start_date: f.start_date, streams: f.streams, handover_notes: f.handover_notes });
         onDone();
       }); }}>
-        <p className="text-sm text-slate-500">This creates the customer record for onboarding. The lead keeps its whole history.</p>
+        <p className="text-sm text-slate-500">This creates the customer record for onboarding (or completes the one made at the hand-over to Support). The lead keeps its whole history.</p>
         <div className="grid gap-4 sm:grid-cols-2">
           <Select label="Plan *" value={f.plan} onChange={(e) => setF({ ...f, plan: e.target.value })}>
             {Object.entries(PLAN_LABEL).map(([k, v]) => <option key={k} value={k}>{v}</option>)}
@@ -406,6 +406,42 @@ export function TargetsModal({ member, onClose, onDone }: { member: S.Member; on
         ))}
         <ErrorText msg={error} />
         <Footer onClose={onClose} busy={busy} label="Save" />
+      </form>
+    </Modal>
+  );
+}
+
+
+/** Hand over to Support (2026-12-22) - moving a lead to Implementation Pending, where sales ends. Makes the
+ *  customer record and alerts the Support team (a ticket on their dashboard and a push to their phones). */
+export function HandoverModal({ lead, onClose, onDone }: { lead: S.Lead; onClose: () => void; onDone: () => void }) {
+  const [f, setF] = useState({ price_page: "2.50", platform_fee: "", start_date: todayIst(), streams: lead.streams, erp: lead.erp,
+    jobs_month: lead.jobs_month ? String(lead.jobs_month) : "", setup_contact: lead.contact_name, setup_phone: lead.phone, notes: "" });
+  const s = useSubmit();
+  return (
+    <Modal open onClose={onClose} title={`Hand over to Support - ${lead.company}`} maxWidth="max-w-2xl">
+      <form className="space-y-5" onSubmit={(e) => { e.preventDefault(); void s.run(async () => {
+        if (!(Number(f.price_page) > 0)) throw new Error("Give the price agreed a page.");
+        await S.handOver(lead.id, { price_page: Number(f.price_page), platform_fee: Number(f.platform_fee) || 0, start_date: f.start_date,
+          streams: f.streams, erp: f.erp, jobs_month: Number(f.jobs_month) || null, setup_contact: f.setup_contact, setup_phone: f.setup_phone,
+          notes: f.notes });
+        onDone();
+      }); }}>
+        <p className="text-sm text-slate-500">Sales&apos; job ends here. This moves the lead to Implementation Pending, makes the customer record and alerts the Support team to start the setup.</p>
+        <div className="grid gap-4 sm:grid-cols-2">
+          <Input label="Price agreed (₹ a page) *" value={f.price_page} inputMode="decimal" onChange={(e) => setF({ ...f, price_page: e.target.value })} />
+          <Input label="Platform fee (₹ a month, if agreed)" value={f.platform_fee} inputMode="decimal" onChange={(e) => setF({ ...f, platform_fee: e.target.value })} />
+          <Input label="Start date *" type="date" value={f.start_date} onChange={(e) => setF({ ...f, start_date: e.target.value })} />
+          <Input label="Jobs a month" value={f.jobs_month} inputMode="numeric" onChange={(e) => setF({ ...f, jobs_month: e.target.value })} />
+          <div className="sm:col-span-2"><StreamPicker label="Shipment types *" value={f.streams} onChange={(streams) => setF({ ...f, streams })} /></div>
+          <ErpPicker value={f.erp} onChange={(erp) => setF({ ...f, erp })} />
+          <div />
+          <Input label="Client contact for setup *" value={f.setup_contact} onChange={(e) => setF({ ...f, setup_contact: e.target.value })} />
+          <Input label="Their phone" value={f.setup_phone} onChange={(e) => setF({ ...f, setup_phone: e.target.value })} />
+          <div className="sm:col-span-2"><TextArea label="Notes for Support" value={f.notes} onChange={(e) => setF({ ...f, notes: e.target.value })} placeholder="What goes live first, sample documents…" /></div>
+        </div>
+        <ErrorText msg={s.error} />
+        <Footer onClose={onClose} busy={s.busy} label="Hand over to Support" />
       </form>
     </Modal>
   );

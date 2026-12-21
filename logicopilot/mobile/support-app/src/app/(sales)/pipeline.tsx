@@ -7,7 +7,7 @@ import { Alert, Pressable, RefreshControl, ScrollView, Text, View } from "react-
 
 import { api } from "../../lib/api";
 import { FIT_LABEL, STAGE_LABEL, type ErpFit, type PipeLead, type Pipeline, type Stage } from "../../lib/sales";
-import { ErpBadge, Sheet, nextLine, openLead } from "../../lib/salesUi";
+import { ErpBadge, HandoverSheet, Sheet, nextLine, openLead } from "../../lib/salesUi";
 import { Card, Chip, Empty, ErrorLine, Icon, T, s, useColors } from "../../lib/ui";
 import { useLoad } from "../../lib/useLoad";
 
@@ -22,11 +22,17 @@ export default function PipelineScreen() {
   const [shut, setShut] = useState<Record<string, boolean>>({ won: true, on_hold: true });
   const [moving, setMoving] = useState<(PipeLead & { stage: Stage }) | null>(null);
   const [err, setErr] = useState<string | null>(null);
+  const [handing, setHanding] = useState<string | null>(null);
   const total = data ? Object.values(data.fits).reduce((a, b) => a + b, 0) : 0;
 
   const move = async (to: Stage) => {
     if (!moving || to === moving.stage) return;
     setErr(null);
+    if (to === "implementation_pending" && !moving.customer) {     // sales ends here: hand over to Support
+      setHanding(moving.id);
+      setMoving(null);
+      return;
+    }
     try {
       await api(`/sales/leads/${moving.id}/stage`, { method: "POST", body: { stage: to } });
       setMoving(null);
@@ -125,6 +131,7 @@ export default function PipelineScreen() {
           <ErrorLine text={err} />
         </Sheet>
       ) : null}
+      {handing ? <HandoverSheet leadId={handing} onClose={() => setHanding(null)} onDone={() => { setHanding(null); reload(); }} /> : null}
     </View>
   );
 }

@@ -22,7 +22,8 @@ Levels are enforced here, on every call - never only on the screen.
   POST /sales/leads/{id}/contacts         a person at the lead; PUT / DELETE /sales/contacts/{id}
   GET  /sales/pipeline, /sales/me/week    the phone app's Pipeline and Me
   GET  /sales/lead-check                  Add lead: is this company / mobile already in the CRM
-  POST /sales/leads/{id}/stage            move along the pipeline (not won / lost)
+  POST /sales/leads/{id}/stage            move along the pipeline (not won / lost; Implementation Pending needs the hand-over)
+  POST /sales/leads/{id}/handover         hand over to Support: the customer record, a Support ticket and a push
   POST /sales/leads/{id}/won | lost       close it (won: the deal -> a SalesCustomer; lost: a reason)
   POST /sales/leads/{id}/reopen           a lost lead back to Contacted (manager / admin)
   POST /sales/leads/{id}/demos, GET /sales/demos, PATCH /sales/demos/{id}   schedule, list, reschedule / cancel / feedback
@@ -397,7 +398,9 @@ def customer_out(c: SalesCustomer, lead: SalesLead | None = None) -> dict:
            "price_page": _money(c.price_page), "est_revenue": _money(c.est_revenue),
            "start_date": c.start_date.isoformat() if c.start_date else None, "salesperson_id": c.salesperson_id,
            "salesperson_name": c.salesperson_name, "won_at": _iso(c.won_at), "handover_notes": c.handover_notes,
-           "onboarding": c.onboarding, "tenant_id": c.tenant_id, "created_by_name": c.created_by_name}
+           "onboarding": c.onboarding, "tenant_id": c.tenant_id, "created_by_name": c.created_by_name,
+           "handed_over_at": _iso(c.handed_over_at), "erp": c.erp, "jobs_month": c.jobs_month,
+           "setup_contact": c.setup_contact, "setup_phone": c.setup_phone, "support_item_id": c.support_item_id}
     if lead is not None:
         out.update({"phone": lead.phone, "email": lead.email})
     return out
@@ -904,6 +907,8 @@ def bulk_leads(payload: BulkIn, background: BackgroundTasks, db: Session = Depen
             raise HTTPException(status_code=400, detail="Pick someone from the team.")
     if payload.stage and payload.stage not in OPEN_STAGES:
         raise HTTPException(status_code=400, detail="Use Won or Lost on the lead itself.")
+    if payload.stage == "implementation_pending":
+        raise HTTPException(status_code=400, detail="Implementation Pending needs the hand-over to Support - do it on each lead.")
     nxt = payload.next
     if nxt is not None:
         if nxt.step not in NEXT_STEPS:
@@ -1296,8 +1301,124 @@ def set_stage(lead_id: str, payload: StageIn, db: Session = Depends(get_db), ctx
     lead = _lead_for(db, lead_id, ctx, write=True)
     if lead.stage not in OPEN_STAGES:
         raise HTTPException(status_code=400, detail="This lead is closed. Reopen it first.")
+    if payload.stage == "implementation_pending" and not _has_customer(db, lead):
+        raise HTTPException(status_code=400, detail="Hand over to Support first: fill in the hand-over form (price, start date, shipment types).")
     _set_stage(db, lead, ctx.user, payload.stage, payload.note.strip())
     db.commit()
+    return get_lead(lead.id, db, ctx)
+
+
+def _has_customer(db: Session, lead: SalesLead) -> bool:
+    return db.query(SalesCustomer.id).filter(SalesCustomer.lead_id == lead.id).first() is not None
+
+
+def _same_company_customer(db: Session, lead: SalesLead) -> SalesCustomer | None:
+    if not lead.company_key:
+        return None
+    return (db.query(SalesCustomer).join(SalesLead, SalesLead.id == SalesCustomer.lead_id)
+            .filter(SalesLead.company_key == lead.company_key, SalesLead.id != lead.id).first())
+
+
+class HandoverIn(BaseModel):
+    price_page: float
+    platform_fee: float = 0
+    plan: str = ""
+    start_date: str
+    streams: list[str] = []
+    erp: str = ""
+    jobs_month: int | None = None
+    setup_contact: str = ""
+    setup_phone: str = ""
+    notes: str = ""
+
+
+def _support_ticket(db: Session, lead: SalesLead, c: SalesCustomer, user: User) -> str | None:
+    """A Requirements & Defects item on the Support dashboard: set up this customer. Never fails the hand-over."""
+    from app.models.support_item import SupportItem, SupportItemNote
+    try:
+        with db.begin_nested():
+            last = db.query(SupportItem).order_by(SupportItem.number.desc()).with_for_update().first()
+            lines = [f"Handed over by {_name(user)} on {_when(c.handed_over_at or datetime.now(timezone.utc))}.",
+                     f"Price agreed: Rs {float(c.price_page):g} a page" + (f" + Rs {float(c.platform_fee):,.0f} a month" if c.platform_fee else ""),
+                     f"Start date: {c.start_date.strftime('%d %b %Y') if c.start_date else '-'}",
+                     f"Shipment types: {', '.join(c.streams or []) or '-'}",
+                     f"ERP: {c.erp or '-'}", f"Jobs a month: {c.jobs_month or '-'}",
+                     f"Client contact for setup: {' - '.join(x for x in (c.setup_contact, c.setup_phone) if x) or '-'}"]
+            if c.handover_notes:
+                lines += ["", "Notes from Sales:", c.handover_notes]
+            item = SupportItem(number=(last.number if last else 0) + 1, kind="requirement", priority="high", status="open",
+                               title=f"Set up new customer: {lead.company}"[:300], details="\n".join(lines),
+                               module="Customer setup", raised_by_id=user.id, raised_by_name=_name(user), source="form",
+                               due_date=c.start_date)
+            db.add(item)
+            db.flush()
+            db.add(SupportItemNote(item_id=item.id, kind="created", text="Raised by the Sales hand-over",
+                                   user_id=user.id, user_name=_name(user)))
+        return item.id
+    except Exception:  # noqa: BLE001 - the hand-over itself must still save
+        import logging
+        logging.getLogger(__name__).exception("sales hand-over: could not raise the Support ticket")
+        return None
+
+
+@router.post("/leads/{lead_id}/handover")
+def handover(lead_id: str, payload: HandoverIn, background: BackgroundTasks, db: Session = Depends(get_db),
+             ctx: Ctx = Depends(_ctx)) -> dict:
+    """Hand over to Support (2026-12-22) - sales' finish line: the agreed price, start date, shipment types, ERP,
+    jobs a month, the client's person for the setup and notes. Makes the customer record (the same one Won uses;
+    never a second for the lead or the company), moves the lead to Implementation Pending, closes its open
+    follow-ups, and tells Support: a ticket on the Support dashboard and a push to the Support phones."""
+    lead = _lead_for(db, lead_id, ctx, write=True)
+    if lead.stage not in OPEN_STAGES:
+        raise HTTPException(status_code=400, detail="This lead is closed.")
+    if _has_customer(db, lead):
+        raise HTTPException(status_code=409, detail="Already handed over to Support.")
+    same = _same_company_customer(db, lead)
+    if same is not None:
+        raise HTTPException(status_code=409, detail=f"{same.company} is already a customer (by {same.salesperson_name or 'someone'}).")
+    if payload.price_page <= 0:
+        raise HTTPException(status_code=400, detail="Give the price agreed a page.")
+    if payload.platform_fee < 0:
+        raise HTTPException(status_code=400, detail="The platform fee cannot be below zero.")
+    if payload.plan and payload.plan not in PLAN_KEYS:
+        raise HTTPException(status_code=400, detail="Pick the plan.")
+    start = _date_or_none(payload.start_date, "Start date")
+    if start is None:
+        raise HTTPException(status_code=400, detail="Give the start date.")
+    streams = _streams_in(payload.streams)
+    if not streams:
+        raise HTTPException(status_code=400, detail="Pick the shipment types they start with.")
+    if not payload.setup_contact.strip():
+        raise HTTPException(status_code=400, detail="Who at the client helps Support with the setup?")
+    now = datetime.now(timezone.utc)
+    if payload.erp.strip() and not (lead.erp or "").strip():
+        lead.erp = payload.erp.strip()[:100]
+    jobs = payload.jobs_month if payload.jobs_month and payload.jobs_month > 0 else (jobs_total(lead) or None)
+    if jobs and not lead.jobs_month:
+        lead.jobs_month = jobs
+    rev = payload.platform_fee + (jobs or 0) * PAGES_PER_JOB * payload.price_page
+    c = SalesCustomer(lead_id=lead.id, company=lead.company, contact_name=lead.contact_name, city=lead.city, streams=streams,
+                      plan=payload.plan, platform_fee=payload.platform_fee, price_page=payload.price_page, est_revenue=round(rev, 2),
+                      start_date=start, salesperson_id=lead.owner_id or ctx.user.id, salesperson_name=lead.owner_name or ctx.name,
+                      won_at=now, handed_over_at=now, handover_notes=payload.notes.strip(), created_by_name=ctx.name,
+                      erp=(payload.erp.strip() or lead.erp or "")[:100], jobs_month=jobs,
+                      setup_contact=payload.setup_contact.strip()[:255], setup_phone=payload.setup_phone.strip()[:50])
+    db.add(c)
+    db.flush()
+    c.support_item_id = _support_ticket(db, lead, c, ctx.user)
+    for f in db.query(SalesFollowUp).filter(SalesFollowUp.lead_id == lead.id, SalesFollowUp.status == "open").all():
+        f.status, f.outcome, f.done_at, f.done_by_name = "cancelled", "Handed over to Support", now, ctx.name
+    _set_stage(db, lead, ctx.user, "implementation_pending",
+               f"handed over to Support - Rs {payload.price_page:g}/page, starts {start.strftime('%d %b %Y')}")
+    _sync_next(db, lead)
+    lead.no_followup_reason = "Handed over to Support for the setup"
+    lead.score = score(lead)
+    db.commit()
+    from app.core.support_app import push_to_users_later
+    push_to_users_later(None, "New customer to set up", f"{lead.company} - starts {start.strftime('%d %b')}, from {ctx.name}",
+                        {"ticket_id": c.support_item_id} if c.support_item_id else {})
+    tell = [u.id for u in db.query(User).filter(User.role.in_((SALES, SUPER_ADMIN)), User.is_active.is_(True)).all() if u.id != ctx.user.id]
+    _notify(background, db, tell, "Handed over to Support", f"{lead.company} - by {ctx.name}", f"/sales/lead/{lead.id}", f"handover-{lead.id}")
     return get_lead(lead.id, db, ctx)
 
 
@@ -1329,19 +1450,22 @@ def mark_won(lead_id: str, payload: WonIn, background: BackgroundTasks, db: Sess
     streams = _streams_in(payload.streams)
     if not streams:
         raise HTTPException(status_code=400, detail="Pick the shipment types they are starting with.")
-    if db.query(SalesCustomer).filter(SalesCustomer.lead_id == lead.id).first():
-        raise HTTPException(status_code=409, detail="This lead is already a customer.")
-    same = (db.query(SalesCustomer).join(SalesLead, SalesLead.id == SalesCustomer.lead_id)
-            .filter(SalesLead.company_key == lead.company_key, SalesLead.id != lead.id).first()) if lead.company_key else None
+    c = db.query(SalesCustomer).filter(SalesCustomer.lead_id == lead.id).first()     # made at the hand-over
+    same = _same_company_customer(db, lead) if c is None else None
     if same is not None:
         raise HTTPException(status_code=409, detail=f"{same.company} is already a customer (won by {same.salesperson_name or 'someone'}).")
     now = datetime.now(timezone.utc)
     rev = payload.est_revenue if payload.est_revenue > 0 else payload.platform_fee + jobs_total(lead) * PAGES_PER_JOB * payload.price_page
-    c = SalesCustomer(lead_id=lead.id, company=lead.company, contact_name=lead.contact_name, city=lead.city, streams=streams,
-                      plan=payload.plan, platform_fee=payload.platform_fee, price_page=payload.price_page, est_revenue=round(rev, 2),
-                      start_date=start, salesperson_id=lead.owner_id, salesperson_name=lead.owner_name, won_at=now,
-                      handover_notes=payload.handover_notes.strip(), created_by_name=ctx.name)
-    db.add(c)
+    if c is None:
+        c = SalesCustomer(lead_id=lead.id, company=lead.company, contact_name=lead.contact_name, city=lead.city, won_at=now,
+                          salesperson_id=lead.owner_id, salesperson_name=lead.owner_name, created_by_name=ctx.name)
+        db.add(c)
+    elif c.handed_over_at is None:
+        c.won_at = now
+    c.streams, c.plan, c.platform_fee, c.price_page, c.est_revenue = streams, payload.plan, payload.platform_fee, payload.price_page, round(rev, 2)
+    c.start_date = start
+    if payload.handover_notes.strip():
+        c.handover_notes = "\n\n".join(x for x in (c.handover_notes, payload.handover_notes.strip()) if x)
     for f in db.query(SalesFollowUp).filter(SalesFollowUp.lead_id == lead.id, SalesFollowUp.status == "open").all():
         f.status, f.outcome, f.done_at, f.done_by_name = "cancelled", "Lead won", now, ctx.name
     _set_stage(db, lead, ctx.user, "won", f"{payload.plan}, Rs {payload.platform_fee:,.0f}/month + Rs {payload.price_page:g}/page, "
@@ -1638,6 +1762,7 @@ def pipeline(fit: str = "", db: Session = Depends(get_db), ctx: Ctx = Depends(_c
     now = datetime.now(timezone.utc)
     rows = _scoped(db.query(SalesLead), ctx).filter(SalesLead.stage.in_(PIPE_STAGES)).all()
     fits = Counter(r.erp_fit or "unknown" for r in rows)
+    custs = {r[0] for r in db.query(SalesCustomer.lead_id).all()}
     if fit in (*ERP_FITS, "unknown"):
         rows = [r for r in rows if (r.erp_fit or "unknown") == fit]
     stages = []
@@ -1649,7 +1774,7 @@ def pipeline(fit: str = "", db: Session = Depends(get_db), ctx: Ctx = Depends(_c
             out.append({"id": r.id, "company": r.company, "erp": r.erp, "erp_fit": r.erp_fit or "unknown", "interest": r.interest,
                         "owner_name": r.owner_name, "jobs_month": jobs_total(r) or None, "score": sc, "why": why,
                         "days_in_stage": _stage_days(r, now), "next_step_type": r.next_step_type or "",
-                        "next_step_at": _iso(r.next_action_at), "phone": r.phone})
+                        "next_step_at": _iso(r.next_action_at), "phone": r.phone, "customer": r.id in custs})
         out.sort(key=lambda x: (-x["score"], x["company"].lower()))
         stages.append({"stage": st, "count": len(here), "jobs_month": sum(jobs_total(r) for r in here),
                        "slow": st in SLOW_STAGES, "leads": out[:100]})

@@ -302,9 +302,11 @@ class SalesProposal(Base, UUIDPrimaryKeyMixin, TimestampMixin):
 
 
 class SalesCustomer(Base, UUIDPrimaryKeyMixin, TimestampMixin):
-    """A won lead and its deal - the handover to onboarding. One per lead; the lead keeps its whole
-    history. tenant_id links the Cargora customer account once the Super Admin has set it up -
-    nothing is created in the product automatically."""
+    """A customer and its deal - the hand-over to Support for the setup. One per lead; the lead keeps its whole
+    history. Made when the lead is handed over to Support at Implementation Pending (2026-12-22: sales' finish
+    line), or at Won when there was no hand-over; Won then updates the same record. won_at = when it became a
+    customer (the hand-over, else Won). tenant_id links the Cargora customer account once the Super Admin has
+    set it up - nothing is created in the product automatically."""
 
     __tablename__ = "sales_customers"
 
@@ -325,6 +327,14 @@ class SalesCustomer(Base, UUIDPrimaryKeyMixin, TimestampMixin):
     onboarding: Mapped[str] = mapped_column(String(20), nullable=False, default="not_started")   # ONBOARDING
     tenant_id: Mapped[str | None] = mapped_column(String(36), nullable=True)
     created_by_name: Mapped[str] = mapped_column(String(255), nullable=False, default="")
+    # the hand-over to Support (2026-12-22): when, the ERP and volume, who at the client helps with the setup,
+    # and the Support ticket (Requirements & Defects) raised for it
+    handed_over_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    erp: Mapped[str] = mapped_column(String(100), nullable=False, default="", server_default="")
+    jobs_month: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    setup_contact: Mapped[str] = mapped_column(String(255), nullable=False, default="", server_default="")
+    setup_phone: Mapped[str] = mapped_column(String(50), nullable=False, default="", server_default="")
+    support_item_id: Mapped[str | None] = mapped_column(String(36), nullable=True)
 
 
 class SalesMember(Base, TimestampMixin):
