@@ -106,6 +106,12 @@ class ErpStep(BaseModel):
     # the entry. When it passes the job is completed; when it fails the screen is handed to AI
     # for a plain-words explanation and the entry is reported as failed.
     is_success_check: bool | None = None
+    # MUST SEE: text the ERP has to show after this step (e.g. "Excel Uploaded Successfully.")
+    # before the run goes on. Not shown within must_see_wait seconds (default 60), or the ERP's
+    # error table appears instead = the entry stops there as Failed; an error table is read
+    # into "which field to fix" like an "Invalid Data Found" rejection. Empty = no check.
+    must_see: str | None = None
+    must_see_wait: float | None = None
 
     multi_mode: str | None = None  # "all_at_once" | "per_row"
     join_with: str | None = None  # all_at_once only; defaults to ", "
