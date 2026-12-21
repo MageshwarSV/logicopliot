@@ -78,6 +78,10 @@ export interface ErpStep {
   /** This step is THE success signal — the text/element proving the ERP accepted the entry.
    *  Passes -> job completed. Fails -> the screen is diagnosed by AI and the job is failed. */
   is_success_check?: boolean | null;
+  /** Text the ERP must show after this step (e.g. "Excel Uploaded Successfully.") before the run
+   *  goes on; not shown within must_see_wait seconds (default 60) = the entry is Failed there. */
+  must_see?: string | null;
+  must_see_wait?: number | null;
   multi_mode?: "all_at_once" | "per_row" | null;
   join_with?: string | null;
   row_steps?: ErpStep[] | null;

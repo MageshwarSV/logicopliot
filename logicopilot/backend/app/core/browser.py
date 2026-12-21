@@ -89,6 +89,9 @@ REPLAY_WAIT_MS = 20000
 # How long a marked success check (the ERP job-number box) is waited for before the entry is
 # reported "check the ERP" - a branch login running several entries at once is slow to fill it.
 SUCCESS_CHECK_WAIT_S = 60
+# How long a step's "must see" text (e.g. "Excel Uploaded Successfully.") is waited for after
+# that step before the entry is reported Failed. A step's own must_see_wait overrides it.
+MUST_SEE_WAIT_S = 60
 _UA = (
     "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
     "(KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36"
@@ -3413,6 +3416,88 @@ def _import_rejection(page) -> str | None:
     return None
 
 
+# ---- MUST SEE (opt-in per step: step["must_see"]) ----------------------------------------
+# After a step marked with a "must see" text, the robot waits for that text (an ERP's own
+# "Excel Uploaded Successfully." popup) before going on. Not there = the entry is Failed right
+# there, never clicked past. Only a step that sets must_see is ever checked, so scripts that
+# don't use it (every 4S script) run exactly as before.
+
+def _screen_has_text(page, want: str) -> bool:
+    """`want` is in the visible text of the page or any of its frames (spacing/case ignored)."""
+    w = " ".join((want or "").lower().split())
+    if not w:
+        return False
+    for s in _scopes(page):
+        try:
+            txt = s.locator("body").first.inner_text(timeout=1500) or ""
+        except Exception:  # noqa: BLE001 - a frame can go away mid-read
+            continue
+        if w in " ".join(txt.lower().split()):
+            return True
+    return False
+
+
+def _error_table_text(page, limit: int = 8000) -> str | None:
+    """An ERP's import-error TABLE headed by its own column names (eRoyal: TABLE_NAME /
+    ERROR_DESCRIPTION / COLUMN_NAME / DATA), from the heading row down - or None.
+    Read only by the must_see check; the "Invalid Data Found" path is separate."""
+    for s in _scopes(page):
+        try:
+            txt = s.locator("body").first.inner_text(timeout=1500) or ""
+        except Exception:  # noqa: BLE001
+            continue
+        low = txt.lower()
+        if "column_name" in low and ("error_description" in low or "table_name" in low):
+            k = low.index("table_name") if "table_name" in low else low.index("column_name")
+            return txt[k:][:limit]
+    return None
+
+
+def _check_must_see(page, step: dict, idx: int, log) -> dict | None:
+    """Wait for the step's must_see text. None = seen (carry on); else the block that fails
+    the run - the ERP's error table when one is on screen (read into "which field to fix"
+    by erp_rejection, the same as an "Invalid Data Found" rejection), else a plain reason
+    and the screenshot goes to the AI as for any other failure."""
+    import time as _time
+
+    want = str(step.get("must_see") or "").strip()
+    if not want:
+        return None
+    try:
+        wait = float(step.get("must_see_wait") or MUST_SEE_WAIT_S)
+    except (TypeError, ValueError):
+        wait = MUST_SEE_WAIT_S
+    end = _time.monotonic() + wait
+    table = None
+    while True:
+        if _screen_has_text(page, want):
+            log.append(f"step {idx + 1}: saw “{want}” - carrying on")
+            return None
+        table = _error_table_text(page)
+        if table or _time.monotonic() >= end:
+            break
+        try:
+            page.wait_for_timeout(1000)
+        except Exception:  # noqa: BLE001 - page gone: decided below
+            break
+    what = step.get("description") or step.get("selector") or f"step {idx + 1}"
+    if table:
+        lines = [" ".join(ln.split()) for ln in table.splitlines() if ln.strip()]
+        rows = [ln for ln in lines[1:] if ln.lower() not in ("ok", "close", "x")]
+        said = " | ".join(rows[:3]) or " ".join(lines)
+        if len(rows) > 3:
+            said += f" (and {len(rows) - 3} more)"
+        log.append(f"step {idx + 1} ({what}): “{want}” did not appear - the ERP shows "
+                   f"an error table: {said[:400]} - STOPPED")
+        return _rejected_import_block(said[:400], table)
+    log.append(f"step {idx + 1} ({what}): “{want}” did not appear within {int(wait)}s "
+               "- STOPPED")
+    return {"outcome": "validation",
+            "reason": (f"The ERP did not show “{want}” after step {idx + 1} ({what}), "
+                       "so the entry is treated as failed and nothing after it was done. Check "
+                       "the screenshot below, then press Retry.")}
+
+
 # Dialogs that mean THE ENTRY HAS NO DATA IN IT. Unlike _IMPORT_REJECTED (a modal the ERP
 # puts on the page when it refuses an Excel), these come through as BROWSER dialogs, and a
 # browser dialog has to be answered or the page hangs - so they were answered, and the run
@@ -6718,6 +6803,7 @@ def _play_steps(
             # Picked items, keyed by label: {label, value, kind, description, file}
             captured: dict[str, dict] = {}
             blocked: dict | None = None  # set if the form locks (duplicate/blocked entry)
+            must_see_checked: set[int] = set()  # must_see steps already verified this run
             ended: dict | None = None    # set by an end_run step (e.g. "Already Submitted")
             value_error: dict | None = None  # set if a field won't keep its value after 3 tries
             entered_fields: list[dict] = []  # every value field we filled — re-checked before submit
@@ -6918,6 +7004,16 @@ def _play_steps(
                     log.append(f"STOPPED before step {i + 1} - the ERP shows 'Invalid Data Found': "
                                f"{_rejected_now}")
                     break
+                # MUST SEE: a step that has run and carries a must_see text (opt-in, set in the
+                # script editor) is checked here, before anything after it is done.
+                _ms = next((k for k in sorted(executed) if k < i and k not in must_see_checked
+                            and (steps[k] or {}).get("must_see")), None)
+                if _ms is not None:
+                    must_see_checked.add(_ms)
+                    _ms_block = _check_must_see(page, steps[_ms], _ms, log)
+                    if _ms_block:
+                        blocked = _ms_block
+                        break
                 emit(page, steps[i], i)  # the page AND what this step is waiting for
                 step = steps[i]
                 action = step.get("action")
@@ -7901,6 +7997,17 @@ def _play_steps(
                 blocked = _empty_entry_block(empty_entry["text"])
                 log.append("STOPPED - the ERP says the entry has no products in it: "
                            + empty_entry["text"])
+            # A must_see step that was the LAST one run never reached the loop-top check.
+            if blocked is None and not aborted and ended is None:
+                for _k in sorted(executed):
+                    if _k not in must_see_checked and (steps[_k] or {}).get("must_see"):
+                        must_see_checked.add(_k)
+                        try:
+                            blocked = _check_must_see(page, steps[_k], _k, log)
+                        except Exception:  # noqa: BLE001 - page gone; the run's own checks decide
+                            blocked = None
+                        if blocked:
+                            break
 
             # The form locked after entering a value → can't submit. Usually a DUPLICATE
             # (the record already exists). Report it as its own outcome, not a hard failure.

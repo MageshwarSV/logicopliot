@@ -2869,6 +2869,14 @@ export function ErpScriptRecorderPage() {
                   🏆 proof of success
                 </span>
               )}
+              {s.must_see && (
+                <span
+                  className="whitespace-nowrap rounded bg-emerald-100 px-1.5 py-0.5 text-[10px] font-medium text-emerald-700"
+                  title={`After this step the ERP must show this text within ${s.must_see_wait || 60}s, or the entry is Failed here`}
+                >
+                  must see: {s.must_see}
+                </span>
+              )}
               {s.action === "scroll" && (
                 <span className="whitespace-nowrap rounded bg-amber-100 px-1.5 py-0.5 text-[10px] font-medium text-amber-700 dark:bg-amber-500/20 dark:text-amber-300">
                   {Number(s.value ?? 0) > 0 ? "▼ down" : "▲ up"} {Math.abs(Number(s.value ?? 0))}px
@@ -3061,6 +3069,26 @@ export function ErpScriptRecorderPage() {
                     {(s.capture_usage ?? "both") === "internal" ? "🙈" : "👁️"}
                   </button>
                 )}
+                {/* MUST SEE: text the ERP has to show after this step (an "Excel Uploaded
+                    Successfully." popup). Not shown in time, or an error table instead = the
+                    run stops here as Failed. Empty text clears it. */}
+                <button
+                  type="button"
+                  title={s.must_see
+                    ? `Must see after this step: "${s.must_see}" - press to change or clear`
+                    : "Must see after this step: the text the ERP has to show next (e.g. a success popup), or the entry is Failed here"}
+                  onClick={() => {
+                    const txt = window.prompt(
+                      "Text the ERP must show after this step (leave empty to clear):",
+                      s.must_see ?? "",
+                    );
+                    if (txt === null) return;
+                    setSteps((arr) => arr.map((st, j) => (j === i ? { ...st, must_see: txt.trim() || null } : st)));
+                  }}
+                  className={`rounded px-1 text-xs ${s.must_see ? "text-emerald-600" : "text-slate-300 hover:bg-slate-100 hover:text-emerald-600"}`}
+                >
+                  ✔
+                </button>
                 <button
                   type="button"
                   title={s.is_checkpoint ? "Clear the checkpoint" : "Set the checkpoint here — everything above is login/setup"}

@@ -41,6 +41,60 @@ _PRODUCT = re.compile(r"(?:product|item)\s*no\.?\s*#?\s*(\d+)", re.I)
 _LOOSE = re.compile(r"^([A-Z][A-Z0-9_]*)\s+(\S+)\s+(.+)$")
 
 
+def _parse_headed_table(text: str) -> list[dict] | None:
+    """An error table whose first row names its own columns - eRoyal's
+    TABLE_NAME | ERROR_DESCRIPTION | COLUMN_NAME | DATA. None when the text has no such
+    heading row (SOFTLINK's "Invalid Data Found" table then goes through parse_rows as before).
+
+    The cells are found by the heading's names, not their order, so a re-ordered table still
+    reads right."""
+    lines = [ln for ln in text.splitlines() if ln.strip()]
+    head_at = next((k for k, ln in enumerate(lines)
+                    if "column_name" in ln.lower()
+                    and ("table_name" in ln.lower() or "error_description" in ln.lower())), None)
+    if head_at is None:
+        return None
+    head = [c.strip().lower() for c in re.split(r"\s+", lines[head_at].strip()) if c.strip()]  # one-word names
+
+    def at(name):
+        return head.index(name) if name in head else None
+
+    i_tab, i_col = at("table_name"), at("column_name")
+    i_err = at("error_description")
+    i_dat = at("data")
+    out: list[dict] = []
+    seen: set[tuple] = set()
+    for raw in lines[head_at + 1:]:
+        cells = [c.strip() for c in raw.split("\t")]
+        if len(cells) < len(head):
+            cells = [c.strip() for c in re.split(r"\s{2,}", raw.strip())]
+        if len(cells) < 2 or i_col is None or i_col >= len(cells):
+            continue
+
+        def cell(k):
+            return cells[k] if k is not None and k < len(cells) else ""
+
+        sheet, column, desc, data = cell(i_tab), cell(i_col), cell(i_err), cell(i_dat)
+        if not column or " ".join(raw.lower().split()) in _NOISE:
+            continue
+        inv = _INVOICE.search(desc)
+        prod = _PRODUCT.search(desc)
+        rule = _PRODUCT.sub("", _INVOICE.sub("", desc)).strip(" .,:-")
+        if data:
+            rule = f"{rule or desc} (sent: {data})"
+        key = (sheet.lower(), column.lower(), inv and inv.group(1), prod and prod.group(1), rule)
+        if key in seen:
+            continue
+        seen.add(key)
+        out.append({
+            "sheet": sheet, "column": column,
+            "invoice": int(inv.group(1)) if inv else None,
+            "product": int(prod.group(1)) if prod else None,
+            "rule": rule or desc, "text": " ".join(raw.split()),
+        })
+    return out
+
+
 def parse_rows(text: str) -> list[dict]:
     """Every row of the ERP's "Invalid Data Found" table, in order.
 
@@ -48,6 +102,9 @@ def parse_rows(text: str) -> list[dict]:
     None (a job-level column names neither). Unreadable lines are skipped, not guessed."""
     if not text:
         return []
+    headed = _parse_headed_table(text)
+    if headed is not None:
+        return headed
     low = text.lower()
     if _HEADING in low:
         text = text[low.index(_HEADING) + len(_HEADING):]
