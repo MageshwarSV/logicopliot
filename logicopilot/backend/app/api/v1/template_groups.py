@@ -458,6 +458,8 @@ class ProcessingSettingsPayload(BaseModel):
     excel_ignore_patterns: list[str] | None = None
     # "none" clears it; else one of DOCKET_FORMATS.
     docket_format: str | None = None
+    # Page titles kept on the job but never read (TemplateGroup.unread_page_titles); [] clears.
+    unread_page_titles: list[str] | None = None
 
 
 DOCKET_FORMATS = ("sea_import", "sea_export", "air_import", "air_export")
@@ -471,7 +473,8 @@ def set_group_processing_settings(
     _=Depends(require_role(SUPER_ADMIN)),
 ) -> TemplateGroupOut:
     """How this template's documents are processed: start extraction automatically, hold it for
-    a large zip, Excel by sheet and the Excel files never used. Super Admin only - these change
+    a large zip, Excel by sheet and the Excel files never used, and the page titles kept on the
+    job but never read (unread_page_titles). Super Admin only - these change
     how every job of the template is read and what it costs."""
     group = db.get(TemplateGroup, group_id)
     if group is None:
@@ -507,6 +510,8 @@ def set_group_processing_settings(
         group.docket_format = None if payload.docket_format == "none" else payload.docket_format
     if payload.excel_ignore_patterns is not None:
         group.excel_ignore_patterns = [p.strip() for p in payload.excel_ignore_patterns if p.strip()][:50]
+    if payload.unread_page_titles is not None:
+        group.unread_page_titles = [t.strip()[:80] for t in payload.unread_page_titles if t.strip()][:20] or None
     db.commit()
     db.refresh(group)
     return TemplateGroupOut.model_validate(group)
@@ -828,6 +833,7 @@ def duplicate_group(
         ruling_prompt=src.ruling_prompt,
         entry_mode=src.entry_mode,
         excel_config=src.excel_config,
+        unread_page_titles=src.unread_page_titles,
         # pull_email/pull_operator_id are NOT copied - see this function's own docstring.
     )
     db.add(copy)

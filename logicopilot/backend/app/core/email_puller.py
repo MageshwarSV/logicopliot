@@ -2852,6 +2852,13 @@ def _process_one_message(
                 logger.info("email classify: consolidation - Air Waybill from the main folder only; "
                             "%d sub-folder waybill(s) left in Unclassified", len(sub_awb))
         awb_label = next((slot_meta[k]["name"] for k in awb_keys if k in slot_meta), "Air Waybill")
+        # Pages the template keeps but never reads (pharma EXPORT INVOICE / TAX INVOICE): out of
+        # every slot, left in Unclassified under "Not read: <title>" - see
+        # classifier_common.withhold_unread_title_pages. No setting = nothing changes.
+        from app.core.classifier_common import UNREAD_LABEL_PREFIX, withhold_unread_title_pages
+
+        unread_pages = withhold_unread_title_pages(prepared, claims_per_file,
+                                                   getattr(group, "unread_page_titles", None))
         for _idx, (item, claims, unmatched_rows) in enumerate(zip(prepared, claims_per_file, pages_by_file)):
             # The AI second-opinion pathway (_ai_verify_second_type, source
             # "ai_second") is the weakest signal assign_documents_detailed produces -
@@ -2951,6 +2958,8 @@ def _process_one_message(
                     db.delete(row)
                 elif row is not None and i in awb_hold_pages.get(_idx, set()):
                     row.group_label = awb_label          # a sub-folder waybill (consolidation rule)
+                elif row is not None and i in unread_pages.get(_idx, {}):
+                    row.group_label = (UNREAD_LABEL_PREFIX + unread_pages[_idx][i])[:100]
             # Say what the analyser decided, per file. Without this a document that
             # goes unrouted leaves no trace at all: the job simply has an empty slot
             # and nothing to explain why. The character count matters too - a file the
@@ -2972,6 +2981,9 @@ def _process_one_message(
                 len(strong_claims) > 1
                 or (len(strong_claims) == 1
                     and not claim_covers_file(strong_claims[0]["pages"], item.get("kept_pages") or []))
+                # a held "not read" page must not ride along with the rest of its file - also
+                # when it is a scan with no text, which claim_covers_file does not count
+                or (len(strong_claims) == 1 and _idx in unread_pages)
             )
             kept_original = (
                 kept_page_to_original(item["page_count"], item["drop_pages"])

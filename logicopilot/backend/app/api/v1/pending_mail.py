@@ -12,7 +12,7 @@ from fastapi import APIRouter, Depends, HTTPException, status
 from fastapi.responses import FileResponse
 from sqlalchemy.orm import Session
 
-from app.core.classifier_common import classifier_module
+from app.core.classifier_common import classifier_module, withhold_unread_title_pages
 from app.core.config import get_settings
 from app.core.deps import get_db, require_role
 from app.core.email_puller import _document_name
@@ -170,10 +170,14 @@ def resolve_pending_email(
         prepared, list(slot_meta.values()), engine=extraction_engine,
         vision_model=vision_engine_model, per_page_vision=True,
     )
-    for item, claims in zip(prepared, claims_per_file):
+    # Pages the template keeps but never reads (pharma EXPORT INVOICE / TAX INVOICE) go into no
+    # slot - classifier_common.withhold_unread_title_pages. No setting = nothing changes.
+    unread_pages = withhold_unread_title_pages(prepared, claims_per_file,
+                                               getattr(group, "unread_page_titles", None))
+    for idx, (item, claims) in enumerate(zip(prepared, claims_per_file)):
         # A combined attachment (one PDF carrying both the Invoice and the Packing List) must
-        # give each slot only ITS pages, not the whole thing.
-        split = len(claims) > 1 and item["ext"] == ".pdf"
+        # give each slot only ITS pages, not the whole thing - nor a held "not read" page.
+        split = (len(claims) > 1 or idx in unread_pages) and item["ext"] == ".pdf"
         kept_original = (
             kept_page_to_original(item["page_count"], item["drop_pages"]) if split else []
         )

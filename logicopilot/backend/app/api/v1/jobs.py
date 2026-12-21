@@ -34,7 +34,9 @@ from app.core.deps import (
     require_write_access,
     scoped_query,
 )
-from app.core.classifier_common import AIServiceUnavailable, classifier_module
+from app.core.classifier_common import (
+    UNREAD_LABEL_PREFIX, AIServiceUnavailable, classifier_module, withhold_unread_title_pages,
+)
 from app.core.docai import get_page_ocr, locate_value_bbox, ocr_page_image
 from app.core.line_fallback import apply_line_fallbacks
 from app.core.document_dates import received_day, settle_day_month
@@ -9500,6 +9502,17 @@ def _classify_and_place_files(
             )
             if prepared else []
         )
+        # Pages the template keeps but never reads (pharma EXPORT INVOICE / TAX INVOICE): out of
+        # every slot, left in Unclassified under "Not read: <title>" - see
+        # classifier_common.withhold_unread_title_pages. No setting = nothing changes.
+        unread_pages = withhold_unread_title_pages(prepared, claims_per_file,
+                                                   getattr(group, "unread_page_titles", None))
+        for _fi, _held in unread_pages.items():
+            for _p, _title in _held.items():
+                _row = pages_by_file[_fi][_p - 1] if _p - 1 < len(pages_by_file[_fi]) else None
+                if _row is not None:
+                    _row.group_label = (UNREAD_LABEL_PREFIX + _title)[:100]
+        unread_item_ids = {id(prepared[_fi]) for _fi in unread_pages}
         # First pass, per uploaded file: drop the weak ai_second claims, prune now-claimed
         # unmatched-page staging rows, and work out whether this file's strong claims need
         # splitting apart at all (more than one, and it's a real PDF to carve pages from).
@@ -9726,6 +9739,9 @@ def _classify_and_place_files(
                 item_pending_count > 1
                 or (item_pending_count == 1
                     and not claim_covers_file(item_claimed_pages, item["kept_pages"]))
+                # a held "not read" page must not ride along with the rest of its file - also
+                # when it is a scan with no text, which claim_covers_file does not count
+                or (item_pending_count == 1 and id(item) in unread_item_ids)
             )
 
         # Before grouping: drop a claim whose pages say exactly what another claim has
