@@ -13021,7 +13021,17 @@ def run_extraction(
             # The product-anchored set, unless the "lookup" branch below extends it for a
             # field keyed on something other than a product (see field_keys there).
             field_keys = line_keys
-            if cf.kind == "lookup":
+            from app.core import dump_columns as _dump_columns
+
+            if _dump_columns.is_column_lookup(cf):
+                # Another column of the dump for this line's own CTH (or other key) - text as
+                # written, e.g. "II296" from IGST SR NO. See app/core/dump_columns.py. Keyed fields
+                # are sorted after the field they key on, so this line's CTH is already written.
+                keys = _line_values(cf.lookup_key_label.strip())
+                field_keys = sorted(set(line_keys) | set(keys.keys()))
+                for key in field_keys:
+                    looked_up[key] = _dump_columns.answer(cf, keys.get(key, ""))
+            elif cf.kind == "lookup":
                 # Loaded per field, because two fields can ask the same sheet different
                 # questions - the CTH from one column, a duty rate from another. Parsing is
                 # cached on the file and the chosen columns, so this costs nothing after the
@@ -14916,6 +14926,13 @@ def correct_field_value(
     # ... and into the field an only_if Excel column ties to this one on the same line (Scheme
     # Code 99 -> NFEI Category FTS, anything else -> empty) - see _apply_value_links.
     _apply_value_links(db, fv, saved)
+    # ... and the line's values read from the dump by its CTH (IGST / BCD notification Sr No) -
+    # a CTH set or changed brings its own. Boxes a person typed into stay. See dump_columns.
+    if fv.row_index is not None:
+        from app.core import dump_columns
+
+        db.flush()
+        dump_columns.refill_lines(db, job_for_rules, {((fv.set_index or 1), fv.row_index)})
     # ... and a port box whose code follows a country field (Air Export: Discharge Country +
     # the airport's 3 letters) - when either of the two is changed. See _sync_port_country.
     if fv.row_index is None:
@@ -15061,6 +15078,11 @@ def correct_field_values_bulk(
         labels.add(fv.label_name)
         if fv.label_name in _CTH_LABELS:
             cth_lines.add(((fv.set_index or 1), fv.row_index))
+    # The lines' values read from the dump by their CTH (see dump_columns) - once per line.
+    from app.core import dump_columns
+
+    db.flush()
+    dump_columns.refill_lines(db, job, {((fv.set_index or 1), fv.row_index) for fv, _s in prepared})
     _mark_review_started(job)
     for label in sorted(labels):
         _apply_default_by(db, job, changed_label=label)
