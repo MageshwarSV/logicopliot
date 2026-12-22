@@ -18,8 +18,9 @@ Two uses, while the mail is decided (mail_intake.check_source):
      export, that a rule is missing (Gap check, 17-19 Dec 2026: DHL "Landing" / "CARGO DHL AWB" mails).
 
 Numbers: every number-like word of the subject that duplicate_hbl would read as a house bill (6-25 letters
-and digits with a digit, not after a MAWB / MBL label) - except dates (17-12-2026, 20261217), which
-different shipments share.
+and digits with a digit, not after a MAWB / MBL label) - except dates (17-12-2026, 20261217, and with the
+month's name: 22DEC26, 21DEC2026, 22-Dec-26), which different shipments share. A date read as a number held
+four real pre-alerts as "repeat" on 22 Dec 2026 ("ETD (22-Dec-26 ...)" -> "22DEC26").
 """
 from __future__ import annotations
 
@@ -40,11 +41,22 @@ _SHIPMENT_WORDS = re.compile(r"\b(?:H?AWB|HBL|MBL|B\s*/\s*L|PRE[\s_-]?ALERT|PRE[
                              r"CONSIGNMENT|AIR\s*WAY\s*BILL|BILL\s+OF\s+LADING)\b", re.IGNORECASE)
 _WORD = re.compile(r"[A-Za-z0-9](?:[A-Za-z0-9./-]*[A-Za-z0-9])?")
 _SEP_DATE = re.compile(r"^\d{1,4}[./-]\d{1,2}[./-]\d{1,4}$")
+_MONTH = (r"(?:JAN(?:UARY)?|FEB(?:RUARY)?|MAR(?:CH)?|APR(?:IL)?|MAY|JUNE?|JULY?|AUG(?:UST)?|SEPT?(?:EMBER)?|"
+          r"OCT(?:OBER)?|NOV(?:EMBER)?|DEC(?:EMBER)?)")
+# 22DEC26, 21DEC2026, 22-Dec-26, 22.DEC.2026, 22DECEMBER2026, DEC22, DEC-22-2026 (month first: the year only
+# after a separator, so a bill like MAR123456 stays a number)
+_NAMED_DATE = re.compile(r"^(?:\d{1,2}[./-]?" + _MONTH + r"(?:[./-]?(?:\d{2}|\d{4}))?"
+                         r"|" + _MONTH + r"[./-]?\d{1,2}(?:[./-](?:\d{2}|\d{4}))?)$", re.IGNORECASE)
 
 
 def _is_date(raw: str) -> bool:
     if _SEP_DATE.match(raw):
         return True
+    m = _NAMED_DATE.match(raw)
+    if m:
+        day = re.match(r"\d{1,2}", raw) or re.search(r"(?<=[A-Za-z./-])\d{1,2}", raw)
+        if day and 1 <= int(day.group()) <= 31:
+            return True
     digits = re.sub(r"\D", "", raw)
     if len(digits) == 8 and digits == raw:
         for fmt in ("%Y%m%d", "%d%m%Y"):

@@ -41,6 +41,22 @@ def test_numbers_leave_out_dates_and_master_bills():
     assert sc.numbers("Eway bill aai & ooc copy 08.12.2026") == set()
 
 
+def test_a_date_with_the_month_name_is_not_a_shipment_number():
+    # 22 Dec 2026: "ETD (22-Dec-26 09:05)" was read as "22DEC26" and held four real pre-alerts as "repeat"
+    assert sc.numbers("RE: [PRE-ALERT]MB#232-71302442 / PENA2610308 MYPEN - INMAA / ETD (22-Dec-26 09:05:00)") \
+        == {"PENA2610308"}
+    assert sc.numbers("RE: 22G0590373/ADVANCED STERILIZATION PRODUCTS/HB# 4711989952 / ETA 21DEC2026") \
+        >= {"4711989952"}
+    for d in ("22DEC26", "21DEC2026", "22-Dec-26", "22.DEC.2026", "DEC22", "DEC-22-2026", "22DECEMBER2026",
+              "01JAN27", "15SEPT2026"):
+        assert sc._is_date(d), d
+        assert sc.numbers(f"PRE ALERT HAWB ABC1234567 ETD {d}") == {"ABC1234567"}, d
+    # real house bills that merely contain letters and digits stay numbers
+    for n in ("HEL0172433", "PENA2610308", "KULA2605713", "DIM017692730", "SINA2629858", "MAR1234567", "MAR123456",
+              "1MAYAB12", "DEC2026A1"):
+        assert not sc._is_date(n), n
+
+
 def test_on_holds_a_mail_whose_hawb_is_already_a_job(db_session, setup):
     t, _, src = setup
     _job_with(db_session, t, "HEL-0172433")
