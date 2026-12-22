@@ -41,3 +41,19 @@ def test_several_fields_in_one_optional_piece():
     t = "A{{ B [[one]] C [[two]]}} D"
     assert expand(t, _of({"one": "1", "two": "2"})) == "A B 1 C 2 D"
     assert expand(t, _of({"one": "1"})) == "A D"
+
+
+def test_named_fields_lists_what_the_answer_says_not_what_decides_it():
+    from app.core.show_if import named_fields
+
+    chain = [{"field": "Scheme Code", "in": ["99"], "then": "NO FOREIGN EXCHANGE", "else": ""},
+             {"field": "LUT / IGST", "in": ["LUT"], "then": LUT, "else": "plain"}]
+    # the ARN and its date are named by the answer; the two deciding fields are not
+    assert named_fields(chain) == {"LUT no", "LUT Date"}
+
+
+def test_named_fields_is_empty_for_an_ordinary_rule():
+    from app.core.show_if import named_fields
+
+    assert named_fields([{"field": "Scheme Code", "in": ["99"], "then": "N", "else": "Y"}]) == set()
+    assert named_fields([]) == set()

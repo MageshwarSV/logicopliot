@@ -104,3 +104,14 @@ def expand(text: str, value_of) -> str:
         return _FIELD.sub(_one, inner)
 
     return _FIELD.sub(_one, _OPTIONAL.sub(_segment, text))
+
+def named_fields(chain: list[dict]) -> set[str]:
+    """Every field a chain's answers NAME with [[Label]] - not the fields that decide which
+    answer applies. Saving one of these has to rewrite the answer too: typing the LUT's ARN
+    changes what Marks & Nos says, even though the rule is decided by LUT / IGST."""
+    out: set[str] = set()
+    for cond in chain or []:
+        for part in (cond.get("then"), cond.get("else")):
+            for m in _FIELD.finditer(str(part or "")):
+                out.add(m.group(1).strip())
+    return out
