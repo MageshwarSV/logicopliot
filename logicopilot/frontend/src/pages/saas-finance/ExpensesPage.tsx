@@ -266,7 +266,15 @@ function IncomeTab({ onError, onInfo, startAdding = false, onStarted }: Notify &
     api.listIncome(from, to).then(setData).catch((e) => onError(apiError(e, "Could not load the income.")));
   }, [from, to, onError]);
   useEffect(() => { load(); }, [load]);
-  useEffect(() => { if (startAdding) { setDraft(emptyIncome()); onStarted?.(); } }, [startAdding, onStarted]);
+  // Opened from the Overview: open the form ONCE - re-running it on every render reset what was typed (the date).
+  const opened = useRef(false);
+  useEffect(() => {
+    if (!startAdding) { opened.current = false; return; }
+    if (opened.current) return;
+    opened.current = true;
+    setDraft(emptyIncome());
+    onStarted?.();
+  }, [startAdding, onStarted]);
 
   const save = async (ev: FormEvent) => {
     ev.preventDefault();
@@ -387,8 +395,15 @@ function ExpensesTab({ categories, reloadCategories, onError, onInfo, startAddin
 
   const usable = categories.filter((c) => c.active && c.kind !== "salary" && c.kind !== "ai");
   // Overview's "Add expense" opens the form here once the categories are in.
+  // Open the form ONCE - re-running it on every render reset what was typed (the date went back to today).
+  const opened = useRef(false);
   useEffect(() => {
-    if (startAdding && usable.length) { setBill(null); setDraft(emptyDraft(usable[0].id)); onStarted?.(); }
+    if (!startAdding) { opened.current = false; return; }
+    if (opened.current || !usable.length) return;
+    opened.current = true;
+    setBill(null);
+    setDraft(emptyDraft(usable[0].id));
+    onStarted?.();
   }, [startAdding, usable, onStarted]);
   const save = async (ev: FormEvent) => {
     ev.preventDefault();
