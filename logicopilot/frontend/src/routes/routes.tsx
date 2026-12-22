@@ -714,7 +714,7 @@ export function AppRoutes() {
       <Route
         path="/jobs/:jobId/e-docket"
         element={
-          <ProtectedRoute allowedRoles={["operator", "super_admin", "admin", "gk2", "manager", "tenant_admin"]}>
+          <ProtectedRoute allowedRoles={["operator", "super_admin", "admin", "gk2", "manager", "tenant_admin", "support"]}>
             <EDocketPage />
           </ProtectedRoute>
         }
@@ -722,7 +722,7 @@ export function AppRoutes() {
       <Route
         path="/jobs/:jobId/bond-documents"
         element={
-          <ProtectedRoute allowedRoles={["operator", "super_admin", "admin", "gk2", "manager", "tenant_admin"]}>
+          <ProtectedRoute allowedRoles={["operator", "super_admin", "admin", "gk2", "manager", "tenant_admin", "support"]}>
             <BondDocumentsPage />
           </ProtectedRoute>
         }

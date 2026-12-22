@@ -1,3 +1,4 @@
+import re
 from dataclasses import dataclass
 from typing import Generator, Type, TypeVar
 
@@ -85,13 +86,43 @@ def _support_may_read(request: Request, roles: tuple) -> bool:
                for p in _SUPPORT_READ_PREFIXES)
 
 
+# Production Support fixes any customer's job as its operator would (2026-12-22): every job
+# change an OPERATOR may make is open to it, on any customer, in any stage - except deleting
+# the job, changing who it is assigned to, and printing it in the customer's office. Each
+# change writes a history line (app/core/support_changes.py).
+_SUPPORT_FIX_PREFIXES = ("/api/v1/jobs/", "/api/v1/job-field-values/")
+_SUPPORT_NEVER = (
+    ("DELETE", re.compile(r"^/api/v1/jobs/[^/]+$")),
+    ("PATCH", re.compile(r"^/api/v1/jobs/[^/]+/assign$")),
+    ("POST", re.compile(r"^/api/v1/jobs/[^/]+/print$")),
+)
+
+
+def _support_may_fix(request: Request, roles: tuple) -> bool:
+    if OPERATOR not in roles or request.method in ("GET", "HEAD", "OPTIONS"):
+        return False
+    path = request.url.path
+    if not path.startswith(_SUPPORT_FIX_PREFIXES):
+        return False
+    return not any(request.method == m and rx.match(path) for m, rx in _SUPPORT_NEVER)
+
+
+def _support_fix(request: Request, db: Session, user: User) -> User:
+    from app.core import support_changes
+
+    support_changes.note_request(db, request, user)
+    return user
+
+
 def require_role(*roles: str):
-    def dependency(request: Request, user: User = Depends(get_current_user)) -> User:
+    def dependency(request: Request, user: User = Depends(get_current_user),
+                   db: Session = Depends(get_db)) -> User:
         # Production Support reads a job exactly as an Admin (cross-tenant, jobs only) does -
-        # see _SUPPORT_READ_PREFIXES. Writes are never granted this way: only the endpoints
-        # that name SUPPORT themselves (Retry) accept it.
+        # see _SUPPORT_READ_PREFIXES - and changes one as its operator does (_support_may_fix).
         if user.role == SUPPORT and _support_may_read(request, roles):
             return user
+        if user.role == SUPPORT and user.role not in roles and _support_may_fix(request, roles):
+            return _support_fix(request, db, user)
         if user.role not in roles:
             raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Insufficient permissions")
         return user
@@ -107,7 +138,11 @@ def require_write_access(*roles: str):
     missing key, or a null column all mean read-and-write, so this is a no-op for every
     tenant that existed before the setting did. Every other role passed in `roles` is
     unaffected — only OPERATOR/GK2/MANAGER are ever checked against the flag."""
-    def dependency(user: User = Depends(get_current_user)) -> User:
+    def dependency(request: Request, user: User = Depends(get_current_user),
+                   db: Session = Depends(get_db)) -> User:
+        # Production Support: every job change its operator may make (see _support_may_fix).
+        if user.role == SUPPORT and user.role not in roles and _support_may_fix(request, roles):
+            return _support_fix(request, db, user)
         if user.role not in roles:
             raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Insufficient permissions")
         if user.role in (OPERATOR, GK2, MANAGER):

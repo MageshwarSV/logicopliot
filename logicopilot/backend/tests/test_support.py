@@ -100,7 +100,7 @@ def test_issues_say_what_and_who_may_retry(client, db_session):
     assert {i["reference"] for i in erp_only["items"]} == {"JOB-ERR"}
 
 
-def test_support_reads_jobs_but_cannot_manage_or_edit(client, db_session):
+def test_support_reads_jobs_but_cannot_manage(client, db_session):
     failed, _ = _world(db_session)
     _support(client, db_session)
     assert client.get(f"/api/v1/jobs/{failed.id}").status_code == 200
@@ -109,7 +109,9 @@ def test_support_reads_jobs_but_cannot_manage_or_edit(client, db_session):
     assert client.get("/api/v1/users").status_code == 403
     assert client.post("/api/v1/users", json={"email": _email("x"), "password": "Passw0rd!x",
                                               "full_name": "X", "role": "support"}).status_code == 403
-    assert client.post(f"/api/v1/jobs/{failed.id}/rerun").status_code == 403
+    # Since 2026-12-22 Support fixes a job as its operator would (test_support_fixes_jobs.py),
+    # but never deletes one.
+    assert client.delete(f"/api/v1/jobs/{failed.id}").status_code == 403
 
 
 def test_retry_only_on_failed_jobs(client, db_session):
