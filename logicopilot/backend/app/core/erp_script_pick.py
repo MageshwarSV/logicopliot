@@ -14,8 +14,9 @@ all 22 air jobs.
 A script is "for air" or "for sea" by the templates it serves: the script linked to a template
 whose mode is Air Export is the air one. Nothing new is configured anywhere.
 
-When the job does not say (the field is empty, or a template is linked to two scripts that look
-alike), the first script answers - the behaviour every other template has always had.
+When a template has ONE script that script always answers, exactly as before. When it has two
+and the job does not say which way the goods move, there is no answer: the job waits for a
+person rather than being filed the wrong way round.
 """
 from __future__ import annotations
 
@@ -68,7 +69,14 @@ def script_for(db: Session, job, scripts: list | None = None):
     if way:
         modes = _modes(db, linked)
         for s in linked:
-            if any(modes.get(i, "").startswith(way) for i in (s.template_ids or [])):
+            # What a script is FOR comes from the OTHER templates it serves. The job's own
+            # template says nothing - the pharma template carries one mode but is filed both
+            # ways, and counting it made every script look like a sea script (SIT, 22 Dec).
+            others = [i for i in (s.template_ids or []) if i != job.group_id]
+            if any(modes.get(i, "").startswith(way) for i in others):
                 return s
-    # Nothing to tell them apart: the first, as it has always been.
-    return linked[0]
+    # Several scripts and nothing to choose between them: no script. A shipping bill filed
+    # the wrong way round is worse than one that waits, so the job is held and a person
+    # sends it. No template was linked to two ready scripts before this, so nothing that
+    # already worked is changed.
+    return None
