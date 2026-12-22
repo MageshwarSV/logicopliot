@@ -11,6 +11,7 @@ from app.core.browser import manager, playback_manager
 from app.core.config import get_settings
 from app.core.deps import get_db, require_role
 from app.db.session import SessionLocal
+from app.core.erp_script_pick import script_for
 from app.models.erp_script import ErpScript
 from app.models.job import Job, JobFieldValue
 from app.models.tenant import Tenant
@@ -21,14 +22,7 @@ router = APIRouter(prefix="/entry-browser", tags=["entry browser"])
 
 
 def _script_for_job(db: Session, job: Job) -> ErpScript:
-    script = next(
-        (
-            s
-            for s in db.query(ErpScript).filter(ErpScript.tenant_id == job.tenant_id, ErpScript.status == "ready").all()
-            if job.group_id in (s.template_ids or [])
-        ),
-        None,
-    )
+    script = script_for(db, job)
     if script is None:
         raise HTTPException(status_code=422, detail="No ready ERP script for this template.")
     return script
@@ -142,14 +136,7 @@ def rerun_live(job_id: str, db: Session = Depends(get_db), _=Depends(require_rol
     blocked = erp_block_reason(db, job)
     if blocked:
         raise HTTPException(status_code=409, detail=blocked)
-    script = next(
-        (
-            s
-            for s in db.query(ErpScript).filter(ErpScript.tenant_id == job.tenant_id, ErpScript.status == "ready").all()
-            if job.group_id in (s.template_ids or [])
-        ),
-        None,
-    )
+    script = script_for(db, job)
     if script is None:
         raise HTTPException(status_code=422, detail="No ready ERP script for this template.")
     # The same inputs a real run gets, from the same code. This used to be one dict keyed on

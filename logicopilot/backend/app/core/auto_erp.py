@@ -73,11 +73,10 @@ def branch_matches(rule: dict, branch: str | None) -> bool:
 
 
 def ready_script(db: Session, job):
-    from app.models.erp_script import ErpScript
+    """The script this job would be sent through - app.core.erp_script_pick picks it."""
+    from app.core.erp_script_pick import script_for
 
-    return next((s for s in db.query(ErpScript).filter(
-        ErpScript.tenant_id == job.tenant_id, ErpScript.status == "ready").all()
-        if job.group_id in (s.template_ids or [])), None)
+    return script_for(db, job)
 
 
 # ----------------------------------------------------------------------- operator-pick defaults
