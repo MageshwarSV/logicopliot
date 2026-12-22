@@ -93,6 +93,10 @@ class Product(Base, UUIDPrimaryKeyMixin, TimestampMixin):
     # Every file the row is in: "dump:<group_id>" (a Shipment Type's CTH dump), "upload:<import id>".
     # A dump re-sync only changes or switches off rows that dump alone owns.
     sources: Mapped[list] = mapped_column(JSON, nullable=False, default=list)
+    # {group_id: row number in that Shipment Type's dump}, set by every dump copy / re-sync. The lookup
+    # reads a template's products in its dump's row order - the dump lookup keeps only a part's first
+    # MAX_PART_ROWS rows, so the order decides which rows a long part keeps.
+    dump_rows: Mapped[dict] = mapped_column(JSON, nullable=False, default=dict)
     created_by_name: Mapped[str] = mapped_column(String(255), nullable=False, default="")
     updated_by_name: Mapped[str] = mapped_column(String(255), nullable=False, default="")
 
