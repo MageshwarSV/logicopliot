@@ -14367,7 +14367,8 @@ def _apply_default_by(db: Session, job: Job, changed_label: str | None = None,
     Nos needs the list (4S Sea / Air Export, 2026-12-19): an NFEI shipment - Scheme Code 99, no
     foreign exchange involved - carries its own declaration, and only when the scheme is NOT 99
     does the RODTEP / IGST wording apply. See docs/knowledge/business-logic/nfei-scheme-99.md."""
-    from app.core.show_if import chain_value, expand as _expand, rules as _rule_list
+    from app.core.show_if import (chain_value, expand as _expand, named_fields as _named,
+                                  rules as _rule_list)
 
     group = db.get(TemplateGroup, job.group_id)
     rules: list[tuple[str, list[dict]]] = []
@@ -14376,7 +14377,10 @@ def _apply_default_by(db: Session, job: Job, changed_label: str | None = None,
             chain = _rule_list(col.get("default_by"))
             target = str(col.get("field") or "").split("@@")[0].strip()
             if chain and target and not target.startswith("#"):
-                if changed_label is None or any(changed_label == c["field"] for c in chain):
+                # ... or when a field the ANSWER names was the one saved: the ARN is not what
+                # decides the LUT sentence, but it is what the sentence says.
+                if (changed_label is None or any(changed_label == c["field"] for c in chain)
+                        or changed_label in _named(chain)):
                     rules.append((target, chain))
     if not rules:
         return 0
