@@ -103,8 +103,9 @@ def _window(day: date) -> tuple[datetime, datetime]:
 def page_stats(db: Session, day: date) -> tuple[dict, dict[str, dict]]:
     """(platform totals, {tenant_id: figures}) for one OpenAI day.
 
-    Pages billed / original / re-run: the billing ledger (every page read, deleted jobs too).
-    Jobs: distinct jobs with pages billed that day. Classified / unclassified pages: of those
+    Pages billed / original / re-run: the billing ledger - only pages actually BILLED (22 Dec 2026: pages
+    marked not billed - a duplicate job, the 16 Dec DSR Excel - are left out, so the cost per page is per
+    billed page). Deleted jobs' pages still count. Jobs: distinct jobs with pages billed that day. Classified / unclassified pages: of those
     jobs that still exist, pages placed in a document slot (they go on to extraction) vs pages
     left in Unclassified (not extracted)."""
     from app.models.billable_page_event import BillablePageEvent as E
@@ -113,7 +114,7 @@ def page_stats(db: Session, day: date) -> tuple[dict, dict[str, dict]]:
 
     start, end = _window(day)
     events = (db.query(E.tenant_id, E.job_id, E.page_count, E.is_rerun)
-              .filter(E.created_at >= start, E.created_at < end).all())
+              .filter(E.created_at >= start, E.created_at < end, E.not_billed.is_(None)).all())
     per: dict[str, dict] = {}
     jobs_by_tenant: dict[str, set] = {}
     for tenant_id, job_id, pages, rerun in events:
@@ -141,6 +142,46 @@ def page_stats(db: Session, day: date) -> tuple[dict, dict[str, dict]]:
     keys = ("pages_billed", "original_pages", "rerun_pages", "classified_pages", "unclassified_pages", "total_jobs")
     total = {k: sum(v[k] for v in per.values()) for k in keys}
     return total, per
+
+
+def refresh_pages(db: Session, days) -> int:
+    """Work the page figures of days already saved out again from the billing ledger - after pages are
+    marked billed / not billed - and the cost per page with them. OpenAI's cost is not fetched or changed
+    (Final days stay Final). Days not saved yet are skipped. Does not commit; returns the days updated."""
+    from app.models.api_cost import TOTAL_PROJECT, ApiCostDaily, ApiCostDailyCustomer
+
+    done = 0
+    for day in sorted(set(days)):
+        tot = (db.query(ApiCostDaily)
+               .filter(ApiCostDaily.usage_date == day, ApiCostDaily.project_id == TOTAL_PROJECT).first())
+        if tot is None:
+            continue
+        total, per_tenant = page_stats(db, day)
+        for k, v in total.items():
+            setattr(tot, k, v)
+        pages, usd, rate = total["pages_billed"], tot.cost_usd or 0.0, tot.usd_inr_rate
+        tot.cost_per_page_usd = round(usd / pages, 6) if pages else None
+        tot.cost_per_page_inr = round(usd * rate / pages, 4) if pages and rate else None
+        have = {r.tenant_id: r for r in db.query(ApiCostDailyCustomer).filter(ApiCostDailyCustomer.usage_date == day)}
+        for tid, row in have.items():
+            if tid not in per_tenant:          # nothing billed for this customer that day any more
+                for k in ("pages_billed", "original_pages", "rerun_pages", "classified_pages",
+                          "unclassified_pages", "total_jobs"):
+                    setattr(row, k, 0)
+        for tid, v in per_tenant.items():
+            row = have.get(tid) or ApiCostDailyCustomer(usage_date=day, tenant_id=tid)
+            if tid not in have:
+                db.add(row)
+            for k, val in v.items():
+                setattr(row, k, val)
+        done += 1
+    db.flush()
+    return done
+
+
+def utc_day(at: datetime) -> date:
+    """The OpenAI (UTC) day a ledger time falls on."""
+    return (at if at.tzinfo else at.replace(tzinfo=timezone.utc)).astimezone(timezone.utc).date()
 
 
 # ---------------------------------------------------------------------------- one day

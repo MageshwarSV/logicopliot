@@ -534,7 +534,13 @@ def set_duplicate_pages(db: Session, job_id: str, duplicate: bool) -> int:
     else:
         q = q.filter(BillablePageEvent.not_billed == DUPLICATE_PAGES)
         value = None
-    return q.update({BillablePageEvent.not_billed: value}, synchronize_session=False)
+    days = {at for (at,) in q.with_entities(BillablePageEvent.created_at).all()}
+    n = q.update({BillablePageEvent.not_billed: value}, synchronize_session=False)
+    if n:
+        # AI Cost counts billed pages only: refresh the days already saved there (22 Dec 2026).
+        from app.core import api_cost
+        api_cost.refresh_pages(db, {api_cost.utc_day(at) for at in days})
+    return n
 
 
 class BillBreakdown(NamedTuple):

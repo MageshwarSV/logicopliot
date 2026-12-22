@@ -43,7 +43,7 @@ function CustomerTable({ rows }: { rows: CustomerPages[] }) {
   return (
     <table className="w-full text-left text-xs">
       <thead className="text-slate-500"><tr>
-        <th className="py-1 pr-3 font-medium">Customer</th><th className="py-1 pr-3 text-right font-medium">Pages</th>
+        <th className="py-1 pr-3 font-medium">Customer</th><th className="py-1 pr-3 text-right font-medium">Billed pages</th>
         <th className="py-1 pr-3 text-right font-medium">Original</th><th className="py-1 pr-3 text-right font-medium">Re-run</th>
         <th className="py-1 pr-3 text-right font-medium">Jobs</th>
       </tr></thead>
@@ -125,7 +125,7 @@ export function ApiCostPage() {
   const periodLabel = PERIODS.find(([k]) => k === period)?.[1] ?? "";
 
   return (
-    <AppShell title="API Cost & Usage" subtitle="What OpenAI actually charged, and the jobs and pages it paid for.">
+    <AppShell title="API Cost & Usage" subtitle="What OpenAI actually charged, and the jobs and billed pages it paid for - the cost per page is per billed page.">
       <div className="mb-5 flex flex-wrap gap-6 border-b border-slate-200 dark:border-slate-800" role="tablist">
         {([["live", "Overview"], ["daily", "Daily cost & pages"]] as const).map(([k, label]) => (
           <button key={k} type="button" role="tab" aria-selected={view === k} onClick={() => setView(k)}
@@ -187,7 +187,7 @@ export function ApiCostPage() {
           <table className="w-full text-left text-sm">
             <thead><tr className="border-b border-slate-200 text-xs uppercase tracking-wide text-slate-500 dark:border-slate-800">
               <th className="px-5 py-2.5 font-medium">Date</th>
-              <th className="px-3 py-2.5 text-right font-medium">Pages</th>
+              <th className="px-3 py-2.5 text-right font-medium">Billed pages</th>
               <th className="px-3 py-2.5 text-right font-medium">Original</th>
               <th className="px-3 py-2.5 text-right font-medium">Re-run</th>
               <th className="px-3 py-2.5 text-right font-medium">Classified</th>
@@ -261,7 +261,7 @@ export function ApiCostPage() {
             <table className="w-full text-left text-sm">
               <thead><tr className="border-b border-slate-200 text-xs uppercase tracking-wide text-slate-500 dark:border-slate-800">
                 <th className="px-5 py-2.5 font-medium">Month</th>
-                <th className="px-3 py-2.5 text-right font-medium">Pages</th>
+                <th className="px-3 py-2.5 text-right font-medium">Billed pages</th>
                 <th className="px-3 py-2.5 text-right font-medium">Re-run</th>
                 <th className="px-3 py-2.5 text-right font-medium">Jobs</th>
                 <th className="px-3 py-2.5 text-right font-medium">Cost (USD)</th>
