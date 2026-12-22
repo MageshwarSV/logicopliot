@@ -270,15 +270,16 @@ def _handled_at(db: Session, job_ids: list[str]) -> dict[str, tuple[datetime, st
     return out
 
 
-def _issues(db: Session, include_handled: bool = False) -> list[dict]:
-    """Every open problem among recent jobs, newest problem first."""
+def _issues(db: Session, include_handled: bool = False, tenant_id: str | None = None) -> list[dict]:
+    """Every open problem among recent jobs, newest problem first (one customer's when tenant_id is given)."""
     from app.api.v1.jobs import _is_missing_documents
 
     sla = get_config(db)["sla"]
     now = _now()
-    jobs = (db.query(Job)
-            .filter(Job.created_at >= now - timedelta(days=ISSUE_WINDOW_DAYS), Job.status != "completed")
-            .all())
+    q = db.query(Job).filter(Job.created_at >= now - timedelta(days=ISSUE_WINDOW_DAYS), Job.status != "completed")
+    if tenant_id:
+        q = q.filter(Job.tenant_id == tenant_id)
+    jobs = q.all()
     if not jobs:
         return []
     groups = {g.id: g for g in db.query(TemplateGroup).all()}
@@ -367,8 +368,11 @@ def _activity_out(db: Session, rows: list[SupportActivity]) -> list[dict]:
              "job_id": r.job_id, "reference": refs.get(r.job_id) if r.job_id else None} for r in rows]
 
 
-def _recent_activity(db: Session, limit: int = 10, kind: str | None = None, job_id: str | None = None) -> list[dict]:
+def _recent_activity(db: Session, limit: int = 10, kind: str | None = None, job_id: str | None = None,
+                     tenant_id: str | None = None) -> list[dict]:
     q = db.query(SupportActivity)
+    if tenant_id:
+        q = q.filter(SupportActivity.tenant_id == tenant_id)
     if kind:
         q = q.filter(SupportActivity.kind == kind)
     if job_id:
@@ -379,10 +383,15 @@ def _recent_activity(db: Session, limit: int = 10, kind: str | None = None, job_
 # ---------------------------------------------------------------- overview
 
 @router.get("/overview")
-def overview(date_from: str, date_to: str, db: Session = Depends(get_db), _user: User = Depends(_desk)) -> dict:
+def overview(date_from: str, date_to: str, tenant_id: str | None = None, db: Session = Depends(get_db),
+             _user: User = Depends(_desk)) -> dict:
+    """The Dashboard - every customer, or one when tenant_id is given (22 Dec 2026)."""
     d_from, d_to, start, end = _period(date_from, date_to)
     sla = get_config(db)["sla"]
-    jobs, dups = _split_duplicates(db.query(Job).filter(Job.created_at >= start, Job.created_at < end).all())
+    jq = db.query(Job).filter(Job.created_at >= start, Job.created_at < end)
+    if tenant_id:
+        jq = jq.filter(Job.tenant_id == tenant_id)
+    jobs, dups = _split_duplicates(jq.all())
     dup_archived = sum(1 for j in dups if j.archived_at is not None)
     ids = [j.id for j in jobs]
     pages_by_job: Counter = Counter()
@@ -425,7 +434,7 @@ def overview(date_from: str, date_to: str, db: Session = Depends(get_db), _user:
         per_day[day]["jobs"] += 1
         per_day[day]["pages"] += pages_by_job[j.id]
 
-    issues = _issues(db)
+    issues = _issues(db, tenant_id=tenant_id)
     kinds = Counter(i["kind"] for i in issues)
     # Open failure reports whose job is still failed and recent - not every report nobody
     # ever closed (SIT showed 155 of those, 2026-11-27).
@@ -467,16 +476,17 @@ def overview(date_from: str, date_to: str, db: Session = Depends(get_db), _user:
             {"key": "erp_reports", "label": "Failed jobs with an open ERP failure report", "count": open_reports},
             {"key": "missing_documents", "label": "Waiting for documents", "count": kinds.get("missing_documents", 0)},
         ],
-        "activity": _recent_activity(db, 8),
+        "activity": _recent_activity(db, 8, tenant_id=tenant_id),
+        "customers": _customers(db),
     }
 
 
 @router.get("/issues")
-def issues(tab: str = "all", include_handled: bool = False, db: Session = Depends(get_db),
-           _user: User = Depends(_desk)) -> dict:
+def issues(tab: str = "all", include_handled: bool = False, tenant_id: str | None = None,
+           db: Session = Depends(get_db), _user: User = Depends(_desk)) -> dict:
     if tab not in TABS:
         raise HTTPException(status_code=422, detail=f"tab must be one of: {', '.join(TABS)}")
-    rows = _issues(db, include_handled=include_handled)
+    rows = _issues(db, include_handled=include_handled, tenant_id=tenant_id or None)
     counts = Counter(r["tab"] for r in rows)
     return {"counts": {"all": len(rows), **{t: counts.get(t, 0) for t in TABS if t != "all"}},
             "items": [r for r in rows if tab == "all" or r["tab"] == tab]}
@@ -508,10 +518,14 @@ def mark_handled(job_id: str, payload: NoteIn, db: Session = Depends(get_db), us
 # ---------------------------------------------------------------- performance (S3)
 
 @router.get("/performance")
-def performance(date_from: str, date_to: str, db: Session = Depends(get_db), _user: User = Depends(_desk)) -> dict:
+def performance(date_from: str, date_to: str, tenant_id: str | None = None, db: Session = Depends(get_db),
+                _user: User = Depends(_desk)) -> dict:
     _f, _t, start, end = _period(date_from, date_to)
     sla = get_config(db)["sla"]
-    jobs, _dups = _split_duplicates(db.query(Job).filter(Job.created_at >= start, Job.created_at < end).all())
+    jq = db.query(Job).filter(Job.created_at >= start, Job.created_at < end)
+    if tenant_id:
+        jq = jq.filter(Job.tenant_id == tenant_id)
+    jobs, _dups = _split_duplicates(jq.all())
     events = _extracting_events(db, [j.id for j in jobs])
     tenants = {t.id: t.name for t in db.query(Tenant).all()}
     per_stage: dict[str, list[float]] = defaultdict(list)

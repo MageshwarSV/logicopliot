@@ -4,6 +4,8 @@ import { apiClient } from "./client";
 export interface SupportOverview {
   date_from: string;
   date_to: string;
+  /** Every active customer, for the Dashboard's customer filter (22 Dec 2026). */
+  customers?: { id: string; name: string }[];
   tiles: {
     total_jobs: number;
     pages: number;
@@ -70,13 +72,13 @@ export interface SupportIssues {
   items: SupportIssue[];
 }
 
-export async function getOverview(date_from: string, date_to: string): Promise<SupportOverview> {
-  const { data } = await apiClient.get<SupportOverview>("/support/overview", { params: { date_from, date_to } });
+export async function getOverview(date_from: string, date_to: string, tenant_id?: string): Promise<SupportOverview> {
+  const { data } = await apiClient.get<SupportOverview>("/support/overview", { params: { date_from, date_to, tenant_id: tenant_id || undefined } });
   return data;
 }
 
-export async function getIssues(tab: IssueTab = "all", includeHandled = false): Promise<SupportIssues> {
-  const { data } = await apiClient.get<SupportIssues>("/support/issues", { params: { tab, include_handled: includeHandled } });
+export async function getIssues(tab: IssueTab = "all", includeHandled = false, tenant_id?: string): Promise<SupportIssues> {
+  const { data } = await apiClient.get<SupportIssues>("/support/issues", { params: { tab, include_handled: includeHandled, tenant_id: tenant_id || undefined } });
   return data;
 }
 
@@ -128,8 +130,8 @@ export interface SupportPerformance {
   note: string;
 }
 
-export async function getPerformance(date_from: string, date_to: string): Promise<SupportPerformance> {
-  const { data } = await apiClient.get<SupportPerformance>("/support/performance", { params: { date_from, date_to } });
+export async function getPerformance(date_from: string, date_to: string, tenant_id?: string): Promise<SupportPerformance> {
+  const { data } = await apiClient.get<SupportPerformance>("/support/performance", { params: { date_from, date_to, tenant_id: tenant_id || undefined } });
   return data;
 }
 
@@ -220,8 +222,8 @@ export async function retryExtraction(jobId: string): Promise<void> {
 export interface FailureCount { code: string; label: string; temporary: boolean; fix: string; count: number }
 
 /** Self-healing level 2: ERP failures per kind in the last `days` days, most first. */
-export async function getFailureCodes(days = 7): Promise<FailureCount[]> {
-  const { data } = await apiClient.get<{ items: FailureCount[] }>("/support/failure-codes", { params: { days } });
+export async function getFailureCodes(days = 7, tenant_id?: string): Promise<FailureCount[]> {
+  const { data } = await apiClient.get<{ items: FailureCount[] }>("/support/failure-codes", { params: { days, tenant_id: tenant_id || undefined } });
   return data.items;
 }
 
