@@ -36,7 +36,7 @@ export function CustomersPage() {
       <div className="grid grid-cols-2 gap-4 lg:grid-cols-4">
         <StatCard label="Customers" value={data?.customers.length ?? "…"} icon={<Trophy className="h-5 w-5" />} tone="emerald" />
         <StatCard label="Estimated monthly revenue" value={rupees(total)} icon={<IndianRupee className="h-5 w-5" />} tone="brand" />
-        <StatCard label="Onboarding" value={(data?.customers ?? []).filter((c) => c.onboarding !== "live").length} icon={<Users className="h-5 w-5" />} tone="accent" />
+        <StatCard label="Being set up (Implementation Pending)" value={(data?.customers ?? []).filter((c) => c.stage === "implementation_pending").length} icon={<Users className="h-5 w-5" />} tone="accent" />
         <StatCard label="Live" value={(data?.customers ?? []).filter((c) => c.onboarding === "live").length} icon={<Trophy className="h-5 w-5" />} tone="cyan" />
       </div>
       <ErrorText msg={error ?? msg} />
@@ -45,6 +45,7 @@ export function CustomersPage() {
           <DataTable rows={data.customers} keyFor={(c) => c.id} onRowClick={(c) => nav(`/sales/lead/${c.lead_id}`)} emptyMessage="No customers yet - mark a lead Won to add one."
             columns={[
               { header: "Company", render: (c) => <span className="font-medium text-ink">{c.company}</span> },
+              { header: "Stage", render: (c) => (c.stage ? <StagePill stage={c.stage} /> : "-") },
               { header: "Contact", render: (c) => <div><div>{c.contact_name || "-"}</div><div className="text-xs text-slate-500">{c.phone}</div></div> },
               { header: "City", render: (c) => c.city || "-" },
               { header: "Shipment types", render: (c) => <span className="text-xs">{c.streams.join(", ") || "-"}</span> },

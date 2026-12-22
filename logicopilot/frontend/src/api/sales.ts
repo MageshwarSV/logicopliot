@@ -54,6 +54,8 @@ export interface Customer {
   /** the hand-over to Support at Implementation Pending (2026-12-22) */
   handed_over_at: string | null; erp: string; jobs_month: number | null; setup_contact: string; setup_phone: string;
   support_item_id: string | null;
+  /** the lead's stage now (2026-12-23 Success: Implementation Pending / Won) */
+  stage?: Stage;
 }
 export interface HandoverIn {
   price_page: number; platform_fee: number; start_date: string; streams: string[]; erp: string; jobs_month: number | null;
@@ -236,3 +238,25 @@ export interface PushSub { endpoint: string; keys: { p256dh: string; auth: strin
 export const getPush = (endpoint = "") => d(apiClient.get<PushStatus>(`${base}/push`, { params: { endpoint } }));
 export const pushAction = (action: "subscribe" | "unsubscribe" | "test", subscription: PushSub) =>
   d(apiClient.post<{ ok: boolean }>(`${base}/push`, { action, subscription, user_agent: navigator.userAgent.slice(0, 255) }));
+
+/** Why a lead is stuck in its stage, and what moves it (server: _stuck). */
+export interface Stuck { text: string; action: "book_demo" | "demo_result" | ""; demo?: { id: string; at: string; demo_type: string } }
+/** GET /sales/pipeline: each stage's leads (best first, stuck first, 100 a stage), as the phone's Follow up uses them. */
+export interface PipeLead {
+  id: string; company: string; erp: string; erp_fit: ErpFit; interest: Lead["interest"]; owner_name: string; jobs_month: number | null;
+  score: number; why: string[]; days_in_stage: number; next_step_type: NextStep | ""; next_step_at: string | null; phone: string;
+  customer: boolean; stuck: Stuck | null;
+}
+export interface Pipeline {
+  stages: { stage: Stage; count: number; jobs_month: number; slow: boolean; stuck: number; leads: PipeLead[] }[];
+  customers: number; fits: Record<ErpFit, number>;
+}
+export const getPipeline = () => d(apiClient.get<Pipeline>(`${base}/pipeline`));
+/** GET /sales/today - the parts the Outreach page uses: today's batch of never-called New leads, and going cold. */
+export interface Outreach {
+  new_leads: (Lead & { pick_id: string })[]; new_batch: { done: number; target: number };
+  cold: (Lead & { cold_days: number | null })[]; counts: { cold: number; new: number };
+  done_today: { calls: number; connected: number; demos: number; conversions: number };
+}
+export const getToday = () => d(apiClient.get<Outreach>(`${base}/today`));
+export const skipPick = (pickId: string) => d(apiClient.post<Outreach>(`${base}/today/picks/${pickId}/skip`));
