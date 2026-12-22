@@ -423,6 +423,13 @@ def pnl(from_month: str = "", to_month: str = "", db: Session = Depends(get_db),
     frm, to = _range(from_month, to_month)
     out = ex.report(db, frm, to)
     out["customers"] = ex.customer_profit(db, frm, to)
+    # This month has no invoice until the month ends: its usage so far (before GST), worked out live the same
+    # way as Usage & Billing, so the Overview shows income before the invoice is raised. Not in the P&L rows.
+    live, now = 0.0, date.today().replace(day=1)
+    if frm <= ex.ym(now) <= to:
+        from app.core.finance_aggregation import summarize_all_tenants
+        live = sum(s.subtotal for s in summarize_all_tenants(db, now) if not s.is_finalized)
+    out["totals"]["usage_live"] = round(live, 2)
     out["category_names"] = dict(db.query(ExpenseCategory.id, ExpenseCategory.name))
     return out
 

@@ -95,7 +95,8 @@ function periodRange(key: string): [string, string] {
   if (key === "fy") return [fyStart(now), now];
   return [now, now];
 }
-const monthEnd = (m: string) => { const [y, mm] = m.split("-").map(Number); return new Date(y, mm, 0).toISOString().slice(0, 10); };
+const monthEnd = (m: string) => { const [y, mm] = m.split("-").map(Number); return `${m}-${String(new Date(y, mm, 0).getDate()).padStart(2, "0")}`; };
+const money = (n: number) => (n < 0 ? `-${formatInr(-n)}` : formatInr(n));
 const shortDay = (iso: string) => new Date(iso).toLocaleDateString("en-IN", { day: "2-digit", month: "short" });
 
 function OverviewTab({ onError, go }: { onError: (s: string) => void; go: (tab: string, add?: boolean) => void }) {
@@ -110,9 +111,11 @@ function OverviewTab({ onError, go }: { onError: (s: string) => void; go: (tab: 
       .catch((e) => onError(apiError(e, "Could not load the latest expenses.")));
   }, [from, to, onError]);
   const t = data?.totals;
-  const income = t?.invoiced ?? 0;
+  const live = t?.usage_live ?? 0;                     // this month so far - no invoice until the month ends
+  const usage = (t?.invoiced_usage ?? 0) + live;
+  const income = (t?.invoiced ?? 0) + live;
   const net = income - (t?.spent ?? 0);
-  const usageShare = income ? Math.round(((t?.invoiced_usage ?? 0) * 100) / income) : 0;
+  const usageShare = income ? Math.round((usage * 100) / income) : 0;
   const maxCat = Math.max(1, ...(data?.categories ?? []).map((c) => c.amount));
   const label = `${day(`${from}-01`)} – ${day(monthEnd(to))}`;
 
@@ -135,8 +138,8 @@ function OverviewTab({ onError, go }: { onError: (s: string) => void; go: (tab: 
       )}
 
       <div className="grid grid-cols-2 gap-4 lg:grid-cols-5">
-        <StatCard tinted tone="brand" icon={<FileText className="h-5 w-5" />} label="Usage invoices" value={formatInr(t?.invoiced_usage ?? 0)}
-          valueCaption={<button type="button" className="inline-flex items-center gap-1 hover:text-ink" onClick={() => go("reports")}>Monthly bills <ArrowRight className="h-3 w-3" /></button>} />
+        <StatCard tinted tone="brand" icon={<FileText className="h-5 w-5" />} label="Usage income" value={formatInr(usage)}
+          valueCaption={live > 0 ? `${formatInr(live)} this month so far, not invoiced yet` : "Monthly bills"} />
         <StatCard tinted tone="cyan" icon={<Receipt className="h-5 w-5" />} label="Other invoices" value={formatInr(t?.invoiced_other ?? 0)}
           valueCaption="Manual invoices" />
         <StatCard tinted tone="indigo" icon={<TrendingUp className="h-5 w-5" />} label="Total income" value={formatInr(income)}
@@ -145,7 +148,7 @@ function OverviewTab({ onError, go }: { onError: (s: string) => void; go: (tab: 
             : "Before GST"} />
         <StatCard tinted tone="rose" icon={<Wallet className="h-5 w-5" />} label="Total expense" value={formatInr(t?.spent ?? 0)}
           valueCaption={`${data?.categories.length ?? 0} types · before GST`} />
-        <StatCard tinted tone={net < 0 ? "rose" : "emerald"} icon={<Scale className="h-5 w-5" />} label="Net" value={formatInr(net)}
+        <StatCard tinted tone={net < 0 ? "rose" : "emerald"} icon={<Scale className="h-5 w-5" />} label="Net" value={money(net)}
           valueCaption={t?.margin != null ? `Income minus expense · ${t.margin}%` : "Income minus expense"} />
       </div>
 
