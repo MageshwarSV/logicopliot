@@ -171,6 +171,18 @@ def _product_of(idx: _Index, part: str, description: str, cth: str, matched_on: 
     return None
 
 
+def _match_in(idx: _Index, part: str, description: str, scope: str = "company") -> LineAnswer:
+    """One line against one ready index (no cache check) - _match without the database."""
+    if not idx.master:
+        return LineAnswer()
+    material = mm.material_from(part, description)
+    cth, source = mm.lookup_cth_with_source(material, idx.master, description, idx.accel)
+    if not cth:
+        return LineAnswer()
+    return LineAnswer(cth=cth, matched_on=source, scope=scope,
+                      product_id=_product_of(idx, material, description, cth, source))
+
+
 def _match(db: Session, tenant_id: str, importer_key: str, part: str, description: str,
            group_id: str | None = None) -> LineAnswer:
     material = mm.material_from(part, description)
@@ -273,6 +285,9 @@ def run_check(db: Session, check_id: str) -> None:
         counts = {k: 0 for k in ("rows",) + OUTCOMES}
         samples: dict[str, list] = {k: [] for k in OUTCOMES if k != "same"}
         seen = set()
+        # The Product Master index is built (or taken from the cache) ONCE for the whole run: checking
+        # it is still current costs a count over every product, far too slow to repeat per row.
+        new_idx = _index(db, chk.tenant_id, "", chk.group_id)
         for n, r in pi.mapped_rows(path, mapping):
             part, desc = r.get("part_code", ""), r.get("description", "")
             key = (mm._norm(part), mm._norm(desc))
@@ -282,7 +297,7 @@ def run_check(db: Session, check_id: str) -> None:
             counts["rows"] += 1
             material = mm.material_from(part, desc)
             old_cth, old_on = mm.lookup_cth_with_source(material, old_master, desc, old_accel) if old_master else ("", "")
-            new = _match(db, chk.tenant_id, "", part, desc, chk.group_id)
+            new = _match_in(new_idx, part, desc)
             if old_cth and new.cth:
                 kind = "same" if old_cth == new.cth else "different"
             else:
