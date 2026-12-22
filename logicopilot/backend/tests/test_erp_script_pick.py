@@ -66,10 +66,16 @@ def test_an_operators_correction_wins_over_the_reading():
     assert pick.script_for(db, JOB, [SEA_S, AIR_S]) is AIR_S
 
 
-def test_no_transport_code_falls_back_to_the_first():
+def test_no_transport_code_means_no_script_rather_than_a_guess():
+    """Two scripts and nothing to choose between them: the job waits for a person."""
     for value in ("", None, "X"):
         db = _DB(values=[_fv(value)], groups=[SEA_T, AIR_T])
-        assert pick.script_for(db, JOB, [SEA_S, AIR_S]) is SEA_S
+        assert pick.script_for(db, JOB, [SEA_S, AIR_S]) is None
+
+
+def test_one_script_still_answers_even_with_no_transport_code():
+    db = _DB(values=[_fv("")], groups=[SEA_T])
+    assert pick.script_for(db, JOB, [SEA_S]) is SEA_S
 
 
 def test_transport_code_reads_the_first_letter_only():
@@ -81,3 +87,14 @@ def test_transport_code_reads_the_first_letter_only():
 def test_both_ways_round(code, expected):
     db = _DB(values=[_fv(code)], groups=[SEA_T, AIR_T])
     assert pick.script_for(db, JOB, [SEA_S, AIR_S]).id == expected
+
+
+def test_the_jobs_own_template_does_not_decide_what_a_script_is_for():
+    """The pharma template's own mode is Sea Export, and BOTH scripts serve it. Counting it
+    made the air script look like a sea script too, so a sea job took it (SIT, 22 Dec)."""
+    pharma_t = SimpleNamespace(id=PHARMA, mode="Sea Export")
+    db = _DB(values=[_fv("S")], groups=[SEA_T, AIR_T, pharma_t])
+    # the air script is listed first, and serves [air, pharma]
+    assert pick.script_for(db, JOB, [AIR_S, SEA_S]) is SEA_S
+    db = _DB(values=[_fv("A")], groups=[SEA_T, AIR_T, pharma_t])
+    assert pick.script_for(db, JOB, [SEA_S, AIR_S]) is AIR_S
