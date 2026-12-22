@@ -246,10 +246,15 @@ def complete_for_erp(db: Session, job, config: dict, values: dict, rows: dict) -
         for col, label in zip(cols, labels):
             if not label or label in SERIALS or _literals(col) is not None:
                 continue
-            if col.get("fallback_fields"):
-                fb_vals = [values.get(f) for f in col["fallback_fields"]]
-                if any(not _empty(v) for v in fb_vals):
-                    continue
+            # A product-line unit the ERP holds to the line's CTH (rule tariff_unit_of): the
+            # tariff's unit comes before the column's own fallback (4S: SQC unit, else the line's
+            # Quantity Unit) - that fallback stays for lines whose CTH has no tariff unit.
+            unit_col = (unit_cols.get((plan.get("sheet") or "", col.get("header") or col.get("field") or ""))
+                        if plan["scope"] == "line" else None)
+            fallback_on = bool(col.get("fallback_fields")) and any(
+                not _empty(values.get(f)) for f in col["fallback_fields"])
+            if fallback_on and not unit_col:
+                continue
             if plan["scope"] == "line" and not depth:
                 continue                      # no product lines on this job: nothing to fill
             if plan["scope"] == "line":
@@ -257,7 +262,6 @@ def complete_for_erp(db: Session, job, config: dict, values: dict, rows: dict) -
                 if not isinstance(seq, list):
                     seq = [values.get(label, "")] * depth if not _empty(values.get(label)) else [""] * depth
                 seq = list(seq) + [""] * (depth - len(seq))
-                unit_col = unit_cols.get((plan.get("sheet") or "", col.get("header") or col.get("field") or ""))
                 cths = rows.get(unit_col["cth_field"]) if unit_col else None
                 for i in range(depth):
                     if unit_col:
@@ -271,6 +275,8 @@ def complete_for_erp(db: Session, job, config: dict, values: dict, rows: dict) -
                                 note(label, f"line {i + 1}", unit,
                                      f"the Indian Customs Tariff's unit for CTH {clean_cth(cth)}")
                             continue
+                        if fallback_on:
+                            continue          # no tariff unit: the column's own fallback, as before
                     new, how = choose(label, seq[i], seq)
                     if new is not None:
                         seq[i] = new

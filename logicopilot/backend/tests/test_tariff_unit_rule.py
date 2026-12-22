@@ -125,3 +125,16 @@ def test_the_other_fills_wait_for_the_tariff_unit(db_session):
     notes = fill_job_values(db_session, job, only_labels={"SQC Quantity Unit"})
     assert _sqc(db_session, job, 2).extracted_value == "NOS"
     assert all(n.startswith("SQC Quantity Unit") for n in notes)
+
+
+def test_the_tariff_unit_comes_before_the_columns_own_fallback(db_session):
+    # 4S's SQC column falls back to the line's Quantity Unit - that skipped the whole column before.
+    cfg = {"sheets": [{**CFG["sheets"][0], "columns": [
+        *CFG["sheets"][0]["columns"][:3],
+        {"header": "SQC_Quantity_Unit_Code", "field": "SQC Quantity Unit", "fallback_fields": ["Quantity Unit"]}]}]}
+    _, g, job = _setup(db_session)
+    g.excel_config = cfg
+    db_session.commit()
+    rows = {"CTH": ["84833000", "99999999"], "Quantity Unit": ["PCS", "PCS"], "SQC Quantity Unit": ["", ""]}
+    _, r, _ = complete_for_erp(db_session, job, cfg, {"Quantity Unit": "PCS"}, rows)
+    assert r["SQC Quantity Unit"] == ["NOS", ""]      # no tariff unit: left for the fallback, as before
