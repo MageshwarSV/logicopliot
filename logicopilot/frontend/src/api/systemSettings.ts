@@ -351,6 +351,13 @@ export async function getOpenAICosts(start?: string, end?: string): Promise<Open
 /** Manually entered - OpenAI has no API (not even the Admin key) that returns account
  *  balance or its expiry, so a Super Admin types it in after checking platform.openai.com.
  *  Pass balanceUsd=null to clear it back to "not set". */
+/** The manually entered OpenAI balance alone - readable by Super Admin and Finance (AI Cost > Overview). */
+export async function getOpenAIBalance(): Promise<{ openai_balance_usd: number | null; openai_balance_expiry: string | null }> {
+  const { data } = await apiClient.get<{ openai_balance_usd: number | null; openai_balance_expiry: string | null }>(
+    "/system-settings/openai-balance");
+  return data;
+}
+
 export async function setOpenAIBalance(
   balanceUsd: number | null,
   expiryDate: string | null,

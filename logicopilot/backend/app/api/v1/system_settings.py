@@ -49,7 +49,7 @@ from app.core.system_settings import (
 )
 from app.models.email_seen import EmailSeen
 from app.models.job import Job, JobDocument, JobFieldValue
-from app.models.user import SUPER_ADMIN, User
+from app.models.user import SAAS_FINANCE, SUPER_ADMIN, User
 
 logger = logging.getLogger(__name__)
 
@@ -310,7 +310,7 @@ def openai_costs(
     start: str | None = None,
     end: str | None = None,
     db: Session = Depends(get_db),
-    _: User = Depends(require_role(SUPER_ADMIN)),
+    _: User = Depends(require_role(SUPER_ADMIN, SAAS_FINANCE)),
 ) -> OpenAICostsOut:
     """The REAL dollar figure and real token counts, straight from OpenAI's own organization
     Admin API - not the estimate spend-analytics below computes from this app's own data.
@@ -378,7 +378,7 @@ def openai_costs_by_project(
     start: str | None = None,
     end: str | None = None,
     db: Session = Depends(get_db),
-    _: User = Depends(require_role(SUPER_ADMIN)),
+    _: User = Depends(require_role(SUPER_ADMIN, SAAS_FINANCE)),
 ) -> OpenAICostsByProjectOut:
     """The same real org-wide spend /openai-costs reports, broken out per OpenAI project -
     this server runs several apps under what may be one shared OpenAI organization, so the
@@ -540,7 +540,7 @@ def spend_analytics(
     start: str | None = None,
     end: str | None = None,
     db: Session = Depends(get_db),
-    _: User = Depends(require_role(SUPER_ADMIN)),
+    _: User = Depends(require_role(SUPER_ADMIN, SAAS_FINANCE)),
 ) -> SpendAnalyticsOut:
     """How many jobs, documents, and pages this platform processed, and roughly how many
     OpenAI tokens that cost — platform-wide across every tenant, since this is one shared
@@ -825,11 +825,25 @@ def set_extraction_engine_endpoint(
     }
 
 
+@router.get("/openai-balance")
+def get_openai_balance_endpoint(
+    db: Session = Depends(get_db),
+    _: User = Depends(require_role(SUPER_ADMIN, SAAS_FINANCE)),
+) -> dict:
+    """The manually entered OpenAI balance alone - for AI Cost > Overview, so the Finance role can see it
+    without reading every system setting (22 Dec 2026)."""
+    row = get_system_settings(db)
+    return {
+        "openai_balance_usd": row.openai_balance_usd,
+        "openai_balance_expiry": row.openai_balance_expiry.isoformat() if row.openai_balance_expiry else None,
+    }
+
+
 @router.post("/openai-balance")
 def set_openai_balance_endpoint(
     payload: OpenAIBalanceIn,
     db: Session = Depends(get_db),
-    _: User = Depends(require_role(SUPER_ADMIN)),
+    _: User = Depends(require_role(SUPER_ADMIN, SAAS_FINANCE)),
 ) -> dict:
     """Manually entered - see app/core/system_settings.set_openai_balance's docstring for why
     this can never be read from OpenAI's own API. Send balance_usd=null to clear it."""
@@ -851,7 +865,7 @@ class UsdInrRateOut(BaseModel):
 
 @router.get("/usd-inr-rate", response_model=UsdInrRateOut)
 def read_usd_inr_rate(
-    _: User = Depends(require_role(SUPER_ADMIN)),
+    _: User = Depends(require_role(SUPER_ADMIN, SAAS_FINANCE)),
 ) -> UsdInrRateOut:
     """Live 1 USD -> INR rate (see app/core/currency.py) - used by the frontend to show the
     real OpenAI spend and the manually-entered account balance in INR alongside USD."""

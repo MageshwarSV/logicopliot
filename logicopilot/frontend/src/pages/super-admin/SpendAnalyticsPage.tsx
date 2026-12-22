@@ -7,7 +7,7 @@ import { Input } from "../../components/ui/Input";
 import { Button } from "../../components/ui/Button";
 import { Alert } from "../../components/ui/Alert";
 import * as systemSettingsApi from "../../api/systemSettings";
-import type { OpenAICosts, SpendAnalytics, SystemSettings, UsdInrRate } from "../../api/systemSettings";
+import type { OpenAICosts, SpendAnalytics, UsdInrRate } from "../../api/systemSettings";
 import { formatTime } from "../../utils/dateTime";
 
 function formatInr(usd: number, rate: UsdInrRate | null): string | null {
@@ -243,7 +243,7 @@ export function SpendAnalyticsPanel() {
   // having connected one at all.
   const [realCostsError, setRealCostsError] = useState<string | null>(null);
 
-  const [settings, setSettings] = useState<SystemSettings | null>(null);
+  const [settings, setSettings] = useState<{ openai_balance_usd: number | null; openai_balance_expiry: string | null } | null>(null);
   const [rate, setRate] = useState<UsdInrRate | null>(null);
   const [balanceModalOpen, setBalanceModalOpen] = useState(false);
   const [balanceInput, setBalanceInput] = useState("");
@@ -252,7 +252,7 @@ export function SpendAnalyticsPanel() {
   const [savingBalance, setSavingBalance] = useState(false);
 
   function refreshBalanceAndRate() {
-    systemSettingsApi.getSystemSettings().then(setSettings).catch(() => {});
+    systemSettingsApi.getOpenAIBalance().then(setSettings).catch(() => {});
     systemSettingsApi.getUsdInrRate().then(setRate).catch(() => setRate(null));
   }
 
