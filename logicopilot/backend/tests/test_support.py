@@ -337,3 +337,25 @@ def test_support_shows_the_same_word_as_the_jobs_list_and_keeps_it_until_the_job
     open_.stage_override = "Document Classifying"
     db_session.commit()
     assert support.status_words(db_session, [open_])[open_.id] == _outer_status(db_session, open_)
+
+
+def test_dashboard_filters_by_customer(client, db_session):
+    """22 Dec 2026: the Dashboard's customer filter - every figure for one customer; default every customer."""
+    failed, _ = _world(db_session)
+    _support(client, db_session)
+    today = _today()
+    base = {"date_from": today, "date_to": today}
+    kcl = next(c for c in client.get("/api/v1/support/overview", params=base).json()["customers"]
+               if c["name"].startswith("KCL"))
+    four_s = failed.tenant_id
+
+    every = client.get("/api/v1/support/overview", params=base).json()["tiles"]
+    only_kcl = client.get("/api/v1/support/overview", params={**base, "tenant_id": kcl["id"]}).json()
+    only_4s = client.get("/api/v1/support/overview", params={**base, "tenant_id": four_s}).json()["tiles"]
+    assert only_kcl["tiles"]["total_jobs"] == 1 and only_kcl["tiles"]["failed"] == 0
+    assert only_4s["total_jobs"] == every["total_jobs"] - 1 and only_4s["failed"] == every["failed"]
+    assert {a["key"]: a["count"] for a in only_kcl["attention"]}["erp_failed"] == 0
+
+    assert client.get("/api/v1/support/issues", params={"tenant_id": kcl["id"]}).json()["items"] == []
+    assert "JOB-ERR" in {i["reference"] for i in client.get("/api/v1/support/issues", params={"tenant_id": four_s}).json()["items"]}
+    assert client.get("/api/v1/support/performance", params={**base, "tenant_id": kcl["id"]}).json()["jobs"] == 1

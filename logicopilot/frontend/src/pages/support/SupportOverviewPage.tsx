@@ -2,9 +2,10 @@
  *  (backend api/v1/support.py): tiles, health, pipeline, performance vs SLA, volume,
  *  attention, failed / delayed jobs and the support activity log. Today by default. */
 import { useCallback, useEffect, useState } from "react";
-import { Link } from "react-router-dom";
+import { Link, useSearchParams } from "react-router-dom";
 import axios from "axios";
 import { Alert } from "../../components/ui/Alert";
+import { FilterSelect } from "../../components/ui/FilterBar";
 import {
   ArrowPathIcon, BriefcaseIcon, CheckBadgeIcon, CheckCircleIcon, ChartBarIcon, ClockIcon, DocumentIcon,
   ExclamationTriangleIcon, FolderIcon, LayersIcon, MonitorIcon,
@@ -56,6 +57,11 @@ export function SupportOverviewPage() {
   const [health, setHealth] = useState<SupportHealth | null>(null);
   const [perf, setPerf] = useState<SupportPerformance | null>(null);
   const [tab, setTab] = useState<IssueTab>("all");
+  // Customer filter (22 Dec 2026): "" = every customer. Kept in the URL so a refresh keeps it.
+  const [params, setParams] = useSearchParams();
+  const customer = params.get("customer") ?? "";
+  const setCustomer = (c: string) => setParams(c ? { customer: c } : {}, { replace: true });
+  const cq = customer ? `&customer=${encodeURIComponent(customer)}` : "";
   const [failures, setFailures] = useState<FailureCount[]>([]);
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
@@ -66,9 +72,10 @@ export function SupportOverviewPage() {
     try {
       const [from, to] = rangeFor(period);
       const [o, i, h, p] = await Promise.all([
-        supportApi.getOverview(from, to), supportApi.getIssues(tab), supportApi.getHealth(), supportApi.getPerformance(from, to),
+        supportApi.getOverview(from, to, customer), supportApi.getIssues(tab, false, customer), supportApi.getHealth(),
+        supportApi.getPerformance(from, to, customer),
       ]);
-      supportApi.getFailureCodes(7).then(setFailures).catch(() => setFailures([]));
+      supportApi.getFailureCodes(7, customer).then(setFailures).catch(() => setFailures([]));
       setData(o);
       setIssues(i);
       setHealth(h);
@@ -78,7 +85,7 @@ export function SupportOverviewPage() {
     } finally {
       setLoading(false);
     }
-  }, [period, tab]);
+  }, [period, tab, customer]);
 
   useEffect(() => {
     load();
@@ -93,7 +100,13 @@ export function SupportOverviewPage() {
       subtitle="Every customer's jobs - what is moving, what failed, what needs action.">
       <div className="space-y-5">
         <div className="flex flex-wrap items-center justify-between gap-3">
-          <PeriodPicker value={period} onChange={setPeriod} />
+          <div className="flex flex-wrap items-center gap-3">
+            <PeriodPicker value={period} onChange={setPeriod} />
+            <div className="w-56"><FilterSelect aria-label="Customer" value={customer} onChange={(e) => setCustomer(e.target.value)}>
+              <option value="">All customers</option>
+              {(data?.customers ?? []).map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}
+            </FilterSelect></div>
+          </div>
           <button type="button" onClick={load}
             className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-sm font-medium text-slate-700 shadow-sm hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-200">
             <ArrowPathIcon className={`h-4 w-4 ${loading ? "animate-spin" : ""}`} />Refresh
@@ -102,19 +115,20 @@ export function SupportOverviewPage() {
         {error && <Alert>{error}</Alert>}
 
         <div className="grid grid-cols-2 gap-3 md:grid-cols-4 xl:grid-cols-7">
-          <Link to={`/support/jobs?period=${period}`} className="block rounded-2xl transition hover:-translate-y-0.5 hover:shadow-md"><StatTile label="Total jobs" value={t?.total_jobs ?? "—"} sub={t?.duplicate_jobs ? "Duplicates not counted" : undefined} icon={<BriefcaseIcon className="h-5 w-5" />} tone="blue" /></Link>
-          <Link to={`/support/jobs?period=${period}`} className="block rounded-2xl transition hover:-translate-y-0.5 hover:shadow-md"><StatTile label="Pages" value={t?.pages ?? "—"} sub={t?.avg_pages != null ? `Avg ${t.avg_pages} / job` : undefined} icon={<DocumentIcon className="h-5 w-5" />} tone="violet" /></Link>
-          <Link to={`/support/jobs?period=${period}&view=submitted`} className="block rounded-2xl transition hover:-translate-y-0.5 hover:shadow-md"><StatTile label="Submitted to ERP" value={t?.submitted ?? "—"} sub={t?.submitted_pct != null ? `${t.submitted_pct}% of jobs` : undefined} icon={<CheckCircleIcon className="h-5 w-5" />} tone="green" /></Link>
-          <SplitTile period={period}
+          <Link to={`/support/jobs?period=${period}${cq}`} className="block rounded-2xl transition hover:-translate-y-0.5 hover:shadow-md"><StatTile label="Total jobs" value={t?.total_jobs ?? "—"} sub={t?.duplicate_jobs ? "Duplicates not counted" : undefined} icon={<BriefcaseIcon className="h-5 w-5" />} tone="blue" /></Link>
+          <Link to={`/support/jobs?period=${period}${cq}`} className="block rounded-2xl transition hover:-translate-y-0.5 hover:shadow-md"><StatTile label="Pages" value={t?.pages ?? "—"} sub={t?.avg_pages != null ? `Avg ${t.avg_pages} / job` : undefined} icon={<DocumentIcon className="h-5 w-5" />} tone="violet" /></Link>
+          <Link to={`/support/jobs?period=${period}&view=submitted${cq}`} className="block rounded-2xl transition hover:-translate-y-0.5 hover:shadow-md"><StatTile label="Submitted to ERP" value={t?.submitted ?? "—"} sub={t?.submitted_pct != null ? `${t.submitted_pct}% of jobs` : undefined} icon={<CheckCircleIcon className="h-5 w-5" />} tone="green" /></Link>
+          <SplitTile period={period} cq={cq}
             left={{ label: "Auto submitted", value: t?.auto_submitted, pct: t?.auto_submitted_pct, cls: "text-brand-700 dark:text-brand-300",
                     view: "auto", extra: t?.auto_in_progress ? `+${t.auto_in_progress} being entered now` : undefined, extraView: "auto_progress" }}
             right={{ label: "Manual submitted", value: t?.manual_submitted, pct: t?.manual_submitted_pct, cls: "text-slate-900 dark:text-slate-50",
                      view: "manual", extra: t?.manual_in_review ? `+${t.manual_in_review} in review` : undefined, extraView: "in_review" }} />
-          <Link to={`/support/jobs?period=${period}&view=failed`} className="block rounded-2xl transition hover:-translate-y-0.5 hover:shadow-md"><StatTile label="Failed" value={t?.failed ?? "—"} sub={t?.failed_pct != null ? `${t.failed_pct}%` : undefined} icon={<ExclamationTriangleIcon className="h-5 w-5" />} tone="red" /></Link>
-          <Link to={`/support/jobs?period=${period}&view=delayed`} className="block rounded-2xl transition hover:-translate-y-0.5 hover:shadow-md"><StatTile label="Delayed (> SLA)" value={t?.delayed ?? "—"} sub={t?.delayed_pct != null ? `${t.delayed_pct}%` : undefined} icon={<ClockIcon className="h-5 w-5" />} tone="amber" /></Link>
-          <Link to={`/support/jobs?period=${period}&view=duplicates`} className="block rounded-2xl transition hover:-translate-y-0.5 hover:shadow-md"><StatTile label="Duplicate jobs" value={t?.duplicate_jobs ?? "—"} sub={t ? `${t.duplicate_archived} archived · ${t.duplicate_waiting} to decide` : undefined} icon={<FolderIcon className="h-5 w-5" />} tone="slate" /></Link>
+          <Link to={`/support/jobs?period=${period}&view=failed${cq}`} className="block rounded-2xl transition hover:-translate-y-0.5 hover:shadow-md"><StatTile label="Failed" value={t?.failed ?? "—"} sub={t?.failed_pct != null ? `${t.failed_pct}%` : undefined} icon={<ExclamationTriangleIcon className="h-5 w-5" />} tone="red" /></Link>
+          <Link to={`/support/jobs?period=${period}&view=delayed${cq}`} className="block rounded-2xl transition hover:-translate-y-0.5 hover:shadow-md"><StatTile label="Delayed (> SLA)" value={t?.delayed ?? "—"} sub={t?.delayed_pct != null ? `${t.delayed_pct}%` : undefined} icon={<ClockIcon className="h-5 w-5" />} tone="amber" /></Link>
+          <Link to={`/support/jobs?period=${period}&view=duplicates${cq}`} className="block rounded-2xl transition hover:-translate-y-0.5 hover:shadow-md"><StatTile label="Duplicate jobs" value={t?.duplicate_jobs ?? "—"} sub={t ? `${t.duplicate_archived} archived · ${t.duplicate_waiting} to decide` : undefined} icon={<FolderIcon className="h-5 w-5" />} tone="slate" /></Link>
         </div>
 
+        {customer && <p className="-mb-3 text-xs text-slate-500">Mail intake below is for every customer - mailboxes are shared and some mails have no customer yet.</p>}
         <MailIntakeCard compact />
 
         <div className="grid grid-cols-1 gap-5 xl:grid-cols-5">
@@ -141,7 +155,7 @@ export function SupportOverviewPage() {
             <div className="flex flex-wrap items-center gap-2">
               {(data?.pipeline ?? []).map((p, i, all) => (
                 <div key={p.key} className="flex items-center gap-2">
-                  <Link to={`/support/jobs?stage=${p.key}&period=${period}`}
+                  <Link to={`/support/jobs?stage=${p.key}&period=${period}${cq}`}
                     className={`min-w-[6.5rem] rounded-xl px-3 py-2.5 text-center ring-1 ring-inset transition hover:-translate-y-0.5 hover:shadow ${PIPE_TONE[STAGE_TONE[p.key] ?? "slate"]}`}>
                     <p className="text-2xl font-bold tabular-nums">{p.count}</p>
                     <p className="text-xs font-medium">{p.label}</p>
@@ -213,18 +227,18 @@ export function SupportOverviewPage() {
 
 
 /** One tile, two columns - Auto vs Manual submissions, each with its share of all submitted. */
-function SplitTile({ left, right, period }: {
-  left: SplitSide; right: SplitSide; period: string;
+function SplitTile({ left, right, period, cq }: {
+  left: SplitSide; right: SplitSide; period: string; cq: string;
 }) {
   const side = (x: SplitSide) => (
     <div className="min-w-0 flex-1">
-      <Link to={`/support/jobs?period=${period}&view=${x.view}`} className="block rounded-lg hover:bg-slate-50 dark:hover:bg-slate-800/60">
+      <Link to={`/support/jobs?period=${period}&view=${x.view}${cq}`} className="block rounded-lg hover:bg-slate-50 dark:hover:bg-slate-800/60">
         <p className="truncate text-xs font-medium uppercase tracking-wide text-slate-500 dark:text-slate-400" title={x.label}>{x.label}</p>
         <p className={`text-2xl font-bold tabular-nums ${x.cls}`}>{x.value ?? "—"}</p>
         <p className="text-xs text-slate-500 dark:text-slate-400">{x.pct != null ? `${x.pct}% of submitted` : "—"}</p>
       </Link>
       {x.extra && (
-        <Link to={`/support/jobs?period=${period}&view=${x.extraView}`} className="mt-0.5 block text-xs font-semibold text-amber-700 hover:underline dark:text-amber-300">{x.extra} →</Link>
+        <Link to={`/support/jobs?period=${period}&view=${x.extraView}${cq}`} className="mt-0.5 block text-xs font-semibold text-amber-700 hover:underline dark:text-amber-300">{x.extra} →</Link>
       )}
     </div>
   );
