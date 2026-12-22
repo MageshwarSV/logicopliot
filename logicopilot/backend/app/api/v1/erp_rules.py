@@ -26,7 +26,7 @@ router = APIRouter(prefix="/erp-rules", tags=["erp rules"])
 _admin = require_role(SUPER_ADMIN)
 
 _ALLOWED = {"required", "length", "length_mode", "master", "number", "pattern", "message", "uppercase", "off",
-            "allowed", "length_when", "if_empty"}
+            "allowed", "length_when", "if_empty", "tariff_unit_of"}
 
 
 def _group(db: Session, group_id: str) -> TemplateGroup:
@@ -66,6 +66,9 @@ def _clean(rule: dict) -> dict | None:
             out[k] = str(v)[:300]
         elif k == "message":
             out[k] = str(v)[:200]
+        elif k == "tariff_unit_of":
+            # A product-line unit column: the tariff's unit for the CTH in this column (app/core/erp_rules.py)
+            out[k] = str(v).strip()[:120]
         elif k == "if_empty":
             # Auto ERP: what an empty invoice-number cell is sent as (app/core/auto_erp_complete.py)
             out[k] = str(v).strip()[:40]

@@ -10,7 +10,10 @@ rule applies. Stored per template on TemplateGroup.erp_column_rules, keyed "SHEE
      pattern fails", "uppercase": bool, "off": bool,
      "allowed": ["PKG", "PLT", ...]            (R3, 2026-11-28: only these values),
      "length_when": {"column": "TransportModeCode", "lengths": {"A": 3, "S": 5}}
-                                                (R3: the length depends on another column)}
+                                                (R3: the length depends on another column),
+     "tariff_unit_of": "RITC"                  (a product-line unit column: the Indian Customs
+                                                Tariff's standard unit of the CTH in that column
+                                                of the same row - see tariff_unit_columns)}
 
 R1 (2026-11-28): the check also applies each SOURCE field's own job-screen validation pattern
 (FieldMark / CustomField validation_pattern) to the value the column sends - before, that ran
@@ -51,6 +54,53 @@ def _norm(s) -> str:
 
 def rule_key(sheet: str | None, header: str | None) -> str:
     return f"{(sheet or '').strip()}|{(header or '').strip()}"
+
+
+# The ERP's own unit for a tariff code (4S - Sea Export, 22 Dec 2026): an SQC unit other than the
+# CTH's "RITC standard unit" (KGS on a guide rod, 84833000 = NOS) makes the ERP stop on "Warnings
+# Found." after the Excel upload - the entry never finishes. A column with this rule always sends
+# the tariff's unit for its row's CTH (Auto ERP fills it, app/core/auto_erp_complete.py) and a
+# manual job with another unit is stopped here, before the ERP, with the unit it needs.
+TARIFF_UNIT_KEY = "tariff_unit_of"
+
+
+def tariff_unit_columns(group) -> list[dict]:
+    """The product-line columns whose rule is tariff_unit_of, with the CTH column it names:
+    [{"sheet", "header", "field", "cth_header", "cth_field"}] - field labels as the job holds them."""
+    from app.core.excel_entry import _literals, sheet_plans
+
+    rules = effective_rules(group)
+    if not any(r.get(TARIFF_UNIT_KEY) for r in rules.values()):
+        return []
+    out = []
+    for plan in sheet_plans(getattr(group, "excel_config", None) or {}):
+        if plan["scope"] != "line":
+            continue
+        by_header = {(c.get("header") or c.get("field") or ""): c for c in plan["columns"]}
+        for col in plan["columns"]:
+            header = col.get("header") or col.get("field") or ""
+            of = (rules.get(rule_key(plan.get("sheet"), header)) or {}).get(TARIFF_UNIT_KEY)
+            cth_col = by_header.get(str(of or ""))
+            if cth_col is None or _literals(col) is not None:
+                continue
+            field = str(col.get("field") or "").split("@@")[0].strip()
+            cth_field = str(cth_col.get("field") or "").split("@@")[0].strip()
+            if field and cth_field:
+                out.append({"sheet": plan.get("sheet") or "", "header": header, "field": field,
+                            "cth_header": str(of), "cth_field": cth_field})
+    return out
+
+
+def tariff_unit_problem(db: Session, value, cth) -> str | None:
+    """Why this unit is not the tariff's unit for the CTH, or None (right, or no tariff unit known
+    for that CTH - nothing to hold it to)."""
+    from app.core.customs_tariff import clean_cth, unit_of
+
+    unit = unit_of(db, cth)
+    if not unit or str(value or "").strip().upper() == unit:
+        return None
+    return (f"Must be {unit} - the Indian Customs Tariff's unit for CTH {clean_cth(cth)}. "
+            f"The ERP stops on any other unit.")
 
 
 def builtin_rule(header: str | None) -> dict | None:
@@ -200,6 +250,8 @@ def describe(rule: dict) -> str:
             seen.setdefault(n, _MODE_NAME.get(k.upper(), k.title()))
         parts.append(", ".join(f"{n} characters for {name}" for n, name in seen.items())
                      + f" (by {lw.get('column')})")
+    if rule.get(TARIFF_UNIT_KEY):
+        parts.append(f"the Indian Customs Tariff's unit for the CTH in {rule[TARIFF_UNIT_KEY]}")
     if rule.get("allowed"):
         vals = list(rule["allowed"])
         parts.append("one of " + ", ".join(vals[:8]) + (f" (+{len(vals) - 8} more)" if len(vals) > 8 else ""))
@@ -307,7 +359,8 @@ def check(db: Session, job, group, values: dict, rows: dict) -> list[dict]:
                     from app.core.erp_masters import normalize_country
 
                     cell = normalize_country(cell)
-                why = validate(cell, rule, row_ctx)
+                why = (tariff_unit_problem(db, cell, row_ctx.get(rule[TARIFF_UNIT_KEY]))
+                       if rule.get(TARIFF_UNIT_KEY) else None) or validate(cell, rule, row_ctx)
                 if why:
                     flagged.add(ci)
                     header = headers[ci]

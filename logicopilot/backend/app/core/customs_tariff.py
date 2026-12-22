@@ -264,6 +264,27 @@ def active_codes(db: Session) -> frozenset[str]:
     return _ACTIVE["codes"]
 
 
+_UNITS: dict = {}
+
+
+def active_units(db: Session) -> dict[str, str]:
+    """{active 8-digit CTH: its standard unit ("NOS", "KGS", "SQM" ...)} - the unit the ERP holds
+    for that code (its "RITC standard unit"). Rebuilt only when a new upload exists."""
+    key = _latest_upload_id(db)
+    if _UNITS.get("key") != key or "units" not in _UNITS:
+        units = {c: (u or "").strip().upper() for c, u in db.query(CustomsTariff.cth, CustomsTariff.unit)
+                 .filter(CustomsTariff.is_active.is_(True)) if (u or "").strip()}
+        _UNITS.clear()
+        _UNITS.update(key=key, units=units)
+    return _UNITS["units"]
+
+
+def unit_of(db: Session, raw) -> str:
+    """The tariff's standard unit for this CTH, or "" (not a code, not in the tariff, no unit)."""
+    code = clean_cth(raw)
+    return active_units(db).get(code, "") if code else ""
+
+
 def is_loaded(db: Session) -> bool:
     return bool(active_codes(db))
 
