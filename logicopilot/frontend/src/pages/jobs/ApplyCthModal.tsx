@@ -47,6 +47,13 @@ function shown(fv: JobFieldValue): string {
   return (fv.corrected_value ?? fv.value ?? fv.extracted_value ?? "").trim();
 }
 
+/** The product line's description as read from the document (the "product_description" field),
+ *  so the operator can tell which products sit under a CTH. Blank when the line has none. */
+function descriptionOf(line: { cells: JobFieldValue[]; lookedUp: JobFieldValue[] }): string {
+  const fv = [...line.cells, ...line.lookedUp].find((c) => (c.label_name ?? "").trim().toLowerCase() === "product_description");
+  return fv ? shown(fv) : "";
+}
+
 interface Props {
   open: boolean;
   onClose: () => void;
@@ -103,11 +110,23 @@ export function ApplyCthModal({ open, onClose, invoices, defaultScope, tariffOn,
   const numbered = useMemo(
     () => inScope.flatMap((inv) => inv.lines.flatMap((l) => {
       const fv = findCthField(l.lookedUp);
-      return fv ? [{ inv: inv.id, invLabel: inv.label, n: l.n, fv, ...sourcesOf(l.lookedUp, fv) }] : [];
+      return fv ? [{ inv: inv.id, invLabel: inv.label, n: l.n, fv, desc: descriptionOf(l), ...sourcesOf(l.lookedUp, fv) }] : [];
     })),
     [inScope],
   );
   const labelOf = new Map(numbered.map((x) => [x.fv.id, x.invLabel]));
+  const lineOf = new Map(numbered.map((x) => [x.fv.id, x]));
+  // By Existing CTH: each different description under a CTH once, with its product numbers.
+  const materialsOf = (g: CthGroup) => {
+    const by = new Map<string, string[]>();
+    for (const id of g.ids) {
+      const x = lineOf.get(id);
+      if (!x) continue;
+      const num = multi ? `${x.n} of ${x.invLabel}` : String(x.n);
+      by.set(x.desc, [...(by.get(x.desc) ?? []), num]);
+    }
+    return [...by.entries()].map(([desc, nums]) => ({ desc, nums }));
+  };
   const productName = (id: string, n?: number) => `product ${n}${multi ? ` of ${labelOf.get(id)}` : ""}`;
   const boxes = useMemo(() => numbered.map((r) => r.fv), [numbered]);
   // Each CTH on this document once, most-used first; products with no CTH yet form their own row.
@@ -398,6 +417,19 @@ export function ApplyCthModal({ open, onClose, invoices, defaultScope, tariffOn,
           keyFor={(g) => g.cth || "(none)"}
           emptyMessage="No product on this document has a CTH box."
           columns={[
+            {
+              header: "Material Name",
+              render: (g) => (
+                <ul className="flex flex-col gap-1">
+                  {materialsOf(g).map(({ desc, nums }) => (
+                    <li key={desc || "(none)"} className="text-sm">
+                      {desc || <span className="text-slate-400">—</span>}{" "}
+                      <span className="text-slate-500">({nums.join(", ")})</span>
+                    </li>
+                  ))}
+                </ul>
+              ),
+            },
             {
               header: "CTH in this document",
               render: (g) => (
