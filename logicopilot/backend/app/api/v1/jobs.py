@@ -14362,11 +14362,12 @@ def _apply_default_by(db: Session, job: Job, changed_label: str | None = None,
 
     `default_by` may also be a LIST of those rules, read in order: the FIRST rule whose condition
     is met gives its `then`, and when none is met the LAST rule's `else` is the answer. One rule
-    on its own behaves exactly as it always did, so every existing template is unchanged. Marks &
+    A `then` / `else` may name other fields with [[Label]], and wrap an optional piece in {{ }}
+    that is dropped when a field inside it is empty (app.core.show_if.expand). Marks &
     Nos needs the list (4S Sea / Air Export, 2026-12-19): an NFEI shipment - Scheme Code 99, no
     foreign exchange involved - carries its own declaration, and only when the scheme is NOT 99
     does the RODTEP / IGST wording apply. See docs/knowledge/business-logic/nfei-scheme-99.md."""
-    from app.core.show_if import chain_value, rules as _rule_list
+    from app.core.show_if import chain_value, expand as _expand, rules as _rule_list
 
     group = db.get(TemplateGroup, job.group_id)
     rules: list[tuple[str, list[dict]]] = []
@@ -14421,6 +14422,9 @@ def _apply_default_by(db: Session, job: Job, changed_label: str | None = None,
             # First rule that is met answers; nothing met falls through to the last rule's else,
             # which is the single-rule behaviour this has always had - show_if.chain_value.
             new = chain_value(chain, lambda label, _t=t: _values_for(label, _t))
+            # The answer may name other fields - "LUT ARN.NO.[[LUT no]]{{ DT.[[LUT Date]]}}" -
+            # so a sentence 4S used to type by hand is written from what the documents said.
+            new = _expand(new, lambda label, _t=t: (_values_for(label, _t) or [""])[0])
             if as_correction:
                 if _v(t) != new:
                     _apply_correction(db, t, new)

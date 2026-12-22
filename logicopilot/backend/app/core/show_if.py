@@ -74,3 +74,33 @@ def chain_value(chain: list[dict], values_for) -> str:
         if met(cond, values_for(cond["field"])):
             return cond.get("then", "")
     return chain[-1].get("else", "")
+
+_FIELD = re.compile(r"\[\[(.+?)\]\]")
+_OPTIONAL = re.compile(r"\{\{(.*?)\}\}", re.S)
+
+
+def expand(text: str, value_of) -> str:
+    """Put other fields' values into a `default_by` answer.
+
+    `[[Label]]` is replaced by that field's value. A piece wrapped in `{{ }}` is kept only when
+    every `[[Label]]` inside it has a value, and dropped whole when one is empty - so a sentence
+    does not end in "DT.." when the document printed no date.
+
+    Marks & Nos needs it (4S Sea / Air Export, 2026-12-22): on a LUT shipment 4S write the
+    letter-of-undertaking sentence with the ARN and its date, which until now an operator typed
+    by hand onto every job. Text with no [[ ]] in it comes back unchanged, so every rule written
+    before this behaves exactly as it did.
+    """
+    if not text or "[[" not in text:
+        return text or ""
+
+    def _one(m) -> str:
+        return str(value_of(m.group(1).strip()) or "").strip()
+
+    def _segment(m) -> str:
+        inner = m.group(1)
+        if any(not _one(f) for f in _FIELD.finditer(inner)):
+            return ""
+        return _FIELD.sub(_one, inner)
+
+    return _FIELD.sub(_one, _OPTIONAL.sub(_segment, text))
