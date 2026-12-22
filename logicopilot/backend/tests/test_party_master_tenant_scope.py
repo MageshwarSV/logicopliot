@@ -268,3 +268,22 @@ def test_quotation_name_own_answer_per_template(client, db_session):
     remember_reference(db_session, sea["name"], ["ACME", "INDIA"], "ACME LIMITED")
     db_session.commit()
     assert lookup_reference(db_session, air["name"], ["ACME", "INDIA"]) == "ACME LIMITED"
+
+
+def test_a_template_own_branch_spelling_is_kept_and_corrected_on_its_own(client, db_session):
+    """The one-list move keeps a template's different spelling as its own answer ("NEW DELHI,"
+    on Sea Import). A correction there changes that own answer; the shared row stays."""
+    tenant, (air_id, air), (sea_id, sea) = _setup(client, db_session, "tenant")
+    key = dict(owner_tenant_id=tenant.id, party_kind="branch", match_value_1="BEE LOGISTICS",
+               match_value_2="NEW DELHI", match_value_3="", match_value_4="", party_roles=",importer,")
+    db_session.add(Ref(**key, resolved_value="NEW DELHI"))
+    db_session.add(Ref(**key, resolved_value="NEW DELHI,", scope_group_id=sea_id))
+    db_session.commit()
+    assert lookup_reference(db_session, sea["branch"], ["BEE LOGISTICS", "NEW DELHI"]) == "NEW DELHI,"
+    assert lookup_reference(db_session, air["branch"], ["BEE LOGISTICS", "NEW DELHI"]) == "NEW DELHI"
+
+    remember_reference(db_session, sea["branch"], ["BEE LOGISTICS", "NEW DELHI"], "NEW DELHI - 2")
+    db_session.commit()
+    assert lookup_reference(db_session, sea["branch"], ["BEE LOGISTICS", "NEW DELHI"]) == "NEW DELHI - 2"
+    assert lookup_reference(db_session, air["branch"], ["BEE LOGISTICS", "NEW DELHI"]) == "NEW DELHI"
+    assert db_session.query(Ref).filter(Ref.owner_tenant_id == tenant.id).count() == 2
