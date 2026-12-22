@@ -3752,6 +3752,13 @@ def _finalize_job_approval(db: Session, job: Job) -> None:
                 _tariff_auto(db, job)       # each line's tariff code into the CTH box - no AI
         except Exception:  # noqa: BLE001 - the CTH boxes stay as they are
             logger.exception("job %s: tariff codes not refreshed before the retry", job.reference)
+        try:
+            from app.core.auto_erp_complete import fill_tariff_units
+
+            with db.begin_nested():
+                fill_tariff_units(db, job)  # each line's SQC unit = the tariff's unit for its CTH (erp_rules)
+        except Exception:  # noqa: BLE001 - the workbook still sends the tariff's unit (complete_for_erp)
+            logger.exception("job %s: tariff units not refreshed before the retry", job.reference)
         db.add(JobEvent(tenant_id=job.tenant_id, job_id=job.id, status=job.status, stage="ERP Submission",
                         note="Retried as Auto ERP sends it - the fields Auto ERP fills are filled again"))
     pending = [] if auto_retry else _unanswered_operator_fields(db, job)

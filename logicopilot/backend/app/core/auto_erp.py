@@ -400,13 +400,20 @@ def maybe_auto_submit(db: Session, job) -> bool:
     filled = fill_operator_defaults(db, job, branch, items=items)
     # Every dropdown field on the job (header and product lines) gets a value too, so the screen
     # shows what goes to the ERP - Total Quantity Unit, each line's unit, ...
-    from app.core.auto_erp_complete import fill_job_values
+    from app.core.auto_erp_complete import fill_job_values, fill_tariff_units, tariff_unit_labels
 
-    filled += fill_job_values(db, job, items=items)
+    # A unit the ERP holds to the line's CTH (ERP column rule tariff_unit_of - the SQC unit) waits
+    # until the tariff step below has settled each line's CTH.
+    unit_labels = tariff_unit_labels(db, job)
+    filled += fill_job_values(db, job, items=items, skip_labels=unit_labels)
     # Indian Customs Tariff (template switch on): each line's tariff code goes without a tick.
     from app.core.customs_tariff_jobs import auto_apply as _tariff_auto
 
     tariff_notes = _tariff_auto(db, job)
+    if unit_labels:
+        filled += fill_tariff_units(db, job, items=items)
+        # A line whose CTH has no tariff unit: the usual choice (other lines, most used ...).
+        filled += fill_job_values(db, job, items=items, only_labels=unit_labels)
     # The importer is filled now: the Combined Description takes ITS saved format before anything
     # is sent (jobs.rebuild_party_composites) - after the tariff step, because a format built from
     # the CTH Master reads each line's final CTH. A failure leaves the description as it was read.

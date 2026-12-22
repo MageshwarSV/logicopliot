@@ -15,6 +15,9 @@ completed, for auto-submitted jobs only:
     5. the first choice.
   A column whose field has no list, but which Cargora marks required (ask the operator,
   required): "NA" for text, 0 for numbers.
+  A product-line unit column whose ERP column rule is "tariff_unit_of" (the SQC unit - 4S Sea
+  Export, 22 Dec 2026): the Indian Customs Tariff's unit for the line's CTH, always - the ERP
+  stops on "Warnings Found." for any other unit. Lines whose CTH has no tariff unit: as above.
   An invoice-number column of an invoice that prints no number (DHL Express invoices, pro
   formas - 19 Dec 2026, 6 jobs refused "Invoice No. #1 : This field is mandatory"): "NA", what
   4S keys by hand for those (MAA/AI/35121, 35254, 35929, 38480 - all accepted by the ERP). The
@@ -183,6 +186,10 @@ def complete_for_erp(db: Session, job, config: dict, values: dict, rows: dict) -
 
     group = db.get(TemplateGroup, job.group_id) if job.group_id else None
     col_rules = effective_rules(group) if group is not None else {}
+    from app.core.customs_tariff import clean_cth, unit_of
+    from app.core.erp_rules import tariff_unit_columns
+
+    unit_cols = {(u["sheet"], u["header"]): u for u in tariff_unit_columns(group)} if group is not None else {}
 
     def note(label, where, value, how):
         filled.setdefault(label, []).append((where, value, how))
@@ -250,7 +257,20 @@ def complete_for_erp(db: Session, job, config: dict, values: dict, rows: dict) -
                 if not isinstance(seq, list):
                     seq = [values.get(label, "")] * depth if not _empty(values.get(label)) else [""] * depth
                 seq = list(seq) + [""] * (depth - len(seq))
+                unit_col = unit_cols.get((plan.get("sheet") or "", col.get("header") or col.get("field") or ""))
+                cths = rows.get(unit_col["cth_field"]) if unit_col else None
                 for i in range(depth):
+                    if unit_col:
+                        # The tariff's unit for this line's CTH - the only unit the ERP takes
+                        # without stopping on its warning screen (app/core/erp_rules.py).
+                        cth = cths[i] if isinstance(cths, list) and i < len(cths) else values.get(unit_col["cth_field"], "")
+                        unit = unit_of(db, cth)
+                        if unit:
+                            if str(seq[i] or "").strip().upper() != unit:
+                                seq[i] = unit
+                                note(label, f"line {i + 1}", unit,
+                                     f"the Indian Customs Tariff's unit for CTH {clean_cth(cth)}")
+                            continue
                     new, how = choose(label, seq[i], seq)
                     if new is not None:
                         seq[i] = new
@@ -317,16 +337,23 @@ def _is_quotation(label: str) -> bool:
     return (master_of(label) or {}).get("source") == "quotation_master"
 
 
-def fill_job_values(db: Session, job, items: list | None = None) -> list[str]:
+def fill_job_values(db: Session, job, items: list | None = None, skip_labels: set | None = None,
+                    only_labels: set | None = None) -> list[str]:
     """Save a value into every field of the job that has a list of choices and is empty (or
     holds something not in its list) - header fields and every product line - so the job screen
     shows what goes to the ERP instead of "not found". Same choice rules as complete_for_erp.
     Written as the extracted value, never as a correction; a person's correction is kept as it
-    is. Required fields with no list get NA / 0. Returns "Label = value (how)" lines."""
+    is. Required fields with no list get NA / 0. Returns "Label = value (how)" lines.
+    skip_labels: fields left for later (the tariff-unit fields, filled once the CTH is final);
+    only_labels: just those fields - the later pass, for the lines the tariff gave no unit."""
     from app.models.job import JobFieldValue
 
     info = _Fields(db, job)
     fvs = db.query(JobFieldValue).filter(JobFieldValue.job_id == job.id).all()
+
+    def wanted(label) -> bool:
+        return not (skip_labels and label in skip_labels) and (only_labels is None or label in only_labels)
+
     header = {fv.label_name: fv for fv in fvs if fv.row_index is None}
     lines: dict[tuple, list] = {}
     for fv in fvs:
@@ -390,11 +417,11 @@ def fill_job_values(db: Session, job, items: list | None = None) -> list[str]:
     #   * Terms of Invoice not printed -> FOB, on every invoice of the job;
     #   * Country of Origin not printed (the job's Origin and every product line's) -> the
     #     shipper's country code (Supplier Country, else the AWB's country of shipment).
-    for fv in fvs:
+    for fv in (fvs if only_labels is None else []):
         if fv.corrected_value is None and _empty(fv.value) and fv.label_name.strip().lower() in _TOI_LABELS:
             set_value(fv, "FOB", "Terms of Invoice not on the invoice", f"invoice {fv.set_index}" if fv.set_index else "")
     shipper_cc = _shipper_country_code(header)
-    if shipper_cc:
+    if shipper_cc and only_labels is None:
         for fv in fvs:
             if fv.corrected_value is None and _empty(fv.value) and fv.label_name.strip().lower() in _ORIGIN_LABELS:
                 set_value(fv, shipper_cc, "Country of Origin not printed - the shipper's country",
@@ -402,7 +429,7 @@ def fill_job_values(db: Session, job, items: list | None = None) -> list[str]:
 
     # Product lines first, so an empty header quantity unit can take the lines' unit.
     for (label, set_index), group in lines.items():
-        if label not in info.options:
+        if label not in info.options or not wanted(label):
             continue
         for fv in sorted(group, key=lambda f: f.row_index):
             if fv.corrected_value is not None or valid(label, fv.value):
@@ -410,7 +437,7 @@ def fill_job_values(db: Session, job, items: list | None = None) -> list[str]:
             value, how = pick(label, fv.value, [g.value for g in group if valid(label, g.value)], line=True)
             set_value(fv, value, how, f"line {fv.row_index}")
     for label, fv in header.items():
-        if fv.corrected_value is not None or valid(label, fv.value):
+        if fv.corrected_value is not None or valid(label, fv.value) or not wanted(label):
             continue
         if label in info.options:
             value, how = pick(label, fv.value, [], line=False)
@@ -430,5 +457,60 @@ def fill_job_values(db: Session, job, items: list | None = None) -> list[str]:
         is_line = items[0][0].startswith("line")
         parts = [f"{v}" + (f" ({n} line{'s' if n > 1 else ''})" if is_line else "") + f", {how}"
                  for (v, how), n in vals.items()]
+        notes.append(f"{label} = " + "; ".join(parts))
+    return notes
+
+
+def tariff_unit_labels(db: Session, job) -> set[str]:
+    """The job's product-line fields that take the tariff's unit (ERP column rule tariff_unit_of)."""
+    from app.core.erp_rules import tariff_unit_columns
+    from app.models.template_group import TemplateGroup
+
+    group = db.get(TemplateGroup, job.group_id) if job.group_id else None
+    return {u["field"] for u in tariff_unit_columns(group)} if group is not None else set()
+
+
+def fill_tariff_units(db: Session, job, items: list | None = None) -> list[str]:
+    """Auto ERP, after the tariff step has settled each line's CTH: every product line of a
+    tariff_unit_of field (app/core/erp_rules.py - the SQC unit) gets the Indian Customs Tariff's
+    unit for its CTH, so the screen shows what goes to the ERP. Written as the extracted value; a
+    person's correction stays (the workbook still sends the tariff's unit - complete_for_erp). A
+    line whose CTH has no tariff unit is left as it is, for fill_job_values. Returns the note lines."""
+    from app.core.customs_tariff import clean_cth, unit_of
+    from app.core.erp_rules import tariff_unit_columns
+    from app.models.job import JobFieldValue
+    from app.models.template_group import TemplateGroup
+
+    group = db.get(TemplateGroup, job.group_id) if job.group_id else None
+    cols = tariff_unit_columns(group) if group is not None else []
+    if not cols:
+        return []
+    labels = {u["field"] for u in cols} | {u["cth_field"] for u in cols}
+    by_line = {(fv.label_name, fv.set_index or 1, fv.row_index): fv for fv in db.query(JobFieldValue).filter(
+        JobFieldValue.job_id == job.id, JobFieldValue.row_index.isnot(None),
+        JobFieldValue.label_name.in_(list(labels))).all()}
+    filled: dict[str, list] = {}
+    touched: list = []
+    for u in cols:
+        for (label, set_index, row_index), fv in sorted(by_line.items(), key=lambda kv: (kv[0][1], kv[0][2])):
+            if label != u["field"] or fv.corrected_value is not None:
+                continue
+            c = by_line.get((u["cth_field"], set_index, row_index))
+            cth = (c.value or "") if c is not None else ""
+            unit = unit_of(db, cth)
+            if not unit or (fv.value or "").strip().upper() == unit:
+                continue
+            how = f"the Indian Customs Tariff's unit for CTH {clean_cth(cth)}"
+            fv.extracted_value = unit
+            filled.setdefault(label, []).append((unit, how))
+            touched.append((fv, unit, how, f"line {row_index}"))
+    db.flush()
+    if items is not None and touched:
+        from app.core.auto_erp_items import grouped_items
+
+        items.extend(grouped_items(touched))
+    notes = []
+    for label, got in filled.items():
+        parts = [f"{v} ({n} line{'s' if n > 1 else ''}), {how}" for (v, how), n in Counter(got).items()]
         notes.append(f"{label} = " + "; ".join(parts))
     return notes
