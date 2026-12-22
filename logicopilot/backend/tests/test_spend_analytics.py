@@ -210,3 +210,19 @@ def test_document_with_no_file_path_excluded(client, db_session):
     assert body["totals"]["jobs"] == 1
     assert body["totals"]["documents"] == 0
     assert body["totals"]["pages"] == 0
+
+
+def test_finance_role_sees_ai_cost_overview(client, db_session):
+    """22 Dec 2026: AI Cost > Overview opens for the Finance role - spend analytics and the OpenAI balance
+    (read on its own, not every system setting); a customer admin still cannot."""
+    fin = make_user(db_session, role="saas_finance", email="fin-spend1@example.com")
+    assert login(client, fin.email).status_code == 200
+    assert client.get("/api/v1/system-settings/spend-analytics").status_code == 200
+    bal = client.get("/api/v1/system-settings/openai-balance")
+    assert bal.status_code == 200 and set(bal.json()) == {"openai_balance_usd", "openai_balance_expiry"}
+    assert client.get("/api/v1/system-settings").status_code == 403          # not every setting
+
+    tenant = make_tenant(db_session, name="Spend T9")
+    ta = make_user(db_session, role="tenant_admin", tenant=tenant, email="ta-spend9@example.com")
+    assert login(client, ta.email).status_code == 200
+    assert client.get("/api/v1/system-settings/openai-balance").status_code == 403
