@@ -111,6 +111,10 @@ def test_salary_month_with_deductions_and_the_pnl(client, db_session):
     ai = 900 if ex.add_months(ex.ym(date.today()), -2) <= "2026-11" else 0
     assert (nov["invoiced"], nov["collected"], nov["spent"]) == (80000, 94400, 52000 + ai)
     assert nov["profit"] == 28000 - ai
+    # the Overview's income split and entries per expense type
+    assert (rep["totals"]["invoiced_usage"], rep["totals"]["invoiced_other"]) == (80000, 0)
+    sal = next(c for c in rep["categories"] if c["amount"] == 52000)
+    assert sal["count"] == 1
     four = next(c for c in rep["customers"] if c["name"] == "4S Logistics")
     assert (four["invoiced"], four["ai_cost"], four["profit"]) == (80000, 300, 79700)       # 30 of 90 pages of 900
     x = client.get("/api/v1/expenses/report/export", params={"from_month": "2026-11", "to_month": "2026-11"})
