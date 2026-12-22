@@ -5,6 +5,11 @@ from app.db.base_class import Base
 from app.models.mixins import TimestampMixin
 
 
+_SHARED = "owner_tenant_id IS NOT NULL AND scope_group_id IS NULL AND party_kind <> 'q_branch'"
+_SCOPED = "owner_tenant_id IS NOT NULL AND scope_group_id IS NOT NULL AND party_kind <> 'q_branch'"
+_LIST = "owner_tenant_id IS NOT NULL AND party_kind = 'q_branch'"
+
+
 class CustomFieldReferenceValue(Base, TimestampMixin):
     """What a lookup-backed field resolved to, learned the one time someone supplied it because
     the automatic answer had nothing. Two independent uses share this one table:
@@ -35,11 +40,26 @@ class CustomFieldReferenceValue(Base, TimestampMixin):
             "(custom_field_id IS NULL AND mark_id IS NULL AND owner_tenant_id IS NOT NULL AND party_kind IS NOT NULL)",
             name="ck_custom_field_reference_values_one_owner",
         ),
+        # Tenant-owned rows (migration zzzzzzzzzpartylist01): one shared answer per key, at most
+        # one more per template (scope_group_id), and ERP Quotation Branch ("q_branch") a LIST -
+        # one row per branch under the same key.
         Index(
             "uq_custom_field_reference_values_tenant_key",
             "owner_tenant_id", "party_kind", "match_value_1", "match_value_2", "match_value_3", "match_value_4",
-            unique=True, postgresql_where=text("owner_tenant_id IS NOT NULL"),
-            sqlite_where=text("owner_tenant_id IS NOT NULL"),
+            unique=True,
+            postgresql_where=text(_SHARED), sqlite_where=text(_SHARED),
+        ),
+        Index(
+            "uq_custom_field_reference_values_tenant_scoped_key",
+            "owner_tenant_id", "party_kind", "match_value_1", "match_value_2", "match_value_3", "match_value_4",
+            "scope_group_id", unique=True,
+            postgresql_where=text(_SCOPED), sqlite_where=text(_SCOPED),
+        ),
+        Index(
+            "uq_custom_field_reference_values_tenant_list_key",
+            "owner_tenant_id", "party_kind", "match_value_1", "match_value_2", "match_value_3", "match_value_4",
+            "resolved_value", unique=True,
+            postgresql_where=text(_LIST), sqlite_where=text(_LIST),
         ),
     )
 
@@ -63,6 +83,12 @@ class CustomFieldReferenceValue(Base, TimestampMixin):
         String(36), ForeignKey("tenants.id", ondelete="CASCADE"), nullable=True, index=True
     )
     party_kind: Mapped[str | None] = mapped_column(String(10), nullable=True)
+    # Tenant rows only: None = shared by every template; a template id = that template's OWN
+    # answer for this key, read before the shared one (Erp Entry Name, whose document forwarder
+    # means a different customer per Shipment Type). See party_master.read_filter.
+    scope_group_id: Mapped[str | None] = mapped_column(
+        String(36), ForeignKey("template_groups.id", ondelete="CASCADE"), nullable=True
+    )
     # Tenant party rows only: the company + branch's roles as ",importer,customer," (see
     # party_master.ROLES). None = no roles set = offered on every template, as before roles.
     party_roles: Mapped[str | None] = mapped_column(String(120), nullable=True)

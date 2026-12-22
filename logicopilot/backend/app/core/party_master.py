@@ -41,6 +41,11 @@ PARTY_KINDS = {
     "quotation_address": "q_address",
 }
 ROLE_KINDS = {"name", "branch", "address"}
+# Kinds whose shared row a template may answer differently for itself (Ref.scope_group_id): the
+# document forwarder -> ERP quotation customer, which depends on the Shipment Type (4S:
+# EXPEDITORS HONG KONG = Flextronics on Air Import, Expeditors India on Sea Import). A job
+# correction of one of these adds / changes the template's OWN answer, never the shared one.
+SCOPED_KINDS = {"q_name"}
 ROLES = ("importer", "exporter", "supplier", "shipper", "consignee", "notify", "customer")
 ROLE_LABELS = {"importer": "Importer", "exporter": "Exporter", "supplier": "Supplier", "shipper": "Shipper",
                "consignee": "Consignee", "notify": "Notify Party", "customer": "Customer"}
@@ -71,30 +76,46 @@ def tenant_scope_on(db: Session, tenant_id: str | None) -> bool:
     return cache[tenant_id]
 
 
-def party_owner(db: Session, custom_field_id: str | None) -> tuple[str, str, str | None] | None:
-    """(tenant_id, kind, role) when this field's rows are tenant-owned, else None (template-owned).
-    role is the template's party role for a party-master kind, None for a quotation kind."""
+def party_owner(db: Session, custom_field_id: str | None) -> tuple[str, str, str | None, str | None] | None:
+    """(tenant_id, kind, role, group_id) when this field's rows are tenant-owned, else None
+    (template-owned). role is the template's party role for a party-master kind, None for a
+    quotation kind; group_id is the field's template (for its own answers, scope_group_id)."""
     if not custom_field_id:
         return None
     cache = db.info.setdefault("party_owner", {})
     if custom_field_id not in cache:
-        row = (db.query(CustomField.label_name, CustomField.tenant_id, TemplateGroup.mode)
+        row = (db.query(CustomField.label_name, CustomField.tenant_id, CustomField.group_id, TemplateGroup.mode)
                .outerjoin(TemplateGroup, TemplateGroup.id == CustomField.group_id)
                .filter(CustomField.id == custom_field_id).first())
         kind = party_kind_of_label(row.label_name) if row else None
         if kind and tenant_scope_on(db, row.tenant_id):
-            cache[custom_field_id] = (row.tenant_id, kind, role_of_mode(row.mode) if kind in ROLE_KINDS else None)
+            cache[custom_field_id] = (row.tenant_id, kind, role_of_mode(row.mode) if kind in ROLE_KINDS else None,
+                                      row.group_id)
         else:
             cache[custom_field_id] = None
     return cache[custom_field_id]
 
 
+def _scope_term(group_id: str | None):
+    """A tenant row is read by every template (scope_group_id NULL) or only by its own one."""
+    if not group_id:
+        return Ref.scope_group_id.is_(None)
+    return or_(Ref.scope_group_id.is_(None), Ref.scope_group_id == group_id)
+
+
+def own_first():
+    """ORDER BY term putting a template's own answer before the shared one (False sorts first).
+    Harmless on per-template rows: scope_group_id is always NULL there."""
+    return Ref.scope_group_id.is_(None)
+
+
 def owner_filter(db: Session, custom_field_id: str | None, mark_id: str | None = None) -> tuple:
     """Filter terms selecting every row that belongs to this field (or mark) - by key, any role.
-    For writes, and for screens that manage the master itself."""
+    For writes, and for screens that manage the master itself. On a shared list: the shared rows
+    plus this template's own answers (never another template's)."""
     owner = party_owner(db, custom_field_id) if mark_id is None else None
     if owner:
-        return (Ref.owner_tenant_id == owner[0], Ref.party_kind == owner[1])
+        return (Ref.owner_tenant_id == owner[0], Ref.party_kind == owner[1], _scope_term(owner[3]))
     return (Ref.custom_field_id == custom_field_id, Ref.mark_id == mark_id)
 
 
@@ -107,7 +128,8 @@ def read_filter(db: Session, custom_field_id: str | None, mark_id: str | None = 
     job may pick from or be filled with. Identical to owner_filter for everything else."""
     owner = party_owner(db, custom_field_id) if mark_id is None else None
     if owner and owner[2]:
-        return (Ref.owner_tenant_id == owner[0], Ref.party_kind == owner[1], _role_term(owner[2]))
+        return (Ref.owner_tenant_id == owner[0], Ref.party_kind == owner[1], _scope_term(owner[3]),
+                _role_term(owner[2]))
     return owner_filter(db, custom_field_id, mark_id)
 
 
@@ -119,14 +141,14 @@ def owner_filter_any(db: Session, custom_field_ids, *, with_role: bool = True) -
     for i in ids:
         owner = party_owner(db, i)
         if owner:
-            shared.add((owner[0], owner[1], owner[2] if with_role else None))
+            shared.add((owner[0], owner[1], owner[2] if with_role else None, owner[3]))
         else:
             plain.append(i)
     terms = []
     if plain:
         terms.append(Ref.custom_field_id.in_(plain))
-    for t, k, role in sorted(shared, key=lambda x: (x[0], x[1], x[2] or "")):
-        parts = [Ref.owner_tenant_id == t, Ref.party_kind == k]
+    for t, k, role, gid in sorted(shared, key=lambda x: (x[0], x[1], x[2] or "", x[3] or "")):
+        parts = [Ref.owner_tenant_id == t, Ref.party_kind == k, _scope_term(gid)]
         if role:
             parts.append(_role_term(role))
         terms.append(and_(*parts))
@@ -156,13 +178,23 @@ def parse_roles(text: str | None) -> list[str]:
     return out
 
 
-def owner_values(db: Session, custom_field_id: str | None, mark_id: str | None = None) -> dict:
-    """The owner columns for a NEW row of this field (or mark)."""
+def owner_values(db: Session, custom_field_id: str | None, mark_id: str | None = None, *,
+                 own: bool = False) -> dict:
+    """The owner columns for a NEW row of this field (or mark). own=True on a shared list: the
+    row is this template's own answer (scope_group_id), not a shared one."""
     owner = party_owner(db, custom_field_id) if mark_id is None else None
     if owner:
         return {"custom_field_id": None, "mark_id": None, "owner_tenant_id": owner[0], "party_kind": owner[1],
-                "party_roles": roles_text([owner[2]]) if owner[2] else None}
+                "party_roles": roles_text([owner[2]]) if owner[2] else None,
+                "scope_group_id": owner[3] if own else None}
     return {"custom_field_id": custom_field_id, "mark_id": mark_id}
+
+
+def own_answer_kind(db: Session, custom_field_id: str | None, mark_id: str | None = None) -> bool:
+    """True when a job correction of this field should become the template's own answer instead
+    of changing the shared one (a SCOPED_KINDS field on a shared list)."""
+    owner = party_owner(db, custom_field_id) if mark_id is None else None
+    return bool(owner and owner[1] in SCOPED_KINDS and owner[3])
 
 
 def ensure_role(db: Session, row: Ref, custom_field_id: str | None, mark_id: str | None = None) -> None:
