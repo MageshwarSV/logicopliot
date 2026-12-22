@@ -148,10 +148,16 @@ def _index(db: Session, tenant_id: str, importer_key: str, group_id: str | None 
         hit = _CACHE.get(key)
     if hit and hit[0] == version:
         return hit[1]
-    rows = (db.query(Product.part_code, Product.description, Product.cth, Product.id, Product.sources)
+    rows = (db.query(Product.part_code, Product.description, Product.cth, Product.id, Product.sources,
+                     Product.dump_rows)
             .filter(Product.tenant_id == tenant_id, Product.importer_key == importer_key, Product.status == "active")
             .order_by(Product.created_at, Product.id).all())
-    idx = build_index([(r[0], r[1], r[2], r[3]) for r in rows if for_template(r[4], group_id)])
+    rows = [r for r in rows if for_template(r[4], group_id)]
+    if group_id:
+        # This template's dump row order first (what its dump lookup sees), then everything else as loaded.
+        at = {r[3]: (r[5] or {}).get(group_id) for r in rows}
+        rows.sort(key=lambda r: (at[r[3]] is None, at[r[3]] or 0))   # stable: the rest keep their order
+    idx = build_index([(r[0], r[1], r[2], r[3]) for r in rows])
     with _LOCK:
         _CACHE[key] = (version, idx)
     return idx

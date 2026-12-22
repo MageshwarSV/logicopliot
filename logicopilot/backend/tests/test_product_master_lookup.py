@@ -1,7 +1,7 @@
 """Product Master phase 5: the lookup engine gives exactly the dump lookup's answers (same index, same
 matching code), tries the importer's own products first, and picks duty values by the narrowest
 conditions in force on the date. The same-answer check compares the two on every dump row."""
-from datetime import date
+from datetime import date, datetime, timedelta
 
 import openpyxl
 import pytest
@@ -145,3 +145,40 @@ def test_a_template_reads_only_its_own_dumps_products(db_session):
     assert pl.lookup_line(db_session, tenant.id, "GIVEN1", group_id=sea.id).cth == "73181500"
     assert pl.lookup_line(db_session, tenant.id, "HANDMADE1", group_id=sea.id).cth == "84139190"
     assert pl.lookup_line(db_session, tenant.id, "HANDMADE1", group_id=air.id).cth == "84139190"
+
+
+def test_a_long_part_keeps_the_same_rows_as_the_dump_whatever_the_load_order(
+        client, db_session, monkeypatch, tmp_path):
+    """A part with more than MAX_PART_ROWS rows: the dump keeps its first ones in file order. The Product
+    Master reads a template's products in that dump's row order (dump_rows), not the order they were
+    stored in, so it keeps the same rows and answers the same lines."""
+    pi.BACKGROUND = pl.BACKGROUND = False
+    n = mm.MAX_PART_ROWS + 15
+    rows = [["LONG1", f"[LONG1][M{i}][item {i}]", f"{84000000 + i}"] for i in range(n)]
+    sheet = tmp_path / "long.xlsx"
+    wb = openpyxl.Workbook()
+    for r in [HEAD] + rows:
+        wb.active.append(r)
+    wb.save(sheet)
+    monkeypatch.setattr(mm, "master_path", lambda gid: sheet)
+    monkeypatch.setattr(mm, "original_name", lambda gid: "long.xlsx")
+    mm.clear_cache(); pl.clear_cache()
+    tenant = make_tenant(db_session)
+    g = TemplateGroup(tenant_id=tenant.id, name="4S - Air Import", mode="Air Import", status="approved")
+    db_session.add(g); db_session.commit()
+    make_user(db_session, role=SUPER_ADMIN, email="sa-long@example.com", full_name="Cargora")
+    login(client, "sa-long@example.com")
+    imp = client.post(f"{BASE}/imports/dump", json={"tenant_id": tenant.id, "group_id": g.id}).json()
+    assert client.post(f"{BASE}/imports/{imp['id']}/apply").json()["status"] == "done"
+    # Store order reversed - as if the database handed them back in any order.
+    for i, p in enumerate(db_session.query(Product).filter_by(tenant_id=tenant.id).all()):
+        p.created_at = datetime(2026, 1, 1) - timedelta(seconds=int(p.dump_rows[g.id]))
+    db_session.commit(); pl.clear_cache()
+    old = mm.load_master(g.id)
+    for part, desc, _ in rows:
+        want = mm.lookup_cth_with_source(part, old, desc)
+        got = pl._match(db_session, tenant.id, "", part, desc, g.id)
+        assert (got.cth, got.matched_on) == want, desc
+    assert pl._match(db_session, tenant.id, "", "LONG1", rows[-1][1], g.id).cth == ""   # past the cap, like the dump
+    pi.BACKGROUND = pl.BACKGROUND = True
+    mm.clear_cache(); pl.clear_cache()

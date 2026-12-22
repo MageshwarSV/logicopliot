@@ -332,10 +332,11 @@ def dump_name(group_id: str) -> str:
 
 def _existing(db: Session, tenant_id: str) -> list[dict]:
     cols = (Product.id, Product.importer_key, Product.part_key, Product.description_key, Product.cth,
-            Product.general_description, Product.end_use, Product.status, Product.source, Product.sources)
+            Product.general_description, Product.end_use, Product.status, Product.source, Product.sources,
+            Product.dump_rows)
     return [{"id": r.id, "key": (r.importer_key, r.part_key, r.description_key), "cth": r.cth,
              "general_description": r.general_description, "end_use": r.end_use, "status": r.status,
-             "source": r.source, "sources": list(r.sources or [])}
+             "source": r.source, "sources": list(r.sources or []), "dump_rows": dict(r.dump_rows or {})}
             for r in db.query(*cols).filter(Product.tenant_id == tenant_id).all()]
 
 
@@ -450,6 +451,14 @@ def plan(db: Session, imp: ProductImport, path: Path) -> dict:
     def change_of(r) -> dict:
         return updates.setdefault(r["id"], {"id": r["id"]})
 
+    gid = imp.group_id if imp.kind == "dump" else None
+
+    def place(r, n) -> None:
+        """Remember this product's row number in the dump (the lookup reads in dump order)."""
+        if gid and r["dump_rows"].get(gid) != n:
+            r["dump_rows"] = {**r["dump_rows"], gid: n}
+            change_of(r)["dump_rows"] = r["dump_rows"]
+
     for n, row in mapped_rows(path, imp.mapping):
         counts["rows"] += 1
         part, desc = row.get("part_code", ""), row.get("description", "")
@@ -487,6 +496,7 @@ def plan(db: Session, imp: ProductImport, path: Path) -> dict:
                     note("conflict", {**show, "current": ", ".join(sorted({r["cth"] for r in others})),
                                       "reason": "the Product Master has another CTH"})
                     for r in others:
+                        place(r, n)
                         if tag not in r["sources"]:
                             change_of(r)["sources"] = r["sources"] + [tag]
                             r["sources"] = r["sources"] + [tag]
@@ -499,6 +509,7 @@ def plan(db: Session, imp: ProductImport, path: Path) -> dict:
                             "general_description": gen, "end_use": use, "importer": importer,
                             "importer_key": key[0], "extra": {}, "status": "active", "verified": False,
                             "source": imp.kind, "source_ref": imp.file_name[:255], "sources": [tag],
+                            "dump_rows": ({gid: n} if gid else {}),
                             "created_by_name": imp.applied_by_name or imp.by_name,
                             "updated_by_name": imp.applied_by_name or imp.by_name})
             seen_ids.add(pid)
@@ -507,6 +518,7 @@ def plan(db: Session, imp: ProductImport, path: Path) -> dict:
                 duties_of(pid, row, show)
             continue
         seen_ids.add(cur["id"])
+        place(cur, n)
         if duty_cols:
             duties_of(cur["id"], row, show)
         was_update = cur["id"] in updates and "cth" in updates[cur["id"]]
@@ -535,6 +547,8 @@ def plan(db: Session, imp: ProductImport, path: Path) -> dict:
                 left = [s for s in r["sources"] if s != tag]
                 change = change_of(r)
                 change["sources"] = left
+                if gid in r["dump_rows"]:
+                    change["dump_rows"] = {k: v for k, v in r["dump_rows"].items() if k != gid}
                 if not left and r["source"] == "dump" and r["status"] == "active":
                     change["status"] = "inactive"
                     note("switch_off", {"part_code": r["key"][1], "description": r["key"][2][:120], "cth": r["cth"]})
@@ -548,7 +562,7 @@ def _apply(db: Session, imp: ProductImport, result: dict) -> None:
     for i in range(0, len(result["inserts"]), 2000):
         chunk = [{**r, "created_at": now, "updated_at": now} for r in result["inserts"][i:i + 2000]]
         db.bulk_insert_mappings(Product, chunk)
-    ups = [{**u, "updated_at": now, **({"updated_by_name": who} if set(u) - {"id", "sources"} else {})}
+    ups = [{**u, "updated_at": now, **({"updated_by_name": who} if set(u) - {"id", "sources", "dump_rows"} else {})}
            for u in result["updates"]]
     for i in range(0, len(ups), 2000):
         db.bulk_update_mappings(Product, ups[i:i + 2000])
