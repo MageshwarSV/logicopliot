@@ -207,3 +207,64 @@ def test_template_scope_tenant_sees_no_roles_and_same_files(client, db_session):
                 json={"name": "Q CO", "branch": "CHENNAI", "address": "Chennai"})
     assert client.get(f"/api/v1/master-data/quotation-directory/{sea_id}/rows").json()["total"] == 0
     assert db_session.query(Ref).filter(Ref.owner_tenant_id == tenant.id).count() == 0
+
+
+def test_shared_list_holds_several_quotation_branches(client, db_session):
+    """ERP Quotation Branch is a list: a second branch of the same quotation name is added (the
+    old one-answer-per-key index refused it with an error), and the job reads both."""
+    tenant, (air_id, air), (sea_id, sea) = _setup(client, db_session, "tenant")
+    for branch, addr in (("CHENNAI", "1 Anna Salai"), ("BANGALORE", "2 MG Road")):
+        r = client.post(f"/api/v1/master-data/quotation-directory/{air_id}/rows",
+                        json={"name": "AIT WORLDWIDE LOGISTICS", "branch": branch, "address": addr})
+        assert r.status_code == 201, r.text
+    branches = sorted(v for (v,) in db_session.query(Ref.resolved_value).filter(
+        Ref.owner_tenant_id == tenant.id, Ref.party_kind == "q_branch"))
+    assert branches == ["BANGALORE", "CHENNAI"]
+    # The same branch twice is still refused.
+    r = client.post(f"/api/v1/master-data/quotation-directory/{sea_id}/rows",
+                    json={"name": "AIT WORLDWIDE LOGISTICS", "branch": "chennai", "address": "x"})
+    assert r.status_code == 409
+    # A job correction adds a branch to the list, never overwrites one.
+    remember_reference(db_session, sea["q_branch"], ["AIT WORLDWIDE LOGISTICS"], "MUMBAI")
+    db_session.commit()
+    assert db_session.query(Ref).filter(Ref.owner_tenant_id == tenant.id, Ref.party_kind == "q_branch").count() == 3
+
+
+def test_quotation_name_own_answer_per_template(client, db_session):
+    """A document forwarder can mean a different customer per Shipment Type: a job correction of
+    Erp Entry Name becomes that template's own answer; the other template keeps the shared one."""
+    from app.core.reference_cache import reference_map_for
+
+    tenant, (air_id, air), (sea_id, sea) = _setup(client, db_session, "tenant")
+    remember_reference(db_session, sea["q_name"], ["EXPEDITORS HONG KONG LIMITED"], "EXPEDITORS INTERNATIONAL (INDIA)")
+    db_session.commit()
+    assert lookup_reference(db_session, air["q_name"], ["EXPEDITORS HONG KONG LIMITED"]) \
+        == "EXPEDITORS INTERNATIONAL (INDIA)"     # shared: Air reads it too until it says otherwise
+
+    remember_reference(db_session, air["q_name"], ["EXPEDITORS HONG KONG LIMITED"], "FLEXTRONICS TECHNOLOGIES")
+    db_session.commit()
+    rows = db_session.query(Ref).filter(Ref.owner_tenant_id == tenant.id, Ref.party_kind == "q_name").all()
+    assert sorted((r.scope_group_id or "", r.resolved_value) for r in rows) == sorted(
+        [("", "EXPEDITORS INTERNATIONAL (INDIA)"), (air_id, "FLEXTRONICS TECHNOLOGIES")])
+    assert lookup_reference(db_session, air["q_name"], ["EXPEDITORS HONG KONG LIMITED"]) == "FLEXTRONICS TECHNOLOGIES"
+    assert lookup_reference(db_session, sea["q_name"], ["EXPEDITORS HONG KONG LIMITED"]) \
+        == "EXPEDITORS INTERNATIONAL (INDIA)"
+    assert reference_map_for(db_session, air["q_name"])[("EXPEDITORS HONG KONG LIMITED", "", "", "")] \
+        == "FLEXTRONICS TECHNOLOGIES"
+    assert reference_map_for(db_session, sea["q_name"])[("EXPEDITORS HONG KONG LIMITED", "", "", "")] \
+        == "EXPEDITORS INTERNATIONAL (INDIA)"
+
+    # A second correction on Air changes Air's own answer only.
+    remember_reference(db_session, air["q_name"], ["EXPEDITORS HONG KONG LIMITED"], "FLEXTRONICS (I) P.LTD.")
+    db_session.commit()
+    assert db_session.query(Ref).filter(Ref.owner_tenant_id == tenant.id, Ref.party_kind == "q_name").count() == 2
+    assert lookup_reference(db_session, air["q_name"], ["EXPEDITORS HONG KONG LIMITED"]) == "FLEXTRONICS (I) P.LTD."
+    assert lookup_reference(db_session, sea["q_name"], ["EXPEDITORS HONG KONG LIMITED"]) \
+        == "EXPEDITORS INTERNATIONAL (INDIA)"
+
+    # The party name is not such a kind: a correction still changes the one shared answer.
+    remember_reference(db_session, air["name"], ["ACME", "INDIA"], "ACME LTD")
+    db_session.commit()
+    remember_reference(db_session, sea["name"], ["ACME", "INDIA"], "ACME LIMITED")
+    db_session.commit()
+    assert lookup_reference(db_session, air["name"], ["ACME", "INDIA"]) == "ACME LIMITED"

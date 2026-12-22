@@ -16,7 +16,7 @@ import logging
 
 from sqlalchemy.orm import Session
 
-from app.core.party_master import ensure_role, owner_filter, owner_values, read_filter
+from app.core.party_master import ensure_role, own_answer_kind, own_first, owner_filter, owner_values, read_filter
 from app.models.custom_field_reference import CustomFieldReferenceValue
 
 logger = logging.getLogger(__name__)
@@ -113,13 +113,16 @@ def reference_map_for(db: Session, custom_field_id: str) -> dict[tuple, str]:
     here about which stored row "probably" produced a value would be the opposite of the point
     - this exists to say truthfully where a value came from.
     """
+    rows = db.query(CustomFieldReferenceValue).filter(
+        *read_filter(db, custom_field_id, None),
+        CustomFieldReferenceValue.is_active.is_(True),
+    ).all()
+    # A template's own answer (shared list, scope_group_id) is written last, so it wins its key.
+    rows.sort(key=lambda r: r.scope_group_id is not None)
     return {
         (r.match_value_1 or "", r.match_value_2 or "", r.match_value_3 or "",
          r.match_value_4 or ""): r.resolved_value
-        for r in db.query(CustomFieldReferenceValue).filter(
-            *read_filter(db, custom_field_id, None),
-            CustomFieldReferenceValue.is_active.is_(True),
-        ).all()
+        for r in rows
         if r.resolved_value
     }
 
@@ -182,6 +185,7 @@ def lookup_reference(
                 CustomFieldReferenceValue.match_value_3 == slots[2],
                 CustomFieldReferenceValue.match_value_4 == slots[3],
             )
+            .order_by(own_first())
             .first()
         )
         return row.resolved_value if row is not None else None
@@ -190,6 +194,7 @@ def lookup_reference(
             *read_filter(db, custom_field_id, mark_id), CustomFieldReferenceValue.is_active.is_(True),
         ).all()
     )
+    candidates.sort(key=lambda r: r.scope_group_id is None)   # a template's own answer first
     # An EXACT match always wins over a fuzzy one, even here - fuzzy is a fallback for when
     # nothing matches exactly, never a reason to prefer a near-miss over a row that already
     # matches perfectly (two genuinely different real-world things can still satisfy
@@ -365,7 +370,9 @@ def remember_reference(
         return
     row = None
     if fuzzy:
-        for cand in db.query(CustomFieldReferenceValue).filter(*owner_filter(db, custom_field_id, mark_id)).all():
+        cands = db.query(CustomFieldReferenceValue).filter(*owner_filter(db, custom_field_id, mark_id)).all()
+        cands.sort(key=lambda r: r.scope_group_id is None)   # a template's own answer first
+        for cand in cands:
             stored = [cand.match_value_1, cand.match_value_2, cand.match_value_3, cand.match_value_4]
             if any(q and s and not _fuzzy_similar(q, s) for q, s in zip(slots, stored)):
                 continue
@@ -382,10 +389,26 @@ def remember_reference(
                 CustomFieldReferenceValue.match_value_3 == slots[2],
                 CustomFieldReferenceValue.match_value_4 == slots[3],
             )
+            .order_by(own_first())
             .first()
         )
     if row is not None:
         ensure_role(db, row, custom_field_id, mark_id)
+    if row is not None and row.resolved_value != value and own_answer_kind(db, custom_field_id, mark_id):
+        # Shared list, a kind that depends on the Shipment Type (Erp Entry Name): the correction
+        # becomes - or changes - THIS template's own answer; the shared row other templates read
+        # is never changed from a job.
+        if row.scope_group_id is not None:
+            logger.info("reference cache: updating own answer %s (was %r, now %r)", slots, row.resolved_value, value)
+            row.resolved_value = value
+        else:
+            logger.info("reference cache: own answer %s -> %r (shared stays %r)", slots, value, row.resolved_value)
+            db.add(CustomFieldReferenceValue(
+                **owner_values(db, custom_field_id, mark_id, own=True),
+                match_value_1=slots[0], match_value_2=slots[1], match_value_3=slots[2], match_value_4=slots[3],
+                resolved_value=value,
+            ))
+        return
     if row is not None and row.resolved_value != value:
         # A key that holds SEVERAL answers - one row per branch of a company (ERP Quotation /
         # Importer Branch) - must never have one of them overwritten by the next save. That is
@@ -461,6 +484,7 @@ def stage_upload_row(
             CustomFieldReferenceValue.match_value_3 == slots[2],
             CustomFieldReferenceValue.match_value_4 == slots[3],
         )
+        .order_by(own_first().desc())   # an upload is about the shared row
         .first()
     )
     if row is None:
