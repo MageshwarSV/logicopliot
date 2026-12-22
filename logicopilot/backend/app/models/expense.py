@@ -9,6 +9,8 @@
 - RecurringExpense: rent, servers, subscriptions - added once a month (as pending) on day_of_month.
 - Staff + salary: one Expense (category Salary) per person per month, with the deductions in `salary`.
 - FinanceCash: the bank balance Finance types in, for the runway.
+- FinanceIncome (22 Dec 2026): one-off income typed in by Finance - from any customer, a Cargora customer or not
+  (the name is typed). Counted on the day it was received; amount before GST, total = amount + gst_amount.
 Visible to SaaS Finance and Super Admin only (salaries included, by the owner's decision).
 """
 from datetime import date
@@ -90,3 +92,17 @@ class FinanceCash(Base, UUIDPrimaryKeyMixin, TimestampMixin):
     amount: Mapped[float] = mapped_column(Float, nullable=False, default=0.0)
     as_of: Mapped[date | None] = mapped_column(Date, nullable=True)
     updated_by: Mapped[str] = mapped_column(String(255), nullable=False, default="")
+
+
+class FinanceIncome(Base, UUIDPrimaryKeyMixin, TimestampMixin):
+    __tablename__ = "finance_income"
+
+    received_on: Mapped[date] = mapped_column(Date, nullable=False, index=True)
+    customer: Mapped[str] = mapped_column(String(255), nullable=False, default="")
+    description: Mapped[str] = mapped_column(String(500), nullable=False, default="")
+    amount: Mapped[float] = mapped_column(Float, nullable=False, default=0.0)
+    gst_amount: Mapped[float] = mapped_column(Float, nullable=False, default=0.0)
+    total: Mapped[float] = mapped_column(Float, nullable=False, default=0.0)
+    payment_mode: Mapped[str] = mapped_column(String(10), nullable=False, default="bank")
+    note: Mapped[str] = mapped_column(Text, nullable=False, default="")
+    created_by: Mapped[str] = mapped_column(String(255), nullable=False, default="")

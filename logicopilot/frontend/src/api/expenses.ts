@@ -42,7 +42,7 @@ export interface PnlMonth { month: string; invoiced: number; collected: number; 
 export interface CustomerProfit { tenant_id: string; name: string; invoiced: number; ai_cost: number; pages: number; profit: number; margin: number | null }
 export interface Report {
   from: string; to: string; months: PnlMonth[];
-  totals: { invoiced: number; invoiced_usage: number; invoiced_other: number; usage_live?: number; collected: number; spent: number; profit: number; gst_paid: number; margin: number | null };
+  totals: { invoiced: number; invoiced_usage: number; invoiced_other: number; usage_live?: number; income_manual: number; collected: number; spent: number; profit: number; gst_paid: number; margin: number | null };
   categories: { id: string; name: string; amount: number; count: number; share: number }[];
   runway: { cash: number | null; as_of: string | null; monthly_burn: number; burn_months: string[]; months: number | null };
   customers: CustomerProfit[]; category_names: Record<string, string>;
@@ -123,3 +123,20 @@ export async function exportExcel(from: string, to: string): Promise<void> {
   a.click();
   URL.revokeObjectURL(url);
 }
+
+// One-off income typed in by Finance (22 Dec 2026) - any customer, counted on the day received.
+export interface Income {
+  id: string; received_on: string; customer: string; description: string; amount: number; gst_amount: number;
+  total: number; payment_mode: PaymentMode; note: string; created_by: string;
+}
+export type IncomeIn = Pick<Income, "received_on" | "customer" | "description" | "amount" | "gst_amount" | "payment_mode" | "note">;
+export interface IncomeList { from: string; to: string; rows: Income[]; summary: { count: number; amount: number; gst: number; total: number } }
+export async function listIncome(from: string, to: string): Promise<IncomeList> {
+  const { data } = await apiClient.get<IncomeList>("/expenses/income/list", { params: { from_month: from, to_month: to } });
+  return data;
+}
+export async function saveIncome(id: string | null, body: IncomeIn): Promise<void> {
+  if (id) await apiClient.patch(`/expenses/income/list/${id}`, body);
+  else await apiClient.post("/expenses/income/list", body);
+}
+export async function deleteIncome(id: string): Promise<void> { await apiClient.delete(`/expenses/income/list/${id}`); }

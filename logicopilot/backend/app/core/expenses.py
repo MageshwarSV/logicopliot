@@ -159,7 +159,8 @@ def pay_salary(db: Session, staff, month: str, *, gross: float, deductions: dict
 
 def _revenue(db: Session, from_month: str, to_month: str, by_source: dict[str, float] | None = None):
     """(invoiced before GST by month, collected incl. GST by month, invoiced before GST by tenant).
-    by_source, when given, is filled with invoiced before GST per kind: usage (monthly) / other (manual invoices)."""
+    by_source, when given, is filled with invoiced before GST per kind: usage (monthly) / other (manual invoices) /
+    income (one-off income typed in under Income - counted on the day received, as invoiced and as collected)."""
     src = by_source if by_source is not None else {}
     from app.models.invoice import Invoice
     from app.models.manual_invoice import ManualInvoice
@@ -190,6 +191,15 @@ def _revenue(db: Session, from_month: str, to_month: str, by_source: dict[str, f
         pm = (paid_at or "")[:7]
         if status == "paid" and from_month <= pm <= to_month:
             collected[pm] = collected.get(pm, 0.0) + float(total or 0)
+    from app.models.expense import FinanceIncome
+
+    start, end = month_days(from_month)[0], month_days(to_month)[1]
+    for received_on, amount, total in db.query(FinanceIncome.received_on, FinanceIncome.amount, FinanceIncome.total).filter(
+            FinanceIncome.received_on >= start, FinanceIncome.received_on <= end):
+        m = ym(received_on)
+        invoiced[m] = invoiced.get(m, 0.0) + float(amount or 0)
+        collected[m] = collected.get(m, 0.0) + float(total or 0)
+        src["income"] = src.get("income", 0.0) + float(amount or 0)
     return invoiced, collected, by_tenant
 
 
@@ -242,7 +252,8 @@ def report(db: Session, from_month: str, to_month: str, today: date | None = Non
     runway = round(cash.amount / burn, 1) if cash and burn > 0 else None
     return {"from": from_month, "to": to_month, "months": rows,
             "totals": {"invoiced": round(total_inv, 2), "invoiced_usage": round(by_source.get("usage", 0.0), 2),
-                       "invoiced_other": round(by_source.get("other", 0.0), 2), "collected": round(sum(collected.values()), 2),
+                       "invoiced_other": round(by_source.get("other", 0.0), 2),
+                       "income_manual": round(by_source.get("income", 0.0), 2), "collected": round(sum(collected.values()), 2),
                        "spent": round(total_spent, 2), "profit": round(total_inv - total_spent, 2),
                        "gst_paid": round(gst, 2),
                        "margin": round((total_inv - total_spent) * 100 / total_inv, 1) if total_inv else None},

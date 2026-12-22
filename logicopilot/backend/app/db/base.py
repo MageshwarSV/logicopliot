@@ -81,4 +81,4 @@ from app.models.product_master import (  # noqa: F401
 # lives here so every entry point that touches the database gets it - the API, the
 # email poller thread and the background ERP runner alike.
 import app.db.job_history  # noqa: F401,E402
-from app.models.expense import Expense, ExpenseCategory, FinanceCash, RecurringExpense, Staff  # noqa: F401
+from app.models.expense import Expense, ExpenseCategory, FinanceCash, FinanceIncome, RecurringExpense, Staff  # noqa: F401

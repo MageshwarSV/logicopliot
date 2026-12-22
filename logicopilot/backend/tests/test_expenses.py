@@ -142,3 +142,35 @@ def test_this_months_usage_shows_before_the_invoice(client, db_session, monkeypa
     now = ex.ym(date.today())
     rep = client.get("/api/v1/expenses/report/pnl", params={"from_month": now, "to_month": now}).json()
     assert rep["totals"]["usage_live"] == 12500.5 and rep["totals"]["invoiced"] == 0
+
+
+def test_one_off_income_counts_as_income_on_the_day_received(client, db_session):
+    _finance(client, db_session, "fin5@x.com")
+    bad = client.post("/api/v1/expenses/income/list", headers=H, json={"received_on": "2026-10-05", "customer": "", "amount": 100})
+    assert bad.status_code == 422
+    r = client.post("/api/v1/expenses/income/list", headers=H, json={
+        "received_on": "2026-10-05", "customer": "ABC Traders", "description": "One-time data clean-up",
+        "amount": 20000, "gst_amount": 3600, "payment_mode": "upi"})
+    assert r.status_code == 201
+    iid = r.json()["id"]
+    lst = client.get("/api/v1/expenses/income/list", params={"from_month": "2026-10", "to_month": "2026-10"}).json()
+    assert lst["summary"] == {"count": 1, "amount": 20000, "gst": 3600, "total": 23600}
+    assert lst["rows"][0]["customer"] == "ABC Traders"
+    rep = client.get("/api/v1/expenses/report/pnl", params={"from_month": "2026-10", "to_month": "2026-10"}).json()
+    assert rep["totals"]["income_manual"] == 20000 and rep["totals"]["invoiced"] == 20000 and rep["totals"]["collected"] == 23600
+    assert rep["months"][0]["profit"] == 20000
+    assert client.patch(f"/api/v1/expenses/income/list/{iid}", headers=H, json={
+        "received_on": "2026-11-02", "customer": "ABC Traders", "amount": 15000}).status_code == 200
+    oct_ = client.get("/api/v1/expenses/report/pnl", params={"from_month": "2026-10", "to_month": "2026-10"}).json()
+    assert oct_["totals"]["income_manual"] == 0                                         # moved to November
+    x = client.get("/api/v1/expenses/report/export", params={"from_month": "2026-11", "to_month": "2026-11"})
+    assert x.status_code == 200
+    assert client.delete(f"/api/v1/expenses/income/list/{iid}", headers=H).status_code == 200
+    assert client.get("/api/v1/expenses/income/list", params={"from_month": "2026-11", "to_month": "2026-11"}).json()["rows"] == []
+
+
+def test_only_finance_adds_income(client, db_session):
+    u = make_user(db_session, role=TENANT_ADMIN, tenant=make_tenant(db_session, name="4S"), email="ta-inc@x.com")
+    assert login(client, u.email).status_code == 200
+    r = client.post("/api/v1/expenses/income/list", headers=H, json={"received_on": "2026-10-05", "customer": "X", "amount": 1})
+    assert r.status_code == 403
