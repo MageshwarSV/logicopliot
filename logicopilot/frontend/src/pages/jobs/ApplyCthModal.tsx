@@ -337,6 +337,7 @@ export function ApplyCthModal({ open, onClose, invoices, defaultScope, tariffOn,
       onClose={handleClose}
       icon={<Layers className="h-6 w-6" />}
       title="Apply CTH"
+      wide
       subtitle={`Update the CTH for products in this document.${tariffOn ? " Only Indian Customs Tariff codes are accepted." : ""}`}
       jobRef={jobRef}
       total={n}

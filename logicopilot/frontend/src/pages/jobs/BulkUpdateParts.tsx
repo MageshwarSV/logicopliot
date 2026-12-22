@@ -85,6 +85,7 @@ export function BulkModal<K extends string>({
   onApply,
   applying,
   applyDisabled,
+  wide,
   children,
 }: {
   open: boolean;
@@ -110,6 +111,8 @@ export function BulkModal<K extends string>({
   onApply: () => void;
   applying?: boolean;
   applyDisabled?: boolean;
+  /** A wider window, for a tab whose table needs the room (Apply CTH's Material Name column). */
+  wide?: boolean;
   children: ReactNode;
 }) {
   // Apply & Close: the window closes once the apply reports success; an error keeps it open
@@ -157,7 +160,7 @@ export function BulkModal<K extends string>({
         role="dialog"
         aria-modal="true"
         aria-label={title}
-        className="relative flex max-h-[calc(100vh-2rem)] w-full max-w-3xl flex-col overflow-hidden rounded-2xl bg-white shadow-xl"
+        className={`relative flex max-h-[calc(100vh-2rem)] w-full ${wide ? "max-w-6xl" : "max-w-3xl"} flex-col overflow-hidden rounded-2xl bg-white shadow-xl`}
       >
         {/* Header */}
         <div className="flex shrink-0 items-center gap-4 border-b border-slate-100 bg-gradient-to-r from-white via-white to-brand-50 px-6 py-5">
