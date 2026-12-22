@@ -42,7 +42,7 @@ export interface PnlMonth { month: string; invoiced: number; collected: number; 
 export interface CustomerProfit { tenant_id: string; name: string; invoiced: number; ai_cost: number; pages: number; profit: number; margin: number | null }
 export interface Report {
   from: string; to: string; months: PnlMonth[];
-  totals: { invoiced: number; invoiced_usage: number; invoiced_other: number; collected: number; spent: number; profit: number; gst_paid: number; margin: number | null };
+  totals: { invoiced: number; invoiced_usage: number; invoiced_other: number; usage_live?: number; collected: number; spent: number; profit: number; gst_paid: number; margin: number | null };
   categories: { id: string; name: string; amount: number; count: number; share: number }[];
   runway: { cash: number | null; as_of: string | null; monthly_burn: number; burn_months: string[]; months: number | null };
   customers: CustomerProfit[]; category_names: Record<string, string>;
