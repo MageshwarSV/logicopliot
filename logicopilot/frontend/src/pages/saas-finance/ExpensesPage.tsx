@@ -1,12 +1,12 @@
 /** Finance > Expenses (16 Dec 2026): Cargora's own money going out, next to the invoices coming in.
- *  Tabs: Expenses (entry + bill, categories) / Repeating (rent, servers, subscriptions - added each month as
+ *  Tabs: Overview (22 Dec 2026 - income and expense for a period at a glance) / Expenses (entry + bill, categories) / Repeating (rent, servers, subscriptions - added each month as
  *  pending) / Salaries (staff, a month's pay with deductions) / Reports (P&L by month, by category, runway,
  *  profit per customer, Excel for the CA). The AI cost is added by itself each month. Counted on the paid date. */
 import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent, type ReactNode } from "react";
 import { useSearchParams } from "react-router-dom";
 import {
-  BarChart3, Bot, CalendarClock, CheckCircle2, Download, FileText, Landmark, Paperclip, Pencil, Plus, Receipt, Repeat,
-  Tags, Trash2, TrendingUp, Users, Wallet,
+  ArrowRight, BarChart3, Bot, CalendarClock, CheckCircle2, Download, FileText, LayoutDashboard, Landmark, Paperclip, Pencil,
+  Plus, Receipt, Repeat, Scale, Tags, Trash2, TrendingUp, Users, Wallet,
 } from "lucide-react";
 import { AppShell } from "../../components/AppShell";
 import { Card, StatCard } from "../../components/ui/Card";
@@ -41,6 +41,7 @@ const SOURCE: Record<string, { label: string; tone: Tone }> = {
 };
 
 const TABS = [
+  { key: "overview", label: "Overview", icon: <LayoutDashboard className="h-4 w-4" /> },
   { key: "expenses", label: "Expenses", icon: <Receipt className="h-4 w-4" /> },
   { key: "repeating", label: "Repeating", icon: <Repeat className="h-4 w-4" /> },
   { key: "salaries", label: "Salaries", icon: <Users className="h-4 w-4" /> },
@@ -49,7 +50,8 @@ const TABS = [
 
 export function SaasFinanceExpensesPage() {
   const [params, setParams] = useSearchParams();
-  const tab = TABS.some((t) => t.key === params.get("tab")) ? params.get("tab")! : "expenses";
+  const tab = TABS.some((t) => t.key === params.get("tab")) ? params.get("tab")! : "overview";
+  const adding = params.get("add") === "1";
   const [error, setError] = useState("");
   const [info, setInfo] = useState("");
   const [categories, setCategories] = useState<api.ExpenseCategory[]>([]);
@@ -67,12 +69,124 @@ export function SaasFinanceExpensesPage() {
         <Tabs items={TABS} value={tab} onChange={(k) => { setParams({ tab: k }, { replace: true }); setError(""); setInfo(""); }} />
         {error && <Alert>{error}</Alert>}
         {info && <Card className="border-emerald-200 bg-emerald-50 px-4 py-2.5 text-sm text-emerald-800">{info}</Card>}
-        {tab === "expenses" && <ExpensesTab categories={categories} reloadCategories={loadCategories} onError={onError} onInfo={onInfo} />}
+        {tab === "overview" && <OverviewTab onError={onError} go={(k, add) => { setParams(add ? { tab: k, add: "1" } : { tab: k }); setError(""); setInfo(""); }} />}
+        {tab === "expenses" && <ExpensesTab categories={categories} reloadCategories={loadCategories} onError={onError} onInfo={onInfo}
+          startAdding={adding} onStarted={() => setParams({ tab: "expenses" }, { replace: true })} />}
         {tab === "repeating" && <RepeatingTab categories={categories} onError={onError} onInfo={onInfo} />}
         {tab === "salaries" && <SalariesTab onError={onError} onInfo={onInfo} />}
         {tab === "reports" && <ReportsTab onError={onError} onInfo={onInfo} />}
       </div>
     </AppShell>
+  );
+}
+
+// --- Overview ------------------------------------------------------------------------------------------------
+
+const fyStart = (m: string) => { const [y, mm] = m.split("-").map(Number); return `${mm >= 4 ? y : y - 1}-04`; };
+const PERIODS = [
+  { key: "this", label: "This month" }, { key: "last", label: "Last month" }, { key: "3", label: "Last 3 months" },
+  { key: "6", label: "Last 6 months" }, { key: "fy", label: "This financial year" }, { key: "custom", label: "Custom" },
+];
+function periodRange(key: string): [string, string] {
+  const now = thisMonth();
+  if (key === "last") return [addMonths(now, -1), addMonths(now, -1)];
+  if (key === "3") return [addMonths(now, -2), now];
+  if (key === "6") return [addMonths(now, -5), now];
+  if (key === "fy") return [fyStart(now), now];
+  return [now, now];
+}
+const monthEnd = (m: string) => { const [y, mm] = m.split("-").map(Number); return new Date(y, mm, 0).toISOString().slice(0, 10); };
+const shortDay = (iso: string) => new Date(iso).toLocaleDateString("en-IN", { day: "2-digit", month: "short" });
+
+function OverviewTab({ onError, go }: { onError: (s: string) => void; go: (tab: string, add?: boolean) => void }) {
+  const [period, setPeriod] = useState("this");
+  const [custom, setCustom] = useState<[string, string]>([thisMonth(), thisMonth()]);
+  const [from, to] = period === "custom" ? custom : periodRange(period);
+  const [data, setData] = useState<api.Report | null>(null);
+  const [latest, setLatest] = useState<api.Expense[]>([]);
+  useEffect(() => {
+    api.getReport(from, to).then(setData).catch((e) => onError(apiError(e, "Could not load the figures.")));
+    api.listExpenses({ from, to, status: "paid", page: 1, pageSize: 10 }).then((p) => setLatest(p.rows))
+      .catch((e) => onError(apiError(e, "Could not load the latest expenses.")));
+  }, [from, to, onError]);
+  const t = data?.totals;
+  const income = t?.invoiced ?? 0;
+  const net = income - (t?.spent ?? 0);
+  const usageShare = income ? Math.round(((t?.invoiced_usage ?? 0) * 100) / income) : 0;
+  const maxCat = Math.max(1, ...(data?.categories ?? []).map((c) => c.amount));
+  const label = `${day(`${from}-01`)} – ${day(monthEnd(to))}`;
+
+  return (
+    <>
+      <div className="flex flex-wrap items-end justify-between gap-3">
+        <div>
+          <p className="text-sm text-slate-500">{PERIODS.find((p) => p.key === period)?.label} ({label})</p>
+          <Tabs className="mt-2" items={PERIODS} value={period} onChange={setPeriod} />
+        </div>
+        <Button onClick={() => go("expenses", true)}><Plus className="h-4 w-4" /> Add expense</Button>
+      </div>
+      {period === "custom" && (
+        <FilterBar>
+          <div className="w-40"><Input label="From month" type="month" value={custom[0]} max={custom[1]}
+            onChange={(e) => setCustom([e.target.value || custom[0], custom[1]])} /></div>
+          <div className="w-40"><Input label="To month" type="month" value={custom[1]} min={custom[0]}
+            onChange={(e) => setCustom([custom[0], e.target.value || custom[1]])} /></div>
+        </FilterBar>
+      )}
+
+      <div className="grid grid-cols-2 gap-4 lg:grid-cols-5">
+        <StatCard tinted tone="brand" icon={<FileText className="h-5 w-5" />} label="Usage invoices" value={formatInr(t?.invoiced_usage ?? 0)}
+          valueCaption={<button type="button" className="inline-flex items-center gap-1 hover:text-ink" onClick={() => go("reports")}>Monthly bills <ArrowRight className="h-3 w-3" /></button>} />
+        <StatCard tinted tone="cyan" icon={<Receipt className="h-5 w-5" />} label="Other invoices" value={formatInr(t?.invoiced_other ?? 0)}
+          valueCaption="Manual invoices" />
+        <StatCard tinted tone="indigo" icon={<TrendingUp className="h-5 w-5" />} label="Total income" value={formatInr(income)}
+          valueCaption={income ? <span className="flex flex-col gap-1.5">{usageShare}% from usage · collected {formatInr(t?.collected ?? 0)}
+            <span className="block h-1.5 w-full overflow-hidden rounded-full bg-cyan-200"><span className="block h-full rounded-full bg-brand-500" style={{ width: `${usageShare}%` }} /></span></span>
+            : "Before GST"} />
+        <StatCard tinted tone="rose" icon={<Wallet className="h-5 w-5" />} label="Total expense" value={formatInr(t?.spent ?? 0)}
+          valueCaption={`${data?.categories.length ?? 0} types · before GST`} />
+        <StatCard tinted tone={net < 0 ? "rose" : "emerald"} icon={<Scale className="h-5 w-5" />} label="Net" value={formatInr(net)}
+          valueCaption={t?.margin != null ? `Income minus expense · ${t.margin}%` : "Income minus expense"} />
+      </div>
+
+      <div className="grid gap-5 lg:grid-cols-[minmax(0,1.2fr)_minmax(0,1fr)]">
+        <Card className="px-5 py-4">
+          <SectionHeading icon={<Tags className="h-5 w-5" />} title="Expense by type"
+            actions={<Button size="sm" variant="secondary" onClick={() => go("reports")}>View all</Button>} />
+          <div className="grid gap-4">
+            {(data?.categories ?? []).map((c) => (
+              <div key={c.id}>
+                <div className="flex items-baseline justify-between gap-3 text-sm">
+                  <span className="truncate"><span className="font-semibold text-ink">{c.name}</span>
+                    <span className="text-slate-500"> · {c.count} {c.count === 1 ? "entry" : "entries"}</span></span>
+                  <span className="font-semibold tabular-nums text-ink">{formatInr(c.amount)}</span>
+                </div>
+                <div className="mt-1.5 h-2 overflow-hidden rounded-full bg-slate-100">
+                  <div className="h-full rounded-full bg-rose-500" style={{ width: `${(c.amount / maxCat) * 100}%` }} />
+                </div>
+              </div>))}
+            {!data?.categories.length && <p className="text-sm text-slate-500">No expenses in this period.</p>}
+          </div>
+        </Card>
+        <Card className="px-5 py-4">
+          <SectionHeading icon={<Receipt className="h-5 w-5" />} title="Latest expenses"
+            actions={<span className="text-xs text-slate-500">Last 10 in period</span>} />
+          <div className="divide-y divide-slate-100">
+            {latest.map((r) => (
+              <div key={r.id} className="flex items-center justify-between gap-3 py-3">
+                <div className="min-w-0">
+                  <p className="truncate font-semibold text-ink" title={r.payee || r.category}>{r.payee || r.category}</p>
+                  <p className="truncate text-xs text-slate-500" title={r.description}>
+                    {shortDay(r.paid_on)} · {r.category}{r.description ? ` · ${r.description}` : ""}</p>
+                </div>
+                <span className="shrink-0 font-semibold tabular-nums text-rose-600">{formatInr(r.total)}</span>
+              </div>))}
+            {!latest.length && <p className="py-3 text-sm text-slate-500">No paid expenses in this period.</p>}
+          </div>
+          {latest.length > 0 && <Button size="sm" variant="ghost" className="mt-2" onClick={() => go("expenses")}>All expenses <ArrowRight className="h-4 w-4" /></Button>}
+        </Card>
+      </div>
+    </>
   );
 }
 
@@ -83,7 +197,9 @@ const emptyDraft = (cat = ""): Draft => ({
   id: null, paid_on: today(), category_id: cat, payee: "", description: "", amount: 0, gst_amount: 0, payment_mode: "bank", note: "",
 });
 
-function ExpensesTab({ categories, reloadCategories, onError, onInfo }: Notify & { categories: api.ExpenseCategory[]; reloadCategories: () => void }) {
+function ExpensesTab({ categories, reloadCategories, onError, onInfo, startAdding = false, onStarted }: Notify & {
+  categories: api.ExpenseCategory[]; reloadCategories: () => void; startAdding?: boolean; onStarted?: () => void;
+}) {
   const [from, setFrom] = useState(thisMonth());
   const [to, setTo] = useState(thisMonth());
   const [category, setCategory] = useState("");
@@ -108,6 +224,10 @@ function ExpensesTab({ categories, reloadCategories, onError, onInfo }: Notify &
   useEffect(() => { setPage(1); }, [from, to, category, status, per]);
 
   const usable = categories.filter((c) => c.active && c.kind !== "salary" && c.kind !== "ai");
+  // Overview's "Add expense" opens the form here once the categories are in.
+  useEffect(() => {
+    if (startAdding && usable.length) { setBill(null); setDraft(emptyDraft(usable[0].id)); onStarted?.(); }
+  }, [startAdding, usable, onStarted]);
   const save = async (ev: FormEvent) => {
     ev.preventDefault();
     if (!draft) return;

@@ -157,8 +157,10 @@ def pay_salary(db: Session, staff, month: str, *, gross: float, deductions: dict
 
 # --- reports ------------------------------------------------------------------------------------------------
 
-def _revenue(db: Session, from_month: str, to_month: str):
-    """(invoiced before GST by month, collected incl. GST by month, invoiced before GST by tenant)."""
+def _revenue(db: Session, from_month: str, to_month: str, by_source: dict[str, float] | None = None):
+    """(invoiced before GST by month, collected incl. GST by month, invoiced before GST by tenant).
+    by_source, when given, is filled with invoiced before GST per kind: usage (monthly) / other (manual invoices)."""
+    src = by_source if by_source is not None else {}
     from app.models.invoice import Invoice
     from app.models.manual_invoice import ManualInvoice
 
@@ -171,6 +173,7 @@ def _revenue(db: Session, from_month: str, to_month: str):
         if from_month <= m <= to_month and status != "cancelled":
             invoiced[m] = invoiced.get(m, 0.0) + float(sub or 0)
             by_tenant[tid] = by_tenant.get(tid, 0.0) + float(sub or 0)
+            src["usage"] = src.get("usage", 0.0) + float(sub or 0)
         pm = (paid_at or "")[:7]
         if status == "paid" and from_month <= pm <= to_month:
             collected[pm] = collected.get(pm, 0.0) + float(total or 0)
@@ -183,14 +186,17 @@ def _revenue(db: Session, from_month: str, to_month: str):
         if from_month <= m <= to_month:
             invoiced[m] = invoiced.get(m, 0.0) + float(sub or 0)
             by_tenant[tid] = by_tenant.get(tid, 0.0) + float(sub or 0)
+            src["other"] = src.get("other", 0.0) + float(sub or 0)
         pm = (paid_at or "")[:7]
         if status == "paid" and from_month <= pm <= to_month:
             collected[pm] = collected.get(pm, 0.0) + float(total or 0)
     return invoiced, collected, by_tenant
 
 
-def _spent(db: Session, from_month: str, to_month: str):
-    """Paid expenses (before GST) by month, by category id, and the GST paid on them."""
+def _spent(db: Session, from_month: str, to_month: str, counts: dict[str, int] | None = None):
+    """Paid expenses (before GST) by month, by category id, and the GST paid on them.
+    counts, when given, is filled with the number of paid expenses per category id."""
+    n = counts if counts is not None else {}
     from app.models.expense import Expense
 
     start, end = month_days(from_month)[0], month_days(to_month)[1]
@@ -203,6 +209,7 @@ def _spent(db: Session, from_month: str, to_month: str):
         m = ym(paid_on)
         by_month[m] = by_month.get(m, 0.0) + float(amount or 0)
         by_cat[cat] = by_cat.get(cat, 0.0) + float(amount or 0)
+        n[cat] = n.get(cat, 0) + 1
         by_month_cat[(m, cat)] = by_month_cat.get((m, cat), 0.0) + float(amount or 0)
         gst += float(g or 0)
     return by_month, by_cat, by_month_cat, gst
@@ -212,8 +219,10 @@ def report(db: Session, from_month: str, to_month: str, today: date | None = Non
     from app.models.expense import ExpenseCategory, FinanceCash
 
     today = today or date.today()
-    invoiced, collected, _ = _revenue(db, from_month, to_month)
-    spent, by_cat, by_month_cat, gst = _spent(db, from_month, to_month)
+    by_source: dict[str, float] = {}
+    counts: dict[str, int] = {}
+    invoiced, collected, _ = _revenue(db, from_month, to_month, by_source)
+    spent, by_cat, by_month_cat, gst = _spent(db, from_month, to_month, counts)
     cats = {c.id: c for c in db.query(ExpenseCategory).all()}
     rows = []
     for m in months(from_month, to_month):
@@ -222,7 +231,7 @@ def report(db: Session, from_month: str, to_month: str, today: date | None = Non
                      "by_category": {cid: round(v, 2) for (mm, cid), v in by_month_cat.items() if mm == m}})
     total_inv, total_spent = sum(invoiced.values()), sum(spent.values())
     categories = sorted(({"id": cid, "name": cats[cid].name if cid in cats else "?", "amount": round(v, 2),
-                          "share": round(v * 100 / total_spent, 1) if total_spent else 0.0} for cid, v in by_cat.items()),
+                          "count": counts.get(cid, 0), "share": round(v * 100 / total_spent, 1) if total_spent else 0.0} for cid, v in by_cat.items()),
                         key=lambda x: -x["amount"])
     # runway: the bank balance / the average net burn of the last 3 full months
     last3 = months(add_months(ym(today), -3), add_months(ym(today), -1))
@@ -232,7 +241,8 @@ def report(db: Session, from_month: str, to_month: str, today: date | None = Non
     cash = db.query(FinanceCash).filter(FinanceCash.key == "bank").first()
     runway = round(cash.amount / burn, 1) if cash and burn > 0 else None
     return {"from": from_month, "to": to_month, "months": rows,
-            "totals": {"invoiced": round(total_inv, 2), "collected": round(sum(collected.values()), 2),
+            "totals": {"invoiced": round(total_inv, 2), "invoiced_usage": round(by_source.get("usage", 0.0), 2),
+                       "invoiced_other": round(by_source.get("other", 0.0), 2), "collected": round(sum(collected.values()), 2),
                        "spent": round(total_spent, 2), "profit": round(total_inv - total_spent, 2),
                        "gst_paid": round(gst, 2),
                        "margin": round((total_inv - total_spent) * 100 / total_inv, 1) if total_inv else None},
