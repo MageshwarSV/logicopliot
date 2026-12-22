@@ -1,9 +1,10 @@
-/** Sales Home (2026-12-22, replaces the dashboard of zeros): who to call or visit next, and why. Five numbers, the
+/** Sales Dashboard (2026-12-23: the pipeline is the big band at the top - each stage opens the page that moves it
+ * on). Sales Home (2026-12-22, replaces the dashboard of zeros): who to call or visit next, and why. Five numbers, the
  * "no next step" bar with Plan first calls, Work these first (lead score), the pipeline with ERP fit, meetings
  * today and this week, past demos to give feedback on, and one line for this month (backend GET /sales/home). */
 import { useState } from "react";
 import { Link, useNavigate } from "react-router-dom";
-import { CalendarClock, MapPin, MessageSquareText, Plus, Video } from "lucide-react";
+import { CalendarClock, ChevronRight, MapPin, MessageSquareText, Plus, Video } from "lucide-react";
 import * as S from "../../api/sales";
 import { Button } from "../../components/ui/Button";
 import { Card } from "../../components/ui/Card";
@@ -17,13 +18,14 @@ const TODAY = new Intl.DateTimeFormat("en-GB", { timeZone: TZ, weekday: "short",
 const HOUR = new Intl.DateTimeFormat("en-GB", { timeZone: TZ, hour: "numeric", hourCycle: "h23" });
 const DAYNAME = new Intl.DateTimeFormat("en-GB", { timeZone: TZ, weekday: "short" });
 const TIME = new Intl.DateTimeFormat("en-US", { timeZone: TZ, hour: "numeric", minute: "2-digit", hour12: true });
-const FUNNEL: { key: S.Stage[]; label: string; wash: string }[] = [
-  { key: ["new"], label: "New", wash: "bg-brand-50 text-brand-900" },
-  { key: ["discussion"], label: "Talking", wash: "bg-brand-100 text-brand-900" },
-  { key: ["demo_scheduled"], label: "Demo", wash: "bg-cyan-100 text-cyan-900" },
-  { key: ["decision_pending"], label: "Decision", wash: "bg-amber-100 text-amber-900" },
-  { key: ["implementation_pending"], label: "Implement", wash: "bg-accent-100 text-accent-900" },
-  { key: ["won"], label: "Won", wash: "bg-emerald-100 text-emerald-900" },
+/** The pipeline band at the top (2026-12-23): the driving numbers. Each stage opens the menu page that moves it on. */
+const FUNNEL: { key: S.Stage[]; label: string; todo: string; to: string; wash: string }[] = [
+  { key: ["new"], label: "New", todo: "Call and introduce", to: "/sales/outreach", wash: "bg-brand-50 text-brand-900 hover:bg-brand-100" },
+  { key: ["discussion"], label: "Discussion", todo: "Book a demo", to: "/sales/followup", wash: "bg-brand-100 text-brand-900 hover:bg-brand-200" },
+  { key: ["demo_scheduled"], label: "Demo", todo: "Complete it, get the result", to: "/sales/demo", wash: "bg-cyan-100 text-cyan-900 hover:bg-cyan-200" },
+  { key: ["decision_pending"], label: "Decision", todo: "Follow up to decide", to: "/sales/followup", wash: "bg-amber-100 text-amber-900 hover:bg-amber-200" },
+  { key: ["implementation_pending"], label: "Implementation", todo: "Being set up by Support", to: "/sales/customers", wash: "bg-accent-100 text-accent-900 hover:bg-accent-200" },
+  { key: ["won"], label: "Won", todo: "Customers", to: "/sales/customers", wash: "bg-emerald-100 text-emerald-900 hover:bg-emerald-200" },
 ];
 
 function greeting() {
@@ -68,6 +70,35 @@ export function HomePage() {
         </div>
         <Button variant="accent" onClick={() => setAdding(true)}><span className="inline-flex items-center gap-1.5"><Plus className="h-4 w-4" />Add lead</span></Button>
       </div>
+
+      <Card className="p-5">
+        <div className="mb-4 flex flex-wrap items-center justify-between gap-2">
+          <h3 className="text-lg font-bold text-ink">Pipeline</h3>
+          <Link to="/sales/pipeline" className="text-sm font-semibold text-brand-600 hover:text-brand-700">Open the board ›</Link>
+        </div>
+        <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 xl:grid-cols-6">
+          {FUNNEL.map((f, i) => (
+            <Link key={f.label} to={f.to} className={`relative rounded-2xl px-4 py-5 text-center transition-colors ${f.wash}`}>
+              <div className="text-5xl font-bold tabular-nums">{f.key.reduce((n, k) => n + (data.pipeline[k] ?? 0), 0)}</div>
+              <div className="mt-2 text-base font-semibold">{f.label}</div>
+              <div className="mt-1 text-xs opacity-80">{f.todo} ›</div>
+              {i < FUNNEL.length - 1 && <ChevronRight className="absolute -right-3 top-1/2 hidden h-5 w-5 -translate-y-1/2 text-slate-300 xl:block" />}
+            </Link>
+          ))}
+        </div>
+        <div className="mt-5 flex flex-wrap items-center gap-x-4 gap-y-2">
+          <p className="text-xs text-slate-500">ERP fit across open leads</p>
+          <div className="flex h-2.5 min-w-40 flex-1 overflow-hidden rounded-full bg-slate-200">
+            <div className="bg-emerald-500" style={{ width: `${(data.fits.ready / openTotal) * 100}%` }} />
+            <div className="bg-amber-500" style={{ width: `${(data.fits.coming / openTotal) * 100}%` }} />
+          </div>
+          <p className="flex flex-wrap gap-x-3 text-xs text-slate-600">
+            <Link to="/sales/leads?stage=open&fit=ready&sort=best" className="hover:underline"><span className="mr-1 inline-block h-2 w-2 rounded-full bg-emerald-500" />Ready {data.fits.ready}</Link>
+            <Link to="/sales/leads?stage=open&fit=coming&sort=best" className="hover:underline"><span className="mr-1 inline-block h-2 w-2 rounded-full bg-amber-500" />Coming {data.fits.coming}</Link>
+            <span><span className="mr-1 inline-block h-2 w-2 rounded-full bg-slate-300" />Other / unknown {data.fits.other}</span>
+          </p>
+        </div>
+      </Card>
 
       <div className="grid grid-cols-2 gap-4 md:grid-cols-3 xl:grid-cols-5">
         <Tile label="Customers (won + implementing)" value={t.customers} note={`+${t.customers_month} this month`} onClick={() => nav("/sales/customers")} />
@@ -128,27 +159,6 @@ export function HomePage() {
         </Section>
 
         <div className="space-y-5 xl:col-span-2">
-          <Section title="Pipeline" actions={<Link to="/sales/pipeline" className="text-sm font-semibold text-brand-600 hover:text-brand-700">Open ›</Link>}>
-            <div className="grid grid-cols-3 gap-1.5 sm:grid-cols-6">
-              {FUNNEL.map((f) => (
-                <Link key={f.label} to={`/sales/leads?stage=${f.key[0]}&sort=best`} className={`rounded-lg px-1 py-2 text-center ${f.wash}`}>
-                  <div className="text-lg font-bold">{f.key.reduce((n, k) => n + (data.pipeline[k] ?? 0), 0)}</div>
-                  <div className="text-xs">{f.label}</div>
-                </Link>
-              ))}
-            </div>
-            <p className="mt-4 text-xs text-slate-500">ERP fit across open leads</p>
-            <div className="mt-1.5 flex h-2.5 overflow-hidden rounded-full bg-slate-200">
-              <div className="bg-emerald-500" style={{ width: `${(data.fits.ready / openTotal) * 100}%` }} />
-              <div className="bg-amber-500" style={{ width: `${(data.fits.coming / openTotal) * 100}%` }} />
-            </div>
-            <p className="mt-2 flex flex-wrap gap-x-3 text-xs text-slate-600">
-              <Link to="/sales/leads?stage=open&fit=ready&sort=best" className="hover:underline"><span className="mr-1 inline-block h-2 w-2 rounded-full bg-emerald-500" />Ready {data.fits.ready}</Link>
-              <Link to="/sales/leads?stage=open&fit=coming&sort=best" className="hover:underline"><span className="mr-1 inline-block h-2 w-2 rounded-full bg-amber-500" />Coming {data.fits.coming}</Link>
-              <span><span className="mr-1 inline-block h-2 w-2 rounded-full bg-slate-300" />Other / unknown {data.fits.other}</span>
-            </p>
-          </Section>
-
           <Section title="Today & this week" actions={<Link to="/sales/calendar" className="text-sm font-semibold text-brand-600 hover:text-brand-700">Calendar ›</Link>}>
             {data.meetings.length === 0 ? <p className="text-sm text-slate-500">No meetings in the next 7 days.</p> : (
               <ul className="divide-y divide-slate-100">
