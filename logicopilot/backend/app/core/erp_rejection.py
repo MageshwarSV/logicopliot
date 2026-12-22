@@ -491,8 +491,8 @@ def build_field_help(db: Session, job, field_label: str, sent: str, *,
     # branch master offered a single value, "SCAN GLOBAL LOGISTICS (IN) PVT LTD (CHENNAI)" - a
     # company name sitting in the branch column. No pick on the job screen could have worked,
     # and "add it in the ERP" would have sent the operator to the one place already correct.
-    screen = {"quotation_master": "Tenant Admin -> ERP Master Data - Quotation",
-              "importer_master": "Tenant Admin -> ERP Master Data - Importer",
+    screen = {"quotation_master": "Tenant Admin -> Master Data -> Customer Master",
+              "importer_master": "Tenant Admin -> Master Data -> Party Master",
               }.get(master.get("source") or "")
     if screen:
         needs += (" If the right one is not in the list, add it in %s - spelled exactly as the "
