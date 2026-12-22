@@ -127,7 +127,7 @@ function PipeStrip({ p }: { p: Pipeline }) {
             style={({ pressed }) => ({ flex: 1, alignItems: "center", paddingVertical: 8, borderRadius: 12,
               backgroundColor: c.brandSoft, opacity: pressed ? 0.8 : 1 })}>
             <Text style={{ color: c.text, fontSize: T.title, fontWeight: "700", fontVariant: ["tabular-nums"] }}>{count(st)}</Text>
-            <Text style={{ color: c.sub, fontSize: 11 }} numberOfLines={1}>{SHORT[st] ?? STAGE_LABEL[st]}</Text>
+            <Text style={{ color: c.sub, fontSize: 11, textAlign: "center" }} numberOfLines={2}>{SHORT[st] ?? STAGE_LABEL[st]}</Text>
           </Pressable>
         ))}
       </View>
@@ -169,10 +169,10 @@ export default function Dashboard() {
       <Band hello={`${greeting()}${firstName(email) ? `, ${firstName(email)}` : ""}`} title="Dashboard" />
       <View style={{ paddingHorizontal: 16, marginTop: -32 }}>
         <View style={[s.row, { gap: 8, alignItems: "stretch" }]}>
-          <Tile value={d?.calls} label={d ? `Calls · ${d.connected} spoke` : "Calls today"} icon="call" />
+          <Tile value={d?.calls} label={d ? `Calls, ${d.connected} spoke` : "Calls"} icon="call" />
           <Tile value={n?.due} label="Follow-ups due" icon="alarm-outline" tone="amber" />
           <Tile value={d?.demos} label="Demos booked" icon="desktop-outline" tone="blue" />
-          <Tile value={d?.conversions} label="Converted" icon="trophy-outline" tone="green" />
+          <Tile value={d?.conversions} label="Won / handed over" icon="trophy-outline" tone="green" />
         </View>
         <Text style={{ color: c.sub, fontSize: T.caption, marginTop: 4, textAlign: "right" }}>Today, by you</Text>
         {data?.week ? <WeekStrip week={data.week} /> : null}

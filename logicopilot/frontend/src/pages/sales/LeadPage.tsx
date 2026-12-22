@@ -3,7 +3,7 @@
  * call" on top) with Details and Commercials, and on the right the ONE Next step, People and the Pitch for the
  * lead's ERP (from the ERP list). Backend GET /sales/leads/{id}. */
 import { useRef, useState, type ReactNode } from "react";
-import { Link, useParams } from "react-router-dom";
+import { Link, useParams, useSearchParams } from "react-router-dom";
 import {
   ArrowLeft, CalendarClock, Check, Mail, MessageCircle, NotebookPen, Pause, Pencil, Phone, Plus, Presentation, RotateCcw, Star, Trash2, Trophy, XCircle,
 } from "lucide-react";
@@ -42,7 +42,10 @@ export function LeadPage() {
   const { me } = useSales();
   const { data: lead, error, reload, setData } = useLoad(() => S.getLead(id), [id]);
   const [tab, setTab] = useState("activity");
-  const [dialog, setDialog] = useState<Dialog>(null);
+  const [params] = useSearchParams();
+  // Demo / Follow up pages (2026-12-23) open a lead straight at its demo booking or the hand-over
+  const [dialog, setDialog] = useState<Dialog>(() =>
+    params.get("do") === "demo" ? { k: "demo" } : params.get("do") === "handover" ? { k: "handover" } : null);
   const [msg, setMsg] = useState<string | null>(null);
   const composer = useRef<HTMLTextAreaElement>(null);
   const [kind, setKind] = useState("note");

@@ -3,12 +3,15 @@
  * (app/api/v1/sales.py); the menu only hides what a level cannot use. */
 import { type FormEvent, useEffect, useState } from "react";
 import { NavLink, Navigate, Route, Routes, useLocation, useNavigate } from "react-router-dom";
-import { Bell, Building2, CalendarDays, Filter, LayoutDashboard, Search, Server, Shield, Upload, Users } from "lucide-react";
+import { Bell, CalendarDays, Filter, LayoutDashboard, Megaphone, MessagesSquare, Presentation, Search, Server, Shield, Trophy, Upload, Users } from "lucide-react";
 import { useAuth } from "../../auth/useAuth";
 import { AppShell } from "../../components/AppShell";
 import { sideHead, sideLink } from "../../components/sideNav";
 import { SalesProvider, useSales } from "./crm";
 import { HomePage } from "./HomePage";
+import { DemoPage } from "./DemoPage";
+import { FollowUpPage } from "./FollowUpPage";
+import { OutreachPage } from "./OutreachPage";
 import { LeadsPage } from "./LeadsPage";
 import { LeadPage } from "./LeadPage";
 import { PipelinePage } from "./PipelinePage";
@@ -19,11 +22,18 @@ import { ErpsPage } from "./ErpsPage";
 import * as Pwa from "./salesPwa";
 
 const PAGES: { to: string; label: string; title?: string; Icon: typeof LayoutDashboard; sub: string }[] = [
-  { to: "/sales", label: "Home", title: "Home", Icon: LayoutDashboard, sub: "Who to call or visit next, and why." },
+  // 2026-12-23: the same menu as the phone app ("Cargora Sales App - Final Menu & Goals")
+  { to: "/sales", label: "Dashboard", title: "Dashboard", Icon: LayoutDashboard, sub: "Today's sales: activities, follow-ups due, demos and conversions." },
+  { to: "/sales/demo", label: "Demo", Icon: Presentation, sub: "Complete demos and push to a decision." },
+  { to: "/sales/followup", label: "Follow up", Icon: MessagesSquare, sub: "Follow up for demos and purchase decisions." },
+  { to: "/sales/outreach", label: "Outreach", Icon: Megaphone, sub: "Call new leads, introduce Cargora, collect job volume, book demos." },
+  { to: "/sales/customers", label: "Success", title: "Success", Icon: Trophy, sub: "Customers being set up (Implementation Pending) and Won." },
+];
+/** Every lead, the board and the calendar - under the five, for looking things up. */
+const WORK: typeof PAGES = [
   { to: "/sales/leads", label: "Leads", Icon: Users, sub: "Every lead, best to call first." },
   { to: "/sales/pipeline", label: "Pipeline", title: "Sales Pipeline", Icon: Filter, sub: "Move leads forward, stage by stage." },
   { to: "/sales/calendar", label: "Calendar", Icon: CalendarDays, sub: "Calls, meetings and demos by date." },
-  { to: "/sales/customers", label: "Customers", Icon: Building2, sub: "Won and implementing - subscription and go-live." },
 ];
 const MORE: typeof PAGES = [
   { to: "/sales/import", label: "Import leads", Icon: Upload, sub: "Collecting agent, the Customs licence list, a pasted list" },
@@ -51,7 +61,7 @@ function Shell() {
   const { pathname } = useLocation();
   const nav = useNavigate();
   const [q, setQ] = useState("");
-  const all = [...PAGES, ...MORE];
+  const all = [...PAGES, ...WORK, ...MORE];
   const page = pathname.startsWith("/sales/lead/")
     ? { label: "Lead", sub: "Details, activities, demos, follow-ups and commercials" }
     : all.find((p) => p.to === (pathname.replace(/\/$/, "") || "/sales")) ?? PAGES[0];
@@ -65,6 +75,8 @@ function Shell() {
   const menu = (
     <div className="space-y-1">
       {PAGES.map(link)}
+      <p className={sideHead}>Look up</p>
+      {WORK.map(link)}
       <p className={sideHead}>Setup</p>
       {MORE.filter((p) => p.to !== "/sales/team" || isAdmin).map(link)}
       {user?.role === "super_admin" && <NavLink to="/super-admin" className={sideLink(false)}><Shield className="h-4 w-4 shrink-0" />Super Admin</NavLink>}
@@ -87,6 +99,9 @@ function Shell() {
       }>
       <Routes>
         <Route index element={<HomePage />} />
+        <Route path="demo" element={<DemoPage />} />
+        <Route path="followup" element={<FollowUpPage />} />
+        <Route path="outreach" element={<OutreachPage />} />
         <Route path="leads" element={<LeadsPage />} />
         <Route path="pipeline" element={<PipelinePage />} />
         <Route path="lead/:id" element={<LeadPage />} />
