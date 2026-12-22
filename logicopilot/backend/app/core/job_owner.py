@@ -135,7 +135,10 @@ def facts_many(db: Session, jobs: list) -> dict[str, dict]:
         scripts[t] = db.query(ErpScript).filter(ErpScript.tenant_id == t, ErpScript.status == "ready").all()
 
     def script_of(j):
-        return next((x for x in scripts.get(j.tenant_id, []) if j.group_id in (x.template_ids or [])), None)
+        from app.core.erp_script_pick import script_for
+
+        return script_for(db, j, [x for x in scripts.get(j.tenant_id, [])
+                                  if j.group_id in (x.template_ids or [])])
 
     branch_field = {j.id: (getattr(script_of(j), "branch_field", None) or "").strip() for j in jobs}
     want = {x.lower() for x in IMPORT_LABELS + EXPORT_LABELS} | {f.lower() for f in branch_field.values() if f}

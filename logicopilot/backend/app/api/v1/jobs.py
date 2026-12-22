@@ -3152,13 +3152,11 @@ _STEP_LINE = re.compile(r"^step (\d+)(\D|$)")
 def _script_steps_for(db: Session, job: Job) -> int:
     """How many steps this job's ERP script has, so a progress bar has a length even before
     the first live frame arrives - and after the frames have been dropped."""
+    from app.core.erp_script_pick import script_for
     from app.models.erp_script import ErpScript
 
     try:
-        script = next(
-            (s for s in db.query(ErpScript).filter(ErpScript.tenant_id == job.tenant_id,
-                                                   ErpScript.status == "ready").all()
-             if job.group_id in (s.template_ids or [])), None)
+        script = script_for(db, job)
         return len(script.steps or []) if script else 0
     except Exception:  # noqa: BLE001 — a bar must never break the screen it is on
         return 0
@@ -4020,17 +4018,10 @@ def _run_gk2_submission(db: Session, job_id: str, is_excel_entry: bool) -> None:
         logger.warning("job %s: GK2 approval failed - %s", job_id, reason)
 
     from app.core.browser import _resolve_upload, play_steps
+    from app.core.erp_script_pick import script_for
     from app.models.erp_script import ErpScript
 
-    script = next(
-        (
-            s
-            for s in db.query(ErpScript).filter(
-                ErpScript.tenant_id == job.tenant_id, ErpScript.status == "ready").all()
-            if job.group_id in (s.template_ids or [])
-        ),
-        None,
-    )
+    script = script_for(db, job)
     if script is None:
         _fail("No ready ERP script is configured for this template.")
         return
@@ -7187,6 +7178,7 @@ def complete_job(
     extracted values, then mark the job completed on success."""
     from app.core.browser import play_steps
     from app.core.process_role import runs
+    from app.core.erp_script_pick import script_for
     from app.models.erp_script import ErpScript
 
     job = _load_job(db, job_id, scope, user)
@@ -7209,14 +7201,7 @@ def complete_job(
                     + ", ".join(pending)),
         )
     # Find the ready ERP script that covers this job's template.
-    script = next(
-        (
-            s
-            for s in db.query(ErpScript).filter(ErpScript.tenant_id == job.tenant_id, ErpScript.status == "ready").all()
-            if job.group_id in (s.template_ids or [])
-        ),
-        None,
-    )
+    script = script_for(db, job)
 
     erp: dict = {}
     # Bound here, not only inside the else below: the code after the branch reads it, and on
