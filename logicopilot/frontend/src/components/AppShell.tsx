@@ -831,7 +831,7 @@ export function AppShell({
                   { to: "/saas-finance/usage-billing", label: "Usage & Billing", Icon: LayersIcon },
                   { to: "/saas-finance/invoices", label: "Invoices", Icon: DocumentIcon },
                   { to: "/saas-finance/payments", label: "Payments", Icon: CreditCardIcon },
-                  { to: "/saas-finance/expenses", label: "Expenses", Icon: Wallet },
+                  { to: "/saas-finance/expenses", label: "Income & Expense", Icon: Wallet },
                   { to: "/saas-finance/ai-cost", label: "AI Cost", Icon: Cpu },
                   { to: "/saas-finance/pricing-plans", label: "Pricing & Plans", Icon: CheckBadgeIcon },
                   { to: "/saas-finance/invoice-settings", label: "Invoice Settings", Icon: GearIcon },

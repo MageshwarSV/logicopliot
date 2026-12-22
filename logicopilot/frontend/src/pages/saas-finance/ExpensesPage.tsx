@@ -1,12 +1,13 @@
 /** Finance > Expenses (16 Dec 2026): Cargora's own money going out, next to the invoices coming in.
- *  Tabs: Overview (22 Dec 2026 - income and expense for a period at a glance) / Expenses (entry + bill, categories) / Repeating (rent, servers, subscriptions - added each month as
+ *  Renamed Income & Expense on 22 Dec 2026.
+ *  Tabs: Overview (income and expense for a period at a glance) / Income (one-off income typed in, any customer) / Expenses (entry + bill, categories) / Repeating (rent, servers, subscriptions - added each month as
  *  pending) / Salaries (staff, a month's pay with deductions) / Reports (P&L by month, by category, runway,
  *  profit per customer, Excel for the CA). The AI cost is added by itself each month. Counted on the paid date. */
 import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent, type ReactNode } from "react";
 import { useSearchParams } from "react-router-dom";
 import {
-  ArrowRight, BarChart3, Bot, CalendarClock, CheckCircle2, Download, FileText, LayoutDashboard, Landmark, Paperclip, Pencil,
-  Plus, Receipt, Repeat, Scale, Tags, Trash2, TrendingUp, Users, Wallet,
+  ArrowRight, BarChart3, HandCoins, Bot, CalendarClock, CheckCircle2, Download, FileText, LayoutDashboard, Landmark, Paperclip, Pencil,
+  Plus, Receipt, Repeat, Tags, Trash2, TrendingUp, Users, Wallet,
 } from "lucide-react";
 import { AppShell } from "../../components/AppShell";
 import { Card, StatCard } from "../../components/ui/Card";
@@ -42,6 +43,7 @@ const SOURCE: Record<string, { label: string; tone: Tone }> = {
 
 const TABS = [
   { key: "overview", label: "Overview", icon: <LayoutDashboard className="h-4 w-4" /> },
+  { key: "income", label: "Income", icon: <HandCoins className="h-4 w-4" /> },
   { key: "expenses", label: "Expenses", icon: <Receipt className="h-4 w-4" /> },
   { key: "repeating", label: "Repeating", icon: <Repeat className="h-4 w-4" /> },
   { key: "salaries", label: "Salaries", icon: <Users className="h-4 w-4" /> },
@@ -63,13 +65,15 @@ export function SaasFinanceExpensesPage() {
   useEffect(() => { loadCategories(); }, [loadCategories]);
 
   return (
-    <AppShell title="Expenses" icon={<Wallet className="h-6 w-6" />}
-      subtitle="Cargora's own spending - salaries, AI, servers, rent and the rest - against the invoices, month by month.">
+    <AppShell title="Income & Expense" icon={<Wallet className="h-6 w-6" />}
+      subtitle="Cargora's income - invoices and other income - against its own spending: salaries, AI, servers, rent and the rest.">
       <div className="flex flex-col gap-5">
         <Tabs items={TABS} value={tab} onChange={(k) => { setParams({ tab: k }, { replace: true }); setError(""); setInfo(""); }} />
         {error && <Alert>{error}</Alert>}
         {info && <Card className="border-emerald-200 bg-emerald-50 px-4 py-2.5 text-sm text-emerald-800">{info}</Card>}
         {tab === "overview" && <OverviewTab onError={onError} go={(k, add) => { setParams(add ? { tab: k, add: "1" } : { tab: k }); setError(""); setInfo(""); }} />}
+        {tab === "income" && <IncomeTab onError={onError} onInfo={onInfo}
+          startAdding={adding} onStarted={() => setParams({ tab: "income" }, { replace: true })} />}
         {tab === "expenses" && <ExpensesTab categories={categories} reloadCategories={loadCategories} onError={onError} onInfo={onInfo}
           startAdding={adding} onStarted={() => setParams({ tab: "expenses" }, { replace: true })} />}
         {tab === "repeating" && <RepeatingTab categories={categories} onError={onError} onInfo={onInfo} />}
@@ -114,42 +118,92 @@ function OverviewTab({ onError, go }: { onError: (s: string) => void; go: (tab: 
   const live = t?.usage_live ?? 0;                     // this month so far - no invoice until the month ends
   const usage = (t?.invoiced_usage ?? 0) + live;
   const income = (t?.invoiced ?? 0) + live;
+  const other = (t?.invoiced_other ?? 0) + (t?.income_manual ?? 0);
   const net = income - (t?.spent ?? 0);
   const usageShare = income ? Math.round((usage * 100) / income) : 0;
   const maxCat = Math.max(1, ...(data?.categories ?? []).map((c) => c.amount));
   const label = `${day(`${from}-01`)} – ${day(monthEnd(to))}`;
 
+  const spent = t?.spent ?? 0;
+  const flow = income + spent;
+  const PERIOD_LABEL = PERIODS.find((p) => p.key === period)?.label;
+  const Figure = ({ icon, label: l, value, note, tone, onClick }: {
+    icon: ReactNode; label: string; value: string; note: ReactNode; tone: "brand" | "cyan" | "accent" | "ink"; onClick?: () => void;
+  }) => {
+    const chip = { brand: "bg-brand-50 text-brand-600", cyan: "bg-cyan-50 text-cyan-600", accent: "bg-accent-50 text-accent-600", ink: "bg-slate-100 text-ink" }[tone];
+    const bar = { brand: "bg-brand-600", cyan: "bg-cyan-500", accent: "bg-accent-500", ink: "bg-ink" }[tone];
+    return (
+      <Card className={`relative overflow-hidden px-5 py-4 ${onClick ? "cursor-pointer transition hover:-translate-y-0.5 hover:shadow-md" : ""}`} onClick={onClick}>
+        <span className={`absolute inset-x-0 top-0 h-1 ${bar}`} aria-hidden />
+        <div className="flex items-center gap-3">
+          <span className={`flex h-9 w-9 items-center justify-center rounded-xl ${chip}`}>{icon}</span>
+          <p className="text-xs font-semibold uppercase tracking-wide text-slate-500">{l}</p>
+        </div>
+        <p className="mt-3 text-2xl font-bold tabular-nums text-ink">{value}</p>
+        <div className="mt-1 text-xs text-slate-500">{note}</div>
+      </Card>
+    );
+  };
+
   return (
     <>
-      <div className="flex flex-wrap items-end justify-between gap-3">
-        <div>
-          <p className="text-sm text-slate-500">{PERIODS.find((p) => p.key === period)?.label} ({label})</p>
-          <Tabs className="mt-2" items={PERIODS} value={period} onChange={setPeriod} />
+      <Card className="flex flex-wrap items-center justify-between gap-3 px-4 py-3">
+        <div className="flex flex-wrap items-center gap-3">
+          <Tabs items={PERIODS} value={period} onChange={setPeriod} />
+          {period === "custom" && (
+            <div className="flex items-end gap-2">
+              <div className="w-36"><Input label="From" type="month" value={custom[0]} max={custom[1]}
+                onChange={(e) => setCustom([e.target.value || custom[0], custom[1]])} /></div>
+              <div className="w-36"><Input label="To" type="month" value={custom[1]} min={custom[0]}
+                onChange={(e) => setCustom([custom[0], e.target.value || custom[1]])} /></div>
+            </div>
+          )}
         </div>
-        <Button onClick={() => go("expenses", true)}><Plus className="h-4 w-4" /> Add expense</Button>
-      </div>
-      {period === "custom" && (
-        <FilterBar>
-          <div className="w-40"><Input label="From month" type="month" value={custom[0]} max={custom[1]}
-            onChange={(e) => setCustom([e.target.value || custom[0], custom[1]])} /></div>
-          <div className="w-40"><Input label="To month" type="month" value={custom[1]} min={custom[0]}
-            onChange={(e) => setCustom([custom[0], e.target.value || custom[1]])} /></div>
-        </FilterBar>
-      )}
+        <div className="flex gap-2">
+          <Button variant="secondary" onClick={() => go("income", true)}><HandCoins className="h-4 w-4" /> Add income</Button>
+          <Button onClick={() => go("expenses", true)}><Plus className="h-4 w-4" /> Add expense</Button>
+        </div>
+      </Card>
 
-      <div className="grid grid-cols-2 gap-4 lg:grid-cols-5">
-        <StatCard tinted tone="brand" icon={<FileText className="h-5 w-5" />} label="Usage income" value={formatInr(usage)}
-          valueCaption={live > 0 ? `${formatInr(live)} this month so far, not invoiced yet` : "Monthly bills"} />
-        <StatCard tinted tone="cyan" icon={<Receipt className="h-5 w-5" />} label="Other invoices" value={formatInr(t?.invoiced_other ?? 0)}
-          valueCaption="Manual invoices" />
-        <StatCard tinted tone="indigo" icon={<TrendingUp className="h-5 w-5" />} label="Total income" value={formatInr(income)}
-          valueCaption={income ? <span className="flex flex-col gap-1.5">{usageShare}% from usage · collected {formatInr(t?.collected ?? 0)}
-            <span className="block h-1.5 w-full overflow-hidden rounded-full bg-cyan-200"><span className="block h-full rounded-full bg-brand-500" style={{ width: `${usageShare}%` }} /></span></span>
-            : "Before GST"} />
-        <StatCard tinted tone="rose" icon={<Wallet className="h-5 w-5" />} label="Total expense" value={formatInr(t?.spent ?? 0)}
-          valueCaption={`${data?.categories.length ?? 0} types · before GST`} />
-        <StatCard tinted tone={net < 0 ? "rose" : "emerald"} icon={<Scale className="h-5 w-5" />} label="Net" value={money(net)}
-          valueCaption={t?.margin != null ? `Income minus expense · ${t.margin}%` : "Income minus expense"} />
+      <div className="relative overflow-hidden rounded-2xl bg-gradient-to-br from-ink via-brand-900 to-brand-700 px-6 py-6 text-white shadow-lg shadow-brand-900/20">
+        <span className="pointer-events-none absolute -right-16 -top-16 h-56 w-56 rounded-full bg-cyan-500/20 blur-3xl" aria-hidden />
+        <span className="pointer-events-none absolute -bottom-20 left-1/3 h-48 w-48 rounded-full bg-accent-500/15 blur-3xl" aria-hidden />
+        <div className="relative flex flex-wrap items-end justify-between gap-6">
+          <div>
+            <p className="text-sm text-brand-100">{PERIOD_LABEL} · {label}</p>
+            <p className="mt-1 text-xs font-semibold uppercase tracking-widest text-cyan-300">Net - income minus expense</p>
+            <p className="mt-1 text-4xl font-bold tabular-nums">{money(net)}</p>
+            <div className="mt-2 flex flex-wrap items-center gap-2 text-xs">
+              {t?.margin != null && income > 0 && (
+                <span className={`rounded-full px-2.5 py-1 font-semibold ${net >= 0 ? "bg-sun-500 text-ink" : "bg-rose-500 text-white"}`}>
+                  {Math.round((net * 100) / income)}% margin</span>)}
+              {live > 0 && <span className="rounded-full bg-white/10 px-2.5 py-1 text-brand-100">Includes {formatInr(live)} this month so far, not invoiced yet</span>}
+              <span className="text-brand-200">Before GST</span>
+            </div>
+          </div>
+          <div className="w-full max-w-md">
+            <div className="flex justify-between text-sm">
+              <span><span className="mr-2 inline-block h-2.5 w-2.5 rounded-full bg-cyan-400" />Income <b className="tabular-nums">{formatInr(income)}</b></span>
+              <span><span className="mr-2 inline-block h-2.5 w-2.5 rounded-full bg-accent-500" />Expense <b className="tabular-nums">{formatInr(spent)}</b></span>
+            </div>
+            <div className="mt-2 flex h-3 overflow-hidden rounded-full bg-white/10">
+              <div className="h-full bg-cyan-400" style={{ width: `${flow ? (income * 100) / flow : 0}%` }} />
+              <div className="h-full bg-accent-500" style={{ width: `${flow ? (spent * 100) / flow : 0}%` }} />
+            </div>
+            <p className="mt-2 text-xs text-brand-200">Collected (with GST): {formatInr(t?.collected ?? 0)}</p>
+          </div>
+        </div>
+      </div>
+
+      <div className="grid grid-cols-2 gap-4 lg:grid-cols-4">
+        <Figure tone="brand" icon={<FileText className="h-4 w-4" />} label="Usage income" value={formatInr(usage)}
+          note={live > 0 ? `${formatInr(live)} this month, not invoiced yet` : "Monthly usage bills"} />
+        <Figure tone="cyan" icon={<HandCoins className="h-4 w-4" />} label="Other income" value={formatInr(other)} onClick={() => go("income")}
+          note={<span className="inline-flex items-center gap-1">{(t?.income_manual ?? 0) > 0 ? `Added ${formatInr(t!.income_manual)} · invoices ${formatInr(t?.invoiced_other ?? 0)}` : "Manual invoices + added income"} <ArrowRight className="h-3 w-3" /></span>} />
+        <Figure tone="ink" icon={<TrendingUp className="h-4 w-4" />} label="Total income" value={formatInr(income)}
+          note={income ? `${usageShare}% from usage` : "Before GST"} />
+        <Figure tone="accent" icon={<Wallet className="h-4 w-4" />} label="Total expense" value={formatInr(spent)} onClick={() => go("expenses")}
+          note={<span className="inline-flex items-center gap-1">{data?.categories.length ?? 0} types · before GST <ArrowRight className="h-3 w-3" /></span>} />
       </div>
 
       <div className="grid gap-5 lg:grid-cols-[minmax(0,1.2fr)_minmax(0,1fr)]">
@@ -157,15 +211,18 @@ function OverviewTab({ onError, go }: { onError: (s: string) => void; go: (tab: 
           <SectionHeading icon={<Tags className="h-5 w-5" />} title="Expense by type"
             actions={<Button size="sm" variant="secondary" onClick={() => go("reports")}>View all</Button>} />
           <div className="grid gap-4">
-            {(data?.categories ?? []).map((c) => (
-              <div key={c.id}>
-                <div className="flex items-baseline justify-between gap-3 text-sm">
-                  <span className="truncate"><span className="font-semibold text-ink">{c.name}</span>
-                    <span className="text-slate-500"> · {c.count} {c.count === 1 ? "entry" : "entries"}</span></span>
-                  <span className="font-semibold tabular-nums text-ink">{formatInr(c.amount)}</span>
-                </div>
-                <div className="mt-1.5 h-2 overflow-hidden rounded-full bg-slate-100">
-                  <div className="h-full rounded-full bg-rose-500" style={{ width: `${(c.amount / maxCat) * 100}%` }} />
+            {(data?.categories ?? []).map((c, i) => (
+              <div key={c.id} className="flex items-center gap-3">
+                <span className={`flex h-8 w-8 shrink-0 items-center justify-center rounded-lg text-xs font-bold ${i === 0 ? "bg-accent-500 text-white" : "bg-accent-50 text-accent-700"}`}>{i + 1}</span>
+                <div className="min-w-0 flex-1">
+                  <div className="flex items-baseline justify-between gap-3 text-sm">
+                    <span className="truncate"><span className="font-semibold text-ink">{c.name}</span>
+                      <span className="text-slate-500"> · {c.count} {c.count === 1 ? "entry" : "entries"} · {c.share}%</span></span>
+                    <span className="font-semibold tabular-nums text-ink">{formatInr(c.amount)}</span>
+                  </div>
+                  <div className="mt-1.5 h-2 overflow-hidden rounded-full bg-slate-100">
+                    <div className="h-full rounded-full bg-gradient-to-r from-accent-500 to-sun-500" style={{ width: `${(c.amount / maxCat) * 100}%` }} />
+                  </div>
                 </div>
               </div>))}
             {!data?.categories.length && <p className="text-sm text-slate-500">No expenses in this period.</p>}
@@ -176,19 +233,121 @@ function OverviewTab({ onError, go }: { onError: (s: string) => void; go: (tab: 
             actions={<span className="text-xs text-slate-500">Last 10 in period</span>} />
           <div className="divide-y divide-slate-100">
             {latest.map((r) => (
-              <div key={r.id} className="flex items-center justify-between gap-3 py-3">
-                <div className="min-w-0">
+              <div key={r.id} className="flex items-center gap-3 py-3">
+                <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-brand-50 text-sm font-bold text-brand-700">
+                  {(r.payee || r.category).trim().charAt(0).toUpperCase()}</span>
+                <div className="min-w-0 flex-1">
                   <p className="truncate font-semibold text-ink" title={r.payee || r.category}>{r.payee || r.category}</p>
                   <p className="truncate text-xs text-slate-500" title={r.description}>
                     {shortDay(r.paid_on)} · {r.category}{r.description ? ` · ${r.description}` : ""}</p>
                 </div>
-                <span className="shrink-0 font-semibold tabular-nums text-rose-600">{formatInr(r.total)}</span>
+                <span className="shrink-0 font-semibold tabular-nums text-accent-700">-{formatInr(r.total)}</span>
               </div>))}
             {!latest.length && <p className="py-3 text-sm text-slate-500">No paid expenses in this period.</p>}
           </div>
           {latest.length > 0 && <Button size="sm" variant="ghost" className="mt-2" onClick={() => go("expenses")}>All expenses <ArrowRight className="h-4 w-4" /></Button>}
         </Card>
       </div>
+    </>
+  );
+}
+
+// --- Income (one-off, typed in) -------------------------------------------------------------------------------
+
+type IncomeDraft = api.IncomeIn & { id: string | null };
+const emptyIncome = (): IncomeDraft => ({ id: null, received_on: today(), customer: "", description: "", amount: 0, gst_amount: 0, payment_mode: "bank", note: "" });
+
+function IncomeTab({ onError, onInfo, startAdding = false, onStarted }: Notify & { startAdding?: boolean; onStarted?: () => void }) {
+  const [from, setFrom] = useState(thisMonth());
+  const [to, setTo] = useState(thisMonth());
+  const [data, setData] = useState<api.IncomeList | null>(null);
+  const [draft, setDraft] = useState<IncomeDraft | null>(null);
+  const load = useCallback(() => {
+    api.listIncome(from, to).then(setData).catch((e) => onError(apiError(e, "Could not load the income.")));
+  }, [from, to, onError]);
+  useEffect(() => { load(); }, [load]);
+  useEffect(() => { if (startAdding) { setDraft(emptyIncome()); onStarted?.(); } }, [startAdding, onStarted]);
+
+  const save = async (ev: FormEvent) => {
+    ev.preventDefault();
+    if (!draft) return;
+    try {
+      const { id, ...body } = draft;
+      await api.saveIncome(id, body);
+      onInfo(`Saved: ${draft.customer} - ${formatInr(draft.amount + draft.gst_amount)}.`);
+      setDraft(null); load();
+    } catch (e) { onError(apiError(e, "Could not save the income.")); }
+  };
+  const columns: Column<api.Income>[] = [
+    { header: "Received on", render: (r) => <span className="whitespace-nowrap text-sm text-slate-700">{day(r.received_on)}</span> },
+    { header: "Customer / description", render: (r) => (
+      <div className="max-w-80"><p className="truncate font-medium text-ink" title={r.customer}>{r.customer}</p>
+        <p className="truncate text-xs text-slate-500" title={r.description}>{r.description}</p></div>) },
+    { header: "Amount", className: "text-right tabular-nums", render: (r) => formatInr(r.amount) },
+    { header: "GST", className: "text-right tabular-nums", render: (r) => r.gst_amount ? formatInr(r.gst_amount) : <span className="text-slate-300">—</span> },
+    { header: "Total", className: "text-right tabular-nums", render: (r) => <span className="font-semibold text-emerald-700">{formatInr(r.total)}</span> },
+    { header: "Received by", render: (r) => <span className="text-sm text-slate-600">{modeLabel(r.payment_mode)}</span> },
+    { header: "", render: (r) => (
+      <div className="flex justify-end gap-1">
+        <Button size="sm" variant="secondary" title="Change" onClick={() => setDraft({ id: r.id, received_on: r.received_on, customer: r.customer,
+          description: r.description, amount: r.amount, gst_amount: r.gst_amount, payment_mode: r.payment_mode, note: r.note })}><Pencil className="h-4 w-4" /></Button>
+        <Button size="sm" variant="secondary" title="Remove" onClick={() => {
+          if (window.confirm(`Remove ${r.customer} - ${formatInr(r.total)}?`))
+            api.deleteIncome(r.id).then(() => { onInfo("Removed."); load(); }).catch((e) => onError(apiError(e, "Could not remove.")));
+        }}><Trash2 className="h-4 w-4" /></Button>
+      </div>) },
+  ];
+  const sm = data?.summary;
+  return (
+    <>
+      <div className="grid grid-cols-2 gap-4 lg:grid-cols-3">
+        <StatCard tinted tone="emerald" icon={<HandCoins className="h-5 w-5" />} label="Income (before GST)" value={formatInr(sm?.amount ?? 0)}
+          valueCaption={from === to ? monthLabel(from) : `${monthLabel(from)} – ${monthLabel(to)}`} />
+        <StatCard tinted tone="violet" icon={<Landmark className="h-5 w-5" />} label="GST received" value={formatInr(sm?.gst ?? 0)} />
+        <StatCard tinted tone="brand" icon={<Receipt className="h-5 w-5" />} label="Entries" value={sm?.count ?? 0} />
+      </div>
+      <FilterBar>
+        <div className="w-40"><Input label="From month" type="month" value={from} onChange={(e) => setFrom(e.target.value || thisMonth())} /></div>
+        <div className="w-40"><Input label="To month" type="month" value={to} min={from} onChange={(e) => setTo(e.target.value || thisMonth())} /></div>
+      </FilterBar>
+      <Card className="px-5 py-4">
+        <SectionHeading icon={<HandCoins className="h-5 w-5" />} title={`Other income (${sm?.count ?? 0})`}
+          actions={<Button size="sm" onClick={() => setDraft(emptyIncome())}><Plus className="h-4 w-4" /> Add income</Button>} />
+        <DataTable columns={columns} rows={data?.rows ?? []} keyFor={(r) => r.id} emptyMessage="No income added in these months." />
+      </Card>
+      <InfoNote>
+        For one-off income from any customer - a Cargora customer or not - that is not on a usage or manual invoice.
+        It counts as income on the day it was received, in the Overview, Reports and the Excel for the CA.
+      </InfoNote>
+
+      <Modal open={draft !== null} onClose={() => setDraft(null)} title={draft?.id ? "Change income" : "Add income"} maxWidth="max-w-xl">
+        {draft && (
+          <form className="grid gap-4" onSubmit={save}>
+            <div className="grid gap-4 sm:grid-cols-2">
+              <Input label="Received on" type="date" required value={draft.received_on} onChange={(e) => setDraft({ ...draft, received_on: e.target.value })} />
+              <Select label="Received by" value={draft.payment_mode} onChange={(e) => setDraft({ ...draft, payment_mode: e.target.value as api.PaymentMode })}>
+                {api.PAYMENT_MODES.map((m) => <option key={m.key} value={m.key}>{m.label}</option>)}
+              </Select>
+            </div>
+            <Input label="Customer" required value={draft.customer} placeholder="Type the customer's name"
+              onChange={(e) => setDraft({ ...draft, customer: e.target.value })} />
+            <Input label="Description" value={draft.description} placeholder="What it was for"
+              onChange={(e) => setDraft({ ...draft, description: e.target.value })} />
+            <div className="grid gap-4 sm:grid-cols-2">
+              <Input label="Amount before GST (₹)" type="number" step="0.01" min="0.01" required value={draft.amount || ""}
+                onChange={(e) => setDraft({ ...draft, amount: Number(e.target.value) || 0 })} />
+              <Input label="GST (₹)" type="number" step="0.01" min="0" value={draft.gst_amount || ""}
+                onChange={(e) => setDraft({ ...draft, gst_amount: Number(e.target.value) || 0 })} />
+            </div>
+            <Input label="Note" value={draft.note} onChange={(e) => setDraft({ ...draft, note: e.target.value })} />
+            <p className="text-sm text-slate-600">Total received: <span className="font-semibold text-ink">{formatInr(draft.amount + draft.gst_amount)}</span></p>
+            <div className="flex justify-end gap-2">
+              <Button type="button" variant="secondary" onClick={() => setDraft(null)}>Cancel</Button>
+              <Button type="submit">Save</Button>
+            </div>
+          </form>
+        )}
+      </Modal>
     </>
   );
 }

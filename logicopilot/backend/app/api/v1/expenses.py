@@ -1,4 +1,4 @@
-"""Finance > Expenses (16 Dec 2026) - Cargora's own spending. SaaS Finance and Super Admin only (salaries too).
+"""Finance > Income & Expense (16 Dec 2026; income 22 Dec) - Cargora's own spending and one-off income. SaaS Finance and Super Admin only (salaries too).
 
 GET    /expenses                      the expenses (adds the month's repeating ones and the AI cost first)
 POST   /expenses                      add one; PATCH /expenses/{id} change; DELETE /expenses/{id} remove
@@ -8,6 +8,7 @@ GET    /expenses/categories           categories; POST add; PATCH /expenses/cate
 GET    /expenses/recurring            repeating expenses; POST add; PATCH /expenses/recurring/{id} change / stop
 GET    /expenses/staff?month=         staff with that month's salary; POST add; PATCH change
 POST   /expenses/staff/{id}/salary    record a month's salary (gross, deductions, net)
+GET    /expenses/income/list?from_month=&to_month=   one-off income typed in; POST add; PATCH / DELETE /{id}
 GET    /expenses/report?from=&to=     P&L by month, by category, runway, profit per customer
 PUT    /expenses/cash                 the bank balance, for the runway
 GET    /expenses/export?from=&to=     Excel for the CA
@@ -27,7 +28,7 @@ from sqlalchemy.orm import Session
 from app.core import expenses as ex
 from app.core.config import get_settings
 from app.core.deps import get_db, require_role
-from app.models.expense import PAYMENT_MODES, Expense, ExpenseCategory, FinanceCash, RecurringExpense, Staff
+from app.models.expense import PAYMENT_MODES, Expense, ExpenseCategory, FinanceCash, FinanceIncome, RecurringExpense, Staff
 from app.models.user import SAAS_FINANCE, SUPER_ADMIN, User
 
 router = APIRouter(prefix="/expenses", tags=["expenses"])
@@ -404,6 +405,73 @@ def record_salary(sid: str, body: SalaryIn, db: Session = Depends(get_db), user:
     return {"ok": True, "expense_id": e.id, "net": e.salary["net"]}
 
 
+# --- income (one-off, typed in) ------------------------------------------------------------------------------
+
+class IncomeIn(BaseModel):
+    received_on: date
+    customer: str = Field(min_length=1, max_length=255)
+    description: str = Field(default="", max_length=500)
+    amount: float = Field(gt=0)
+    gst_amount: float = Field(default=0, ge=0)
+    payment_mode: str = "bank"
+    note: str = Field(default="", max_length=2000)
+
+
+def _income_out(r: FinanceIncome) -> dict:
+    return {"id": r.id, "received_on": r.received_on.isoformat(), "customer": r.customer, "description": r.description,
+            "amount": r.amount, "gst_amount": r.gst_amount, "total": r.total, "payment_mode": r.payment_mode,
+            "note": r.note, "created_by": r.created_by}
+
+
+def _income_set(r: FinanceIncome, body: IncomeIn) -> None:
+    r.received_on, r.customer, r.description = body.received_on, body.customer.strip(), body.description.strip()
+    r.amount, r.gst_amount = round(body.amount, 2), round(body.gst_amount, 2)
+    r.total, r.payment_mode, r.note = round(body.amount + body.gst_amount, 2), _mode(body.payment_mode), body.note
+
+
+@router.get("/income/list")
+def list_income(from_month: str = "", to_month: str = "", db: Session = Depends(get_db), _u: User = Depends(_finance)) -> dict:
+    """One-off income received in the months chosen (default this month), newest first."""
+    today = ex.ym(date.today())
+    frm, to = _month(from_month, today), _month(to_month, today)
+    start, end = ex.month_days(frm)[0], ex.month_days(to)[1]
+    rows = db.query(FinanceIncome).filter(FinanceIncome.received_on.between(start, end)) \
+        .order_by(FinanceIncome.received_on.desc(), FinanceIncome.created_at.desc()).all()
+    return {"from": frm, "to": to, "rows": [_income_out(r) for r in rows],
+            "summary": {"count": len(rows), "amount": round(sum(r.amount for r in rows), 2),
+                        "gst": round(sum(r.gst_amount for r in rows), 2), "total": round(sum(r.total for r in rows), 2)}}
+
+
+@router.post("/income/list", status_code=201)
+def add_income(body: IncomeIn, db: Session = Depends(get_db), user: User = Depends(_finance)) -> dict:
+    r = FinanceIncome(created_by=_who(user))
+    _income_set(r, body)
+    db.add(r)
+    db.commit()
+    return {"id": r.id}
+
+
+def _income(db: Session, iid: str) -> FinanceIncome:
+    r = db.get(FinanceIncome, iid)
+    if r is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Income not found")
+    return r
+
+
+@router.patch("/income/list/{iid}")
+def change_income(iid: str, body: IncomeIn, db: Session = Depends(get_db), _u: User = Depends(_finance)) -> dict:
+    _income_set(_income(db, iid), body)
+    db.commit()
+    return {"ok": True}
+
+
+@router.delete("/income/list/{iid}")
+def delete_income(iid: str, db: Session = Depends(get_db), _u: User = Depends(_finance)) -> dict:
+    db.delete(_income(db, iid))
+    db.commit()
+    return {"ok": True}
+
+
 # --- reports ------------------------------------------------------------------------------------------------
 
 def _range(from_month: str, to_month: str) -> tuple[str, str]:
@@ -484,6 +552,9 @@ def export(from_month: str = "", to_month: str = "", db: Session = Depends(get_d
     sheet("Expenses", ["Paid on", "Category", "Payee", "Description", "Amount", "GST", "Total", "Paid by", "Source", "Bill", "Note"],
           [[e.paid_on, cats.get(e.category_id, "?"), e.payee, e.description, e.amount, e.gst_amount, e.total,
             e.payment_mode, e.source, e.bill_name, e.note] for e in rows])
+    sheet("Other income", ["Received on", "Customer", "Description", "Amount", "GST", "Total", "Received by", "Note"],
+          [[i.received_on, i.customer, i.description, i.amount, i.gst_amount, i.total, i.payment_mode, i.note]
+           for i in db.query(FinanceIncome).filter(FinanceIncome.received_on.between(start, end)).order_by(FinanceIncome.received_on)])
     sheet("Salaries", ["Month", "Name", "Paid on", "Gross", "PF", "ESI", "TDS", "PT", "Other", "Net"],
           [[e.month, staff.get(e.staff_id or "", e.payee), e.paid_on] + [(e.salary or {}).get(k, 0) for k in
                                                                            ("gross", "pf", "esi", "tds", "pt", "other", "net")]
