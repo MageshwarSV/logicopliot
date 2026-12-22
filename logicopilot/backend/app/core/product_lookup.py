@@ -8,6 +8,13 @@ and material_master.lookup_cth_with_source / LookupAccel do the matching - exact
 squashed, variant stem, exact description, fuzzy description (all-agree). So the order and the rules
 can never drift apart. On top of that:
     importer first   the importer's own products are tried before the company-wide ones
+    per template     a line of a Shipment Type (group_id) reads only the products that template may
+                     use: those copied from ITS OWN dump ("dump:<group>" in Product.sources) or
+                     given to it ("template:<group>"), plus products tied to no template (added by
+                     upload or by hand: every template). So switching a template to the Product Master
+                     gives exactly its dump's answers - 4S Sea Import does not suddenly get Air
+                     Import's 62,000 parts (decision 22 Dec 2026, option 1). A line without a
+                     template (Super Admin "Try a line" with none picked) reads the whole company.
     duty values      the matched product's values in force on the date, narrowest conditions first:
                      importer > Shipment Type > origin; ties -> verified, then the latest start
 
@@ -68,9 +75,24 @@ class LineAnswer:
                 "product_id": self.product_id, "duties": self.duties}
 
 
-# (tenant_id, importer_key) -> (version, _Index). The version is the products' count + last change,
-# so an edit or a load is seen on the next lookup.
-_CACHE: dict[tuple[str, str], tuple[tuple, _Index]] = {}
+# (tenant_id, importer_key, group_id or "") -> (version, _Index). The version is the products' count +
+# last change, so an edit or a load is seen on the next lookup.
+_CACHE: dict[tuple[str, str, str], tuple[tuple, _Index]] = {}
+
+
+def template_tags(group_id: str) -> tuple[str, str]:
+    """The Product.sources tags that let a template use a product: copied from its dump, or given to it."""
+    return (f"dump:{group_id}", f"template:{group_id}")
+
+
+def for_template(sources, group_id: str | None) -> bool:
+    """May a line of this template (None = no template: the whole company) use a product with these sources?
+    A product tied to templates (copied from a dump, or given to one) is read by those templates only; a
+    product added by upload or by hand and tied to none is read by every template of the company."""
+    if not group_id:
+        return True
+    tied = [t for t in (sources or []) if t.startswith(("dump:", "template:"))]
+    return not tied or any(t in template_tags(group_id) for t in tied)
 _LOCK = threading.Lock()
 
 
@@ -119,17 +141,17 @@ def build_index(rows) -> _Index:
     return _Index(master=master, accel=accel_for(master), by_part=by_part, by_desc=by_desc)
 
 
-def _index(db: Session, tenant_id: str, importer_key: str) -> _Index:
+def _index(db: Session, tenant_id: str, importer_key: str, group_id: str | None = None) -> _Index:
     version = _version(db, tenant_id, importer_key)
-    key = (tenant_id, importer_key)
+    key = (tenant_id, importer_key, group_id or "")
     with _LOCK:
         hit = _CACHE.get(key)
     if hit and hit[0] == version:
         return hit[1]
-    rows = (db.query(Product.part_code, Product.description, Product.cth, Product.id)
+    rows = (db.query(Product.part_code, Product.description, Product.cth, Product.id, Product.sources)
             .filter(Product.tenant_id == tenant_id, Product.importer_key == importer_key, Product.status == "active")
             .order_by(Product.created_at, Product.id).all())
-    idx = build_index(rows)
+    idx = build_index([(r[0], r[1], r[2], r[3]) for r in rows if for_template(r[4], group_id)])
     with _LOCK:
         _CACHE[key] = (version, idx)
     return idx
@@ -149,12 +171,13 @@ def _product_of(idx: _Index, part: str, description: str, cth: str, matched_on: 
     return None
 
 
-def _match(db: Session, tenant_id: str, importer_key: str, part: str, description: str) -> LineAnswer:
+def _match(db: Session, tenant_id: str, importer_key: str, part: str, description: str,
+           group_id: str | None = None) -> LineAnswer:
     material = mm.material_from(part, description)
     for scope, ikey in (("importer", importer_key), ("company", "")):
         if scope == "importer" and not importer_key:
             continue
-        idx = _index(db, tenant_id, ikey)
+        idx = _index(db, tenant_id, ikey, group_id)
         if not idx.master:
             continue
         cth, source = mm.lookup_cth_with_source(material, idx.master, description, idx.accel)
@@ -209,7 +232,7 @@ def lookup_line(db: Session, tenant_id: str, part: str = "", description: str = 
                 origin: str = "", group_id: str | None = None, on: date | None = None) -> LineAnswer:
     """The Product Master's answer for one job line."""
     ikey = pm.importer_key(importer)
-    ans = _match(db, tenant_id, ikey, part, description)
+    ans = _match(db, tenant_id, ikey, part, description, group_id)
     if ans.product_id:
         ans.duties = duties_for(db, ans.product_id, ikey, group_id, " ".join(origin.split()).upper(), on)
     return ans
@@ -228,8 +251,9 @@ BACKGROUND = True   # False in tests
 
 
 def run_check(db: Session, check_id: str) -> None:
-    """Every row of the Shipment Type's dump: today's dump lookup vs the Product Master engine
-    (company-wide, as a line without importer). Writes counts + examples; never raises."""
+    """Every row of the Shipment Type's dump: today's dump lookup vs the Product Master engine as a
+    line of that Shipment Type would ask it (its own products, no importer). Writes counts + examples;
+    never raises."""
     import logging
 
     from app.core import product_import as pi
@@ -258,7 +282,7 @@ def run_check(db: Session, check_id: str) -> None:
             counts["rows"] += 1
             material = mm.material_from(part, desc)
             old_cth, old_on = mm.lookup_cth_with_source(material, old_master, desc, old_accel) if old_master else ("", "")
-            new = _match(db, chk.tenant_id, "", part, desc)
+            new = _match(db, chk.tenant_id, "", part, desc, chk.group_id)
             if old_cth and new.cth:
                 kind = "same" if old_cth == new.cth else "different"
             else:
