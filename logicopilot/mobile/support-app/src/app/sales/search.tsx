@@ -1,8 +1,10 @@
-// Sales > Leads (2026-12-22, redesign spec section 3): search, saved views (one tap), a scrollable row of
+// Find a lead (was the Leads tab; 2026-12-23 it opens from the search button on every tab, or with ?stage=new
+// from Outreach's "All New leads"). Sales > Leads (2026-12-22, redesign spec section 3): search, saved views (one tap), a scrollable row of
 // filter chips - ERP fit (Ready by default), Stage, Interest, Area, Last contact, Source - and the sort
 // (Best to call, Recently added, A-Z). Each chip opens a sheet with the choices and counts. Swipe a lead
 // right to call it, left to log. A manager / admin sees every lead, as on the website.
 import * as SecureStore from "expo-secure-store";
+import { useLocalSearchParams } from "expo-router";
 import { useEffect, useState } from "react";
 import { Alert, FlatList, Pressable, RefreshControl, ScrollView, Text, View } from "react-native";
 
@@ -68,7 +70,9 @@ function choices(k: Pick, data: LeadList | null): { key: string; label: string }
 
 export default function Leads() {
   const c = useColors();
-  const [f, setF] = useState<Filters>(DEFAULT);
+  const { stage } = useLocalSearchParams<{ stage?: string }>();
+  // from Outreach: every New lead (all ERPs); from the search button: the usual view
+  const [f, setF] = useState<Filters>(stage ? { ...DEFAULT, fit: "", stage } : DEFAULT);
   const [text, setText] = useState("");
   const [q, setQ] = useState("");
   const [pick, setPick] = useState<Pick | null>(null);
@@ -133,7 +137,7 @@ export default function Leads() {
           </View>
         }
         ListEmptyComponent={data ? <Empty icon="briefcase-outline" text={q ? "No lead found" : "No leads here"}
-          hint={f.fit ? `This list shows ERP ${FIT_LABEL[f.fit]} only - try ERP: all.` : "Tap ＋ to add a lead or scan a visiting card."} /> : null}
+          hint={f.fit ? `This list shows ERP ${FIT_LABEL[f.fit]} only - try ERP: all.` : "Add one with Add New Lead on Outreach."} /> : null}
         renderItem={({ item }) => <LeadCard lead={item} onPress={() => openLead(item.id)} />}
       />
 

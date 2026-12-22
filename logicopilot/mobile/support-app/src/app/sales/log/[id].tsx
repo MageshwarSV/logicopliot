@@ -1,5 +1,6 @@
 // After a call (2026-12-22) - "How did it go?": what happened, the next step and when (always one, unless
-// it was a wrong number / not interested - then a reason), a note, and the ERP if we don't know it yet.
+// it was a wrong number / not interested - then a reason), a note, the ERP if we don't know it yet, and the jobs
+// a month after a talk (Outreach collects job volume, 2026-12-23).
 // Opens by itself when the person comes back to the app after tapping Call (?call=1&secs=), from Done on a
 // follow-up (?fu=), or from "Log" on the lead for a WhatsApp / meeting / email / note. One save:
 // POST /sales/leads/{id}/after-call - the server closes what was due and plans the next step. Next step Demo
@@ -31,6 +32,7 @@ export default function AfterCall() {
   const [next, setNext] = useState<NextPick>({ step: "", when: "" });
   const [note, setNote] = useState("");
   const [erp, setErp] = useState("");
+  const [jobs, setJobs] = useState<string | null>(null);      // null = untouched: the lead's own number shows
   const [reason, setReason] = useState("");
   const [noNext, setNoNext] = useState(false);
   const [demo, setDemo] = useState<DemoPick>(NEW_DEMO);
@@ -42,6 +44,9 @@ export default function AfterCall() {
   const misses = (lead?.no_answer_count ?? 0) + (result === "no_answer" ? 1 : 0);
   const tryWhatsapp = isCall && result === "no_answer" && misses >= NO_ANSWER_WHATSAPP && !!lead?.phone;
   const booking = !noNext && next.step === "demo";
+  const talked = isCall ? result === "spoke" : kind === "meeting";
+  const jobsText = jobs ?? (lead?.jobs_month ? String(lead.jobs_month) : "");
+  const jobsNum = jobs != null && jobs.trim() ? Number(jobs.replace(/[^\d]/g, "")) : null;
   const people = lead ? [...lead.contacts.map((p) => ({ name: p.name, phone: p.phone })), { name: lead.contact_name, phone: lead.phone }] : [];
   const due = lead?.followups.find((f) => f.status === "open" && (fu ? f.id === fu : isPast(f.due_at, true)));
 
@@ -56,6 +61,7 @@ export default function AfterCall() {
     if (isCall && !result) { setError("Pick what happened."); return; }
     if (!isCall && !note.trim()) { setError("Write a line on what happened."); return; }
     if (booking && !demoReady(demo)) { setError("Pick the demo's date and time."); return; }
+    if (talked && jobsNum !== null && !(jobsNum > 0)) { setError("Jobs a month must be a number above 0, or leave it empty."); return; }
     if (!booking && (noNext ? !reason.trim() : !(next.step && next.when))) {
       setError(noNext ? "Say why there is no next step." : "Pick the next step and when - a lead always has one.");
       return;
@@ -67,6 +73,7 @@ export default function AfterCall() {
         next_step: noNext ? "" : next.step, when: noNext || booking ? null : next.when, no_next_reason: noNext ? reason.trim() : "",
         seconds: fromCall && result === "spoke" && secs ? Number(secs) : null,
         demo: booking ? demoBody(demo) : null,
+        jobs_month: talked && jobsNum && jobsNum !== lead?.jobs_month ? jobsNum : null,
       } });
       const sendTo = booking && demo.type === "online" && lead
         ? people.find((p) => demo.who.includes(p.name) && p.phone)?.phone || lead.phone : "";
@@ -154,6 +161,10 @@ export default function AfterCall() {
         <Field label="Note" value={note} onChangeText={setNote} multiline required={!isCall}
           placeholder="What they said, rates asked, who decides…" />
         {lead && !lead.erp.trim() ? <ErpChips value={erp} onChange={setErp} /> : null}
+        {talked ? (
+          <Field label="Jobs a month (all Shipment Types)" value={jobsText} onChangeText={setJobs} keyboardType="number-pad"
+            placeholder="Ask how many jobs they do a month, e.g. 300" />
+        ) : null}
 
         <ErrorLine text={error} />
         <View style={s.row}>

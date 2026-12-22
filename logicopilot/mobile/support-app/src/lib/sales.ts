@@ -115,6 +115,8 @@ export type TodayData = {
   new_leads: NewLead[]; new_batch: { done: number; target: number }; demo_results: DemoNoResult[];
   week: Record<"discussions" | "demos" | "decisions", Progress>; stuck: (Lead & { stuck: Stuck })[];
   counts: { due: number; meetings: number; cold: number; new: number; demo_results: number; stuck: number };
+  /** my day so far (2026-12-23 Dashboard): calls made / connected, demos booked, leads won or handed over */
+  done_today: { calls: number; connected: number; demos: number; conversions: number };
 };
 export const INTEREST_LABEL = { hot: "Hot", warm: "Warm", cold: "Cold" } as const;
 export const INTEREST_TONE = { hot: "red", warm: "amber", cold: "blue" } as const;
@@ -211,3 +213,15 @@ export const DUE_CHOICES: { key: "today" | "tomorrow" | "3days" | "week"; label:
   { key: "today", label: "Today 6 PM" }, { key: "tomorrow", label: "Tomorrow" },
   { key: "3days", label: "In 3 days" }, { key: "week", label: "Next week" },
 ];
+
+/** GET /sales/demos (2026-12-23 Demo tab): a booked demo with its lead. Planned + time passed = no result yet. */
+export type DemoRow = Demo & { company: string; contact_name: string; phone: string; stage: Stage; booked_by_name: string };
+export type DemoList = { demos: DemoRow[]; counts: Record<"upcoming" | "completed" | "cancelled", number> };
+/** GET /sales/customers (2026-12-23 Success tab): made at the hand-over to Support, or at Won. */
+export type Customer = {
+  id: string; lead_id: string; company: string; contact_name: string; city: string; streams: string[]; plan: string;
+  platform_fee: number | null; price_page: number | null; est_revenue: number | null; start_date: string | null;
+  salesperson_name: string; won_at: string | null; handed_over_at: string | null; onboarding: string; erp: string;
+  jobs_month: number | null; setup_contact: string; setup_phone: string; support_item_id: string | null;
+  phone?: string; stage?: Stage;
+};

@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 import { Image, KeyboardAvoidingView, Platform, Pressable, ScrollView, Text, TextInput, View } from "react-native";
 
-import { BUILD_LABEL, DEFAULT_SERVER, loadSession } from "../lib/api";
+import { DEFAULT_SERVER, loadSession } from "../lib/api";
 import { useAuth } from "../lib/auth";
 import { Button, ErrorLine, Icon, T, s, useColors } from "../lib/ui";
 
@@ -44,7 +44,10 @@ export default function Login() {
     <KeyboardAvoidingView style={{ flex: 1, backgroundColor: c.bg }} behavior={Platform.OS === "ios" ? "padding" : undefined}>
       <ScrollView contentContainerStyle={{ padding: 24, paddingTop: 96 }} keyboardShouldPersistTaps="handled">
         <View style={[s.row, { marginBottom: 6 }]}>
-          <Image source={require("../../assets/icon.png")} style={{ width: 48, height: 48, borderRadius: 12 }} />
+          {/* the server box is for the team only (SIT testing): a long press on the logo opens it - no server shown otherwise */}
+          <Pressable onLongPress={() => setShowServer(true)} delayLongPress={1500} accessible={false}>
+            <Image source={require("../../assets/icon.png")} style={{ width: 48, height: 48, borderRadius: 12 }} />
+          </Pressable>
           <Text style={[s.h1, { color: c.text }]}>Cargora Support</Text>
         </View>
         <Text style={{ color: c.sub, marginBottom: 32, fontSize: T.body }}>
@@ -77,23 +80,18 @@ export default function Login() {
           </View>
         </Pressable>
 
-        {showServer ? (
+        {showServer && (
           <>
-            <Text style={{ color: c.sub, marginBottom: 6 }}>Server (production, or SIT for testing)</Text>
+            <Text style={{ color: c.sub, marginBottom: 6 }}>Server</Text>
             <TextInput style={input} autoCapitalize="none" autoCorrect={false} keyboardType="url"
               value={server} onChangeText={setServer} />
           </>
-        ) : (
-          <Pressable onPress={() => setShowServer(true)} hitSlop={8}>
-            <Text style={{ color: c.sub, marginBottom: 16 }}>Server: {server.replace(/^https?:\/\//, "")} · change</Text>
-          </Pressable>
         )}
 
         <ErrorLine text={error} />
         <View style={s.row}>
           <Button label="Log in" onPress={go} busy={busy} disabled={!email || !password} />
         </View>
-        <Text style={{ color: c.sub, fontSize: T.caption, textAlign: "center", marginTop: 24 }}>Build {BUILD_LABEL}</Text>
       </ScrollView>
     </KeyboardAvoidingView>
   );

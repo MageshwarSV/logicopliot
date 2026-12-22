@@ -402,7 +402,7 @@ def customer_out(c: SalesCustomer, lead: SalesLead | None = None) -> dict:
            "handed_over_at": _iso(c.handed_over_at), "erp": c.erp, "jobs_month": c.jobs_month,
            "setup_contact": c.setup_contact, "setup_phone": c.setup_phone, "support_item_id": c.support_item_id}
     if lead is not None:
-        out.update({"phone": lead.phone, "email": lead.email})
+        out.update({"phone": lead.phone, "email": lead.email, "stage": lead.stage})
     return out
 
 
@@ -1153,6 +1153,7 @@ class AfterCallIn(BaseModel):
     no_next_reason: str = ""
     seconds: int | None = None           # how long the person was away on the call (the phone app measures it)
     demo: DemoIn | None = None           # next step Demo (2026-12-22): book it - online / at their office, when, who joins
+    jobs_month: int | None = None        # Outreach (2026-12-23): total jobs a month, asked after a call that connected
 
 
 @router.post("/leads/{lead_id}/after-call")
@@ -1199,6 +1200,12 @@ def after_call(lead_id: str, payload: AfterCallIn, background: BackgroundTasks, 
     if payload.erp.strip() and not (lead.erp or "").strip():
         lead.erp = payload.erp.strip()[:100]
         _log(db, lead, ctx.user, "edit", "Changed: ERP")
+    if payload.jobs_month is not None:
+        if not 0 < payload.jobs_month <= 1_000_000:
+            raise HTTPException(status_code=400, detail="Jobs a month must be a number above 0.")
+        if payload.jobs_month != lead.jobs_month:
+            lead.jobs_month = payload.jobs_month
+            _log(db, lead, ctx.user, "edit", "Changed: Jobs a month")
     picked = _pick_called(db, lead, ctx.user, now)
     if lead.owner_id is None and (picked or not ctx.sees_all):     # calling a lead from my batch makes it mine
         lead.owner_id, lead.owner_name = ctx.user.id, ctx.name
@@ -2152,8 +2159,21 @@ def today(db: Session = Depends(get_db), ctx: Ctx = Depends(_ctx)) -> dict:
     return {"demo_results": results, "stuck": stuck[:10], "week": {k: prog[k] for k in ("discussions", "demos", "decisions")},"call_first": rows[0] if rows else None, "due": rows, "meetings": meetings, "cold": cold_out[:5],
             "new_leads": [{**lead_out(l), "pick_id": p.id} for p, l in batch],
             "new_batch": {"done": done, "target": want},
+            "done_today": _done_today(db, ctx, start, end),
             "counts": {"due": len(rows), "meetings": len(meetings), "cold": len(cold_out), "new": len(batch),
                        "demo_results": len(results), "stuck": len(stuck)}}
+
+
+def _done_today(db: Session, ctx: Ctx, start: datetime, end: datetime) -> dict:
+    """The Dashboard's day (2026-12-23): calls made and connected, demos booked, leads won / handed over today -
+    by this person."""
+    acts = db.query(SalesActivity).filter(SalesActivity.by_id == ctx.user.id, SalesActivity.created_at >= start,
+                                          SalesActivity.created_at < end).all()
+    calls = [a for a in acts if a.kind == "call"]
+    demos = db.query(SalesAppointment).filter(SalesAppointment.created_at >= start, SalesAppointment.created_at < end,
+                                              SalesAppointment.booked_by_name == ctx.name).count()
+    return {"calls": len(calls), "connected": sum(1 for a in calls if (a.outcome or "").startswith(RESULT_LABEL["spoke"])),
+            "demos": demos, "conversions": _moved_to(acts, "Implementation Pending") + _moved_to(acts, "Won")}
 
 
 class FollowUpPatch(BaseModel):

@@ -43,6 +43,17 @@ export function Avatar() {
   );
 }
 
+/** Find any lead (2026-12-23): the search button beside the avatar on every Sales tab. */
+export function SearchButton() {
+  return (
+    <Pressable onPress={() => router.push("/sales/search")} hitSlop={8} accessibilityRole="button" accessibilityLabel="Find a lead"
+      style={({ pressed }) => ({ width: 40, height: 40, borderRadius: 20, alignItems: "center", justifyContent: "center",
+        backgroundColor: "rgba(255,255,255,0.22)", opacity: pressed ? 0.8 : 1 })}>
+      <Icon name="search" size={20} color="#FFFFFF" />
+    </Pressable>
+  );
+}
+
 /** Coloured band in the Sales portal colour, like the website's sidebar. */
 export function Band({ hello, title, children }: { hello: string; title: string; children?: ReactNode }) {
   const portal = usePortalColour();
@@ -57,6 +68,7 @@ export function Band({ hello, title, children }: { hello: string; title: string;
           <Text style={{ color: "rgba(255,255,255,0.8)", fontSize: T.body }}>{hello}</Text>
           <Text style={{ color: "#FFFFFF", fontSize: T.display, fontWeight: "700" }}>{title}</Text>
         </View>
+        <SearchButton />
         <Avatar />
       </View>
       {children}

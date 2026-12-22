@@ -72,6 +72,9 @@ function Gate() {
       <Stack.Screen name="sales/lead/[id]" options={{ title: "Lead" }} />
       <Stack.Screen name="sales/log/[id]" options={{ title: "Log" }} />
       <Stack.Screen name="sales/me" options={{ title: "Me" }} />
+      <Stack.Screen name="sales/add" options={{ title: "Add New Lead" }} />
+      <Stack.Screen name="sales/search" options={{ title: "Find a lead" }} />
+      <Stack.Screen name="sales/board" options={{ title: "Pipeline board" }} />
       <Stack.Screen name="login" options={{ headerShown: false }} />
       <Stack.Screen name="job/[id]" options={{ title: "Job" }} />
       <Stack.Screen name="known/[key]" options={{ title: "Known issue" }} />

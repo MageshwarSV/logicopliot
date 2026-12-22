@@ -76,7 +76,7 @@ export default function Me() {
             {w.hint.leads.length ? (
               <Button icon="list" label={showHint ? "Hide" : `Show the ${w.hint.leads.length}`} onPress={() => setShowHint(!showHint)} />
             ) : (
-              <Button icon="today" label="Open Today" onPress={() => router.navigate("/(sales)/today")} />
+              <Button icon="megaphone" label="Open Outreach" onPress={() => router.navigate("/(sales)/outreach")} />
             )}
           </View>
           {showHint ? w.hint.leads.map((l) => (

@@ -204,3 +204,32 @@ def test_stuck_leads_are_flagged_in_every_stage(client, db_session):
     t = client.get(f"{BASE}/today").json()
     assert [r["company"] for r in t["stuck"]] == ["Indo Overseas"] and t["counts"]["stuck"] == 1
     assert [d["company"] for d in t["demo_results"]] == ["V Unit Logistics"]
+
+
+def test_outreach_asks_jobs_a_month_and_dashboard_counts_the_day(client, db_session):
+    """2026-12-23 five-tab app: the after-call sheet saves jobs a month; Today's done_today counts my day;
+    the customers list says the stage (Success: Implementation Pending vs Won)."""
+    ids = _new_leads(db_session, 2)
+    _sales(client, db_session)
+    r = client.post(f"{BASE}/leads/{ids[0]}/after-call",
+                    json={"result": "spoke", "next_step": "call", "when": _soon(), "jobs_month": 450})
+    assert r.status_code == 200, r.text
+    assert db_session.get(SalesLead, ids[0]).jobs_month == 450
+    bad = client.post(f"{BASE}/leads/{ids[1]}/after-call",
+                      json={"result": "spoke", "next_step": "call", "when": _soon(), "jobs_month": 0})
+    assert bad.status_code == 400
+    assert db_session.get(SalesLead, ids[1]).last_contact_at is None          # nothing saved
+    client.post(f"{BASE}/leads/{ids[1]}/after-call", json={"result": "no_answer", "next_step": "call", "when": _soon()})
+
+    day = client.get(f"{BASE}/today").json()["done_today"]
+    assert day == {"calls": 2, "connected": 1, "demos": 0, "conversions": 0}
+
+    for k in ("discussion", "demo_scheduled", "decision_pending"):
+        client.post(f"{BASE}/leads/{ids[0]}/stage", json={"stage": k})
+    h = client.post(f"{BASE}/leads/{ids[0]}/handover", json={
+        "platform_fee": 25000, "price_page": 3, "jobs_month": 450, "start_date": (datetime.now(timezone.utc) + timedelta(days=9)).date().isoformat(),
+        "erp": "Live IMPEX", "streams": ["Air Import"], "setup_contact": "Ravi", "setup_phone": "9840000000"})
+    assert h.status_code == 200, h.text
+    cust = client.get(f"{BASE}/customers").json()["customers"]
+    assert [c["stage"] for c in cust] == ["implementation_pending"]
+    assert client.get(f"{BASE}/today").json()["done_today"]["conversions"] == 1
