@@ -86,7 +86,7 @@ export default function AddLead() {
       setNext({ step: "", when: "" });
       setRound((r) => r + 1);
       setRead(false); setMore(false); setDup(null);
-      router.push(`/sales/lead/${lead.id}`);
+      router.replace(`/sales/lead/${lead.id}`);      // back from the lead goes to Outreach, not an empty form
     } catch (e) {
       if (e instanceof ApiError && e.status === 409) {
         Alert.alert("Looks like a lead we have", "A lead with this company or mobile is already there. Add a new one anyway?", [

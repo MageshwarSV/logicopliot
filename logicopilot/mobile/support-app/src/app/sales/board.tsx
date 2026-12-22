@@ -1,4 +1,4 @@
-// Sales > Pipeline (2026-12-22, redesign spec section 8): each stage with its count and jobs a month, the
+// Pipeline board (opens from the Dashboard since 2026-12-23; was the Pipeline tab). Sales > Pipeline (2026-12-22, redesign spec section 8): each stage with its count and jobs a month, the
 // leads in it (best to call first), days in stage for Decision / Implementation (over 14 = red), the ERP fit
 // filter, and Customers = Won + Implementation Pending. Stuck leads (2026-12-22) come first in each stage, in red,
 // with what moves them: Discussion 7+ days with no demo (Book demo), a demo passed with no result (How did it go?),
@@ -126,7 +126,7 @@ export default function PipelineScreen() {
             </View>
           );
         })}
-        {data && !total ? <Empty icon="git-commit-outline" text="No leads yet" hint="Add a lead with ＋." /> : null}
+        {data && !total ? <Empty icon="git-commit-outline" text="No leads yet" hint="Add one with Add New Lead on Outreach." /> : null}
       </ScrollView>
 
       {moving ? (
