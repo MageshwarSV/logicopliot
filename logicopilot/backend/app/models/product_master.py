@@ -249,3 +249,26 @@ class ProductLookupCheck(Base, UUIDPrimaryKeyMixin, TimestampMixin):
     by_name: Mapped[str] = mapped_column(String(255), nullable=False, default="")
     kind: Mapped[str] = mapped_column(String(10), nullable=False, default="dump", server_default="dump")
     options: Mapped[dict | None] = mapped_column(JSON, nullable=True)
+
+
+class ProductShadowLine(Base, UUIDPrimaryKeyMixin, TimestampMixin):
+    """Shadow mode (ProductMasterSwitch "shadow"): for one job line of a plain CTH lookup field, what the
+    template's CTH dump answered (what the job USED) and what the Product Master would have answered.
+    One row per (job, field, line), replaced when the line is looked up again. Nothing reads it on a
+    job - it is the evidence for switching a Shipment Type On. See app/core/product_switch.py."""
+
+    __tablename__ = "product_shadow_lines"
+    __table_args__ = (UniqueConstraint("job_id", "field_label", "line_key", name="uq_product_shadow_lines_line"),)
+
+    tenant_id: Mapped[str] = mapped_column(String(36), nullable=False, index=True)
+    group_id: Mapped[str] = mapped_column(String(36), nullable=False, index=True)
+    job_id: Mapped[str] = mapped_column(String(36), nullable=False, index=True)
+    job_reference: Mapped[str] = mapped_column(String(40), nullable=False, default="")
+    field_label: Mapped[str] = mapped_column(String(150), nullable=False)
+    line_key: Mapped[str] = mapped_column(String(40), nullable=False)
+    part: Mapped[str] = mapped_column(String(255), nullable=False, default="")
+    description: Mapped[str] = mapped_column(Text, nullable=False, default="")
+    dump_cth: Mapped[str] = mapped_column(String(20), nullable=False, default="")
+    master_cth: Mapped[str] = mapped_column(String(20), nullable=False, default="")
+    # same | different | dump_only | master_only | candidates_differ | neither
+    outcome: Mapped[str] = mapped_column(String(20), nullable=False, index=True)
