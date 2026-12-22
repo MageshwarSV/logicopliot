@@ -142,7 +142,7 @@ export interface ProductImport {
   group_id: string | null;
   file_name: string;
   status: ImportStatus;
-  counts: Partial<Record<ImportOutcome | DutyOutcome | "rows", number>>;
+  counts: Partial<Record<ImportOutcome | DutyOutcome | "rows" | "reorder", number>>;
   error: string;
   by_name: string;
   applied_by_name: string;
