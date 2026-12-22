@@ -132,7 +132,7 @@ export function Tile({ onPress, value, label, icon, tone }: {
       shadowColor: c.shadow, shadowOpacity: 0.08, shadowRadius: 12, shadowOffset: { width: 0, height: 4 }, elevation: 2 })}>
       <Icon name={icon} size={16} color={hue ?? c.brand} />
       <Text style={{ color: hue ?? c.text, fontSize: T.display, fontWeight: "700", marginTop: 4, fontVariant: ["tabular-nums"] }}>{value ?? "–"}</Text>
-      <Text style={{ color: c.sub, fontSize: T.caption }} numberOfLines={1}>{label}</Text>
+      <Text style={{ color: c.sub, fontSize: T.caption }} numberOfLines={2}>{label}</Text>
     </Pressable>
   );
 }
