@@ -138,3 +138,35 @@ def test_live_fetches_a_range_once_saves_each_day_and_returns_it(db_session, dat
     # a second click updates, never duplicates
     api_cost.live(db_session, date(2026, 11, 20), date(2026, 11, 20), "key")
     assert db_session.query(ApiCostDaily).filter_by(usage_date=DAY, project_id=TOTAL_PROJECT).count() == 1
+
+
+def test_only_billed_pages_count_and_saved_days_refresh(db_session, data, monkeypatch):
+    """22 Dec 2026: AI Cost counts only billed pages; marking pages not billed refreshes a saved (even Final)
+    day's pages and cost per page without fetching OpenAI again."""
+    from app.core.billing import set_duplicate_pages
+
+    t1, t2 = data
+    _fake_openai(monkeypatch)
+    api_cost.record_day(db_session, DAY, "reconcile", "key")
+    tot = db_session.query(ApiCostDaily).filter_by(usage_date=DAY, project_id=TOTAL_PROJECT).one()
+    tot.status = "final"
+    db_session.commit()
+    assert tot.pages_billed == 20
+    monkeypatch.setattr(api_cost, "openai_day", lambda *a: (_ for _ in ()).throw(AssertionError("no OpenAI call")))
+
+    job_a = db_session.query(Job).filter_by(reference="JOB-A").one()
+    assert set_duplicate_pages(db_session, job_a.id, True) == 2
+    db_session.commit()
+    db_session.refresh(tot)
+    assert (tot.pages_billed, tot.original_pages, tot.rerun_pages, tot.total_jobs) == (2, 2, 0, 1)
+    assert tot.status == "final" and tot.cost_usd == pytest.approx(0.42)
+    assert tot.cost_per_page_usd == pytest.approx(0.21) and tot.cost_per_page_inr == pytest.approx(0.42 * 84 / 2)
+    c1 = db_session.query(ApiCostDailyCustomer).filter_by(usage_date=DAY, tenant_id=t1.id).one()
+    assert c1.pages_billed == 0
+    total, _ = api_cost.page_stats(db_session, DAY)
+    assert total["pages_billed"] == 2
+
+    assert set_duplicate_pages(db_session, job_a.id, False) == 2       # approved as separate: billed again
+    db_session.commit()
+    db_session.refresh(tot)
+    assert tot.pages_billed == 20
