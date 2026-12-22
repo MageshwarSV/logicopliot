@@ -117,3 +117,31 @@ def test_try_a_line_and_the_same_answer_check(client, db_session, company):
     assert c["different"] == 0 and c["old_only"] == 0 and c["new_only"] == 0
     assert c["rows"] == c["same"] + c["none"] and c["none"] == 2     # the two ambiguous pairs
     assert client.get(f"{BASE}/lookup/checks?tenant_id={tid}").json()[0]["id"] == chk["id"]
+
+
+def test_a_template_reads_only_its_own_dumps_products(db_session):
+    """Option 1 (22 Dec 2026): a line of a Shipment Type reads the products copied from ITS dump (or
+    given to it); a product added by upload / by hand, tied to no template, is read by every template.
+    So 4S Sea Import does not suddenly answer with Air Import's parts."""
+    tenant = make_tenant(db_session)
+    air = TemplateGroup(tenant_id=tenant.id, name="Air", mode="Air Import", status="approved")
+    sea = TemplateGroup(tenant_id=tenant.id, name="Sea", mode="Sea Import", status="approved")
+    db_session.add_all([air, sea]); db_session.commit()
+    pl.clear_cache()
+
+    def add(part, cth, sources):
+        db_session.add(Product(tenant_id=tenant.id, part_code=part, part_key=mm._norm(part), description="",
+                               cth=cth, sources=sources, source="dump"))
+    add("AIRONLY1", "85177990", [f"dump:{air.id}"])
+    add("BOTH1", "39269099", [f"dump:{air.id}", f"dump:{sea.id}"])
+    add("GIVEN1", "73181500", [f"dump:{air.id}", f"template:{sea.id}"])
+    add("HANDMADE1", "84139190", ["manual"])
+    db_session.commit()
+
+    assert pl.lookup_line(db_session, tenant.id, "AIRONLY1", group_id=air.id).cth == "85177990"
+    assert pl.lookup_line(db_session, tenant.id, "AIRONLY1", group_id=sea.id).cth == ""
+    assert pl.lookup_line(db_session, tenant.id, "AIRONLY1").cth == "85177990"        # no template: company
+    assert pl.lookup_line(db_session, tenant.id, "BOTH1", group_id=sea.id).cth == "39269099"
+    assert pl.lookup_line(db_session, tenant.id, "GIVEN1", group_id=sea.id).cth == "73181500"
+    assert pl.lookup_line(db_session, tenant.id, "HANDMADE1", group_id=sea.id).cth == "84139190"
+    assert pl.lookup_line(db_session, tenant.id, "HANDMADE1", group_id=air.id).cth == "84139190"
