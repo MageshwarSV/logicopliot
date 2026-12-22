@@ -792,18 +792,20 @@ export function JobRunPage() {
   const fromCategory = searchParams.get("from");
   const backToJobsPath = fromCategory ? `/jobs?category=${fromCategory}` : "/jobs";
   const { user } = useAuth();
-  // Production Support watches every customer's jobs read-only; its one action, Retry on a
-  // failed job, is the Support bar at the top of the page (see supportRetry).
+  // Production Support works any customer's job as its operator would (2026-12-22): every
+  // button the operator has, except deleting the job. The server writes each change into the
+  // job's history ("Production Support - <name>: ..."). The Support bar at the top says so and
+  // keeps the quick Retry buttons (see supportRetry).
   const isSupport = user?.role === "support";
   // A Manager and a Tenant Admin work a job as Gate Keeper 1 does (2026-12-06), so neither is
   // read-only here.
-  const readOnly = user?.role === "super_admin" || isSupport;
+  const readOnly = user?.role === "super_admin";
   // Correcting a value is separated from the rest of readOnly. An admin watching a job should
   // not upload documents, accept its cross-checks or submit its entry — those belong to the
   // operator the job is assigned to. But a Super Admin who can rewrite the whole template was
   // barred from fixing one misread value, which is the smallest and most obvious repair there
   // is, and the person most likely to spot it.
-  const canEditValues = (!readOnly || user?.role === "super_admin") && !isSupport;
+  const canEditValues = !readOnly || user?.role === "super_admin";
   // The step-by-step replay log, the ERP's internal URL and the progress bar are diagnostics
   // for whoever RECORDED the script — step numbers, selector names and timings mean nothing
   // to an operator, and the final-page URL exposes the ERP's internals. The operator is told
@@ -2916,8 +2918,8 @@ export function JobRunPage() {
       {isSupport && (
         <div className="mb-4 flex flex-wrap items-center justify-between gap-3 rounded-lg border border-orange-200 bg-orange-50 px-4 py-3 text-sm text-orange-900 dark:border-orange-500/30 dark:bg-orange-500/10 dark:text-orange-200">
           <span>
-            <b>Production Support</b> — viewing read-only.
-            {!supportCanRetryErp && !supportCanRetryExtraction && " Nothing to retry on this job."}
+            <b>Production Support is editing</b> — you can fix this job as its operator would. Every
+            change is written in the job&apos;s history with your name.
           </span>
           <div className="flex gap-2">
             {supportCanRetryErp && (
@@ -4992,9 +4994,11 @@ export function JobRunPage() {
             Hold — decide later
           </button>
           <div className="flex gap-2">
-            <Button variant="danger" onClick={deleteDuplicateNow} disabled={dupBusy}>
-              Delete
-            </Button>
+            {!isSupport && (
+              <Button variant="danger" onClick={deleteDuplicateNow} disabled={dupBusy}>
+                Delete
+              </Button>
+            )}
             <Button onClick={approveDuplicateNow} disabled={dupBusy}>
               Approve — it's a different job
             </Button>

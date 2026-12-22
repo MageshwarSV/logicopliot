@@ -86,7 +86,7 @@ export async function markHandled(jobId: string, text: string): Promise<void> {
 
 export interface SupportActivity {
   id: string;
-  kind: "note" | "customer_call" | "handled" | "retry_erp" | "retry_extraction" | "alert" | "auto_recover" | "auto_retry";
+  kind: "note" | "customer_call" | "handled" | "retry_erp" | "retry_extraction" | "alert" | "auto_recover" | "auto_retry" | "fixed_job";
   text: string;
   at: string;
   by: string | null;

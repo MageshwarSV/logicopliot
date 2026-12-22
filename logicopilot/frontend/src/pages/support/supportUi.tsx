@@ -277,6 +277,7 @@ const KIND_STYLE: Record<SupportActivity["kind"], { icon: string; tone: Tone; la
   alert: { icon: "!", tone: "red", label: "Alert" },
   auto_recover: { icon: "⟲", tone: "green", label: "Auto-recovered" },
   auto_retry: { icon: "↻", tone: "green", label: "Auto-retried" },
+  fixed_job: { icon: "✎", tone: "blue", label: "Fixed job" },
 };
 
 export function ActivityList({ items, empty = "Nothing logged yet." }: { items: SupportActivity[]; empty?: string }) {

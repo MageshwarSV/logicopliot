@@ -14895,6 +14895,10 @@ def correct_field_value(
     from app.core import field_edits
 
     field_edits.record(db, fv, fv.value, saved, user, source="edit")
+    if user.role == SUPPORT:
+        from app.core import support_changes
+
+        support_changes.note_value(db, job_for_rules, user, fv.label_name, fv.value, saved)
     _apply_correction(db, fv, saved)
     _mark_review_started(job_for_rules)
     # ... and into every box on this line holding the same answer, in both directions. The
