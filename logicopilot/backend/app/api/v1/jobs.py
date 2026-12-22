@@ -13073,12 +13073,19 @@ def run_extraction(
                     field_keys = sorted(set(line_keys) | set(keys.keys()))
                 hits = 0
                 cache_hits = 0
+                # Product Master Shadow (app/core/product_switch.py): None unless this Shipment
+                # Type is switched to Shadow. It only RECORDS what the Product Master would have
+                # answered next to the dump's answer below - the job still uses the dump.
+                from app.core.product_switch import Shadow as _PmShadow
+                pm_shadow = _PmShadow.start(db, job, cf) if master else None
                 for key in field_keys:
                     desc = descs.get(key, "")
                     material = material_from(codes.get(key, ""), desc)
                     # The part number first, then the description - the customer's list is
                     # keyed on both, and a line without a code still has words on it.
                     code = lookup_cth(material, master, description=desc)
+                    if pm_shadow is not None:
+                        pm_shadow.note(key, material, desc, master, code)
                     if not code and secondary_codes.get(key, "").strip():
                         # Not found under the configured key for THIS line - try the Item
                         # Material Code for the same line against the same reference sheet
@@ -13151,6 +13158,8 @@ def run_extraction(
                             code = cached
                             cache_hits += 1
                     looked_up[key] = code
+                if pm_shadow is not None:
+                    pm_shadow.finish()
                 logger.info("%r on job %s: %s of %s line(s) found in the reference sheet, %s more "
                             "from previously-learned values (%s keys, returning %r)",
                             cf.label_name, job.reference, hits, line_count, cache_hits, len(master),
@@ -15181,10 +15190,15 @@ def _recompute_per_row_custom_field(
             # see the identical reasoning (and field_keys) in run_extraction's own per-row
             # lookup block.
             field_keys = sorted(set(line_keys) | set(keys.keys()))
+        # Product Master Shadow - records only, see run_extraction's identical block.
+        from app.core.product_switch import Shadow as _PmShadow
+        pm_shadow = _PmShadow.start(db, job, cf) if master else None
         for key in field_keys:
             desc = descs.get(key, "")
             material = material_from(codes.get(key, ""), desc)
             code = lookup_cth(material, master, description=desc)
+            if pm_shadow is not None:
+                pm_shadow.note(key, material, desc, master, code)
             if not code and (material or desc):
                 # material+desc first, then material ALONE, then (if opted in) an AI classifier
                 # - see the identical fallbacks (and their full reasoning) in run_extraction's
@@ -15214,6 +15228,8 @@ def _recompute_per_row_custom_field(
                     if code:
                         remember_reference(db, cf.id, [material], code)
             computed[key] = code
+        if pm_shadow is not None:
+            pm_shadow.finish()
     elif cf.kind == "ai":
         from app.core.llm import compute_custom_field_per_row
 
