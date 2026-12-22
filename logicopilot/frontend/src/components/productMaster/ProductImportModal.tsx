@@ -171,6 +171,7 @@ export function ImportModal({ id, onClose, ops = SUPER_ADMIN_OPS }: { id: string
           {imp.status === "failed" && <Alert>{imp.error || "It failed."}</Alert>}
           {imp.status === "done" && <p className="flex items-center gap-2 rounded-lg border border-emerald-200 bg-emerald-50 px-3.5 py-2.5 text-sm text-emerald-800"><CheckCircle2 className="h-4 w-4" />Loaded into the Product Master{imp.applied_by_name ? ` by ${imp.applied_by_name}` : ""}.</p>}
           {imp.status === "ready" && <p className="text-sm text-slate-600">Counted against the Product Master as it is now. Nothing is loaded until you press Load.</p>}
+          {imp.status === "ready" && (imp.counts.reorder ?? 0) > 0 && <p className="text-sm text-slate-600">{n(imp.counts.reorder)} products get this dump's row order (the lookup reads in dump order) - no product changes.</p>}
           <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
             <span className="rounded-lg bg-slate-50 px-3 py-2 text-sm text-slate-700"><b className="block text-lg text-ink">{n(imp.counts.rows)}</b>rows read</span>
             {OUTCOMES.filter((o) => o.key !== "switch_off" || imp.kind === "dump").map((o) => (
@@ -219,7 +220,7 @@ export function ImportModal({ id, onClose, ops = SUPER_ADMIN_OPS }: { id: string
             {imp.status === "ready" && (
               <Button onClick={() => void run(() => ops.apply(imp.id))} isLoading={busy}
                 disabled={!((imp.counts.add ?? 0) + (imp.counts.update ?? 0) + (imp.counts.switch_off ?? 0)
-                  + (imp.counts.duty_add ?? 0) + (imp.counts.duty_update ?? 0))}>
+                  + (imp.counts.duty_add ?? 0) + (imp.counts.duty_update ?? 0) + (imp.counts.reorder ?? 0))}>
                 <Database className="h-4 w-4" />Load into Product Master</Button>
             )}
           </div>

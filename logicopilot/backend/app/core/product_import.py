@@ -375,7 +375,9 @@ def plan(db: Session, imp: ProductImport, path: Path) -> dict:
     by3: dict[tuple, list] = {}
     for r in rows:
         by3.setdefault(r["key"], []).append(r)
-    counts = {k: 0 for k in ("rows", "add", "update", "same", "conflict", "skip", "repeat", "switch_off")}
+    # reorder (dump only): products whose row number in this dump is new or moved - nothing a person sees,
+    # but the lookup reads in dump order, so it is still worth loading.
+    counts = {k: 0 for k in ("rows", "add", "update", "same", "conflict", "skip", "repeat", "switch_off", "reorder")}
     samples: dict[str, list] = {k: [] for k in ("add", "update", "conflict", "skip", "repeat", "switch_off")}
     inserts, updates = [], {}
     # Duty value columns of this mapping: duty code -> {part: field}.
@@ -456,6 +458,7 @@ def plan(db: Session, imp: ProductImport, path: Path) -> dict:
     def place(r, n) -> None:
         """Remember this product's row number in the dump (the lookup reads in dump order)."""
         if gid and r["dump_rows"].get(gid) != n:
+            counts["reorder"] += 1
             r["dump_rows"] = {**r["dump_rows"], gid: n}
             change_of(r)["dump_rows"] = r["dump_rows"]
 
