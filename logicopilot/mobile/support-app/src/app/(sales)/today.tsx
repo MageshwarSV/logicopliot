@@ -31,8 +31,8 @@ const timeOf = (iso: string) =>
 
 /** Which tab works a stage. */
 const STAGE_TAB: Partial<Record<Stage, Href>> = {
-  new: "/(sales)/outreach", discussion: "/(sales)/discussion", demo_scheduled: "/(sales)/demo",
-  decision_pending: "/(sales)/demo", implementation_pending: "/(sales)/success", won: "/(sales)/success",
+  new: "/(sales)/outreach", discussion: "/(sales)/followup", demo_scheduled: "/(sales)/demo",
+  decision_pending: "/(sales)/followup", implementation_pending: "/(sales)/success", won: "/(sales)/success",
 };
 const STRIP: Stage[] = ["new", "discussion", "demo_scheduled", "decision_pending", "implementation_pending"];
 const SHORT: Partial<Record<Stage, string>> = { demo_scheduled: "Demo", decision_pending: "Decision", implementation_pending: "Handed over" };
@@ -192,7 +192,7 @@ export default function Dashboard() {
 
         {n?.demo_results ? <Nudge tone="red" icon="chatbox-ellipses" to="/(sales)/demo"
           text={`${plural(n.demo_results, "demo needs", "demos need")} a result`} /> : null}
-        {n?.stuck ? <Nudge tone="red" icon="hourglass-outline" to="/(sales)/discussion"
+        {n?.stuck ? <Nudge tone="red" icon="hourglass-outline" to="/(sales)/followup"
           text={`${plural(n.stuck, "lead", "leads")} stuck in Discussion - book a demo`} /> : null}
         {data && data.new_batch.done < data.new_batch.target && n?.new ? <Nudge tone="green" icon="sparkles" to="/(sales)/outreach"
           text={`${data.new_batch.done} of ${data.new_batch.target} new leads called today`} /> : null}

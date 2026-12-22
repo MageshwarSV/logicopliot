@@ -64,7 +64,7 @@ export default function SuccessTab() {
 
       <Section title={`Implementation Pending${setup.length ? ` · ${setup.length}` : ""}`} />
       {setup.map((x) => <CustomerCard key={x.id} x={x} setup />)}
-      {data && !setup.length ? <Empty icon="rocket-outline" text="Nobody being set up" hint="When they agree, hand the lead over to Support from the Demo tab." /> : null}
+      {data && !setup.length ? <Empty icon="rocket-outline" text="Nobody being set up" hint="When they agree, hand the lead over to Support from Follow up › Decision." /> : null}
 
       <Section title={`Won${won.length ? ` · ${won.length}` : ""}`} />
       {won.map((x) => <CustomerCard key={x.id} x={x} setup={false} />)}
