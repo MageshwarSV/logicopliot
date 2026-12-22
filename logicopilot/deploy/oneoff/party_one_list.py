@@ -15,9 +15,9 @@ address):
   * Answers are compared ignoring case, spaces and line breaks ("CHENNAI" = "chennai").
   * ERP Quotation Branch is a LIST: every branch any template has for a quotation name is kept.
   * Other tables: one shared answer per key - the one most templates give (then: not ending in a
-    comma, then the newest). For a quotation name (Erp Entry Name: document forwarder -> customer,
-    which depends on the Shipment Type) a template that gives a different answer keeps it as its
-    OWN answer (scope_group_id), so nothing changes for it.
+    comma, then the newest). A template that gives a different answer keeps it as its OWN answer
+    (scope_group_id), so nothing changes for it (Erp Entry Name: a document forwarder that means a
+    different customer per Shipment Type; old spellings such as "NEW DELHI," on one template).
   * Roles (party tables): India parties -> importer (import template) / exporter (export one);
     foreign ones -> supplier / consignee (kept, not offered as the importer - decision C, 20 Dec).
 Shadow: per template, every active key's answer before vs after. "Same" = the same answer
@@ -34,7 +34,7 @@ from pathlib import Path
 import app.db.base  # noqa: F401 - registers every model
 from sqlalchemy import insert
 
-from app.core.party_master import PARTY_KINDS, ROLE_KINDS, SCOPED_KINDS, roles_text
+from app.core.party_master import PARTY_KINDS, ROLE_KINDS, roles_text
 from app.core.reference_cache import lookup_reference, normalize_key
 from app.db.session import SessionLocal
 from app.models.custom_field import CustomField
@@ -170,7 +170,7 @@ try:
         if len(votes) > 1:
             stats[f"{kind} keys with different answers"] += 1
         for gid, r in tmpl.items():
-            if same(r.resolved_value) != pick and kind in SCOPED_KINDS:
+            if same(r.resolved_value) != pick:
                 own.append(base(r.resolved_value.strip(), r.is_active, gid))
                 answer[(kind, key, gid)] = {same(r.resolved_value)}
                 stats[f"{kind} own answers"] += 1

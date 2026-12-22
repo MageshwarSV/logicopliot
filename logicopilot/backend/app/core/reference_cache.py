@@ -394,10 +394,18 @@ def remember_reference(
         )
     if row is not None:
         ensure_role(db, row, custom_field_id, mark_id)
-    if row is not None and row.resolved_value != value and own_answer_kind(db, custom_field_id, mark_id):
-        # Shared list, a kind that depends on the Shipment Type (Erp Entry Name): the correction
-        # becomes - or changes - THIS template's own answer; the shared row other templates read
-        # is never changed from a job.
+    if row is not None and row.resolved_value != value and row.owner_tenant_id is not None and (
+            row.scope_group_id is not None or own_answer_kind(db, custom_field_id, mark_id)
+            or (row.party_kind != "q_branch" and _is_list_field(db, custom_field_id))):
+        # Shared list. The correction becomes - or changes - THIS template's own answer, and the
+        # shared row other templates read is never changed from a job, when: the template already
+        # has its own answer for the key; the kind depends on the Shipment Type (Erp Entry Name);
+        # or the field saves as a list (ERP Importer Branch) but its key holds one shared answer
+        # (only ERP Quotation Branch is a list on a shared list) - adding would break that.
+        if any(" ".join((k or "").upper().split()) == " ".join(value.upper().split()) for k in slots if k) \
+                and _is_list_field(db, custom_field_id):
+            logger.info("reference cache: not learning %r as an answer for itself (%s)", value, slots)
+            return
         if row.scope_group_id is not None:
             logger.info("reference cache: updating own answer %s (was %r, now %r)", slots, row.resolved_value, value)
             row.resolved_value = value
@@ -424,6 +432,9 @@ def remember_reference(
                 CustomFieldReferenceValue.match_value_2 == row.match_value_2,
                 CustomFieldReferenceValue.match_value_3 == row.match_value_3,
                 CustomFieldReferenceValue.match_value_4 == row.match_value_4,
+                # a shared row and a template's own answer for the same key are not a list
+                CustomFieldReferenceValue.scope_group_id.is_(None) if row.scope_group_id is None
+                else CustomFieldReferenceValue.scope_group_id == row.scope_group_id,
             )
             .all()
         )
