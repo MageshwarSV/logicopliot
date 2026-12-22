@@ -23,6 +23,7 @@ address):
 Shadow: per template, every active key's answer before vs after. "Same" = the same answer
 (ignoring case/spaces), or one of the answers the template already had for that key.
 """
+import functools
 import json
 import random
 import sys
@@ -41,6 +42,7 @@ from app.models.custom_field_reference import CustomFieldReferenceValue as Ref
 from app.models.template_group import TemplateGroup
 from app.models.tenant import Tenant
 
+print = functools.partial(print, flush=True)   # noqa: A001 - show progress over ssh
 APPLY = "--apply" in sys.argv
 INDIA = {"INDIA", "IN", "IND", ""}
 LIST_KINDS = {"q_branch"}
@@ -182,6 +184,8 @@ try:
         print(f"   {k}: {n}")
 
     # ---- shadow: per template, every ACTIVE key, before vs after
+    shared_by_key = {(x["party_kind"], (x["match_value_1"], x["match_value_2"], x["match_value_3"],
+                                        x["match_value_4"])): x for x in shared}
     diff, samples, hidden, added_branches = Counter(), [], Counter(), Counter()
     for (kind, key), by_group in per.items():
         for gid, rows in by_group.items():
@@ -201,8 +205,7 @@ try:
             if kind in ROLE_KINDS:
                 g = next(g for _, g in rows)
                 role = "exporter" if is_export(g) else "importer"
-                r0 = next(x for x in shared if x["party_kind"] == kind and (x["match_value_1"], x["match_value_2"],
-                          x["match_value_3"], x["match_value_4"]) == key)
+                r0 = shared_by_key[(kind, key)]
                 if r0["party_roles"] and f",{role}," not in r0["party_roles"]:
                     hidden[f"{gname[gid]}/{kind}"] += 1
     print("\nSHADOW - answers that would change:", dict(diff) or "none")
