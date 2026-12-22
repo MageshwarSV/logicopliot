@@ -1,5 +1,5 @@
 // Sales bottom menu (2026-12-23, "Cargora Sales App - Final Menu & Goals"), in the Sales portal's colour:
-// Dashboard · Demo · Discussion · Outreach · Success - one tab per job to do, each moving leads one step on.
+// Dashboard · Demo · Follow up · Outreach · Success - one tab per job to do, each moving leads one step on.
 // Add New Lead is on Outreach; the search button (any lead) and the avatar (Me) sit at the top of every tab;
 // the Pipeline board opens from the Dashboard. Logging happens on the lead and by itself after a call made in
 // the app (useAfterCall).
@@ -43,7 +43,7 @@ export default function SalesTabs() {
     >
       <Tabs.Screen name="today" options={{ title: "Dashboard", headerShown: false, tabBarIcon: icon("grid", "grid-outline") }} />
       <Tabs.Screen name="demo" options={{ title: "Demo", tabBarIcon: icon("desktop", "desktop-outline") }} />
-      <Tabs.Screen name="discussion" options={{ title: "Discussion", tabBarIcon: icon("chatbubbles", "chatbubbles-outline") }} />
+      <Tabs.Screen name="followup" options={{ title: "Follow up", tabBarIcon: icon("chatbubbles", "chatbubbles-outline") }} />
       <Tabs.Screen name="outreach" options={{ title: "Outreach", tabBarIcon: icon("megaphone", "megaphone-outline") }} />
       <Tabs.Screen name="success" options={{ title: "Success", tabBarIcon: icon("trophy", "trophy-outline") }} />
     </Tabs>

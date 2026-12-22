@@ -1,4 +1,4 @@
-// Cards shared by the Demo and Discussion tabs (2026-12-23): a lead in a stage (from GET /sales/pipeline), and a
+// Cards shared by the Demo and Follow up tabs (2026-12-23): a lead in a stage (from GET /sales/pipeline), and a
 // booked demo (from GET /sales/demos). Each shows what to do next as buttons, so the lead moves forward.
 import { router } from "expo-router";
 import { Linking, Pressable, Text, View } from "react-native";
