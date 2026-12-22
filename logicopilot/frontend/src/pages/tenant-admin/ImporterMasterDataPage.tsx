@@ -24,7 +24,7 @@ function errorText(err: unknown, fallback: string): string {
   return axios.isAxiosError(err) ? err.response?.data?.detail ?? fallback : fallback;
 }
 
-/** Tenant Admin -> Master Data -> ERP Master Data - Importer. One row per importer branch for
+/** Tenant Admin -> Master Data -> Party Master (was "ERP Master Data - Importer"). One row per importer branch for
  *  the chosen country and template: ERP importer name, branch with its GSTIN, and the branch
  *  address the job screen fills in. Paged, searched and sorted on the server. */
 export function ImporterMasterDataPage() {
@@ -162,7 +162,7 @@ export function ImporterMasterDataPage() {
 
   return (
     <AppShell
-      title={shared ? "ERP Master Data – Party" : "ERP Master Data – Importer"}
+      title="Party Master"
       subtitle={shared
         ? "One list of companies for all your templates: names, branches, addresses and their roles (Importer, Exporter, ...)."
         : "Manage importer names, branches and addresses used to fill the ERP importer fields on a job."}

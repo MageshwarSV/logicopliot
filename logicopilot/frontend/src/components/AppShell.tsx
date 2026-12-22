@@ -678,8 +678,8 @@ export function AppShell({
                   {masterDataOpen && (
                     <div className={`ml-3 space-y-0.5 border-l pl-3 ${dark ? "border-white/15" : "border-slate-200 dark:border-slate-700"}`}>
                       {[
-                        { label: "ERP Master Data – Importer", to: "/tenant-admin/master-data/importer" },
-                        { label: "ERP Master Data – Quotation", to: "/tenant-admin/master-data/quotation" },
+                        { label: "Party Master", to: "/tenant-admin/master-data/importer" },
+                        { label: "Customer Master", to: "/tenant-admin/master-data/quotation" },
                         { label: "CTH Master", to: "/tenant-admin/master-data/cth" },
                         { label: "Product Master", to: "/tenant-admin/master-data/product-master" },
                         { label: "Combined Descriptions", to: "/combined-descriptions" },

@@ -428,8 +428,8 @@ function OperatorPanel({ field, onSave }: { field: ErpField; onSave: (p: erpApi.
 }
 
 const SOURCES: { key: ReferenceConfig["source"]; label: string; help: string }[] = [
-  { key: "quotation_master", label: "Quotation Master", help: "Tenant Admin → ERP Master Data - Quotation: ERP quotation name → branch → address." },
-  { key: "importer_master", label: "Importer Master", help: "Tenant Admin → ERP Master Data - Importer: ERP importer name → branch → address (with GSTIN)." },
+  { key: "quotation_master", label: "Quotation Master", help: "Tenant Admin → Master Data → Customer Master: ERP customer (quotation) name → branch → address." },
+  { key: "importer_master", label: "Importer Master", help: "Tenant Admin → Master Data → Party Master: ERP party name → branch → address (with GSTIN)." },
   { key: "own_table", label: "The field's own reference table", help: "A table kept for this field alone, looked up by another field's value." },
 ];
 const LEVELS: { key: ReferenceConfig["level"]; label: string }[] = [

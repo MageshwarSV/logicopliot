@@ -19,7 +19,7 @@ function errorText(err: unknown, fallback: string): string {
   return axios.isAxiosError(err) ? err.response?.data?.detail ?? fallback : fallback;
 }
 
-/** Tenant Admin -> Master Data -> ERP Master Data - Quotation. One row per ERP quotation name
+/** Tenant Admin -> Master Data -> Customer Master (was "ERP Master Data - Quotation"). One row per ERP quotation name
  *  and branch, with the address the job screen shows. Template is the only filter; search
  *  matches the quotation name only. Records are never deleted, only made Inactive. */
 export function QuotationMasterDataPage() {
@@ -46,7 +46,7 @@ export function QuotationMasterDataPage() {
       setTemplates(list);
       setGroupId((g) => (list.some((t) => t.group_id === g) ? g : list[0]?.group_id ?? ""));
     } catch (err) {
-      setError(errorText(err, "Could not load the quotation master data."));
+      setError(errorText(err, "Could not load the Customer Master."));
       setLoading(false);
     }
   }, []);
@@ -129,8 +129,8 @@ export function QuotationMasterDataPage() {
 
   return (
     <AppShell
-      title="ERP Master Data – Quotation"
-      subtitle="Manage quotation names, branches and addresses used to fill the ERP quotation fields on a job."
+      title="Customer Master"
+      subtitle="Your customers as named in the ERP (quotation name), with their branches and addresses - used to fill the ERP customer fields on a job."
       icon={<DatabaseIcon className="h-6 w-6" />}
     >
       <div className="space-y-5">
@@ -150,7 +150,7 @@ export function QuotationMasterDataPage() {
             <Card className="overflow-hidden">
               <div className="flex flex-col gap-4 px-6 py-5 xl:flex-row xl:items-center xl:justify-between">
                 <div className="flex items-center gap-3">
-                  <h2 className="text-2xl font-semibold text-slate-900 dark:text-slate-50">Quotation Master</h2>
+                  <h2 className="text-2xl font-semibold text-slate-900 dark:text-slate-50">Customer Master</h2>
                   <span className="rounded-lg bg-brand-50 px-2.5 py-1 text-sm font-medium text-brand-700 dark:bg-brand-500/10 dark:text-brand-300">
                     {total.toLocaleString()} {query ? "matching" : ""} {total === 1 ? "Record" : "Records"}
                   </span>
@@ -175,7 +175,7 @@ export function QuotationMasterDataPage() {
                       type="search"
                       value={search}
                       onChange={(e) => setSearch(e.target.value)}
-                      placeholder="Search by ERP Quotation Name..."
+                      placeholder="Search by ERP Customer Name..."
                       className={`${FIELD_CLASS} w-80 pl-9`}
                     />
                   </div>
@@ -193,7 +193,7 @@ export function QuotationMasterDataPage() {
                   <thead>
                     <tr className="bg-slate-50 text-slate-600">
                       <th className="w-16 px-6 py-3 font-semibold">S.No</th>
-                      <SortHeader label="ERP Quotation Name" active={sort.key === "name"} dir={sort.dir} onClick={() => toggleSort("name")} />
+                      <SortHeader label="ERP Customer Name" active={sort.key === "name"} dir={sort.dir} onClick={() => toggleSort("name")} />
                       <SortHeader label="Branch" active={sort.key === "branch"} dir={sort.dir} onClick={() => toggleSort("branch")} />
                       <th className="px-4 py-3 font-semibold">Branch Address</th>
                       <th className="w-36 px-4 py-3 font-semibold">Status</th>
@@ -206,7 +206,7 @@ export function QuotationMasterDataPage() {
                     ) : rows.length === 0 ? (
                       <tr>
                         <td colSpan={6} className="py-16 text-center text-slate-500 dark:text-slate-400">
-                          {query ? "No records match this search." : "No quotation records for this template yet."}
+                          {query ? "No records match this search." : "No customer records for this template yet."}
                         </td>
                       </tr>
                     ) : (
@@ -351,7 +351,7 @@ function QuotationFormModal({
   async function submit(e: FormEvent) {
     e.preventDefault();
     if (!name.trim() || !branch.trim() || !address.trim()) {
-      setError("ERP Quotation Name, Quotation Branch and Quotation Address are required.");
+      setError("ERP Customer Name, Branch and Branch Address are required.");
       return;
     }
     setSaving(true);
@@ -366,14 +366,14 @@ function QuotationFormModal({
   }
 
   return (
-    <Modal open={open} onClose={onClose} title={editing ? "Edit quotation record" : "Add quotation record"} maxWidth="max-w-lg">
+    <Modal open={open} onClose={onClose} title={editing ? "Edit customer record" : "Add customer record"} maxWidth="max-w-lg">
       <form onSubmit={submit} className="space-y-4">
         {error && <Alert>{error}</Alert>}
-        <Input id="quo-name" label="ERP Quotation Name" value={name} onChange={(e) => setName(e.target.value)} disabled={editing} autoFocus={!editing} maxLength={255} />
-        <Input id="quo-branch" label="Quotation Branch" value={branch} onChange={(e) => setBranch(e.target.value)} disabled={editing} maxLength={255} />
+        <Input id="quo-name" label="ERP Customer Name" value={name} onChange={(e) => setName(e.target.value)} disabled={editing} autoFocus={!editing} maxLength={255} />
+        <Input id="quo-branch" label="Branch" value={branch} onChange={(e) => setBranch(e.target.value)} disabled={editing} maxLength={255} />
         {editing && <p className="-mt-2 text-xs text-slate-500 dark:text-slate-400">To change the name or branch, make this record Inactive and add a new one.</p>}
         <div className="flex flex-col gap-1.5">
-          <label htmlFor="quo-address" className="text-sm font-medium text-slate-700 dark:text-slate-300">Quotation Address</label>
+          <label htmlFor="quo-address" className="text-sm font-medium text-slate-700 dark:text-slate-300">Branch Address</label>
           <textarea
             id="quo-address"
             value={address}
