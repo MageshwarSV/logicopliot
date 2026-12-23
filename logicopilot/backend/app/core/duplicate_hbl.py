@@ -16,7 +16,9 @@ off their documents ("HBL No" - the same field the Jobs list shows as BL No):
    checksum check uses (Approve as a separate shipment / Delete / Hold). A held job is never sent
    to the ERP by Auto ERP. This catches the mails whose subject names no number at all.
 
-Only the HOUSE bill counts. A master bill (MAWB / MBL) is shared by many separate shipments.
+Only the HOUSE bill counts. A master bill (MAWB / MBL) is shared by many separate shipments: a
+labelled one is skipped, and an air master waybill (airline prefix + 8 digits with its check digit)
+is skipped wherever it appears when a house number is there too (see without_masters).
 Never across customers: two customers can quote the same carrier reference.
 """
 from __future__ import annotations
@@ -57,9 +59,27 @@ def usable(value: str | None) -> str | None:
     return None
 
 
+def is_master_awb(value: str | None) -> bool:
+    """An air MASTER waybill number: a 3-digit airline prefix + an 8-digit serial whose last digit is
+    the first seven digits mod 7 - the check digit every airline waybill carries ("217-10886573",
+    "160 13139033", "23271302475"). Sea master bills have no such shape, so only a label tells them."""
+    key = normalise_bl(value)
+    return len(key) == 11 and key.isdigit() and int(key[3:10]) % 7 == int(key[10])
+
+
+def without_masters(keys: set[str]) -> set[str]:
+    """`keys` without the air master waybill numbers, when a house number is left. Several houses travel
+    under one master (Flex consols, 23 Dec 2026: SEC138542364 and SEC138542369 under 217-10886573;
+    Vishay 4915213280 and 4915213281 under 828-57156470), so a shared master never makes them one
+    shipment. A shipment that has only a master (a direct AWB) is known by it, so masters alone are kept."""
+    houses = {k for k in keys if not is_master_awb(k)}
+    return houses if houses else set(keys)
+
+
 def subject_numbers(subject: str | None) -> set[str]:
     """Every number-like word in a subject that could be a house bill. A number right after a
-    master-bill label (MAWB / MBL / MB#) is left out."""
+    master-bill label (MAWB / MBL / MB#) is left out, and so is an unlabelled air master waybill
+    when the subject also names a house ("RE: PRE-ALERT // 217-10886573 // SEC138542369")."""
     text = " ".join((subject or "").split())
     out: set[str] = set()
     for m in _WORD.finditer(text):
@@ -68,11 +88,12 @@ def subject_numbers(subject: str | None) -> set[str]:
         key = usable(m.group())
         if key:
             out.add(key)
-    return out
+    return without_masters(out)
 
 
 def job_house_bills(db: Session, job_id: str) -> set[str]:
-    """The house bills this job read off its documents."""
+    """The house bills this job read off its documents. A master waybill some page gave as "HBL No"
+    (a freight certificate, a master AWB page) does not count when the job has a house number too."""
     from app.models.job import JobFieldValue
 
     rows = (db.query(JobFieldValue.label_name, JobFieldValue.corrected_value, JobFieldValue.extracted_value)
@@ -85,7 +106,7 @@ def job_house_bills(db: Session, job_id: str) -> set[str]:
         key = usable(corrected if corrected not in (None, "") else extracted)
         if key:
             out.add(key)
-    return out
+    return without_masters(out)
 
 
 def _jobs_with(db: Session, tenant_id: str, bills: set[str], *, exclude_job_id: str | None = None,
@@ -103,13 +124,19 @@ def _jobs_with(db: Session, tenant_id: str, bills: set[str], *, exclude_job_id: 
                  func.lower(JobFieldValue.label_name).like("%hbl%")))
     if exclude_job_id:
         q = q.filter(Job.id != exclude_job_id)
-    found: dict[str, set[str]] = {}
+    per_job: dict[str, set[str]] = {}
     for job_id, label, corrected, extracted in q.all():
         if _label_key(label) != HOUSE_BILL_KEY:
             continue
         key = usable(corrected if corrected not in (None, "") else extracted)
-        if key and key in bills:
-            found.setdefault(job_id, set()).add(key)
+        if key:
+            per_job.setdefault(job_id, set()).add(key)
+    # Each job by its own house bills - a master it also read is not what identifies it.
+    found: dict[str, set[str]] = {}
+    for job_id, keys in per_job.items():
+        shared = without_masters(keys) & bills
+        if shared:
+            found[job_id] = shared
     return found
 
 
