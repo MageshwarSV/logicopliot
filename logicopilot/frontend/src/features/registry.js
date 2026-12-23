@@ -12,6 +12,8 @@ export const superAdminFeatures = [
   { path: "/super-admin/tenants", navLabel: "Tenants", group: "Customers", order: 1.1 },
   // Customers' own administrators. Axiora's staff (Finance, Support) are Platform Settings > Platform Users.
   { path: "/super-admin/tenant-admins", navLabel: "Tenant Admins", group: "Customers", order: 1.2 },
+  // Cargora BI Snapshots (2026-12-23): a customer's report request -> built -> tested -> approved per customer.
+  { path: "/super-admin/bi-snapshots", navLabel: "BI Snapshot Library", group: "Customers", order: 1.3 },
 
   { path: "/super-admin/template-list", navLabel: "All Templates", group: "Templates", order: 2 },
   // Template Creation (2026-11-29, was the "Customer Onboarding" group with Steps 0-6): one item

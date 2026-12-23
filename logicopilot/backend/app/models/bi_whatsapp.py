@@ -11,6 +11,11 @@ BiRender       a picture made to send (Batch 1: the test picture; Batch 2: snaps
 BiSend         one picture to one group: queued -> sent -> delivered, or failed. `dedupe_key` is
                unique, so the same send can never be queued twice.
 BiSchedule     (Batch 2) a snapshot template sent to chosen groups daily / weekly / monthly.
+
+Cargora BI Snapshots (2026-12-23): a recipient can also be a PERSON (kind "person"): a number the
+Tenant Admin added, sent to from Cargora's official WhatsApp number (app/core/wa_cloud.py), with
+who confirmed the person agreed to receive it. BiLibraryItem is the SaaS Admin's Snapshot Library:
+a customer's request -> built (a code template) -> tested -> approved for chosen customers.
 """
 from datetime import datetime
 
@@ -29,6 +34,7 @@ class BiSettings(Base, TimestampMixin):
     daily_cap: Mapped[int] = mapped_column(Integer, nullable=False, default=50)
     max_groups: Mapped[int] = mapped_column(Integer, nullable=False, default=10)
     max_schedules: Mapped[int] = mapped_column(Integer, nullable=False, default=10)
+    max_people: Mapped[int] = mapped_column(Integer, nullable=False, default=20)
     templates: Mapped[list | None] = mapped_column(JSON, nullable=True)    # allowed template keys; None = all
 
 
@@ -60,6 +66,30 @@ class BiDestination(Base, UUIDPrimaryKeyMixin, TimestampMixin):
     ticked: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
     present: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True)  # still in the number's groups
     last_synced_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    # "group" (linked phone, WhatsApp Web) or "person" (official number; external_id = digits)
+    kind: Mapped[str] = mapped_column(String(10), nullable=False, default="group")
+    role: Mapped[str] = mapped_column(String(60), nullable=False, default="")
+    consent_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    consent_by_name: Mapped[str] = mapped_column(String(255), nullable=False, default="")
+
+
+class BiLibraryItem(Base, UUIDPrimaryKeyMixin, TimestampMixin):
+    """One snapshot in the SaaS Admin's library. status: requested -> draft -> testing -> approved,
+    or off. template_key names the code template (app/core/bi_snapshots.py TEMPLATES) once built;
+    tenant_ids are the customers it is approved for."""
+    __tablename__ = "bi_library"
+
+    template_key: Mapped[str | None] = mapped_column(String(40), nullable=True, unique=True)
+    name: Mapped[str] = mapped_column(String(120), nullable=False, default="")
+    description: Mapped[str] = mapped_column(Text, nullable=False, default="")
+    request: Mapped[str] = mapped_column(Text, nullable=False, default="")
+    requested_tenant_id: Mapped[str | None] = mapped_column(String(36), nullable=True)
+    status: Mapped[str] = mapped_column(String(12), nullable=False, default="requested")
+    tenant_ids: Mapped[list | None] = mapped_column(JSON, nullable=True)
+    notes: Mapped[str] = mapped_column(Text, nullable=False, default="")
+    created_by_name: Mapped[str] = mapped_column(String(255), nullable=False, default="")
+    approved_by_name: Mapped[str] = mapped_column(String(255), nullable=False, default="")
+    approved_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
 
 
 class BiRender(Base, UUIDPrimaryKeyMixin, TimestampMixin):

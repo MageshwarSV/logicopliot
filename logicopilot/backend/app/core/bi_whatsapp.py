@@ -292,13 +292,39 @@ def delete_session(db: Session, tenant_id: str) -> None:
 
 
 def history(db: Session, tenant_id: str, limit: int = 50) -> list[dict]:
-    names = {d.id: d.name for d in db.query(BiDestination).filter(BiDestination.tenant_id == tenant_id)}
+    """The latest sends, people and groups together. A person's status is Meta's latest receipt
+    (sent / delivered / read / failed)."""
+    from app.core import bi_library, bi_people
+    from app.models.bi_whatsapp import BiSchedule
+
+    dests = {d.id: d for d in db.query(BiDestination).filter(BiDestination.tenant_id == tenant_id)}
     rows = (db.query(BiSend).filter(BiSend.tenant_id == tenant_id).order_by(BiSend.created_at.desc())
             .limit(limit).all())
-    return [{"id": s.id, "group": names.get(s.destination_id, ""), "kind": s.kind, "status": s.status,
-             "render_id": s.render_id, "attempts": s.attempts,
-             "error": s.error, "caption": s.caption, "requested_by": s.requested_by_name,
-             "created_at": s.created_at, "sent_at": s.sent_at, "delivered_at": s.delivered_at} for s in rows]
+    rec = bi_people.receipts(db, [s.message_id for s in rows
+                                  if dests.get(s.destination_id) is not None
+                                  and dests[s.destination_id].kind == bi_people.PERSON])
+    sch_ids = {s.schedule_id for s in rows if s.schedule_id}
+    snaps = ({x.id: x.template for x in db.query(BiSchedule).filter(BiSchedule.id.in_(sch_ids))} if sch_ids else {})
+    out = []
+    for s in rows:
+        d = dests.get(s.destination_id)
+        person = d is not None and d.kind == bi_people.PERSON
+        r = rec.get(s.message_id) if person else None
+        status, error, read_at = s.status, s.error, None
+        if r:
+            status = r["status"] if r["status"] in ("sent", "delivered", "read", "failed") else status
+            error = r["error"] or error
+            read_at = r["at"] if r["status"] == "read" else None
+        tmpl = snaps.get(s.schedule_id or "")
+        out.append({"id": s.id, "group": d.name if d else "", "to": d.name if d else "",
+                    "to_kind": "person" if person else "group",
+                    "to_detail": bi_people.masked(d.external_id) if person else "",
+                    "snapshot": bi_library.item_name(db, tmpl) if tmpl else "",
+                    "kind": s.kind, "status": status, "render_id": s.render_id, "attempts": s.attempts,
+                    "error": error, "caption": s.caption, "requested_by": s.requested_by_name,
+                    "created_at": s.created_at, "sent_at": s.sent_at, "delivered_at": s.delivered_at,
+                    "status_at": r["at"] if r else None, "read_at": read_at})
+    return out
 
 
 # ================================================================== Batch 2: schedules
@@ -336,37 +362,60 @@ def run_schedule(db: Session, schedule_id: str, cycle_key: str, *, by: str = "")
         return msg
 
     if not allowed(db, sch.tenant_id):
-        return done("Not sent: WhatsApp reports are switched off for this customer.")
-    ch = channel_for(db, sch.tenant_id)
-    if ch is None or ch.status != "connected":
-        return done("Not sent: WhatsApp is not connected.")
-    if sch.template not in bi_snapshots.templates_for(settings_for(db, sch.tenant_id)):
-        return done("Not sent: this snapshot is not available for this customer.")
-    targets = _ticked_targets(db, sch.tenant_id, sch.destination_ids or [])
-    allow = test_groups()
-    if allow:
-        targets = [d for d in targets if d.external_id in allow]
-    if not targets:
-        return done("Not sent: none of its groups is ticked" + (" (test mode: only the test group)." if allow else "."))
+        return done("Not sent: BI Snapshots are switched off for this customer.")
+    from app.core import bi_library, bi_people
+
+    if sch.template not in bi_library.approved_keys(db, sch.tenant_id):
+        return done("Not sent: this snapshot is not approved for this customer.")
+    dests = (db.query(BiDestination).filter(BiDestination.tenant_id == sch.tenant_id,
+                                            BiDestination.id.in_(sch.destination_ids or [""]),
+                                            BiDestination.ticked.is_(True), BiDestination.present.is_(True)).all())
+    persons = [d for d in dests if d.kind == bi_people.PERSON]
+    groups = [d for d in dests if d.kind != bi_people.PERSON]
+    skipped = ""
+    if groups:
+        ch = channel_for(db, sch.tenant_id)
+        if ch is None or ch.status != "connected":
+            groups, skipped = [], " Groups skipped: WhatsApp is not linked."
+        else:
+            allow = test_groups()
+            if allow:
+                groups = [d for d in groups if d.external_id in allow]
+                if not groups:
+                    skipped = " Groups skipped (test mode: only the test group)."
+    if not persons and not groups:
+        return done("Not sent: no active person or group to send to." + skipped)
     cap = settings_for(db, sch.tenant_id).daily_cap or 50
-    if sent_today(db, sch.tenant_id) + len(targets) > cap:
+    if sent_today(db, sch.tenant_id) + len(persons) + len(groups) > cap:
         return done(f"Not sent: today's limit of {cap} WhatsApp messages would be passed.")
     tenant = db.get(Tenant, sch.tenant_id)
+    title = sch.title or bi_library.item_name(db, sch.template)
     run_day = bi_snapshots.local_now(sch.timezone).date()
     render, data, label = bi_snapshots.build(db, tenant_id=sch.tenant_id, tenant_name=tenant.name if tenant else "",
-                                             template=sch.template, title=sch.title or "BI Snapshot",
+                                             template=sch.template, title=title,
                                              frequency=sch.frequency, run_day=run_day, kind="snapshot")
     if render is None:
-        return done(f"Nothing to send: no jobs in the ERP for {label}.")
-    caption = f"{sch.title or 'BI Snapshot'} · {label}\n{render.meta.get('headline', '')}"
-    n = 0
-    for d in targets:
+        return done(f"Nothing to send: no data for {label}.")
+    caption = f"{title} · {label}\n{render.meta.get('headline', '')}"
+    n_g = n_p = failed = 0
+    for d in groups:
         s = queue_send(db, tenant_id=sch.tenant_id, render=render, dest=d, caption=caption, kind="snapshot",
                        dedupe_key=f"sched:{sch.id}:{cycle_key}:{d.id}", by=by or "Schedule")
         if s is not None:
             s.schedule_id = sch.id
-            n += 1
-    return done(f"Sent to {n} group(s) · {label}" if n else f"Already sent for this period · {label}")
+            n_g += 1
+    for d in persons:
+        s = bi_people.send_to_person(db, tenant_name=tenant.name if tenant else "", render=render, person=d,
+                                     title=title, kind="snapshot", dedupe_key=f"sched:{sch.id}:{cycle_key}:{d.id}",
+                                     by=by or "Schedule")
+        if s is not None:
+            s.schedule_id = sch.id
+            n_p += s.status != "failed"
+            failed += s.status == "failed"
+        db.commit()
+    parts = ([f"{n_p} people"] if n_p else []) + ([f"{n_g} group(s)"] if n_g else [])
+    msg = (f"Sent to {' and '.join(parts)} · {label}" if parts else f"Already sent for this period · {label}")
+    return done(msg + (f" · {failed} failed (see Sent log)" if failed else "") + skipped)
 
 
 def retry_failed(db: Session, s: BiSend) -> bool:

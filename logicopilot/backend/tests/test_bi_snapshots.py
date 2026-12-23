@@ -80,7 +80,21 @@ def _linked(client, db_session, groups=("Management", "Chennai Ops")):
     bi_whatsapp.handle_event(db_session, {"type": "connected", "tenant_id": t.id, "phone": "91"})
     bi_whatsapp.handle_event(db_session, {"type": "groups", "tenant_id": t.id, "groups": [
         {"id": f"{i}@g.us", "name": n, "participants": 3} for i, n in enumerate(groups, 1)]})
+    approve(db_session, t.id)
     return t
+
+
+def approve(db, tenant_id, key="erp_coverage"):
+    """The SaaS Admin approved this snapshot for the customer (Snapshot Library)."""
+    from app.models.bi_whatsapp import BiLibraryItem
+
+    it = db.query(BiLibraryItem).filter(BiLibraryItem.template_key == key).first()
+    if it is None:
+        it = BiLibraryItem(template_key=key, name="ERP coverage", status="approved", tenant_ids=[])
+        db.add(it)
+    it.status = "approved"
+    it.tenant_ids = [*(it.tenant_ids or []), tenant_id]
+    db.commit()
 
 
 def test_schedule_sends_only_to_its_ticked_groups_and_never_twice(client, db_session, env):

@@ -1,6 +1,6 @@
-/** WhatsApp BI Snapshots, Batch 2 - the customer's snapshot schedules (inside WhatsAppReportsPanel):
- *  which snapshot, to which ticked groups, daily / weekly / monthly at a time (India time), with
- *  Preview (builds the picture, sends nothing) and Send now. */
+/** Cargora BI Snapshots - the customer's schedules (inside BiSnapshotsPanel): which approved
+ *  snapshot, to which people, daily / weekly / monthly at a time (India time), with Preview (builds
+ *  the picture, sends nothing) and Send now. `groups` are the recipients that may be chosen. */
 import { useCallback, useEffect, useState } from "react";
 import axios from "axios";
 import { CalendarClock, Eye, Pencil, Plus, Send, Trash2 } from "lucide-react";
@@ -58,7 +58,7 @@ export function WhatsAppSchedules({ tenantId, groups, maxSchedules, onSent }: {
   }
 
   function openNew() {
-    setEdit({ id: null, form: { template: templates[0]?.key ?? "erp_coverage", title: "Daily BI Snapshot", frequency: "daily",
+    setEdit({ id: null, form: { template: templates[0]?.key ?? "erp_coverage", title: templates[0]?.name ?? "BI Snapshot", frequency: "daily",
       send_time: "09:00", weekday: 0, monthday: 1, destination_ids: ticked.map((g) => g.id), active: true } });
   }
 
@@ -89,7 +89,7 @@ export function WhatsAppSchedules({ tenantId, groups, maxSchedules, onSent }: {
         actions={<Button size="sm" onClick={openNew} disabled={!ticked.length || rows.length >= maxSchedules || !templates.length}>
           <Plus className="h-4 w-4" /> New schedule</Button>} />
       <p className="mb-3 text-xs text-slate-500">
-        {ticked.length ? `Up to ${maxSchedules} schedules. Pictures are built from your ERP and Cargora numbers.` : "Tick at least one group first."}
+        {!templates.length ? "No snapshot is approved for your company yet - ask Cargora." : ticked.length ? `Up to ${maxSchedules} schedules. Pictures are built from your ERP and Cargora numbers.` : "Add a person first (People tab)."}
       </p>
       {error && <p className="mb-3 rounded-xl bg-rose-50 px-4 py-2.5 text-sm text-rose-700">{error}</p>}
       {note && <p className="mb-3 rounded-xl bg-emerald-50 px-4 py-2.5 text-sm text-emerald-700">{note}</p>}
@@ -102,7 +102,7 @@ export function WhatsAppSchedules({ tenantId, groups, maxSchedules, onSent }: {
               <div className="min-w-0 text-sm">
                 <p className="font-semibold text-slate-900">{s.title || s.template_name}
                   {!s.active && <Pill tone="slate" className="ml-2">Paused</Pill>}</p>
-                <p className="text-xs text-slate-500">{s.template_name} · {when(s)} · to {s.groups.join(", ") || "no group"}</p>
+                <p className="text-xs text-slate-500">{s.template_name} · {when(s)} · to {s.groups.join(", ") || "nobody"}</p>
                 {s.last_result && <p className="mt-1 text-xs text-slate-600">Last: {s.last_result}{s.last_run_at ? ` (${formatDateTime(s.last_run_at)})` : ""}</p>}
               </div>
               <div className="flex flex-wrap gap-2">
@@ -159,7 +159,7 @@ export function WhatsAppSchedules({ tenantId, groups, maxSchedules, onSent }: {
               )}
             </div>
             <div>
-              <p className="text-sm font-medium text-slate-700">Send to (ticked groups)</p>
+              <p className="text-sm font-medium text-slate-700">Send to</p>
               <ul className="mt-1 max-h-48 divide-y divide-slate-100 overflow-y-auto rounded-xl border border-slate-200">
                 {ticked.map((g) => {
                   const on = f.destination_ids.includes(g.id);

@@ -13,7 +13,7 @@ import { TenantUsersModal } from "./TenantUsersModal";
 import { EditTenantModal } from "./EditTenantModal";
 import { AutoErpSettingsPanel } from "../../components/AutoErpSettingsPanel";
 import { PrintingSettingsPanel } from "../../components/PrintingSettingsPanel";
-import { WhatsAppReportsPanel } from "../../components/WhatsAppReportsPanel";
+import { BiSnapshotsPanel } from "../../components/BiSnapshotsPanel";
 import { ErpExtensionPanel } from "../../components/ErpExtensionPanel";
 import { TrackingSettingsPanel } from "../../modules/tracking/TrackingSettingsPanel";
 import { Container, MessageCircle, Puzzle } from "lucide-react";
@@ -130,7 +130,7 @@ function RowMenu({ tenant, busy, onEdit, onUsers, onIrn, onAutoErp, onPrinting, 
             </button>
             <button role="menuitem" className={item} onClick={act(onAutoErp)}><BoltIcon className="h-4 w-4 text-slate-400" /> Auto ERP settings</button>
             <button role="menuitem" className={item} onClick={act(onPrinting)}><PrinterIcon className="h-4 w-4 text-slate-400" /> Printing settings</button>
-            <button role="menuitem" className={item} onClick={act(onWhatsApp)}><MessageCircle className="h-4 w-4 text-slate-400" /> WhatsApp reports</button>
+            <button role="menuitem" className={item} onClick={act(onWhatsApp)}><MessageCircle className="h-4 w-4 text-slate-400" /> BI Snapshots</button>
             <button role="menuitem" className={item} onClick={act(onExtension)}><Puzzle className="h-4 w-4 text-slate-400" /> ERP extension</button>
             <button role="menuitem" className={item} onClick={act(onTracking)}><Container className="h-4 w-4 text-slate-400" /> Container tracking</button>
             <div className="my-1 border-t border-slate-100 dark:border-slate-800" />
@@ -562,8 +562,8 @@ export function TenantsPage() {
       </Modal>
 
       <Modal open={waTenant !== null} onClose={() => setWaTenant(null)}
-        title={`WhatsApp reports${waTenant ? ` · ${waTenant.name}` : ""}`} maxWidth="max-w-4xl">
-        {waTenant && <WhatsAppReportsPanel tenantId={waTenant.id} canAllow />}
+        title={`BI Snapshots${waTenant ? ` · ${waTenant.name}` : ""}`} maxWidth="max-w-4xl">
+        {waTenant && <BiSnapshotsPanel tenantId={waTenant.id} canAllow />}
       </Modal>
 
       <Modal open={extTenant !== null} onClose={() => setExtTenant(null)}
