@@ -15,6 +15,8 @@ Tenant Admin (own customer) / SaaS Admin (any, ?tenant_id=):
   PUT|DELETE /bi/whatsapp/schedules/{id}
   POST /bi/whatsapp/schedules/{id}/preview    build the picture now, send nothing -> render id
   POST /bi/whatsapp/schedules/{id}/send-now   build and send it now to its groups
+  POST /bi/whatsapp/templates/{key}/preview   one approved snapshot built now, nothing sent
+  POST /bi/whatsapp/templates/{key}/send-now  one approved snapshot now, to chosen people (+ a new number)
   GET  /bi/whatsapp/renders/{id}        a picture (preview / sent), for the customer's own screens
   GET|POST /bi/whatsapp/people, PUT|DELETE /people/{id}, POST /people/{id}/send-test
                                         people who get snapshots from the official number (2026-12-23)
@@ -230,11 +232,79 @@ def history(tenant_id: str | None = None, db: Session = Depends(get_db),
 def list_templates(tenant_id: str | None = None, db: Session = Depends(get_db),
                    scope: TenantScope = Depends(get_tenant_scope), _u: User = Depends(_admin)) -> list[dict]:
     """The snapshots approved for this customer (Snapshot Library), with their library name."""
+    from app.core.bi_snapshots import TEMPLATES
+
     t = _tenant(db, scope, tenant_id)
     items = {i.template_key: i for i in db.query(BiLibraryItem).filter(BiLibraryItem.template_key.isnot(None))}
     return [{"key": k, "name": items[k].name if k in items else k,
-             "description": items[k].description if k in items else "", "allowed": True}
+             "description": (items[k].description if k in items else "") or TEMPLATES[k].get("description", ""),
+             "allowed": True}
             for k in bi_library.approved_keys(db, t.id)]
+
+
+class TemplateNowIn(BaseModel):
+    tenant_id: str | None = None
+    person_ids: list[str] = Field(default_factory=list)
+    new_person: PersonIn | None = None   # a new number, saved as a person first (agreement required)
+
+
+def _approved(db: Session, scope: TenantScope, tenant_id: str | None, key: str) -> Tenant:
+    t = _tenant(db, scope, tenant_id)
+    _need_allowed(db, t)
+    if key not in bi_library.approved_keys(db, t.id):
+        raise HTTPException(status_code=404, detail="This snapshot is not approved for your company.")
+    return t
+
+
+@router.post("/templates/{key}/preview")
+def preview_template(key: str, body: TemplateNowIn, db: Session = Depends(get_db),
+                     scope: TenantScope = Depends(get_tenant_scope), _u: User = Depends(_admin)) -> dict:
+    """Build this snapshot now from today's data - nothing is sent."""
+    t = _approved(db, scope, body.tenant_id, key)
+    r, _d, label = _build_now(db, t, key, bi_library.item_name(db, key), "preview")
+    db.commit()
+    if r is None:
+        return {"render_id": None, "label": label, "message": f"No data for {label} - nothing would be sent."}
+    return {"render_id": r.id, "label": label, "headline": (r.meta or {}).get("headline", "")}
+
+
+@router.post("/templates/{key}/send-now")
+def send_template_now(key: str, body: TemplateNowIn, db: Session = Depends(get_db),
+                      scope: TenantScope = Depends(get_tenant_scope), user: User = Depends(_admin)) -> dict:
+    """This snapshot, built once now, to the chosen people - and to a new number, which is saved as a
+    person first (the same agreement rule as Add person). Outside any schedule; the Sent log keeps it."""
+    t = _approved(db, scope, body.tenant_id, key)
+    by = user.full_name or user.email
+    chosen = [_own_person(db, scope, pid) for pid in dict.fromkeys(body.person_ids)]
+    chosen = [p for p in chosen if p.tenant_id == t.id]
+    if body.new_person is not None:
+        try:
+            chosen.append(bi_people.save_person(
+                db, t.id, person=None, name=body.new_person.name, role=body.new_person.role,
+                phone=body.new_person.phone, agreed=body.new_person.agreed, active=True, by=by,
+                max_people=(bw.settings_for(db, t.id).max_people or 20)))
+        except bi_people.PersonError as exc:
+            raise HTTPException(status_code=422, detail=str(exc)) from exc
+    if not chosen:
+        raise HTTPException(status_code=422, detail="Choose at least one person.")
+    cap = bw.settings_for(db, t.id).daily_cap or 50
+    if bw.sent_today(db, t.id) + len(chosen) > cap:
+        raise HTTPException(status_code=409, detail=f"Today's limit of {cap} WhatsApp messages would be passed.")
+    title = bi_library.item_name(db, key)
+    r, _d, label = _build_now(db, t, key, title, "snapshot")
+    if r is None:
+        db.commit()
+        raise HTTPException(status_code=409, detail=f"No data for {label} - nothing to send.")
+    sent, failed = [], []
+    for p in chosen:
+        snd = bi_people.send_to_person(db, tenant_name=t.name, render=r, person=p, title=title, kind="snapshot",
+                                       dedupe_key=f"now:{r.id}:{p.id}", by=by)
+        if snd is not None and snd.status != "failed":
+            sent.append(p.name)
+        else:
+            failed.append({"name": p.name, "error": snd.error if snd else "already sent"})
+    db.commit()
+    return {"label": label, "sent": sent, "failed": failed}
 
 
 def _schedule_out(db: Session, sch: BiSchedule) -> dict:
@@ -385,6 +455,9 @@ class PersonIn(BaseModel):
     phone: str = Field(min_length=6, max_length=40)
     agreed: bool = False
     active: bool = True
+
+
+TemplateNowIn.model_rebuild()   # it names PersonIn, defined just above
 
 
 def _people_out(db: Session, tenant_id: str) -> list[dict]:

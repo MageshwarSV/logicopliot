@@ -7,11 +7,11 @@
  *  number; each person must have agreed to receive them. */
 import { useCallback, useEffect, useState } from "react";
 import axios from "axios";
-import { BarChart3, Eye, MessageCircle, Pencil, Send, Trash2, UserPlus, Users } from "lucide-react";
+import { BarChart3, Building2, Clock, Eye, MessageCircle, Pencil, Send, Trash2, UserPlus, Users } from "lucide-react";
 import * as api from "../api/biWhatsapp";
 import type { Person, PersonInput, WaGroup, WaSend, WaSettings, WaTemplate } from "../api/biWhatsapp";
 import { Button } from "./ui/Button";
-import { Card } from "./ui/Card";
+import { Card, StatCard } from "./ui/Card";
 import { EmptyState } from "./ui/EmptyState";
 import { Modal } from "./ui/Modal";
 import { SectionHeading } from "./ui/SectionHeading";
@@ -31,6 +31,16 @@ function errText(e: unknown) {
 
 const EMPTY_PERSON: PersonInput = { name: "", role: "", phone: "", agreed: false, active: true };
 
+// Each snapshot's own icon and logo colour on the "Your snapshots" cards.
+const LOOK: Record<string, { icon: typeof BarChart3; wash: string }> = {
+  erp_coverage: { icon: BarChart3, wash: "bg-brand-50 text-brand-600" },
+  job_status: { icon: Clock, wash: "bg-accent-50 text-accent-600" },
+  branch_scorecard: { icon: Building2, wash: "bg-cyan-50 text-cyan-600" },
+};
+const lookOf = (key: string) => LOOK[key] ?? LOOK.erp_coverage;
+
+type SendNow = { tpl: WaTemplate; ids: string[]; addNew: boolean; person: PersonInput };
+
 export function BiSnapshotsPanel({ tenantId, canAllow }: { tenantId?: string; canAllow: boolean }) {
   const [s, setS] = useState<WaSettings | null>(null);
   const [tab, setTab] = useState("snapshots");
@@ -42,6 +52,7 @@ export function BiSnapshotsPanel({ tenantId, canAllow }: { tenantId?: string; ca
   const [busy, setBusy] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [note, setNote] = useState<string | null>(null);
+  const [sendNow, setSendNow] = useState<SendNow | null>(null);
 
   const load = useCallback(async () => {
     try {
@@ -68,6 +79,28 @@ export function BiSnapshotsPanel({ tenantId, canAllow }: { tenantId?: string; ca
     if (!edit) return;
     const ok = await act("person", () => (edit.id ? api.editPerson(edit.id, edit.form) : api.addPerson(edit.form, tenantId)), "Saved.");
     if (ok) setEdit(null);
+  }
+
+  async function doPreview(tpl: WaTemplate) {
+    setBusy(`pv-${tpl.key}`); setError(null); setNote(null);
+    try {
+      const r = await api.previewTemplate(tpl.key, tenantId);
+      if (!r.render_id) { setNote(r.message ?? "Nothing to show."); return; }
+      setPreview({ url: await api.renderUrl(r.render_id), label: `${tpl.name} · ${r.label}` });
+    } catch (e) { setError(errText(e)); } finally { setBusy(null); }
+  }
+
+  async function doSendNow() {
+    if (!sendNow) return;
+    const { tpl, ids, addNew, person } = sendNow;
+    setBusy("send-now"); setError(null); setNote(null);
+    try {
+      const r = await api.sendTemplateNow(tpl.key, ids, addNew ? person : null, tenantId);
+      setSendNow(null);
+      setNote(`${tpl.name} sent to ${r.sent.join(", ") || "nobody"}.`
+        + (r.failed.length ? ` Not sent: ${r.failed.map((x) => `${x.name} (${x.error})`).join(", ")}.` : ""));
+      await load();
+    } catch (e) { setError(errText(e)); } finally { setBusy(null); }
   }
 
   if (!s) return <Card className="p-6 text-sm text-slate-500">{error ?? "Loading…"}</Card>;
@@ -120,21 +153,40 @@ export function BiSnapshotsPanel({ tenantId, canAllow }: { tenantId?: string; ca
           </div>
 
           {tab === "snapshots" && (
-            <Card className="p-5">
-              <SectionHeading icon={<BarChart3 className="h-5 w-5" />} title="Your snapshots" />
+            <div className="space-y-4">
+              <div className="grid gap-4 sm:grid-cols-3">
+                <StatCard tinted tone="brand" label="Snapshots" value={templates.length} icon={<BarChart3 className="h-5 w-5" />} valueCaption="approved for you" />
+                <StatCard tinted tone="cyan" label="People" value={people.filter((p) => p.active).length} icon={<Users className="h-5 w-5" />} valueCaption={`of ${s.max_people} allowed`} />
+                <StatCard tinted tone="accent" label="Messages today" value={s.sent_today} icon={<MessageCircle className="h-5 w-5" />} valueCaption={`of ${s.daily_cap} a day`} />
+              </div>
               {templates.length === 0 ? (
-                <p className="py-4 text-sm text-slate-500">No snapshot is approved for your company yet. Tell Cargora which report you need - we build it, test it with your numbers and switch it on here.</p>
+                <Card><EmptyState icon={<BarChart3 className="h-6 w-6" />} title="No snapshot yet"
+                  text="Tell Cargora which report you need - we build it, test it with your numbers and switch it on here." /></Card>
               ) : (
-                <ul className="divide-y divide-slate-100">
-                  {templates.map((t) => (
-                    <li key={t.key} className="py-3 text-sm">
-                      <p className="font-semibold text-slate-900">{t.name}</p>
-                      {t.description && <p className="text-xs text-slate-500">{t.description}</p>}
-                    </li>
-                  ))}
-                </ul>
+                <div className="grid gap-4 lg:grid-cols-2">
+                  {templates.map((t) => {
+                    const { icon: Icon, wash } = lookOf(t.key);
+                    return (
+                      <Card key={t.key} className="flex flex-col p-5">
+                        <div className="flex items-start gap-4">
+                          <span className={`flex h-12 w-12 shrink-0 items-center justify-center rounded-2xl ${wash}`}><Icon className="h-6 w-6" /></span>
+                          <div className="min-w-0">
+                            <p className="text-base font-semibold text-ink">{t.name}</p>
+                            {t.description && <p className="mt-1 text-sm text-slate-500">{t.description}</p>}
+                          </div>
+                        </div>
+                        <div className="mt-5 flex flex-wrap justify-end gap-2 border-t border-slate-100 pt-4">
+                          <Button variant="secondary" size="sm" isLoading={busy === `pv-${t.key}`} onClick={() => void doPreview(t)}>
+                            <Eye className="h-4 w-4" /> Preview</Button>
+                          <Button size="sm" onClick={() => { setError(null); setNote(null); setSendNow({ tpl: t, ids: [], addNew: people.length === 0, person: { ...EMPTY_PERSON } }); }}>
+                            <Send className="h-4 w-4" /> Send now</Button>
+                        </div>
+                      </Card>
+                    );
+                  })}
+                </div>
               )}
-            </Card>
+            </div>
           )}
 
           {tab === "people" && (
@@ -236,6 +288,80 @@ export function BiSnapshotsPanel({ tenantId, canAllow }: { tenantId?: string; ca
             </div>
           </div>
         )}
+      </Modal>
+
+      <Modal open={!!sendNow} onClose={() => setSendNow(null)} title={sendNow ? `Send ${sendNow.tpl.name} now` : ""} maxWidth="max-w-md">
+        {sendNow && (() => {
+          const sn = sendNow;
+          const np = sn.person;
+          const setNp = (patch: Partial<PersonInput>) => setSendNow({ ...sn, person: { ...np, ...patch } });
+          const active = people.filter((p) => p.active);
+          const count = sn.ids.length + (sn.addNew ? 1 : 0);
+          const newOk = !sn.addNew || (np.name.trim() && np.phone.trim() && np.agreed);
+          return (
+            <div className="space-y-4">
+              <p className="text-sm text-slate-600">Built now with today's numbers and sent from Cargora's official WhatsApp number.</p>
+              {active.length > 0 && (
+                <div>
+                  <div className="mb-1 flex items-center justify-between">
+                    <p className="text-sm font-medium text-slate-700">Your people</p>
+                    <button type="button" className="text-xs font-medium text-brand-600 hover:text-brand-700"
+                      onClick={() => setSendNow({ ...sn, ids: sn.ids.length === active.length ? [] : active.map((p) => p.id) })}>
+                      {sn.ids.length === active.length ? "Clear" : "Choose all"}</button>
+                  </div>
+                  <ul className="max-h-56 divide-y divide-slate-100 overflow-y-auto rounded-xl border border-slate-200">
+                    {active.map((p) => {
+                      const on = sn.ids.includes(p.id);
+                      return (
+                        <li key={p.id}>
+                          <label className="flex cursor-pointer items-center gap-3 px-3 py-2.5 text-sm hover:bg-brand-50/50">
+                            <input type="checkbox" checked={on} className="h-4 w-4 accent-brand-600"
+                              onChange={() => setSendNow({ ...sn, ids: on ? sn.ids.filter((x) => x !== p.id) : [...sn.ids, p.id] })} />
+                            <span className="min-w-0 flex-1 truncate font-medium text-slate-900">{p.name}{p.role && <span className="font-normal text-slate-500"> · {p.role}</span>}</span>
+                            <span className="text-xs text-slate-500">{p.phone_masked}</span>
+                          </label>
+                        </li>
+                      );
+                    })}
+                  </ul>
+                </div>
+              )}
+              <div className="rounded-xl border border-slate-200">
+                <div className="flex items-center justify-between gap-3 px-3 py-2.5">
+                  <span className="flex items-center gap-2 text-sm font-medium text-slate-700"><UserPlus className="h-4 w-4 text-brand-600" /> Send to a new number</span>
+                  <Toggle checked={sn.addNew} label="New number" disabled={people.length >= s.max_people}
+                    onChange={() => setSendNow({ ...sn, addNew: !sn.addNew })} />
+                </div>
+                {people.length >= s.max_people && <p className="px-3 pb-2.5 text-xs text-slate-500">People list is full ({s.max_people}). Remove someone first.</p>}
+                {sn.addNew && (
+                  <div className="space-y-3 border-t border-slate-100 p-3">
+                    <div className="grid gap-3 sm:grid-cols-2">
+                      <label className="block text-sm font-medium text-slate-700">Name
+                        <input className={`${field} mt-1`} value={np.name} maxLength={255} onChange={(e) => setNp({ name: e.target.value })} />
+                      </label>
+                      <label className="block text-sm font-medium text-slate-700">Role
+                        <input className={`${field} mt-1`} value={np.role} maxLength={60} placeholder="MD, Branch Manager…" onChange={(e) => setNp({ role: e.target.value })} />
+                      </label>
+                    </div>
+                    <label className="block text-sm font-medium text-slate-700">WhatsApp number
+                      <input className={`${field} mt-1`} value={np.phone} maxLength={40} placeholder="+91 98765 43210" onChange={(e) => setNp({ phone: e.target.value })} />
+                    </label>
+                    <div className="flex items-start justify-between gap-3 rounded-xl bg-slate-50 p-3">
+                      <span className="text-sm text-slate-700">This person agreed to receive Cargora BI Snapshots on WhatsApp</span>
+                      <Toggle checked={np.agreed} label="Agreed" onChange={() => setNp({ agreed: !np.agreed })} />
+                    </div>
+                    <p className="text-xs text-slate-500">They are added to People, so you can put them in a schedule later.</p>
+                  </div>
+                )}
+              </div>
+              <div className="flex justify-end gap-2 pt-1">
+                <Button variant="secondary" onClick={() => setSendNow(null)}>Cancel</Button>
+                <Button isLoading={busy === "send-now"} disabled={!count || !newOk} onClick={() => void doSendNow()}>
+                  <Send className="h-4 w-4" /> {count ? `Send to ${count}` : "Send"}</Button>
+              </div>
+            </div>
+          );
+        })()}
       </Modal>
 
       <Modal open={!!preview} onClose={() => setPreview(null)} title={preview?.label ?? ""} maxWidth="max-w-3xl">

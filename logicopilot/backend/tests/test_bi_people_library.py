@@ -183,3 +183,33 @@ def test_picture_is_always_whatsapp_full_screen(tmp_path):
         assert img.size == (1080, 1920)
         # nothing cut off: the red card reaches the last row when it was taller, and is all there
         assert img.getpixel((540, 5)) == (200, 0, 0)
+
+
+def test_send_now_from_your_snapshots_to_chosen_people_and_a_new_number(client, db_session, env):
+    t = _customer(client, db_session)   # max_people 2
+    _approve_for(client, t)
+    _tenant_admin(client, db_session, t)
+    url = "/api/v1/bi/whatsapp/templates/erp_coverage"
+    [tpl] = client.get("/api/v1/bi/whatsapp/templates").json()
+    assert tpl["description"]                            # the built template's text when the library's is blank
+    a = client.post("/api/v1/bi/whatsapp/people", json={"name": "Ravi", "phone": "9876543210", "agreed": True}).json()
+    # preview builds, sends nothing
+    pv = client.post(f"{url}/preview", json={}).json()
+    assert pv["render_id"] and not env
+    # nobody chosen / a new number without agreement
+    assert client.post(f"{url}/send-now", json={}).status_code == 422
+    bad = client.post(f"{url}/send-now", json={"new_person": {"name": "New", "phone": "9876542222", "agreed": False}})
+    assert bad.status_code == 422 and "agreed" in bad.json()["detail"]
+    # Ravi + a new number: the new one is saved as a person, both get it once
+    r = client.post(f"{url}/send-now", json={"person_ids": [a["id"]],
+                                             "new_person": {"name": "Meena", "role": "GM", "phone": "9876542222", "agreed": True}})
+    assert r.status_code == 200, r.text
+    assert sorted(r.json()["sent"]) == ["Meena", "Ravi"] and r.json()["failed"] == []
+    assert sorted(x.to for x in env) == ["919876542222", "919876543210"]
+    assert sorted(p["name"] for p in client.get("/api/v1/bi/whatsapp/people").json()) == ["Meena", "Ravi"]
+    # the people limit still holds for a new number
+    full = client.post(f"{url}/send-now", json={"new_person": {"name": "Third", "phone": "9876543333", "agreed": True}})
+    assert full.status_code == 422 and "At most 2" in full.json()["detail"]
+    # a snapshot not approved for this company
+    assert client.post("/api/v1/bi/whatsapp/templates/job_status/send-now",
+                       json={"person_ids": [a["id"]]}).status_code == 404
