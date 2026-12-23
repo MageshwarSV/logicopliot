@@ -45,10 +45,10 @@ def test_switch_is_off_by_default_and_cannot_be_set_on(client, db_session):
     make_user(db_session, role=SUPER_ADMIN, email="sa-pm@example.com", full_name="Cargora")
     login(client, "sa-pm@example.com")
     body = client.get(f"/api/v1/product-master/switches?tenant_id={tenant.id}").json()
-    assert body["settable_modes"] == ["off", "shadow"]
+    assert body["settable_modes"] == ["off", "shadow", "on"]
     assert [(s["name"], s["mode"]) for s in body["switches"]] == [("4S - Sea Import", "off")]
 
-    r = client.put("/api/v1/product-master/switches", json={"tenant_id": tenant.id, "group_id": g.id, "mode": "on"})
+    r = client.put("/api/v1/product-master/switches", json={"tenant_id": tenant.id, "group_id": g.id, "mode": "maybe"})
     assert r.status_code == 400
     assert pm.mode_for(db_session, tenant.id, g.id) == "off"
     # Another company's Shipment Type: not found.

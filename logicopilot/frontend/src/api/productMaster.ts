@@ -522,3 +522,46 @@ export async function listJobChecks(tenantId: string) {
 export async function getJobCheck(id: string) {
   return (await apiClient.get<JobCheck>(`${BASE}/lookup/checks/${id}`)).data;
 }
+
+// ---------------------------------------------------------------- CTH phase 2: the switch and the Shadow results (Super Admin)
+
+export type SwitchMode = "off" | "shadow" | "on";
+export interface SwitchRow {
+  group_id: string;
+  name: string;
+  mode: SwitchMode;
+  changed_by_name: string;
+  changed_at: string | null;
+}
+export async function listSwitches(tenantId: string) {
+  return (await apiClient.get<{ switches: SwitchRow[]; settable_modes: SwitchMode[] }>(`${BASE}/switches`, { params: { tenant_id: tenantId } })).data;
+}
+export async function setSwitch(tenantId: string, groupId: string, mode: SwitchMode) {
+  return (await apiClient.put<{ group_id: string; mode: SwitchMode }>(`${BASE}/switches`, { tenant_id: tenantId, group_id: groupId, mode })).data;
+}
+
+export type ShadowOutcome = "same" | "different" | "dump_only" | "master_only" | "candidates_differ" | "neither";
+export interface ShadowGroup {
+  group_id: string;
+  jobs: number;
+  lines: number;
+  outcomes: Partial<Record<ShadowOutcome, number>>;
+  last_at: string | null;
+}
+export interface ShadowLine {
+  job_id: string;
+  job: string;
+  field: string;
+  line: string;
+  part: string;
+  description: string;
+  dump_cth: string;
+  master_cth: string;
+  outcome: ShadowOutcome;
+  at: string | null;
+}
+export async function shadowResults(tenantId: string, days: number, groupId?: string) {
+  return (await apiClient.get<{ days: number; groups: ShadowGroup[]; lines?: ShadowLine[] }>(`${BASE}/shadow`, {
+    params: { tenant_id: tenantId, days, ...(groupId ? { group_id: groupId } : {}) },
+  })).data;
+}

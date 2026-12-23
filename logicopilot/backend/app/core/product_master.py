@@ -1,7 +1,7 @@
 """Product Master - shared helpers (phase 1: foundation). See app/models/product_master.py.
 
-Nothing in the job path imports this module yet. Until the switch phase is built, a Shipment Type can
-only be Off or Shadow: `set_mode` refuses On, so no job can be routed to the Product Master by mistake.
+The job path reads the switch through app/core/product_switch.py: Off (the dump), Shadow (the dump, with
+the Product Master's answer recorded beside it) or On (the Product Master first, the dump behind it).
 """
 from __future__ import annotations
 
@@ -13,11 +13,11 @@ from sqlalchemy.orm import Session
 # matched by the Product Master on the same key (read only; material_master is not changed).
 from app.core.material_master import _norm, clean_code
 from app.models.product_master import (
-    DUTY_PARTS, MODE_OFF, MODE_SHADOW, DutyType, ProductMasterChange, ProductMasterSwitch,
+    DUTY_PARTS, MODE_OFF, MODE_ON, MODE_SHADOW, DutyType, ProductMasterChange, ProductMasterSwitch,
 )
 
-# Modes that may be set today. "on" joins this list in the switch phase (phase 8), with Mageshwar.
-SETTABLE_MODES = (MODE_OFF, MODE_SHADOW)
+# Modes that may be set (phase 2 of the CTH move, 2026-12-23: On added).
+SETTABLE_MODES = (MODE_OFF, MODE_SHADOW, MODE_ON)
 
 # The first duty types (decided 2026-12-13). More are added as rows - never as code.
 # Parts follow what a Bill of Entry item carries for that duty (Live IMPEX columns as the example).

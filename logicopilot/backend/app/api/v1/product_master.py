@@ -20,7 +20,8 @@ from app.core import product_output as po
 from app.core import product_shadow as ps
 from app.core.deps import get_db, require_role
 from app.models.product_master import (
-    DutyNotification, DutyType, Product, ProductImport, ProductLookupCheck, ProductMasterChange, ProductMasterSwitch)
+    DutyNotification, DutyType, Product, ProductImport, ProductLookupCheck, ProductMasterChange, ProductMasterSwitch,
+    ProductShadowLine)
 from app.models.template_group import TemplateGroup
 from app.models.user import SUPER_ADMIN, User
 
@@ -317,6 +318,48 @@ def set_switch(body: SwitchIn, db: Session = Depends(get_db), user: User = Depen
         raise HTTPException(status_code=400, detail=str(exc))
     db.commit()
     return {"group_id": row.group_id, "mode": row.mode}
+
+
+@router.get("/shadow")
+def shadow_results(tenant_id: str, days: int = Query(7, ge=1, le=90), group_id: str | None = None,
+                   db: Session = Depends(get_db), user: User = Depends(require_role(SUPER_ADMIN))):
+    """Live Shadow / On evidence (product_shadow_lines) of the last `days` days: per Shipment Type the jobs,
+    lines and outcomes; with group_id also the newest lines where the two lists disagree (up to 50)."""
+    from datetime import datetime, timedelta, timezone
+
+    from sqlalchemy import func
+
+    since = datetime.now(timezone.utc) - timedelta(days=days)
+    q = (db.query(ProductShadowLine.group_id, ProductShadowLine.outcome, func.count(ProductShadowLine.id),
+                  func.count(func.distinct(ProductShadowLine.job_id)), func.max(ProductShadowLine.updated_at))
+         .filter(ProductShadowLine.tenant_id == tenant_id, ProductShadowLine.updated_at >= since))
+    if group_id:
+        q = q.filter(ProductShadowLine.group_id == group_id)
+    groups: dict[str, dict] = {}
+    for gid, outcome, cnt, _jobs, last in q.group_by(ProductShadowLine.group_id, ProductShadowLine.outcome).all():
+        g = groups.setdefault(gid, {"group_id": gid, "jobs": 0, "lines": 0, "outcomes": {}, "last_at": None})
+        g["lines"] += cnt
+        g["outcomes"][outcome] = cnt
+        if last and (g["last_at"] is None or str(last) > g["last_at"]):
+            g["last_at"] = last.isoformat() if hasattr(last, "isoformat") else str(last)
+    jobs = (db.query(ProductShadowLine.group_id, func.count(func.distinct(ProductShadowLine.job_id)))
+            .filter(ProductShadowLine.tenant_id == tenant_id, ProductShadowLine.updated_at >= since)
+            .group_by(ProductShadowLine.group_id).all())
+    for gid, cnt in jobs:
+        if gid in groups:
+            groups[gid]["jobs"] = cnt
+    out: dict = {"days": days, "groups": list(groups.values())}
+    if group_id:
+        rows = (db.query(ProductShadowLine)
+                .filter(ProductShadowLine.tenant_id == tenant_id, ProductShadowLine.group_id == group_id,
+                        ProductShadowLine.updated_at >= since,
+                        ProductShadowLine.outcome.notin_(("same", "neither")))
+                .order_by(ProductShadowLine.updated_at.desc()).limit(50).all())
+        out["lines"] = [{"job_id": r.job_id, "job": r.job_reference, "field": r.field_label, "line": r.line_key,
+                         "part": r.part, "description": r.description, "dump_cth": r.dump_cth,
+                         "master_cth": r.master_cth, "outcome": r.outcome,
+                         "at": r.updated_at.isoformat() if r.updated_at else None} for r in rows]
+    return out
 
 
 # ---------------------------------------------------------------- phase 3: loading products in
