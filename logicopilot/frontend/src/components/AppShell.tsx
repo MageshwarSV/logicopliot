@@ -512,7 +512,8 @@ export function AppShell({
 
           {/* Tenant Admin: Executive Dashboard, then Productivity & Growth and Live Job Monitoring
               (2026-12-23). A Manager has no Dashboard: Productivity & Growth is its first item. */}
-          {(user?.role === "tenant_admin" || user?.role === "manager") && !tenantJobsWorkspace && (
+          {/* Tenant Admin: folded into the Executive Dashboard (2026-12-23) - the page stays for Managers. */}
+          {user?.role === "manager" && !tenantJobsWorkspace && (
             <Link to="/tenant-admin/coverage" className={navClass("/tenant-admin/coverage")}>
               <ChartBarIcon className="h-4 w-4 shrink-0" />
               Productivity &amp; Growth
