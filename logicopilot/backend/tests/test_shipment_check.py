@@ -160,3 +160,44 @@ def test_a_possible_miss_needs_a_shipment_word_and_is_flagged_once(db_session, s
     res = _check(db_session, src, connect=lambda s: FakeIMAP(mails), connect_dest=lambda b: FakeIMAP({}))
     assert res["possible_misses"] == 1
     assert {r.uid: r.flag for r in db_session.query(MailIntakeLog)} == {1: sc.FLAG_NEW, 2: "", 3: ""}
+
+
+def test_an_unlabelled_master_waybill_is_not_the_shipment_when_a_house_is_named():
+    # 23 Dec 2026, kamatchi@: the second Flex house under one master was held because the first house's mail
+    # had named the same master, with no MAWB label in front of it.
+    assert sc.numbers("RE: PRE-ALERT // SIN TO MAA // 217-10886573 // SEC138542369") == {"SEC138542369"}
+    assert sc.numbers("RE: <FLEX> PRE-ALERT DOC.  M: 160-13139033  H: TPEA2673607    CNEE/FLEXTRONICS TECH") \
+        == {"TPEA2673607"}
+    assert sc.numbers("RE: Consol Agent Pack - 23271302475 / PENAA000746 ETD (2026-12-23   09:05) / "
+                      "ETA (2026-12-25 10:45) / From MYPEN / To INMAA") == {"PENAA000746"}
+    # a direct shipment is known only by its master: kept
+    assert sc.numbers("PRE ALERT AWB 176-68972735") == {"17668972735"}
+    # an 11-digit number without the airline check digit is not a master
+    assert sc.numbers("PRE ALERT 21710886574 / SEC138542369") == {"21710886574", "SEC138542369"}
+
+
+def test_a_second_house_under_the_same_master_goes_through(db_session, setup):
+    t, _, src = setup
+    db_session.add(MailIntakeLog(tenant_id=t.id, source_id=src.id, message_id="<house1@x>", sender="x@flex.com",
+                                 subject="PRE-ALERT // SIN TO MAA // 217-10886573 // SEC138542364 NOKIA",
+                                 decision="forwarded", created_at=datetime.now(timezone.utc)))
+    db_session.commit()
+    # the first house's job also read the master as an "HBL No" (a freight certificate page)
+    g = TemplateGroup(tenant_id=t.id, name="Air Import", status="approved", mode="Air Import")
+    db_session.add(g)
+    db_session.commit()
+    j = Job(tenant_id=t.id, group_id=g.id, reference="MAA/AI/39139", status="completed")
+    db_session.add(j)
+    db_session.commit()
+    for v in ("SEC138542364", "217-10886573"):
+        db_session.add(JobFieldValue(tenant_id=t.id, job_id=j.id, label_name="HBL No", extracted_value=v))
+    db_session.commit()
+    _on(db_session, src)
+    dest = FakeIMAP({})
+    house2 = ("x@flex.com", "PRE-ALERT // SIN TO MAA // 217-10886573 // SEC138542369 NOKIA")
+    again = ("y@flex.com", "PRE-ALERT // SIN TO MAA // 217-10886573 // SEC138542364 NOKIA")
+    _check(db_session, src, connect=lambda s: FakeIMAP({1: house2, 2: again}), connect_dest=lambda b: dest)
+    rows = {r.uid: r for r in db_session.query(MailIntakeLog).filter(MailIntakeLog.uid.isnot(None))}
+    assert rows[1].decision == "forwarded" and len(dest.appended) == 1
+    # the first house itself is still held
+    assert rows[2].decision == "repeat" and "SEC138542364" in rows[2].reason

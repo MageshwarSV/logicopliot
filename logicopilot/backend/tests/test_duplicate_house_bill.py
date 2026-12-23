@@ -7,7 +7,8 @@ from datetime import datetime, timedelta, timezone
 from unittest.mock import patch
 
 from app.api.v1.jobs import run_extraction
-from app.core.duplicate_hbl import job_for_subject, same_house_bill, subject_numbers
+from app.core.duplicate_hbl import (is_master_awb, job_for_subject, job_house_bills, same_house_bill,
+                                    same_shipment_in_erp, subject_numbers)
 from app.core.system_settings import set_extraction_engine
 from app.models.field_mark import FieldMark
 from app.models.job import Job, JobDocument, JobFieldValue
@@ -386,3 +387,44 @@ def test_the_subject_check_skips_an_untouched_waybill_only_job(db_session):
     assert job_for_subject(db_session, t.id, subject) == (None, None)
     _doc(db_session, t, g, empty, "8033684584-976-CAN-CAN.pdf")
     assert job_for_subject(db_session, t.id, subject)[0].id == empty.id
+
+
+# ---- several houses under one master air waybill (23 Dec 2026) -----------------------------------
+
+def _add_hbl(db, job, value):
+    db.add(JobFieldValue(tenant_id=job.tenant_id, job_id=job.id, label_name="HBL No", extracted_value=value))
+    db.commit()
+
+
+def test_master_awb_shape():
+    for m in ("217-10886573", "160 13139033", "23271302475", "828-57156470", "31293077692"):
+        assert is_master_awb(m), m
+    for n in ("4915213280", "SEC138542369", "21710886574", "123456789012", "TPEA2673607"):
+        assert not is_master_awb(n), n
+
+
+def test_subject_numbers_leave_out_an_unlabelled_master_next_to_a_house():
+    assert subject_numbers("RE: PRE-ALERT // SIN TO MAA // 217-10886573 // SEC138542369") == {"SEC138542369"}
+    assert subject_numbers("AWB 176-68972735 pre alert") == {"17668972735"}
+
+
+def test_two_houses_sharing_a_master_are_not_duplicates(db_session):
+    # Vishay: 4915213281 went to the ERP; 4915213280 was archived as its copy because a freight
+    # certificate page on both read the master 828-57156470 as "HBL No".
+    t = make_tenant(db_session)
+    g = _group(db_session, t)
+    first = _job(db_session, t, g, "MAA/AI/39150", "4915213281", status="completed", days_ago=0)
+    _add_hbl(db_session, first, "828-57156470")
+    second = _job(db_session, t, g, "JOB-B4B1B0", "4915213280", status="extracting")
+    _add_hbl(db_session, second, "828-57156470")
+    assert job_house_bills(db_session, second.id) == {"4915213280"}
+    assert same_house_bill(db_session, second) is None
+    assert same_shipment_in_erp(db_session, second) == (None, "")
+
+
+def test_a_direct_awb_known_only_by_its_master_is_still_caught(db_session):
+    t = make_tenant(db_session)
+    g = _group(db_session, t)
+    orig = _job(db_session, t, g, "MAA/AI/1", "176-68972735", days_ago=1)
+    new = _job(db_session, t, g, "JOB-NEW", "17668972735", status="extracting")
+    assert same_house_bill(db_session, new).id == orig.id

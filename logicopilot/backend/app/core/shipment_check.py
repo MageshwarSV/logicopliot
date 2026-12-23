@@ -18,7 +18,9 @@ Two uses, while the mail is decided (mail_intake.check_source):
      export, that a rule is missing (Gap check, 17-19 Dec 2026: DHL "Landing" / "CARGO DHL AWB" mails).
 
 Numbers: every number-like word of the subject that duplicate_hbl would read as a house bill (6-25 letters
-and digits with a digit, not after a MAWB / MBL label) - except dates (17-12-2026, 20261217, and with the
+and digits with a digit, not after a MAWB / MBL label, and not an unlabelled air master waybill when the subject
+names a house too - 23 Dec 2026: the second Flex house under 217-10886573 / 160-13139033 was held because the
+first house's mail had named the same master) - except dates (17-12-2026, 20261217, and with the
 month's name: 22DEC26, 21DEC2026, 22-Dec-26), which different shipments share. A date read as a number held
 four real pre-alerts as "repeat" on 22 Dec 2026 ("ETD (22-Dec-26 ...)" -> "22DEC26").
 """
@@ -75,7 +77,7 @@ def about_a_shipment(subject: str | None) -> bool:
 
 def numbers(subject: str | None) -> set[str]:
     """The shipment numbers a subject names, normalised (see the module docstring)."""
-    from app.core.duplicate_hbl import usable
+    from app.core.duplicate_hbl import usable, without_masters
     from app.core.email_bl import _MASTER
 
     text = " ".join((subject or "").split())
@@ -88,7 +90,7 @@ def numbers(subject: str | None) -> set[str]:
             key = usable(part)
             if key and not _is_date(part):
                 out.add(key)
-    return out
+    return without_masters(out)
 
 
 class Known:
@@ -98,7 +100,7 @@ class Known:
     def __init__(self, db: Session, tenant_id: str, now: datetime | None = None):
         from sqlalchemy import func
 
-        from app.core.duplicate_hbl import HOUSE_BILL_KEY, _label_key, usable
+        from app.core.duplicate_hbl import HOUSE_BILL_KEY, _label_key, usable, without_masters
         from app.models.job import Job, JobFieldValue
         from app.models.mail_intake import MailIntakeLog, MailIntakeSource
 
@@ -109,11 +111,15 @@ class Known:
              .filter(Job.tenant_id == tenant_id, Job.created_at >= since, Job.status.notin_(("possible_duplicate", "draft")),
                      JobFieldValue.row_index.is_(None), func.lower(JobFieldValue.label_name).like("%hbl%"))
              .order_by(Job.created_at))
+        per_job: dict[str, set[str]] = {}
         for ref, label, corrected, extracted in q.all():
             if _label_key(label) == HOUSE_BILL_KEY:
                 key = usable(corrected if corrected not in (None, "") else extracted)
                 if key:
-                    self.jobs.setdefault(key, ref)
+                    per_job.setdefault(ref, set()).add(key)
+        for ref, keys in per_job.items():           # oldest job first (the query's order)
+            for key in without_masters(keys):       # a job by its house bill, not a master it also read
+                self.jobs.setdefault(key, ref)
         # Forwarded mails count only when they made a job, or the email puller has not read them yet: an agent's
         # first "Pre-Alert Notification" often carries no documents (no job), and the next mail with the
         # documents must still go through.
