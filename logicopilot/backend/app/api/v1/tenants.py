@@ -880,6 +880,7 @@ def get_processing_time_dashboard(
     date_from: str | None = None,
     date_to: str | None = None,
     mode: str | None = None,
+    auto_first_time: bool = False,
     db: Session = Depends(get_db),
     user: User = Depends(get_current_user),
 ) -> ProcessingTimeDashboardOut:
@@ -890,7 +891,7 @@ def get_processing_time_dashboard(
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Tenant not found")
     start, end = _resolve_dashboard_range(date_from, date_to)
     modes = _resolve_dashboard_modes(mode)
-    m = compute_processing_time_metrics(db, tenant_id, start, end, modes)
+    m = compute_processing_time_metrics(db, tenant_id, start, end, modes, auto_first_time=auto_first_time)
     return ProcessingTimeDashboardOut(
         total_jobs=m.total_jobs,
         avg_total_tat_minutes=m.avg_total_tat_minutes,

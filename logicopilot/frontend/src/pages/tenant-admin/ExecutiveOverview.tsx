@@ -1,10 +1,10 @@
 import { useEffect, useState } from "react";
 import { Link, useNavigate } from "react-router-dom";
 import {
-  ArrowRight, Boxes, Building2, CheckCircle2, Clock, Cpu, FileText, Layers, PenLine, Ship, Target, TrendingDown,
-  TrendingUp, Users, Wallet,
+  ArrowRight, Boxes, Building2, CalendarDays, CheckCircle2, Clock, Coins, Cpu, FileText, Layers, PenLine, Ship, Target,
+  Timer, Wallet,
 } from "lucide-react";
-import { Card, StatCard } from "../../components/ui/Card";
+import { Card } from "../../components/ui/Card";
 import { Button } from "../../components/ui/Button";
 import { DateRangeFilter, FilterBar, FilterSelect } from "../../components/ui/FilterBar";
 import { SectionHeading } from "../../components/ui/SectionHeading";
@@ -32,25 +32,35 @@ function mins(m: number | null | undefined): string {
   return `${h}h ${Math.round(m % 60)}m`;
 }
 const iso = (d: Date) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
-/** The same number of days just before [from, to] - what "vs previous period" compares with. */
-function previousRange(from: string, to: string): [string, string] {
-  const f = new Date(`${from}T00:00:00`), t = new Date(`${to}T00:00:00`);
-  const days = Math.round((t.getTime() - f.getTime()) / 86400000) + 1;
-  const pt = new Date(f); pt.setDate(pt.getDate() - 1);
-  const pf = new Date(pt); pf.setDate(pf.getDate() - days + 1);
-  return [iso(pf), iso(pt)];
+/** "~1 hour", "~25 min" - the headline turnaround, rounded the way people say it. */
+function about(m: number | null | undefined): string {
+  if (m == null) return "—";
+  if (m < 60) return `~${Math.max(1, Math.round(m))} min`;
+  const h = Math.round(m / 60);
+  return `~${h} hour${h === 1 ? "" : "s"}`;
 }
 
-function Change({ now, before, unit = "%" }: { now: number | null | undefined; before: number | null | undefined; unit?: "%" | "pp" }) {
-  if (now == null || before == null || (unit === "%" && !before)) return null;
-  const d = unit === "pp" ? Math.round((now - before) * 10) / 10 : Math.round(((now - before) * 100) / before);
-  if (!d) return null;
-  const up = d > 0;
-  const Icon = up ? TrendingUp : TrendingDown;
+const TILE = {
+  brand: { box: "border-brand-200 bg-brand-50", icon: "bg-brand-100 text-brand-600" },
+  emerald: { box: "border-emerald-200 bg-emerald-50", icon: "bg-emerald-100 text-emerald-600" },
+  violet: { box: "border-violet-200 bg-violet-50", icon: "bg-violet-100 text-violet-600" },
+  accent: { box: "border-accent-200 bg-accent-50", icon: "bg-accent-100 text-accent-600" },
+} as const;
+
+/** One of the four headline numbers (the user's design, 2026-12-23). */
+function Tile({ tone, icon, title, note, value, caption }: {
+  tone: keyof typeof TILE; icon: React.ReactNode; title: string; note?: string; value: string; caption?: string;
+}) {
+  const t = TILE[tone];
   return (
-    <span title="vs the same number of days just before" className={`inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-xs font-bold ${up ? "bg-emerald-50 text-emerald-700" : "bg-rose-50 text-rose-700"}`}>
-      <Icon className="h-3 w-3" />{up ? "+" : ""}{d}{unit === "pp" ? " pp" : "%"}
-    </span>
+    <div className={`flex flex-col gap-3 rounded-2xl border p-5 shadow-sm ${t.box}`}>
+      <div className="flex items-center gap-3">
+        <span className={`flex h-11 w-11 shrink-0 items-center justify-center rounded-xl ${t.icon}`}>{icon}</span>
+        <span className="text-base font-bold text-ink">{title}{note && <span className="ml-1 text-xs font-semibold text-slate-600">({note})</span>}</span>
+      </div>
+      <p className="text-center text-3xl font-extrabold tabular-nums text-ink">{value}</p>
+      {caption && <p className="-mt-1 text-center text-sm font-medium text-slate-600">{caption}</p>}
+    </div>
   );
 }
 
@@ -65,33 +75,28 @@ export function ExecutiveOverview() {
   const [branch, setBranch] = useState("");
   const [mode, setMode] = useState("");
   const [cov, setCov] = useState<coverageApi.Coverage | null>(null);
-  const [covPrev, setCovPrev] = useState<coverageApi.Coverage | null>(null);
   const [acc, setAcc] = useState<AccuracyDashboard | null>(null);
-  const [accPrev, setAccPrev] = useState<AccuracyDashboard | null>(null);
   const [tat, setTat] = useState<ProcessingTimeDashboard | null>(null);
   const [bill, setBill] = useState<BillingUsage | null>(null);
   const [perMode, setPerMode] = useState<PerMode[]>([]);
 
   useEffect(() => {
     if (!tenantId || !from || !to) return;
-    const [pf, pt] = previousRange(from, to);
     const f = { dateFrom: from, dateTo: to, mode: mode || undefined };
     coverageApi.getCoverage(tenantId, from, to, branch, mode).then(setCov).catch(() => setCov(null));
-    coverageApi.getCoverage(tenantId, pf, pt, branch, mode).then(setCovPrev).catch(() => setCovPrev(null));
     tenantsApi.getAccuracyDashboard(tenantId, f).then(setAcc).catch(() => setAcc(null));
-    tenantsApi.getAccuracyDashboard(tenantId, { dateFrom: pf, dateTo: pt, mode: mode || undefined }).then(setAccPrev).catch(() => setAccPrev(null));
-    tenantsApi.getProcessingTimeDashboard(tenantId, f).then(setTat).catch(() => setTat(null));
+    // TAT: only jobs that went into the ERP on their own, first time (never failed).
+    tenantsApi.getProcessingTimeDashboard(tenantId, { ...f, autoFirstTime: true }).then(setTat).catch(() => setTat(null));
     const month = to.slice(0, 7);
     tenantsApi.getBillingUsage(tenantId, month === iso(new Date()).slice(0, 7) ? undefined : month).then(setBill).catch(() => setBill(null));
     const modes = mode ? [mode] : MODES;
     Promise.all(modes.map((m) => Promise.all([
       tenantsApi.getAccuracyDashboard(tenantId, { dateFrom: from, dateTo: to, mode: m }).catch(() => null),
-      tenantsApi.getProcessingTimeDashboard(tenantId, { dateFrom: from, dateTo: to, mode: m }).catch(() => null),
+      tenantsApi.getProcessingTimeDashboard(tenantId, { dateFrom: from, dateTo: to, mode: m, autoFirstTime: true }).catch(() => null),
     ]).then(([a, t]) => ({ mode: m, acc: a, tat: t })))).then(setPerMode);
   }, [tenantId, from, to, branch, mode]);
 
   const pagesFor = (m: string) => bill?.by_shipment_type.find((s) => s.shipment_type === m);
-  const pages = mode ? (pagesFor(mode)?.pages ?? 0) : (bill?.total_pages ?? 0);
   const monthName = bill ? new Date(`${bill.month}-01T00:00:00`).toLocaleString("en-IN", { month: "long", year: "numeric" }) : "";
   const share = cov && cov.total ? pct(cov.cargora, cov.total) : 0;
 
@@ -115,17 +120,15 @@ export function ExecutiveOverview() {
         {branch && <span className="self-center text-xs text-slate-500">Branch applies to the ERP job numbers; accuracy, time and billing are for every branch.</span>}
       </FilterBar>
 
-      <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 xl:grid-cols-5">
-        <StatCard tinted tone="brand" icon={<FileText className="h-6 w-6" />} label="Jobs in the ERP" value={num(cov?.total)}
-          badge={<Change now={cov?.total} before={covPrev?.total} />} valueCaption="vs the days just before" />
-        <StatCard tinted tone="cyan" icon={<Layers className="h-6 w-6" />} label="Pages billed" value={num(pages)}
-          valueCaption={monthName ? `${monthName}${mode ? ` · ${mode}` : ""}` : undefined} />
-        <StatCard tinted tone="emerald" icon={<Target className="h-6 w-6" />} label="AI Data Accuracy"
-          value={acc?.accuracy_pct != null ? `${acc.accuracy_pct}%` : "—"} badge={<Change now={acc?.accuracy_pct} before={accPrev?.accuracy_pct} unit="pp" />} />
-        <StatCard tinted tone="violet" icon={<Users className="h-6 w-6" />} label="Clients" value={num(cov?.clients_total)}
-          valueCaption={cov ? `${num(cov.clients_never)} never on Cargora` : undefined} />
-        <StatCard tinted tone="emerald" icon={<CheckCircle2 className="h-6 w-6" />} label="Reached Cargora" value={num(cov?.cargora_received)}
-          valueCaption="jobs that came into Cargora" />
+      <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-4">
+        <Tile tone="brand" icon={<CalendarDays className="h-6 w-6" />} title="Jobs"
+          value={`${num(cov?.cargora_received)} / ${num(cov?.total)}`} caption="Cargora / ERP" />
+        <Tile tone="emerald" icon={<Coins className="h-6 w-6" />} title="Amount" note="Before Tax"
+          value={bill ? inr(bill.subtotal) : "—"} caption={monthName || undefined} />
+        <Tile tone="violet" icon={<Timer className="h-6 w-6" />} title="TAT"
+          value={about(tat?.avg_total_tat_minutes)} caption="Avg. turnaround time" />
+        <Tile tone="accent" icon={<Target className="h-6 w-6" />} title="Data Accuracy"
+          value={acc?.accuracy_pct != null ? `${acc.accuracy_pct}%` : "—"} />
       </div>
 
       <div className="grid gap-4 lg:grid-cols-3">
@@ -169,7 +172,7 @@ export function ExecutiveOverview() {
         <Card className="p-5">
           <SectionHeading icon={<Clock />} title="Job processing time"
             actions={<Link to="/tenant-admin/dashboard/processing-time" className="text-xs font-semibold text-brand-600 hover:text-brand-700">Details</Link>} />
-          <p className="mb-3 text-sm text-slate-600">Average end to end: <b className="text-ink">{mins(tat?.avg_total_tat_minutes)}</b> over {num(tat?.total_jobs)} jobs</p>
+          <p className="mb-3 text-sm text-slate-600">Average end to end: <b className="text-ink">{mins(tat?.avg_total_tat_minutes)}</b> over {num(tat?.total_jobs)} jobs that went into the ERP on their own, first time</p>
           <div className="grid grid-cols-[1fr_auto_1fr_auto_1fr] items-center gap-1.5 text-center">
             {([["Extraction", tat?.avg_extraction_minutes], ["Review (human)", tat?.avg_review_minutes], ["ERP submission", tat?.avg_erp_submission_minutes]] as const).map(([l, v], i) => (
               <div key={l} className="contents">
@@ -220,7 +223,7 @@ export function ExecutiveOverview() {
               <th className="px-3 py-2 text-right">Jobs in the ERP</th>
               <th className="px-3 py-2 text-right">Created by Cargora</th>
               <th className="px-3 py-2 text-right">AI accuracy</th>
-              <th className="px-3 py-2 text-right">Avg. time (end to end)</th>
+              <th className="px-3 py-2 text-right" title="Jobs that went into the ERP on their own, first time">Avg. TAT (auto, first time)</th>
               <th className="px-3 py-2 text-right">Jobs billed</th>
               <th className="px-3 py-2 text-right">Pages billed</th>
             </tr>

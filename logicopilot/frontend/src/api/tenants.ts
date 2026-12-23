@@ -393,6 +393,8 @@ export interface DashboardFilters {
   dateTo?: string;
   /** Comma-separated shipment modes (e.g. "Sea Import,Air Import"). Omit for every mode. */
   mode?: string;
+  /** Processing time only: just the jobs that went into the ERP on their own, first time. */
+  autoFirstTime?: boolean;
 }
 
 function dashboardParams(filters: DashboardFilters) {
@@ -400,6 +402,7 @@ function dashboardParams(filters: DashboardFilters) {
     date_from: filters.dateFrom || undefined,
     date_to: filters.dateTo || undefined,
     mode: filters.mode || undefined,
+    auto_first_time: filters.autoFirstTime || undefined,
   };
 }
 

@@ -459,8 +459,16 @@ def _sum_of_averages(*averages: float | None) -> float | None:
     return round(sum(present), 1) if present else None
 
 
+def straight_through(job: Job) -> bool:
+    """Went into the ERP on its own (Auto ERP) and on the first try: never failed. erp_failed_at
+    is kept after a retry succeeds, and a "failed" event covers jobs from before that column."""
+    return bool(job.auto_erp_submitted) and job.erp_failed_at is None and not any(
+        ev.status == "failed" for ev in job.events)
+
+
 def compute_processing_time_metrics(
     db: Session, tenant_id: str, start: Date, end: Date, modes: list[str] | None = None,
+    auto_first_time: bool = False,
 ) -> ProcessingTimeMetrics:
     """Scoped to jobs COMPLETED in this window (_completed_jobs_query), same population as Data
     Accuracy/Workforce Productivity. avg_total_tat_minutes is the SUM of the three stage
@@ -470,6 +478,9 @@ def compute_processing_time_metrics(
     """
     start_utc, end_utc = range_bounds(start, end)
     jobs = _completed_jobs_query(db, tenant_id, start_utc, end_utc, modes).options(selectinload(Job.events)).all()
+    if auto_first_time:
+        # Executive Dashboard TAT (2026-12-23): only jobs that went to the ERP by themselves, first time.
+        jobs = [j for j in jobs if straight_through(j)]
 
     out = ProcessingTimeMetrics(total_jobs=len(jobs))
     if not jobs:
