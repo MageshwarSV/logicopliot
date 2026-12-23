@@ -1,8 +1,9 @@
 """One-off: submit the Meta WhatsApp template "cargora_bi_snapshot" (UTILITY, en, IMAGE header) and read
-its status. With --image-only (first argument) the same for "cargora_bi_snapshot_image": the picture
+its status. With --short (first argument) the same for "cargora_bi_snapshot_short": "Your {{1}} report
+for {{2}} is attached." (UTILITY). With --image-only (first argument) the same for "cargora_bi_snapshot_image": the picture
 with one fixed body line and no values - BI Snapshots send it once WHATSAPP_BI_TEMPLATE names it. Run on a server whose .env has the WHATSAPP_* cloud keys (SIT), from the Mac:
 
-    ssh sit 'cd /root/logicopilot/logicopilot/backend && PYTHONPATH=. venv/bin/python - [--image-only] [--submit | --status]' < logicopilot/deploy/oneoff/wa_template_submit.py
+    ssh sit 'cd /root/logicopilot/logicopilot/backend && PYTHONPATH=. venv/bin/python - [--short | --image-only] [--submit | --status]' < logicopilot/deploy/oneoff/wa_template_submit.py
 
 (no argument)  dry run: builds the sample picture from MADE-UP numbers and prints the request that would
                be sent (no token). Nothing goes to Meta.
@@ -16,7 +17,8 @@ import json
 import sys
 
 IMAGE_ONLY = bool(sys.argv[1:2] == ["--image-only"])
-if IMAGE_ONLY:
+SHORT = bool(sys.argv[1:2] == ["--short"])
+if IMAGE_ONLY or SHORT:
     sys.argv.pop(1)
 import tempfile
 from pathlib import Path
@@ -33,6 +35,9 @@ if IMAGE_ONLY:   # Meta requires a body; one fixed line, nothing about the repor
     NAME, BODY = "cargora_bi_snapshot_image", "Your Cargora BI Snapshot."
 EXAMPLE = ["Import operations – ERP coverage", "Sample Logistics Pvt Ltd", "22 Dec 2026 (yesterday)",
            "Cargora created 18 of 25 jobs in the ERP (72%); 7 were typed by hand."]
+if SHORT:   # one short line, still about this customer's own report (UTILITY)
+    NAME, BODY = "cargora_bi_snapshot_short", "Your {{1}} report for {{2}} is attached."
+    EXAMPLE = ["Job Status", "23 Dec 2026, 8:00 PM"]
 SAMPLE = {"total": 25, "cargora": 18, "hand": 7, "pct": 72, "hand_pct": 28, "clients_never": 2, "clients_total": 11,
           "reached": 21,
           "by_branch": [{"name": "Chennai", "cargora": 12, "hand": 4, "total": 16},
