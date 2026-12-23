@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import axios from "axios";
 import { Button } from "./ui/Button";
+import { FilterSelect } from "./ui/FilterBar";
 import { Input } from "./ui/Input";
 import * as tenantsApi from "../api/tenants";
 import type { Tenant } from "../types/tenant";
@@ -213,6 +214,51 @@ export function TenantPricingForm() {
                     onChange={(e) => patchBillingDraft({ ooc_copy_rate: Number(e.target.value) })}
                   />
                 </div>
+              </div>
+
+              <div>
+                <p className="mb-2 text-xs font-semibold uppercase tracking-wide text-slate-500">
+                  Add-ons – Ex-Bond and Bond Documents
+                </p>
+                <div className="grid gap-3 sm:grid-cols-2">
+                  <label className="block text-xs font-medium text-slate-700">
+                    <span className="mb-1 block">Billing</span>
+                    <FilterSelect
+                      value={billingDraft.addon_billing ?? "off"}
+                      onChange={(e) => patchBillingDraft({ addon_billing: e.target.value as "off" | "usage" })}
+                    >
+                      <option value="off">Off – not billed</option>
+                      <option value="usage">Usage based</option>
+                    </FilterSelect>
+                  </label>
+                  <Input
+                    label="Billed from (start date)"
+                    type="date"
+                    value={billingDraft.addon_start_date ?? ""}
+                    onChange={(e) => patchBillingDraft({ addon_start_date: e.target.value || null })}
+                  />
+                  <Input
+                    label="Ex-Bond (₹/ERP entry made + GST, 0 = free)"
+                    type="number"
+                    min={0}
+                    step="0.01"
+                    value={billingDraft.exbond_entry_rate ?? 10}
+                    onChange={(e) => patchBillingDraft({ exbond_entry_rate: Number(e.target.value) })}
+                  />
+                  <Input
+                    label="Bond Documents (₹/page + GST, 3 pages a job, 0 = free)"
+                    type="number"
+                    min={0}
+                    step="0.01"
+                    value={billingDraft.bond_page_rate ?? 2.5}
+                    onChange={(e) => patchBillingDraft({ bond_page_rate: Number(e.target.value) })}
+                  />
+                </div>
+                <p className="mt-2 text-xs text-slate-500">
+                  Ex-Bond: each BOE the robot enters in the ERP with a job number back (failed, skipped and dry runs are free).
+                  Bond Documents: once per job, the first time its bond pack is saved or printed. Every use is recorded
+                  either way; it is billed only on Usage based, from the start date (and never before go-live).
+                </p>
               </div>
 
               <div>

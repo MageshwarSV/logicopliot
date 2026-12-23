@@ -1,4 +1,5 @@
 from datetime import datetime
+from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field
 
@@ -92,6 +93,11 @@ class TenantBillingConfigOut(BaseModel):
     billing_start_date: str | None
     # OOC Copy Automation: charge per OOC copy sent (1.00 standard, 0 = free).
     ooc_copy_rate: float = 1.0
+    # Add-on billing: "off" | "usage", from addon_start_date (Ex-Bond ₹ per ERP entry, Bond Documents ₹ per page).
+    addon_billing: str = "off"
+    addon_start_date: str | None = None
+    exbond_entry_rate: float = 10.0
+    bond_page_rate: float = 2.5
     # The standard plans (app/core/billing.py PLATFORM_PLANS), for the pricing screens.
     platform_plans: list[dict] = []
 
@@ -119,6 +125,11 @@ class TenantBillingConfigUpdate(BaseModel):
     # YYYY-MM-DD, or null to clear it back to "no proration". See the model's own docstring.
     billing_start_date: str | None = None
     ooc_copy_rate: float | None = Field(default=None, ge=0, le=100)
+    addon_billing: Literal["off", "usage"] | None = None
+    # "" clears it; YYYY-MM-DD sets it.
+    addon_start_date: str | None = None
+    exbond_entry_rate: float | None = Field(default=None, ge=0, le=1000)
+    bond_page_rate: float | None = Field(default=None, ge=0, le=100)
 
 
 class TenantExtractionConfigOut(BaseModel):
@@ -171,6 +182,12 @@ class BillingUsageOut(BaseModel):
     ooc_rate: float = 0.0
     ooc_amount: float = 0.0
     range_ooc_copies: int | None = None
+    exbond_entries: int = 0
+    exbond_rate: float = 0.0
+    exbond_amount: float = 0.0
+    bond_pages: int = 0
+    bond_page_rate: float = 0.0
+    bond_amount: float = 0.0
     invoice_id: str | None = None
     invoice_number: str | None = None
     status: str | None = None
@@ -374,6 +391,12 @@ class InvoiceOut(BaseModel):
     ooc_copies: int = 0
     ooc_rate: float = 0.0
     ooc_amount: float = 0.0
+    exbond_entries: int = 0
+    exbond_rate: float = 0.0
+    exbond_amount: float = 0.0
+    bond_pages: int = 0
+    bond_page_rate: float = 0.0
+    bond_amount: float = 0.0
     status: str
     paid_at: str | None
     created_at: datetime

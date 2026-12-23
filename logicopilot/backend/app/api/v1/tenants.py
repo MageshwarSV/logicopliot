@@ -290,7 +290,7 @@ def get_tenant_billing_config(
         cargora_tier2_rate_per_page=2.00, trackcontainer_plan=None, trackcontainer_starter_price=2999.0,
         trackcontainer_starter_container_limit=500, trackcontainer_professional_price=5999.0,
         trackcontainer_professional_container_limit=1500, gst_percent=18.0, billing_start_date=None,
-        ooc_copy_rate=1.0,
+        ooc_copy_rate=1.0, addon_billing="off", addon_start_date=None, exbond_entry_rate=10.0, bond_page_rate=2.5,
     )
 
 
@@ -347,7 +347,7 @@ def update_tenant_billing_config(
     if payload.platform_plan is not None and payload.platform_plan not in PLATFORM_PLANS:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST,
                             detail=f"platform_plan must be one of {', '.join(PLATFORM_PLANS)}")
-    for _name in ("special_price_until", "plan_start_date"):
+    for _name in ("special_price_until", "plan_start_date", "addon_start_date"):
         _raw = getattr(payload, _name)
         if _raw:
             try:
@@ -370,9 +370,9 @@ def update_tenant_billing_config(
             and not sent.get("plan_start_date")):
         sent["plan_start_date"] = date.today().replace(day=1).isoformat()   # a new plan starts this month
     for field, value in sent.items():
-        if field == "platform_plan" and value is None:
+        if field in ("platform_plan", "addon_billing", "exbond_entry_rate", "bond_page_rate") and value is None:
             continue
-        if field in ("special_price_until", "plan_start_date"):
+        if field in ("special_price_until", "plan_start_date", "addon_start_date"):
             value = value or None
         setattr(config, field, value)
     db.commit()
@@ -551,10 +551,11 @@ def get_billing_usage(
                                 job_dates=(first, local_today))
         config = db.get(TenantBillingConfig, tenant_id) or default_billing_config(tenant_id)
         m_usage = compute_usage(db, tenant_id, today.replace(day=1))
-        from app.core.billing import ooc_usage
+        from app.core.billing import addon_usage, ooc_usage
 
         bill = calculate_bill(config, m_usage.total_pages, today.replace(day=1), m_usage.final_unclassified_pages,
-                              *ooc_usage(db, tenant_id, today.replace(day=1)))
+                              *ooc_usage(db, tenant_id, today.replace(day=1)),
+                              addons=addon_usage(db, config, today.replace(day=1)))
         r_ooc = ooc_usage(db, tenant_id, today.replace(day=1), bounds=(start_dt, end_dt))
         return _live_usage_out(today.replace(day=1), r_usage, bill,
                                range_from=first.isoformat(), range_to=local_today.isoformat(), range_ooc=r_ooc)
@@ -589,16 +590,19 @@ def get_billing_usage(
             not_required_rate=invoice.not_required_rate, not_required_pages=invoice.not_required_pages,
             not_required_amount=invoice.not_required_amount,
             ooc_copies=invoice.ooc_copies or 0, ooc_rate=invoice.ooc_rate or 0.0, ooc_amount=invoice.ooc_amount or 0.0,
+            exbond_entries=invoice.exbond_entries or 0, exbond_rate=invoice.exbond_rate or 0.0,
+            exbond_amount=invoice.exbond_amount or 0.0, bond_pages=invoice.bond_pages or 0,
+            bond_page_rate=invoice.bond_page_rate or 0.0, bond_amount=invoice.bond_amount or 0.0,
             usage_charges=invoice.usage_charges, subtotal=invoice.subtotal,
             gst_percent=invoice.gst_percent, gst_amount=invoice.gst_amount, total_amount=invoice.total_amount,
         )
 
     config = db.get(TenantBillingConfig, tenant_id) or default_billing_config(tenant_id)
     usage = compute_usage(db, tenant_id, period_start)
-    from app.core.billing import ooc_usage
+    from app.core.billing import addon_usage, ooc_usage
 
     bill = calculate_bill(config, usage.total_pages, period_start, usage.final_unclassified_pages,
-                          *ooc_usage(db, tenant_id, period_start))
+                          *ooc_usage(db, tenant_id, period_start), addons=addon_usage(db, config, period_start))
     return _live_usage_out(period_start, usage, bill)
 
 
@@ -629,6 +633,8 @@ def _live_usage_out(period_start: date, usage, bill, *, range_from: str | None =
         not_required_rate=bill.not_required_rate, not_required_pages=bill.not_required_pages,
         not_required_amount=bill.not_required_amount,
         ooc_copies=bill.ooc_copies, ooc_rate=bill.ooc_rate, ooc_amount=bill.ooc_amount,
+        exbond_entries=bill.exbond_entries, exbond_rate=bill.exbond_rate, exbond_amount=bill.exbond_amount,
+        bond_pages=bill.bond_pages, bond_page_rate=bill.bond_page_rate, bond_amount=bill.bond_amount,
         range_ooc_copies=range_ooc[0] if range_ooc else None,
         usage_charges=bill.usage_charges, subtotal=bill.subtotal,
         gst_percent=bill.gst_percent, gst_amount=bill.gst_amount, total_amount=bill.total_amount,

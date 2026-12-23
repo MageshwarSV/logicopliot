@@ -355,6 +355,18 @@ export function BillingUsagePage() {
                   <dd className="font-medium text-slate-900">{formatInr(usage.ooc_amount ?? 0)}</dd>
                 </div>
               )}
+              {(usage.exbond_entries ?? 0) > 0 && (
+                <div className="flex justify-between">
+                  <dt className="text-slate-500">Ex-Bond ERP entries ({usage.exbond_entries} × ₹{usage.exbond_rate})</dt>
+                  <dd className="font-medium text-slate-900">{formatInr(usage.exbond_amount ?? 0)}</dd>
+                </div>
+              )}
+              {(usage.bond_pages ?? 0) > 0 && (
+                <div className="flex justify-between">
+                  <dt className="text-slate-500">Bond Documents ({usage.bond_pages} pages × ₹{usage.bond_page_rate})</dt>
+                  <dd className="font-medium text-slate-900">{formatInr(usage.bond_amount ?? 0)}</dd>
+                </div>
+              )}
               <div className="flex justify-between rounded-lg bg-brand-50 px-3 py-2.5 text-base dark:bg-brand-500/10 sm:col-span-2">
                 <dt className="font-semibold text-brand-900 dark:text-brand-200">Subtotal (Before GST)</dt>
                 <dd className="font-semibold text-brand-900 dark:text-brand-200">{formatInr(usage.subtotal)}</dd>
