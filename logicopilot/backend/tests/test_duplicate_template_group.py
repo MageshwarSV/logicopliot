@@ -476,7 +476,9 @@ def test_the_screen_layout_comes_along_pointing_at_the_copys_own_fields(client, 
     cf = fields["hardcoded"]
     db_session.add(ScreenLayout(tenant_id=tenant.id, group_id=group.id, template_document_id=doc.id, layout={
         "sections": [{"id": "s1", "title": "Exporter Details", "fields": [f"c:{cf.id}", "m:gone"]}],
-        "product_card": {"fields": [f"m:{mark.id}"], "groups": [{"id": "g1", "title": "Scheme", "fields": []}]},
+        # DEEC Details: the group's "Add row" repeats its add_row_fields as Set 2, 3, ...
+        "product_card": {"fields": [], "groups": [{"id": "g1", "title": "DEEC Details", "fields": [f"m:{mark.id}"],
+                                                   "add_row_fields": [f"m:{mark.id}"]}]},
         "hidden": [f"c:{cf.id}"]}))
     db_session.commit()
     _login_super_admin(client, db_session)
@@ -490,8 +492,11 @@ def test_the_screen_layout_comes_along_pointing_at_the_copys_own_fields(client, 
     assert row.group_id == copy_id
     assert row.layout == {
         "sections": [{"id": "s1", "title": "Exporter Details", "fields": [f"c:{copy_cf.id}"]}],
-        "product_card": {"fields": [f"m:{copy_mark.id}"], "groups": [{"id": "g1", "title": "Scheme", "fields": []}]},
+        "product_card": {"fields": [], "groups": [{"id": "g1", "title": "DEEC Details", "fields": [f"m:{copy_mark.id}"],
+                                                   "add_row_fields": [f"m:{copy_mark.id}"]}]},
         "hidden": [f"c:{copy_cf.id}"]}
+    # Nothing anywhere in the copy's layout still names one of the original's fields.
+    assert mark.id not in str(row.layout) and cf.id not in str(row.layout)
     # the original keeps its own
     assert db_session.query(ScreenLayout).filter(ScreenLayout.template_document_id == doc.id).one().layout[
         "sections"][0]["fields"][0] == f"c:{cf.id}"

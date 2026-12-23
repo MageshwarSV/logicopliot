@@ -123,19 +123,22 @@ def build_from_current(marks, custom_fields, template_document_id: str) -> dict:
 
 def remap_layout(layout: dict, ref_map: dict[str, str]) -> dict:
     """The same layout pointing at another template's fields - a duplicated template's own marks
-    and custom fields (ref_map: old "m:<id>" / "c:<id>" -> new). A ref with no new field is left
-    out. Section and group names, ids and order are kept exactly."""
-    def refs(seq) -> list[str]:
-        return [ref_map[r] for r in (seq or []) if r in ref_map]
+    and custom fields (ref_map: old "m:<id>" / "c:<id>" -> new). Every ref ANYWHERE in it is
+    swapped - sections, the product card, its groups' add_row_fields (DEEC Details' Set 2, 3...),
+    hidden, and any list added to the shape later - so no part of a copy keeps pointing at the
+    original's fields. A ref in a list with no new field is left out. Section and group names, ids
+    and order are kept exactly."""
+    def is_ref(v) -> bool:
+        return isinstance(v, str) and v[:2] in ("m:", "c:")
 
-    out = {k: v for k, v in (layout or {}).items() if k not in ("sections", "product_card", "hidden")}
-    out["sections"] = [{**s, "fields": refs(s.get("fields"))} for s in (layout or {}).get("sections") or []]
-    card = (layout or {}).get("product_card") or {}
-    out["product_card"] = {**card, "fields": refs(card.get("fields")),
-                           "groups": [{**g, "fields": refs(g.get("fields"))} for g in card.get("groups") or []]}
-    if (layout or {}).get("hidden"):
-        out["hidden"] = refs(layout["hidden"])
-    return out
+    def walk(v):
+        if isinstance(v, dict):
+            return {k: walk(x) for k, x in v.items()}
+        if isinstance(v, list):
+            return [walk(x) for x in v if not is_ref(x) or x in ref_map]
+        return ref_map.get(v, v) if is_ref(v) else v
+
+    return walk(layout or {})
 
 
 class LayoutError(ValueError):
