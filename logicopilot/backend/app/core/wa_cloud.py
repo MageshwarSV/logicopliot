@@ -11,14 +11,21 @@ process_webhook()      status updates (sent / delivered / read / failed), each r
 send_template()        an approved template message to one person, with retries for temporary
                        errors and rate limits. While WHATSAPP_CLOUD_LIVE is false it sends ONLY
                        to WHATSAPP_TEST_RECIPIENTS.
+upload_media()         a picture to Meta (/{phone-number-id}/media) - its media id.
+send_image_template()  a template with a picture header and body values: every refusal (not set
+                       up, bad number, test mode) and the dedupe check come BEFORE the upload.
+clean_param()          a body value as Meta accepts it: no new lines / tabs, at most 4 spaces in a
+                       row, cut to a length.
 """
 from __future__ import annotations
 
 import hashlib
 import hmac
 import logging
+import re
 import time
 from datetime import datetime, timezone
+from pathlib import Path
 from typing import Callable
 
 import httpx
@@ -38,6 +45,8 @@ STATUSES = ("sent", "delivered", "read", "failed")
 RATE_LIMIT_CODES = {4, 80007, 130429, 131056}           # app / account / throughput / pair rate limits
 TEMPORARY_CODES = {1, 2, 131000, 131016, 133004}         # unknown, service, generic, overloaded, unavailable
 MAX_ATTEMPTS = 4
+# A template body may be 1,024 characters with its values; one value is kept well under that.
+PARAM_MAX = 300
 
 
 class WaCloudError(Exception):
@@ -256,12 +265,21 @@ def _post_once(client: httpx.Client, body: dict) -> str:
     raise WaCloudError(title, code=str(code or resp.status_code), retry=retry, wait=wait)
 
 
-def send_template(db: Session, *, to: str, template: str, language: str = "en",
-                  components: list | None = None, tenant_id: str | None = None, purpose: str = "",
-                  dedupe_key: str | None = None, client: httpx.Client | None = None,
-                  sleep: Callable[[float], None] = time.sleep) -> WaCloudMessage:
-    """Send one approved template. Returns the message row (status accepted, or failed).
-    Raises WaCloudBlocked when Cargora itself refuses (not set up / not a test number)."""
+def clean_param(text, limit: int = PARAM_MAX) -> str:
+    """A template body value as Meta takes it: no new lines or tabs, never more than 4 spaces in a row,
+    no empty value (Meta refuses one), cut to `limit` characters at a word where possible."""
+    t = re.sub(r"[\r\n\t]+", " ", str(text or ""))
+    t = re.sub(r" {2,}", " ", t).strip()
+    if len(t) > limit:
+        cut = t[: limit - 1]
+        if " " in cut[limit // 2:]:
+            cut = cut[: cut.rfind(" ")]
+        t = cut.rstrip(" ,;:-") + "…"
+    return t or "-"
+
+
+def _check_recipient(to: str) -> str:
+    """Cargora's own refusals - before anything is stored or sent. Returns the number's digits."""
     st = get_settings()
     if not configured():
         raise WaCloudBlocked("WhatsApp Cloud API is not set up on this server")
@@ -270,10 +288,99 @@ def send_template(db: Session, *, to: str, template: str, language: str = "en",
         raise WaCloudBlocked("Give the full number with country code")
     if not st.whatsapp_cloud_live and number not in test_recipients():
         raise WaCloudBlocked("Test mode: this number is not in WHATSAPP_TEST_RECIPIENTS")
-    if dedupe_key:
-        existing = db.query(WaCloudMessage).filter(WaCloudMessage.dedupe_key == dedupe_key).first()
-        if existing is not None:
-            return existing
+    return number
+
+
+def _existing(db: Session, dedupe_key: str | None) -> WaCloudMessage | None:
+    if not dedupe_key:
+        return None
+    return db.query(WaCloudMessage).filter(WaCloudMessage.dedupe_key == dedupe_key).first()
+
+
+def _upload_once(client: httpx.Client, path: Path, mime: str) -> str:
+    st = get_settings()
+    try:
+        with open(path, "rb") as fh:
+            resp = client.post(_url(f"{st.whatsapp_phone_number_id}/media"), headers=_headers(),
+                               data={"messaging_product": "whatsapp", "type": mime},
+                               files={"file": (path.name, fh, mime)})
+    except httpx.HTTPError as exc:
+        raise WaCloudError(f"Could not reach Meta ({type(exc).__name__})", retry=True) from None
+    if resp.status_code == 200:
+        media_id = (resp.json() or {}).get("id")
+        if media_id:
+            return str(media_id)
+        raise WaCloudError("Meta accepted the upload but returned no media id")
+    code, title = _meta_error(resp)
+    retry = (resp.status_code >= 500 or resp.status_code == 429
+             or (code is not None and (code in RATE_LIMIT_CODES or code in TEMPORARY_CODES)))
+    raise WaCloudError(title, code=str(code or resp.status_code), retry=retry)
+
+
+def upload_media(path: str | Path, *, mime: str = "image/png", client: httpx.Client | None = None,
+                 sleep: Callable[[float], None] = time.sleep) -> str:
+    """Upload one file to Meta; its media id (usable in a send for 30 days). Retries temporary errors.
+    Raises WaCloudError when Meta refuses it."""
+    if not configured():
+        raise WaCloudBlocked("WhatsApp Cloud API is not set up on this server")
+    path = Path(path)
+    own = client is None
+    client = client or httpx.Client(timeout=60)
+    try:
+        for attempt in range(1, MAX_ATTEMPTS + 1):
+            try:
+                return _upload_once(client, path, mime)
+            except WaCloudError as exc:
+                if not exc.retry or attempt == MAX_ATTEMPTS:
+                    raise
+                sleep(_wait_for(exc, attempt))
+        raise WaCloudError("upload failed")     # not reached
+    finally:
+        if own:
+            client.close()
+
+
+def send_image_template(db: Session, *, to: str, template: str, image_path: str | Path,
+                        body_values: list[str], language: str = "en", tenant_id: str | None = None,
+                        purpose: str = "", dedupe_key: str | None = None,
+                        client: httpx.Client | None = None,
+                        sleep: Callable[[float], None] = time.sleep) -> WaCloudMessage:
+    """A template whose header is a picture, with body values {{1}}.. in order. The refusals and the
+    dedupe check come first - nothing is uploaded for a number that may not be sent to, or twice."""
+    number = _check_recipient(to)
+    existing = _existing(db, dedupe_key)
+    if existing is not None:
+        return existing
+    try:
+        media_id = upload_media(image_path, client=client, sleep=sleep)
+    except WaCloudBlocked:
+        raise
+    except WaCloudError as exc:
+        msg = WaCloudMessage(tenant_id=tenant_id, to_phone=number, template_name=template, language=language,
+                             purpose=purpose, dedupe_key=None, status="failed", attempts=0,
+                             error_code=exc.code[:40], error_title=f"Picture upload: {exc}"[:300])
+        db.add(msg)       # no dedupe key: nothing reached the person, so a later run may try again
+        db.commit()
+        logger.warning("wa_cloud: picture upload for %s to %s failed (code %s)", template, masked(number), exc.code)
+        return msg
+    components = [
+        {"type": "header", "parameters": [{"type": "image", "image": {"id": media_id}}]},
+        {"type": "body", "parameters": [{"type": "text", "text": clean_param(v)} for v in body_values]},
+    ]
+    return send_template(db, to=number, template=template, language=language, components=components,
+                         tenant_id=tenant_id, purpose=purpose, dedupe_key=dedupe_key, client=client, sleep=sleep)
+
+
+def send_template(db: Session, *, to: str, template: str, language: str = "en",
+                  components: list | None = None, tenant_id: str | None = None, purpose: str = "",
+                  dedupe_key: str | None = None, client: httpx.Client | None = None,
+                  sleep: Callable[[float], None] = time.sleep) -> WaCloudMessage:
+    """Send one approved template. Returns the message row (status accepted, or failed).
+    Raises WaCloudBlocked when Cargora itself refuses (not set up / not a test number)."""
+    number = _check_recipient(to)
+    existing = _existing(db, dedupe_key)
+    if existing is not None:
+        return existing
     msg = WaCloudMessage(tenant_id=tenant_id, to_phone=number, template_name=template, language=language,
                          purpose=purpose, dedupe_key=dedupe_key, status="queued")
     db.add(msg)
