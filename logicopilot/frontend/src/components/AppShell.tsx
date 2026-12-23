@@ -21,10 +21,10 @@ import {
   LayersIcon, DocumentIcon, CreditCardIcon, UsersIcon, DatabaseIcon, GearIcon,
   BriefcaseIcon, ChartBarIcon, ChevronDownIcon, BuildingIcon,
   CodeIcon, UserIcon, LockIcon, LogoutIcon,
-  CheckBadgeIcon, DownloadIcon, PrinterIcon,
+  CheckBadgeIcon, DownloadIcon,
 } from "./ui/icons";
 import { BrandLogo } from "./BrandLogo";
-import { Archive, ClipboardList, Combine, Cpu, FileCheck2, Layers, MailCheck, MessageCircle, PanelLeftClose, PanelLeftOpen, Ship, UserCheck, Wallet, Warehouse } from "lucide-react";
+import { Archive, ClipboardList, Combine, Cpu, Layers, MailCheck, PanelLeftClose, PanelLeftOpen, Send, Ship, UserCheck, Wallet, Warehouse } from "lucide-react";
 import * as trackingApi from "../modules/tracking/api";
 import { PORTAL_DEFAULT, PORTAL_LABEL, portalFor, shade, usePortalThemes, type Portal } from "../utils/portal";
 import { pollWhileVisible } from "../utils/visiblePoll";
@@ -143,10 +143,6 @@ export function AppShell({
 }) {
   const { user, logout } = useAuth();
   const location = useLocation();
-  const [masterDataOpen, setMasterDataOpen] = useState(
-    location.pathname.startsWith("/tenant-admin/masters") || location.pathname.startsWith("/tenant-admin/master-data"),
-  );
-  const [reportsOpen, setReportsOpen] = useState(location.pathname.startsWith("/tenant-admin/reports"));
   // The page you are actually on is what should be lit up — a nav rail that always shows
   // "Dashboard" as current, even while you are looking at Jobs, is worse than no highlight
   // at all, because it actively tells you the wrong thing.
@@ -439,8 +435,6 @@ export function AppShell({
   const groupHead = dark
     ? "px-3 text-xs font-semibold uppercase tracking-wider text-white/60"
     : "px-3 text-xs font-semibold uppercase tracking-wider text-slate-500 dark:text-slate-400";
-  const subActive = dark ? "bg-white/15 font-medium text-white" : "bg-brand-50 font-medium text-brand-700 dark:bg-brand-500/10 dark:text-brand-300";
-  const subIdle = dark ? "text-white/80 hover:bg-white/10 hover:text-white" : "text-slate-600 hover:bg-slate-100 hover:text-slate-900 dark:text-slate-400 dark:hover:bg-slate-800 dark:hover:text-slate-50";
   // Below lg the dark sidebar is a drawer (the ☰ button in the header), so a phone or tablet gets
   // the whole width for the page. Closes on every navigation.
   const [drawer, setDrawer] = useState(false);
@@ -505,14 +499,6 @@ export function AppShell({
               out is the "← All jobs" link at the top of the page itself. */}
           {sidebar ?? menu ?? (
             <>
-          {/* Tenant Admin / Manager: Productivity & Growth first, then (Tenant Admin) Executive
-              Dashboard and Live Job Monitoring. A Manager has no Dashboard; it lands here. */}
-          {(user?.role === "tenant_admin" || user?.role === "manager") && !tenantJobsWorkspace && (
-            <Link to="/tenant-admin/coverage" className={navClass("/tenant-admin/coverage")}>
-              <ChartBarIcon className="h-4 w-4 shrink-0" />
-              Productivity &amp; Growth
-            </Link>
-          )}
           {user?.role !== "manager" && !tenantJobsWorkspace && (
           <Link to={dashboardPath} className={dark
             ? `flex items-center gap-3 rounded-xl px-3 py-2.5 text-sm font-semibold transition ${location.pathname === dashboardPath ? "bg-white/20 text-white shadow-sm" : "text-white/85 hover:bg-white/10 hover:text-white"}`
@@ -524,6 +510,14 @@ export function AppShell({
           </Link>
           )}
 
+          {/* Tenant Admin: Executive Dashboard, then Productivity & Growth and Live Job Monitoring
+              (2026-12-23). A Manager has no Dashboard: Productivity & Growth is its first item. */}
+          {(user?.role === "tenant_admin" || user?.role === "manager") && !tenantJobsWorkspace && (
+            <Link to="/tenant-admin/coverage" className={navClass("/tenant-admin/coverage")}>
+              <ChartBarIcon className="h-4 w-4 shrink-0" />
+              Productivity &amp; Growth
+            </Link>
+          )}
           {trackingOn && !tenantJobsWorkspace && user?.role !== "operator" && (
             <Link to="/tracking" className={navClass("/tracking")}>
               <Ship className="h-4 w-4 shrink-0" />
@@ -562,156 +556,52 @@ export function AppShell({
           )}
 
           {user?.role === "tenant_admin" && !tenantJobsWorkspace && (
-            <>
-              <div className="mt-8">
-                <h3 className={groupHead}>Operations</h3>
-                <div className="mt-2 space-y-1">
-                  <a
-                    href="/jobs?category=new"
-                    target="_blank"
-                    rel="noopener"
-                    title="Opens the jobs workspace in a new tab"
-                    className={navI}
-                  >
-                    <BriefcaseIcon />
-                    <span className="min-w-0 flex-1 truncate">Jobs</span>
-                    {totalJobsCount != null && (
-                      <CountBadge count={totalJobsCount} cls="bg-brand-50 text-brand-700 dark:bg-brand-500/10 dark:text-brand-300" />
-                    )}
-                  </a>
-                  <button
-                    type="button"
-                    onClick={() => setReportsOpen((v) => !v)}
-                    className={`${location.pathname.startsWith("/tenant-admin/reports") ? navA : navI} w-full justify-between`}
-                  >
-                    <span className="flex items-center gap-2">
-                      <ChartBarIcon /> Reports
-                    </span>
-                    <ChevronDownIcon
-                      className={`h-3.5 w-3.5 shrink-0 ${dark ? "text-white/70" : "text-slate-400"} transition-transform ${reportsOpen ? "rotate-180" : ""}`}
-                    />
-                  </button>
-                  {reportsOpen && (
-                    <div className={`ml-3 space-y-0.5 border-l pl-3 ${dark ? "border-white/15" : "border-slate-200 dark:border-slate-700"}`}>
-                      {[
-                        { label: "Activity & Billing", to: "/tenant-admin/reports" },
-                        { label: "User Job Summary", to: "/tenant-admin/reports/user-jobs" },
-                      ].map((item) => (
-                        <Link
-                          key={item.to}
-                          to={item.to}
-                          className={`flex items-center gap-2 rounded-lg px-3 py-1.5 text-sm ${
-                            location.pathname === item.to
-                              ? subActive
-                              : subIdle
-                          }`}
-                        >
-                          <span className={`h-1 w-1 shrink-0 rounded-full ${dark ? "bg-white/70" : "bg-slate-400"}`} />
-                          {item.label}
-                        </Link>
-                      ))}
-                    </div>
-                  )}
-                  {skillsLink()}
-                </div>
-              </div>
-
-              <div className="mt-8">
-                <h3 className={groupHead}>Billing &amp; Finance</h3>
-                <div className="mt-2 space-y-1">
-                  <Link to="/tenant-admin/billing" className={navClass("/tenant-admin/billing")}>
-                    <LayersIcon /> Usage &amp; Consumption
-                  </Link>
-                  <Link to="/tenant-admin/invoices" className={navClass("/tenant-admin/invoices")}>
-                    <DocumentIcon /> Invoices
-                  </Link>
-                  <Link to="/tenant-admin/subscription" className={navClass("/tenant-admin/subscription")}>
-                    <CreditCardIcon /> Subscription &amp; Plans
-                  </Link>
-                </div>
-              </div>
-
-              <div className="mt-8">
-                <h3 className={groupHead}>Administration</h3>
-                <div className="mt-2 space-y-1">
-                  <Link to="/tenant-admin/users" className={navClass("/tenant-admin/users")}>
-                    <UsersIcon /> Users &amp; Access
-                  </Link>
-                  <Link to="/tenant-admin/job-owners" className={navClass("/tenant-admin/job-owners")}>
-                    <UserCheck className="h-4 w-4 shrink-0" /> Job Owners
-                  </Link>
-                  <Link to="/tenant-admin/checklist-approval" className={navClass("/tenant-admin/checklist-approval")}>
-                    <MailCheck className="h-4 w-4 shrink-0" /> Checklist Approval
-                  </Link>
-                  <Link to="/tenant-admin/ooc-forwarding" className={navClass("/tenant-admin/ooc-forwarding")}>
-                    <FileCheck2 className="h-4 w-4 shrink-0" /> OOC Copy Forwarding
-                  </Link>
-                  <Link to="/tenant-admin/dsr" className={navClass("/tenant-admin/dsr")}>
-                    <ClipboardList className="h-4 w-4 shrink-0" /> Daily Status Report
-                  </Link>
-                  {printingAllowed && (
-                    <Link to="/tenant-admin/printers" className={navClass("/tenant-admin/printers")}>
-                      <PrinterIcon /> <span className="min-w-0 flex-1 truncate">Printers</span>
-                      {printingProblems > 0 && (
-                        <span title="Printing needs attention" className="rounded-full bg-rose-600 px-1.5 text-[10px] font-bold text-white">{printingProblems}</span>
-                      )}
-                    </Link>
-                  )}
-                  {waAllowed && (
-                    <Link to="/tenant-admin/whatsapp-reports" className={navClass("/tenant-admin/whatsapp-reports")}>
-                      <MessageCircle className="h-4 w-4 shrink-0" /> <span className="min-w-0 flex-1 truncate">WhatsApp Reports</span>
-                    </Link>
-                  )}
-
-                  <button
-                    type="button"
-                    onClick={() => setMasterDataOpen((v) => !v)}
-                    className={`${navI} w-full justify-between`}
-                  >
-                    <span className="flex items-center gap-2">
-                      <DatabaseIcon /> Master Data
-                    </span>
-                    <ChevronDownIcon
-                      className={`h-3.5 w-3.5 shrink-0 ${dark ? "text-white/70" : "text-slate-400"} transition-transform ${masterDataOpen ? "rotate-180" : ""}`}
-                    />
-                  </button>
-                  {masterDataOpen && (
-                    <div className={`ml-3 space-y-0.5 border-l pl-3 ${dark ? "border-white/15" : "border-slate-200 dark:border-slate-700"}`}>
-                      {[
-                        { label: "Party Master", to: "/tenant-admin/master-data/importer" },
-                        { label: "Customer Master", to: "/tenant-admin/master-data/quotation" },
-                        { label: "CTH Master", to: "/tenant-admin/master-data/cth" },
-                        { label: "Product Master", to: "/tenant-admin/master-data/product-master" },
-                        { label: "Combined Descriptions", to: "/combined-descriptions" },
-                        { label: "Returnable Packaging", to: "/tenant-admin/master-data/returnable" },
-                        { label: "Bonded Warehouses", to: "/tenant-admin/master-data/bonded-warehouses" },
-                        { label: "Indian Customs Tariff (ICEGATE)", to: "/tenant-admin/master-data/customs-tariff" },
-                        { label: "Zip Passwords", to: "/tenant-admin/master-data/zip-passwords" },
-                        { label: "Shipments", to: "/tenant-admin/customers" },
-                        { label: "Shipment Type", to: "/tenant-admin/masters" },
-                        { label: "Ports", to: "/tenant-admin/masters" },
-                        { label: "Consignees", to: "/tenant-admin/masters" },
-                        { label: "Others", to: "/tenant-admin/masters" },
-                      ].map((item) => (
-                        <Link
-                          key={item.label}
-                          to={item.to}
-                          className={`flex items-center gap-2 rounded-lg px-3 py-1.5 text-sm ${
-                            location.pathname === item.to && (item.to.startsWith("/tenant-admin/master-data") || item.to === "/combined-descriptions")
-                              ? subActive
-                              : subIdle
-                          }`}
-                        >
-                          <span className={`h-1 w-1 shrink-0 rounded-full ${dark ? "bg-white/70" : "bg-slate-400"}`} />
-                          {item.label}
-                        </Link>
-                      ))}
-                    </div>
-                  )}
-                </div>
-              </div>
-
-            </>
+            <TenantAdminNav pathname={location.pathname} dark={dark} groups={[
+              { id: "jobs", title: "Jobs & Work", Icon: BriefcaseIcon, items: [
+                { label: "Jobs", href: "/jobs?category=new", newTab: true,
+                  badge: totalJobsCount ?? undefined, badgeTone: "count" },
+                ...((mySkills.allowed || mySkills.checklist) ? [{ label: "Skills", to: "/my-skills", newTab: true,
+                  badge: mySkills.to_check + mySkills.news || undefined, badgeTone: "news" as const }] : []),
+                { label: "Job Owners", to: "/tenant-admin/job-owners" },
+                { label: "Checklist Approval", to: "/tenant-admin/checklist-approval" },
+              ] },
+              { id: "reports", title: "Reports", Icon: ChartBarIcon, items: [
+                { label: "Activity & Billing", to: "/tenant-admin/reports" },
+                { label: "User Job Summary", to: "/tenant-admin/reports/user-jobs" },
+              ] },
+              { id: "sending", title: "Sending & Printing", Icon: Send, items: [
+                { label: "Daily Status Report", to: "/tenant-admin/dsr" },
+                { label: "OOC Copy Forwarding", to: "/tenant-admin/ooc-forwarding" },
+                ...(waAllowed ? [{ label: "WhatsApp Reports", to: "/tenant-admin/whatsapp-reports" }] : []),
+                ...(printingAllowed ? [{ label: "Printers", to: "/tenant-admin/printers",
+                  badge: printingProblems || undefined, badgeTone: "alert" as const }] : []),
+              ] },
+              { id: "master-data", title: "Master Data", Icon: DatabaseIcon, items: [
+                { heading: "Parties", label: "Party Master", to: "/tenant-admin/master-data/importer" },
+                { label: "Customer Master", to: "/tenant-admin/master-data/quotation" },
+                { heading: "Products & CTH", label: "Product Master", to: "/tenant-admin/master-data/product-master" },
+                { label: "CTH Master", to: "/tenant-admin/master-data/cth" },
+                { label: "Combined Descriptions", to: "/combined-descriptions" },
+                { label: "Indian Customs Tariff (ICEGATE)", to: "/tenant-admin/master-data/customs-tariff" },
+                { heading: "Other lists", label: "Returnable Packaging", to: "/tenant-admin/master-data/returnable" },
+                { label: "Bonded Warehouses", to: "/tenant-admin/master-data/bonded-warehouses" },
+                { label: "Zip Passwords", to: "/tenant-admin/master-data/zip-passwords" },
+              ] },
+              { id: "billing", title: "Billing & Finance", Icon: CreditCardIcon, items: [
+                { label: "Usage & Consumption", to: "/tenant-admin/billing" },
+                { label: "Invoices", to: "/tenant-admin/invoices" },
+                { label: "Subscription & Plans", to: "/tenant-admin/subscription" },
+              ] },
+              { id: "admin", title: "Administration", Icon: UsersIcon, items: [
+                { label: "Users & Access", to: "/tenant-admin/users" },
+                // The Role rules page (route /tenant-admin/masters) - was listed four times as
+                // "Shipment Type / Ports / Consignees / Others", none of which it holds.
+                { label: "Roles & Rules", to: "/tenant-admin/masters" },
+              ] },
+              // "Shipments" (/tenant-admin/customers - each Shipment Type's mailbox, operator and
+              // transport mode) is onboarding setup done by Cargora: no longer in this menu, the
+              // page itself stays (2026-12-23).
+            ]} />
           )}
 
           {user?.role === "operator" && (
@@ -1020,6 +910,98 @@ const SA_GROUP_ICON: Record<string, (props: SVGProps<SVGSVGElement>) => ReactNod
   "Finance & System": CreditCardIcon,
   "Platform Settings": GearIcon,
 };
+type TaNavItem = {
+  label: string;
+  to?: string;              // an in-app page
+  href?: string;            // a plain link (the jobs workspace opens in its own tab)
+  newTab?: boolean;
+  heading?: string;         // a small sub-heading shown above this item (Master Data)
+  badge?: number;
+  badgeTone?: "count" | "news" | "alert";
+};
+type TaNavGroup = { id: string; title: string; Icon: (p: SVGProps<SVGSVGElement>) => ReactNode; items: TaNavItem[] };
+const TA_OPEN_KEY = "cargora.ta-nav-open";
+
+/** Tenant Admin menu groups (2026-12-23): each opens / closes on its heading, the group holding the
+ *  current page opens by itself, and the choice is remembered in this browser - the same pattern as
+ *  SuperAdminNav. A closed group still shows a count that needs attention (Printers). */
+function TenantAdminNav({ pathname, dark = false, groups }: { pathname: string; dark?: boolean; groups: TaNavGroup[] }) {
+  const isHere = (it: TaNavItem) => !!it.to && (pathname === it.to || pathname.startsWith(it.to + "/"));
+  // Most specific match only: on /tenant-admin/reports/user-jobs, "Activity & Billing" (/tenant-admin/reports) is not lit.
+  const best = groups.flatMap((g) => g.items).filter(isHere).sort((x, y) => (y.to ?? "").length - (x.to ?? "").length)[0];
+  const inGroup = (g: TaNavGroup) => g.items.some((it) => it === best);
+  const [open, setOpen] = useState<Record<string, boolean>>(() => {
+    try {
+      return JSON.parse(window.localStorage.getItem(TA_OPEN_KEY) || "{}") as Record<string, boolean>;
+    } catch {
+      return {};
+    }
+  });
+  const defaultOpen = (g: TaNavGroup) => g.id === "jobs" || inGroup(g);
+  const toggle = (g: TaNavGroup) => setOpen((o) => {
+    const next = { ...o, [g.id]: !(inGroup(g) ? (o[g.id] ?? true) : (o[g.id] ?? defaultOpen(g))) };
+    try { window.localStorage.setItem(TA_OPEN_KEY, JSON.stringify(next)); } catch { /* private window */ }
+    return next;
+  });
+  const rowBase = "group flex w-full items-center gap-3 rounded-xl px-3 py-2.5 text-sm font-semibold transition";
+  const tone = (t: TaNavItem["badgeTone"]) => t === "alert" ? "bg-rose-600 text-white"
+    : t === "news" ? "bg-violet-600 text-white"
+    : dark ? "bg-white/15 text-white" : "bg-brand-50 text-brand-700 dark:bg-brand-500/10 dark:text-brand-300";
+  return (
+    <div className="mt-6 space-y-1">
+      {groups.filter((g) => g.items.length).map((g) => {
+        const here = inGroup(g);
+        // The group with the page you are on is open unless you closed it yourself on this page.
+        const isOpen = here ? (open[g.id] ?? true) : (open[g.id] ?? defaultOpen(g));
+        const alerts = g.items.filter((it) => it.badgeTone === "alert").reduce((n, it) => n + (it.badge ?? 0), 0);
+        return (
+          <div key={g.id}>
+            <button type="button" onClick={() => toggle(g)} aria-expanded={isOpen}
+              className={`${rowBase} ${dark
+                ? `${here ? "text-white" : "text-white/85 hover:bg-white/10 hover:text-white"} ${here && !isOpen ? "bg-white/10" : ""}`
+                : `${here ? "text-brand-700 dark:text-brand-300" : "text-slate-700 hover:bg-slate-100 dark:text-slate-300 dark:hover:bg-slate-800"} ${here && !isOpen ? "bg-brand-50 dark:bg-brand-500/10" : ""}`}`}>
+              <g.Icon className="h-5 w-5 shrink-0" />
+              <span className="flex-1 text-left">{g.title}</span>
+              {!isOpen && alerts > 0 && (
+                <span title="Needs attention" className="rounded-full bg-rose-600 px-1.5 text-[10px] font-bold text-white">{alerts}</span>
+              )}
+              <ChevronDownIcon className={`h-4 w-4 shrink-0 transition-transform ${dark ? "text-white/70" : "text-slate-400"} ${isOpen ? "rotate-180" : ""}`} />
+            </button>
+            {isOpen && (
+              <div className={`mb-2 ml-5 mt-1 space-y-0.5 border-l pl-3 ${dark ? "border-white/15" : "border-slate-200 dark:border-slate-700"}`}>
+                {g.items.map((it) => {
+                  const active = it === best;
+                  const cls = `flex items-center gap-2 rounded-lg px-3 py-1.5 text-sm transition ${dark
+                    ? (active ? "bg-white/20 font-semibold text-white shadow-sm" : "text-white/80 hover:bg-white/10 hover:text-white")
+                    : (active ? "bg-brand-600 font-semibold text-white shadow-sm dark:bg-brand-500"
+                      : "text-slate-600 hover:bg-slate-100 hover:text-slate-900 dark:text-slate-400 dark:hover:bg-slate-800 dark:hover:text-slate-100")}`;
+                  const body = (
+                    <>
+                      <span className="min-w-0 flex-1 truncate">{it.label}{it.newTab && <span className="ml-1 text-[10px] opacity-60">↗</span>}</span>
+                      {it.badge ? <span className={`rounded-full px-1.5 text-[10px] font-bold ${tone(it.badgeTone)}`}>{it.badge}</span> : null}
+                    </>
+                  );
+                  const tab = it.newTab ? { target: "_blank", rel: "noopener", title: "Opens in a new tab" } : {};
+                  return (
+                    <div key={it.label}>
+                      {it.heading && (
+                        <p className={`px-3 pb-0.5 pt-2 text-[11px] font-semibold uppercase tracking-wider ${dark ? "text-white/50" : "text-slate-400"}`}>{it.heading}</p>
+                      )}
+                      {it.href
+                        ? <a href={it.href} className={cls} {...tab}>{body}</a>
+                        : <Link to={it.to ?? "/"} className={cls} {...tab}>{body}</Link>}
+                    </div>
+                  );
+                })}
+              </div>
+            )}
+          </div>
+        );
+      })}
+    </div>
+  );
+}
+
 const SA_OPEN_KEY = "cargora.sa-nav-open";
 
 function SuperAdminNav({ pathname, dark = false }: { pathname: string; dark?: boolean }) {
