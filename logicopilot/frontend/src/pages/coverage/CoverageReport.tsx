@@ -23,7 +23,7 @@ const hatch = "repeating-linear-gradient(135deg, #f86800 0 3px, #fff4ec 3px 7px)
 
 const Pill = ({ c, t }: { c: number; t: number }) => <span className={`rounded-full px-2 py-0.5 text-xs font-bold ${tone(pct(c, t))}`}>{pct(c, t)}%</span>;
 
-function Bars({ rows }: { rows: { name: string; erp: number; cargora: number; gap: number }[] }) {
+export function Bars({ rows }: { rows: { name: string; erp: number; cargora: number; gap: number }[] }) {
   const max = Math.max(1, ...rows.map((r) => r.erp));
   return (
     <div className="grid gap-2.5">
