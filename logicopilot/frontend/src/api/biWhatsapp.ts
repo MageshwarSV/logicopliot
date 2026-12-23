@@ -8,12 +8,14 @@ export interface WaSettings {
   phone: string; display_name: string; linked_at: string | null; last_connected_at: string | null; last_error: string;
   live_state: string; qr: string | null; test_mode: boolean; sent_today: number; waiting: number;
   max_groups: number; max_schedules: number; templates: string[] | null;
+  max_people: number; people: number; cloud_ready: boolean; cloud_live: boolean; approved: string[];
 }
 export interface WaGroup { id: string; name: string; participants: number; ticked: boolean; present: boolean; last_synced_at: string | null }
 export interface WaSend {
-  id: string; group: string; kind: string; status: "queued" | "sent" | "delivered" | "failed"; error: string;
+  id: string; group: string; kind: string; status: "queued" | "sent" | "delivered" | "read" | "failed"; error: string;
   caption: string; requested_by: string; created_at: string; sent_at: string | null; delivered_at: string | null;
   render_id: string; attempts: number;
+  to: string; to_kind: "person" | "group"; to_detail: string; snapshot: string; status_at: string | null; read_at: string | null;
 }
 
 const t = (tenantId?: string) => (tenantId ? { tenant_id: tenantId } : {});
@@ -49,7 +51,7 @@ export interface ScheduleInput {
   template: string; title: string; frequency: Frequency; send_time: string;
   weekday: number | null; monthday: number | null; destination_ids: string[]; active: boolean;
 }
-export interface Limits { daily_cap?: number; max_groups?: number; max_schedules?: number; templates?: string[] }
+export interface Limits { daily_cap?: number; max_groups?: number; max_schedules?: number; max_people?: number; templates?: string[] }
 
 export const listTemplates = (tenantId?: string) =>
   apiClient.get<WaTemplate[]>("/bi/whatsapp/templates", { params: t(tenantId) }).then((r) => r.data);
@@ -67,3 +69,44 @@ export const renderUrl = (renderId: string) =>
   apiClient.get(`/bi/whatsapp/renders/${renderId}`, { responseType: "blob" }).then((r) => URL.createObjectURL(r.data as Blob));
 export const setLimits = (tenantId: string, allowed: boolean, limits: Limits) =>
   apiClient.put<WaSettings>("/bi/whatsapp/settings/allowed", { tenant_id: tenantId, allowed, ...limits }).then((r) => r.data);
+
+// ---------------------------------------------------------------- Cargora BI Snapshots (2026-12-23)
+export interface Person {
+  id: string; name: string; role: string; phone: string; phone_masked: string; active: boolean;
+  agreed_at: string | null; agreed_by: string;
+  last: { status: string; at: string | null; error: string } | null;
+}
+export interface PersonInput { name: string; role: string; phone: string; agreed: boolean; active: boolean }
+
+export const listPeople = (tenantId?: string) =>
+  apiClient.get<Person[]>("/bi/whatsapp/people", { params: t(tenantId) }).then((r) => r.data);
+export const addPerson = (body: PersonInput, tenantId?: string) =>
+  apiClient.post<Person>("/bi/whatsapp/people", { ...body, ...t(tenantId) }).then((r) => r.data);
+export const editPerson = (id: string, body: PersonInput) =>
+  apiClient.put<Person>(`/bi/whatsapp/people/${id}`, body).then((r) => r.data);
+export const removePerson = (id: string) => apiClient.delete(`/bi/whatsapp/people/${id}`).then((r) => r.data);
+export const sendTestToPerson = (id: string, template?: string) =>
+  apiClient.post<{ ok: boolean; label: string }>(`/bi/whatsapp/people/${id}/send-test`, { template }).then((r) => r.data);
+
+export type LibraryStatus = "requested" | "draft" | "testing" | "approved" | "off";
+export interface LibraryItem {
+  id: string; template_key: string | null; built: boolean; name: string; description: string; request: string;
+  requested_tenant_id: string | null; requested_tenant_name: string; status: LibraryStatus;
+  tenant_ids: string[]; tenants: string[]; notes: string; created_by: string; approved_by: string;
+  approved_at: string | null; created_at: string; updated_at: string;
+}
+export interface Library {
+  items: LibraryItem[]; free_templates: { key: string; name: string }[]; statuses: LibraryStatus[];
+  customers: { id: string; name: string }[];
+}
+export interface LibraryInput {
+  name: string; description: string; request: string; requested_tenant_id: string | null;
+  template_key: string | null; status: LibraryStatus; tenant_ids: string[]; notes: string;
+}
+export const getLibrary = () => apiClient.get<Library>("/bi/whatsapp/library").then((r) => r.data);
+export const addLibraryItem = (body: LibraryInput) => apiClient.post<Library>("/bi/whatsapp/library", body).then((r) => r.data);
+export const editLibraryItem = (id: string, body: LibraryInput) =>
+  apiClient.put<Library>(`/bi/whatsapp/library/${id}`, body).then((r) => r.data);
+export const testLibraryItem = (id: string, tenantId: string, phone?: string) =>
+  apiClient.post<{ render_id: string | null; label: string; headline?: string; message?: string; sent_to?: string | null }>(
+    `/bi/whatsapp/library/${id}/test`, { tenant_id: tenantId, phone: phone || undefined }).then((r) => r.data);

@@ -110,6 +110,7 @@ TEMPLATES = {
                        "clients never on Cargora and jobs that reached Cargora (the Productivity & Growth numbers).",
         "data": coverage_data,
         "headline": coverage_headline,
+        "card": lambda d: coverage_card(d),  # defined with the card below
     },
 }
 
@@ -120,8 +121,17 @@ def templates_for(settings) -> list[str]:
 
 
 # ------------------------------------------------------------------ the card
+#
+# Every snapshot uses ONE layout (2026-12-23, the "Shipment Delay Report" look): logo | title, date,
+# company; three number tiles; two panels; an "Action required" list. A template supplies only its
+# pieces (TEMPLATES[...]["card"] -> dict), so a new snapshot is its data + those pieces.
 
 _INK, _BRAND, _CYAN, _ACCENT, _MUTED = "#1e1b4b", "#3730a3", "#0891b2", "#f97316", "#64748b"
+TONES = {  # tile background, number colour
+    "blue": ("#eef2ff", "#3730a3"), "green": ("#ecfdf5", "#047857"), "orange": ("#fff7ed", "#c2410c"),
+    "red": ("#fef2f2", "#b91c1c"), "violet": ("#f5f3ff", "#6d28d9"), "cyan": ("#ecfeff", "#0e7490"),
+}
+SERIES = ["#3730a3", "#f97316", "#0891b2", "#a855f7", "#10b981", "#94a3b8"]
 
 
 def _mark_data_uri() -> str:
@@ -132,86 +142,148 @@ def _mark_data_uri() -> str:
         return ""
 
 
-def _bars(rows: list[dict]) -> str:
+def tile(label: str, value, sub: str = "", tone: str = "blue") -> dict:
+    return {"label": label, "value": value, "sub": sub, "tone": tone}
+
+
+def donut(parts: list[tuple[str, int]], centre_value, centre_label: str) -> str:
+    """A ring chart with its legend (name, count, %)."""
+    total = sum(v for _, v in parts) or 1
+    stops, at, legend = [], 0.0, []
+    for i, (name, v) in enumerate(parts):
+        c = SERIES[i % len(SERIES)]
+        pct = v * 100 / total
+        stops.append(f"{c} {at:.2f}% {at + pct:.2f}%")
+        at += pct
+        legend.append(f'<div class="lg"><i style="background:{c}"></i><span>{html.escape(name)}</span>'
+                      f'<b>{v}</b><em>{round(pct)}%</em></div>')
+    ring = f"conic-gradient({', '.join(stops)})" if stops else "#e2e8f0"
+    return (f'<div class="donut"><div class="ring" style="background:{ring}"><div class="hole">'
+            f'<b>{html.escape(str(centre_value))}</b><span>{html.escape(centre_label)}</span></div></div>'
+            f'<div class="legend">{"".join(legend)}</div></div>')
+
+
+def bars(rows: list[tuple[str, int]], tone: str = "#3730a3", suffix: str = "") -> str:
+    """Name, count, a bar sized to the biggest."""
     if not rows:
-        return '<p class="none">No jobs</p>'
-    top = max(r["total"] for r in rows) or 1
-    out = []
-    for r in rows:
-        w_c = 100 * r["cargora"] / top
-        w_h = 100 * r["hand"] / top
-        pct = round(r["cargora"] * 100 / r["total"]) if r["total"] else 0
-        out.append(
-            f'<div class="row"><div class="lbl">{html.escape(r["name"])}</div>'
-            f'<div class="track">'
-            + (f'<div class="c" style="width:{w_c:.1f}%">{r["cargora"]}</div>' if r["cargora"] else '')
-            + (f'<div class="h" style="width:{w_h:.1f}%">{r["hand"]}</div>' if r["hand"] else '')
-            + '</div>'
-            f'<div class="tot">{r["total"]}</div><div class="pct{" zero" if not pct else ""}">{pct}%</div></div>')
-    return "".join(out)
+        return '<p class="none">Nothing in this period</p>'
+    top = max(v for _, v in rows) or 1
+    return "".join(
+        f'<div class="bar"><span class="bn">{html.escape(n)}</span><b>{v}{suffix}</b>'
+        f'<div class="bt"><div style="width:{max(v * 100 / top, 2):.1f}%;background:{tone}"></div></div></div>'
+        for n, v in rows)
+
+
+_ICON = {  # Lucide paths, drawn in the picture only
+    "clock": '<circle cx="12" cy="12" r="10"/><polyline points="12 6 12 12 16 14"/>',
+    "calendar": '<rect x="3" y="4" width="18" height="18" rx="2"/><line x1="16" y1="2" x2="16" y2="6"/>'
+                '<line x1="8" y1="2" x2="8" y2="6"/><line x1="3" y1="10" x2="21" y2="10"/>',
+    "building": '<rect x="4" y="2" width="16" height="20" rx="2"/><path d="M9 22v-4h6v4"/><path d="M8 6h.01M16 6h.01M12 6h.01M12 10h.01M12 14h.01M16 10h.01M16 14h.01M8 10h.01M8 14h.01"/>',
+    "alert": '<path d="m21.73 18-8-14a2 2 0 0 0-3.48 0l-8 14A2 2 0 0 0 4 21h16a2 2 0 0 0 1.73-3"/>'
+             '<path d="M12 9v4"/><path d="M12 17h.01"/>',
+    "chart": '<path d="M3 3v18h18"/><path d="M7 16l4-4 4 4 5-6"/>',
+}
+
+
+def _svg(name: str, color: str, size: int = 34) -> str:
+    return (f'<svg width="{size}" height="{size}" viewBox="0 0 24 24" fill="none" stroke="{color}" stroke-width="2" '
+            f'stroke-linecap="round" stroke-linejoin="round">{_ICON[name]}</svg>')
+
+
+def card_html(*, title: str, tenant_name: str, period_label: str, tiles: list[dict], panels: list[tuple[str, str]],
+              actions: list[str], headline: str = "", icon: str = "chart") -> str:
+    """The one snapshot layout. `panels` are (heading, inner html); `actions` are short lines - a
+    leading number in **double stars** is shown bold."""
+    mark = _mark_data_uri()
+    e = html.escape
+
+    def act(line: str) -> str:
+        parts = e(line).split("**")
+        return "".join(f"<b>{p}</b>" if i % 2 else p for i, p in enumerate(parts))
+
+    tile_html = "".join(
+        f'<div class="tile" style="background:{TONES.get(t["tone"], TONES["blue"])[0]}">'
+        f'<div class="tl">{e(t["label"])}</div>'
+        f'<div class="tv" style="color:{TONES.get(t["tone"], TONES["blue"])[1]}">{e(str(t["value"]))}</div>'
+        + (f'<div class="ts">{e(t["sub"])}</div>' if t.get("sub") else "") + '</div>' for t in tiles[:3])
+    panel_html = "".join(f'<div class="panel"><h3>{e(h)}</h3>{body}</div>' for h, body in panels[:2])
+    act_html = ("" if not actions else
+                f'<div class="act"><h3>{_svg("alert", "#b91c1c", 30)}Action required</h3><ul>'
+                + "".join(f"<li>{act(a)}</li>" for a in actions[:4]) + "</ul></div>")
+    return f"""<!DOCTYPE html><html><head><meta charset="utf-8"><style>
+*{{box-sizing:border-box;margin:0;padding:0}}
+body{{font-family:Inter,"Segoe UI",Roboto,Helvetica,Arial,sans-serif;background:#ffffff;color:{_INK}}}
+#card{{width:1080px;padding:44px 44px 30px;background:#ffffff}}
+.top{{display:flex;align-items:center;gap:30px;padding-bottom:28px;border-bottom:2px solid #eef2f7}}
+.brand{{display:flex;align-items:center;gap:14px;font-size:44px;font-weight:800;letter-spacing:-1px;padding-right:30px;border-right:3px solid #e2e8f0}}
+.brand img{{height:62px}}
+.ttl b{{display:flex;align-items:center;gap:12px;font-size:40px;font-weight:800;letter-spacing:-.5px}}
+.meta{{display:flex;gap:26px;margin-top:10px;font-size:23px;color:#334155}}
+.meta span{{display:flex;align-items:center;gap:8px}}
+.head{{margin:26px 0 4px;font-size:25px;line-height:1.35;font-weight:600;color:#334155}}
+.tiles{{display:grid;grid-template-columns:repeat(3,1fr);gap:18px;margin:22px 0}}
+.tile{{border-radius:24px;padding:24px 26px;min-height:150px}}
+.tl{{font-size:23px;font-weight:700;color:#334155}}
+.tv{{font-size:58px;font-weight:800;margin-top:6px;letter-spacing:-1px;line-height:1.05}}
+.ts{{font-size:20px;color:{_MUTED};margin-top:4px;font-weight:600}}
+.panels{{display:grid;grid-template-columns:1.15fr 1fr;gap:18px}}
+.panel{{border:2px solid #eef2f7;border-radius:24px;padding:24px 26px}}
+.panel h3{{font-size:26px;font-weight:800;margin-bottom:18px}}
+.donut{{display:flex;align-items:center;gap:24px}}
+.ring{{width:210px;height:210px;border-radius:50%;display:flex;align-items:center;justify-content:center;flex:none}}
+.hole{{width:126px;height:126px;border-radius:50%;background:#fff;display:flex;flex-direction:column;align-items:center;justify-content:center}}
+.hole b{{font-size:40px;font-weight:800;line-height:1}} .hole span{{font-size:19px;color:{_MUTED};font-weight:600}}
+.legend{{flex:1}}
+.lg{{display:grid;grid-template-columns:22px 1fr auto 62px;align-items:center;gap:10px;font-size:21px;padding:9px 0;border-bottom:1px solid #f1f5f9}}
+.lg i{{width:18px;height:18px;border-radius:5px;display:block}} .lg b{{text-align:right}} .lg em{{font-style:normal;font-weight:800;text-align:right}}
+.bar{{display:grid;grid-template-columns:150px 54px 1fr;align-items:center;gap:12px;font-size:21px;margin:12px 0}}
+.bn{{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}} .bar b{{text-align:right}}
+.bt{{height:22px;background:#eef2f7;border-radius:999px;overflow:hidden}} .bt div{{height:100%;border-radius:999px}}
+.none{{color:{_MUTED};font-size:20px}}
+.act{{margin-top:20px;background:#fef2f2;border:2px solid #fecaca;border-radius:24px;padding:22px 28px}}
+.act h3{{display:flex;align-items:center;gap:12px;font-size:28px;font-weight:800;color:#991b1b;margin-bottom:8px}}
+.act ul{{list-style:none}}
+.act li{{font-size:23px;padding:11px 0 11px 26px;position:relative;border-bottom:1px solid #fde2e2;color:#1f2937}}
+.act li:last-child{{border-bottom:none}}
+.act li:before{{content:"";position:absolute;left:0;top:21px;width:10px;height:10px;border-radius:50%;background:#ef4444}}
+.foot{{margin-top:20px;text-align:center;font-size:17px;color:#94a3b8}}
+</style></head><body><div id="card">
+<div class="top"><div class="brand">{f'<img src="{mark}">' if mark else ''}Cargora</div>
+<div class="ttl"><b>{_svg(icon, "#ef4444", 42)}{e(title or "BI Snapshot")}</b>
+<div class="meta"><span>{_svg("calendar", "#475569", 26)}{e(period_label)}</span><span>{_svg("building", "#475569", 26)}{e(tenant_name)}</span></div></div></div>
+{f'<div class="head">{e(headline)}</div>' if headline else ''}
+<div class="tiles">{tile_html}</div>
+<div class="panels">{panel_html}</div>
+{act_html}
+<div class="foot">Cargora BI Snapshots · sent automatically · numbers from your ERP and Cargora</div>
+</div></body></html>"""
+
+
+def coverage_card(d: dict) -> dict:
+    """ERP coverage's pieces for the one layout."""
+    by_hand_branch = sorted((r for r in d["by_branch"] if r["hand"]), key=lambda r: -r["hand"])[:2]
+    actions = []
+    for r in by_hand_branch:
+        actions.append(f"**{r['hand']} jobs** – typed by hand at {r['name']}")
+    if d["clients_never"]:
+        actions.append(f"**{d['clients_never']} clients** – never sent through Cargora (of {d['clients_total']})")
+    return {
+        "icon": "chart",
+        "tiles": [tile("Jobs in ERP", d["total"], "this period", "blue"),
+                  tile("By Cargora", d["cargora"], f"{d['pct']}% of jobs", "green"),
+                  tile("Typed by hand", d["hand"], f"{d['hand_pct']}% of jobs", "orange")],
+        "panels": [("Who created the jobs", donut([("Cargora", d["cargora"]), ("By hand", d["hand"])], d["total"], "Jobs")),
+                   ("By Shipment Type",
+                    bars([(r["name"], round(r["cargora"] * 100 / r["total"]) if r["total"] else 0)
+                          for r in d["by_stream"]], "#10b981", "%"))],
+        "actions": actions,
+    }
 
 
 def coverage_html(d: dict, *, tenant_name: str, title: str, period_label: str, headline: str) -> str:
-    mark = _mark_data_uri()
-    e = html.escape
-    tile = lambda label, value, extra="", tone="": (  # noqa: E731
-        f'<div class="tile {tone}"><div class="tl">{label}</div><div class="tv">{value}{extra}</div></div>')
-    return f"""<!DOCTYPE html><html><head><meta charset="utf-8"><style>
-*{{box-sizing:border-box;margin:0;padding:0}}
-body{{font-family:Inter,"Segoe UI",Roboto,Helvetica,Arial,sans-serif;background:#eef2ff;color:{_INK}}}
-#card{{width:1080px;padding:40px;background:#f8fafc}}
-.top{{display:flex;justify-content:space-between;align-items:center;background:linear-gradient(120deg,{_BRAND},#4f46e5 60%,{_CYAN});
-  color:#fff;border-radius:28px;padding:30px 36px}}
-.brand{{display:flex;align-items:center;gap:16px;font-size:34px;font-weight:700}}
-.brand img{{height:52px}}
-.sub{{font-size:18px;opacity:.85;margin-top:2px;font-weight:500}}
-.ttl{{text-align:right}} .ttl b{{font-size:30px;display:block}} .ttl span{{font-size:18px;opacity:.9}}
-.meta{{display:flex;justify-content:space-between;margin:26px 4px 18px;font-size:20px;color:{_MUTED}}}
-.meta b{{color:{_INK}}}
-.head{{background:#fff;border:1px solid #e2e8f0;border-radius:22px;padding:24px 28px;font-size:27px;line-height:1.35;font-weight:600}}
-.tiles{{display:grid;grid-template-columns:repeat(5,1fr);gap:14px;margin:18px 0}}
-.tile{{background:#fff;border:1px solid #e2e8f0;border-radius:20px;padding:18px 16px;text-align:center}}
-.tile.blue{{background:#eef2ff}} .tile.orange{{background:#fff7ed}} .tile.violet{{background:#f5f3ff}} .tile.green{{background:#ecfdf5}}
-.tl{{font-size:17px;color:{_MUTED};font-weight:600;min-height:44px}}
-.tv{{font-size:40px;font-weight:800;margin-top:6px}}
-.badge{{font-size:18px;font-weight:700;border-radius:999px;padding:3px 10px;margin-left:8px;vertical-align:middle}}
-.badge.b{{background:#e0e7ff;color:{_BRAND}}} .badge.o{{background:#ffedd5;color:#c2410c}}
-.panels{{display:grid;grid-template-columns:1fr 1fr;gap:16px}}
-.panel{{background:#fff;border:1px solid #e2e8f0;border-radius:22px;overflow:hidden}}
-.panel h3{{background:{_BRAND};color:#fff;font-size:22px;padding:14px 22px}}
-.rows{{padding:14px 18px}}
-.row{{display:grid;grid-template-columns:120px 1fr 48px 58px;align-items:center;gap:10px;margin:10px 0;font-size:18px}}
-.lbl{{font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}}
-.track{{display:flex;height:26px;background:#f1f5f9;border-radius:8px;overflow:hidden}}
-.c{{background:#2563eb;color:#fff;font-size:15px;font-weight:700;display:flex;align-items:center;justify-content:center;min-width:34px}}
-.h{{background:repeating-linear-gradient(135deg,{_ACCENT} 0 6px,#fdba74 6px 12px);color:#7c2d12;font-size:15px;font-weight:700;display:flex;align-items:center;justify-content:center;min-width:34px}}
-.tot{{text-align:right;font-weight:700}} .pct{{text-align:center;background:#fff7ed;color:#c2410c;border-radius:999px;font-weight:700;font-size:16px;padding:2px 0}}
-.pct.zero{{color:{_MUTED}}}
-.none{{color:{_MUTED};padding:12px 4px}}
-.legend{{display:flex;gap:30px;justify-content:center;margin:18px 0 4px;font-size:18px;color:{_MUTED}}}
-.sw{{display:inline-block;width:18px;height:18px;border-radius:5px;vertical-align:-3px;margin-right:8px}}
-.foot{{margin-top:18px;text-align:center;font-size:16px;color:{_MUTED}}}
-</style></head><body><div id="card">
-<div class="top"><div><div class="brand">{f'<img src="{mark}">' if mark else ''}Cargora</div>
-<div class="sub">An AI Customs Clearance Workforce</div></div>
-<div class="ttl"><b>{e(title or 'BI Snapshot')}</b><span>Your operations at a glance</span></div></div>
-<div class="meta"><span><b>{e(tenant_name)}</b></span><span>{e(period_label)}</span></div>
-<div class="head">{e(headline)}</div>
-<div class="tiles">
-{tile("Jobs in ERP", d["total"], tone="blue")}
-{tile("Created by Cargora", d["cargora"], f'<span class="badge b">{d["pct"]}%</span>')}
-{tile("Typed by hand", d["hand"], f'<span class="badge o">{d["hand_pct"]}%</span>', "orange")}
-{tile("Clients never on Cargora", f'{d["clients_never"]} of {d["clients_total"]}', tone="violet")}
-{tile("Reached Cargora", d["reached"], tone="green")}
-</div>
-<div class="panels">
-<div class="panel"><h3>By branch</h3><div class="rows">{_bars(d["by_branch"])}</div></div>
-<div class="panel"><h3>By shipment type</h3><div class="rows">{_bars(d["by_stream"])}</div></div>
-</div>
-<div class="legend"><span><i class="sw" style="background:#2563eb"></i>Created by Cargora</span>
-<span><i class="sw" style="background:repeating-linear-gradient(135deg,{_ACCENT} 0 4px,#fdba74 4px 8px)"></i>Typed by hand</span></div>
-<div class="foot">Cargora BI Snapshots · sent automatically · numbers from your ERP and Cargora</div>
-</div></body></html>"""
+    c = coverage_card(d)
+    return card_html(title=title, tenant_name=tenant_name, period_label=period_label, headline=headline,
+                     tiles=c["tiles"], panels=c["panels"], actions=c["actions"], icon=c["icon"])
 
 
 def render_png(page_html: str, out: Path) -> Path:
@@ -224,7 +296,7 @@ def render_png(page_html: str, out: Path) -> Path:
         except Exception:  # noqa: BLE001 - Playwright's own Chromium not there: the installed Chrome
             browser = p.chromium.launch(headless=True, channel="chrome")
         try:
-            page = browser.new_page(viewport={"width": 1080, "height": 1400}, device_scale_factor=1)
+            page = browser.new_page(viewport={"width": 1080, "height": 1600}, device_scale_factor=1)
             page.set_content(page_html, wait_until="load")
             page.locator("#card").screenshot(path=str(out))
         finally:
@@ -244,7 +316,9 @@ def build(db, *, tenant_id: str, tenant_name: str, template: str, title: str, fr
     if not d["total"]:
         return None, d, label
     headline = t["headline"](d)
-    page = coverage_html(d, tenant_name=tenant_name, title=title, period_label=label, headline=headline)
+    c = t["card"](d)
+    page = card_html(title=title, tenant_name=tenant_name, period_label=label, headline=headline,
+                     tiles=c["tiles"], panels=c["panels"], actions=c["actions"], icon=c.get("icon", "chart"))
     r = BiRender(tenant_id=tenant_id, kind=kind, period=f"{lo:%Y%m%d}-{hi:%Y%m%d}", file_path="",
                  meta={"template": template, "title": title, "headline": headline, "label": label,
                        "numbers": {k: v for k, v in d.items() if not isinstance(v, list)}})

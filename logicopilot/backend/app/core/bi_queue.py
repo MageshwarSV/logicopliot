@@ -280,13 +280,24 @@ def start() -> None:
     when the feature is not set up on this server."""
     global _thread
     ok, why = ready()
-    if not ok:
+    # Schedules to people go from the official number (Cloud API) and need only Redis; the events
+    # loop is for the linked-phone worker alone.
+    from app.core import wa_cloud
+
+    cloud = wa_cloud.configured() and client() is not None
+    if not ok and not cloud:
         logger.info("WhatsApp BI not started: %s", why)
         return
     if _thread and _thread.is_alive():
         return
     _stop.clear()
-    _thread = threading.Thread(target=_loop, name="wa-events", daemon=True)
-    _thread.start()
+    if ok:
+        _thread = threading.Thread(target=_loop, name="wa-events", daemon=True)
+        _thread.start()
+    else:
+        _thread = threading.Thread(target=_render_loop, name="bi-render", daemon=True)
+        _thread.start()
+        logger.info("BI Snapshots: snapshot loop started (official number only)")
+        return
     threading.Thread(target=_render_loop, name="bi-render", daemon=True).start()
     logger.info("WhatsApp BI: events + snapshot loops started")

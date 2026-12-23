@@ -62,6 +62,7 @@ import { MailIntakePage } from "../pages/super-admin/MailIntakePage";
 import { OocCopiesPage } from "../pages/super-admin/OocCopiesPage";
 import { OocForwardingPage } from "../pages/tenant-admin/OocForwardingPage";
 import { ErpRegisterPage } from "../pages/super-admin/ErpRegisterPage";
+import { BiSnapshotLibraryPage } from "../pages/super-admin/BiSnapshotLibraryPage";
 import { FilterPagesPage } from "../pages/super-admin/FilterPagesPage";
 import { DocumentProcessingPage } from "../pages/super-admin/DocumentProcessingPage";
 import { ExtractionCorrectionsPage } from "../pages/super-admin/ExtractionCorrectionsPage";
@@ -114,6 +115,7 @@ export function AppRoutes() {
           </ProtectedRoute>
         }
       />
+      <Route path="/super-admin/bi-snapshots" element={<ProtectedRoute allowedRoles={["super_admin"]}><BiSnapshotLibraryPage /></ProtectedRoute>} />
       <Route path="/super-admin/design-system" element={<ProtectedRoute allowedRoles={["super_admin"]}><DesignSystemPage /></ProtectedRoute>} />
       <Route
         path="/super-admin/tenants"

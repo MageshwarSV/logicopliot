@@ -262,7 +262,7 @@ export function AppShell({
     return () => { alive = false; stop(); };
   }, [showsExbond]);
 
-  // WhatsApp Reports: the Tenant Admin's link only once the SaaS Admin has allowed it.
+  // BI Snapshots (was WhatsApp Reports): the Tenant Admin's link only once the SaaS Admin has allowed it.
   const [waAllowed, setWaAllowed] = useState(false);
   useEffect(() => {
     if (user?.role !== "tenant_admin") return;
@@ -565,7 +565,7 @@ export function AppShell({
               { id: "sending", title: "Sending & Printing", Icon: Send, items: [
                 { label: "Daily Status Report", to: "/tenant-admin/dsr" },
                 { label: "OOC Copy Forwarding", to: "/tenant-admin/ooc-forwarding" },
-                ...(waAllowed ? [{ label: "WhatsApp Reports", to: "/tenant-admin/whatsapp-reports" }] : []),
+                ...(waAllowed ? [{ label: "BI Snapshots", to: "/tenant-admin/whatsapp-reports" }] : []),
                 ...(printingAllowed ? [{ label: "Printers", to: "/tenant-admin/printers",
                   badge: printingProblems || undefined, badgeTone: "alert" as const }] : []),
               ] },
