@@ -131,6 +131,10 @@ TONES = {  # tile background, number colour
     "blue": ("#eef2ff", "#3730a3"), "green": ("#ecfdf5", "#047857"), "orange": ("#fff7ed", "#c2410c"),
     "red": ("#fef2f2", "#b91c1c"), "violet": ("#f5f3ff", "#6d28d9"), "cyan": ("#ecfeff", "#0e7490"),
 }
+# WhatsApp shows a picture at the phone's width: the card is laid out one column at 600 CSS px with
+# phone-size text, then drawn at 1.8x -> 1080 px wide, portrait (2026-12-23).
+CARD_WIDTH = 600
+PHONE_SCALE = 1.8
 SERIES = ["#3730a3", "#f97316", "#0891b2", "#a855f7", "#10b981", "#94a3b8"]
 
 
@@ -208,49 +212,49 @@ def card_html(*, title: str, tenant_name: str, period_label: str, tiles: list[di
         + (f'<div class="ts">{e(t["sub"])}</div>' if t.get("sub") else "") + '</div>' for t in tiles[:3])
     panel_html = "".join(f'<div class="panel"><h3>{e(h)}</h3>{body}</div>' for h, body in panels[:2])
     act_html = ("" if not actions else
-                f'<div class="act"><h3>{_svg("alert", "#b91c1c", 30)}Action required</h3><ul>'
+                f'<div class="act"><h3>{_svg("alert", "#b91c1c", 22)}Action required</h3><ul>'
                 + "".join(f"<li>{act(a)}</li>" for a in actions[:4]) + "</ul></div>")
     return f"""<!DOCTYPE html><html><head><meta charset="utf-8"><style>
 *{{box-sizing:border-box;margin:0;padding:0}}
 body{{font-family:Inter,"Segoe UI",Roboto,Helvetica,Arial,sans-serif;background:#ffffff;color:{_INK}}}
-#card{{width:1080px;padding:44px 44px 30px;background:#ffffff}}
-.top{{display:flex;align-items:center;gap:30px;padding-bottom:28px;border-bottom:2px solid #eef2f7}}
-.brand{{display:flex;align-items:center;gap:14px;font-size:44px;font-weight:800;letter-spacing:-1px;padding-right:30px;border-right:3px solid #e2e8f0}}
-.brand img{{height:62px}}
-.ttl b{{display:flex;align-items:center;gap:12px;font-size:40px;font-weight:800;letter-spacing:-.5px}}
-.meta{{display:flex;gap:26px;margin-top:10px;font-size:23px;color:#334155}}
-.meta span{{display:flex;align-items:center;gap:8px}}
-.head{{margin:26px 0 4px;font-size:25px;line-height:1.35;font-weight:600;color:#334155}}
-.tiles{{display:grid;grid-template-columns:repeat(3,1fr);gap:18px;margin:22px 0}}
-.tile{{border-radius:24px;padding:24px 26px;min-height:150px}}
-.tl{{font-size:23px;font-weight:700;color:#334155}}
-.tv{{font-size:58px;font-weight:800;margin-top:6px;letter-spacing:-1px;line-height:1.05}}
-.ts{{font-size:20px;color:{_MUTED};margin-top:4px;font-weight:600}}
-.panels{{display:grid;grid-template-columns:1.15fr 1fr;gap:18px}}
-.panel{{border:2px solid #eef2f7;border-radius:24px;padding:24px 26px}}
-.panel h3{{font-size:26px;font-weight:800;margin-bottom:18px}}
-.donut{{display:flex;align-items:center;gap:24px}}
-.ring{{width:210px;height:210px;border-radius:50%;display:flex;align-items:center;justify-content:center;flex:none}}
-.hole{{width:126px;height:126px;border-radius:50%;background:#fff;display:flex;flex-direction:column;align-items:center;justify-content:center}}
-.hole b{{font-size:40px;font-weight:800;line-height:1}} .hole span{{font-size:19px;color:{_MUTED};font-weight:600}}
+#card{{width:{CARD_WIDTH}px;padding:26px 24px 18px;background:#ffffff}}
+.brand{{display:flex;align-items:center;gap:9px;font-size:24px;font-weight:800;letter-spacing:-.5px}}
+.brand img{{height:34px}}
+.ttl{{margin-top:16px;padding-bottom:16px;border-bottom:2px solid #eef2f7}}
+.ttl b{{display:flex;align-items:center;gap:9px;font-size:30px;font-weight:800;letter-spacing:-.5px;line-height:1.15}}
+.meta{{display:flex;flex-wrap:wrap;gap:6px 18px;margin-top:9px;font-size:17px;color:#334155}}
+.meta span{{display:flex;align-items:center;gap:6px}}
+.head{{margin:16px 0 2px;font-size:19px;line-height:1.4;font-weight:600;color:#1e293b}}
+.tiles{{display:grid;grid-template-columns:repeat(3,1fr);gap:10px;margin:16px 0}}
+.tile{{border-radius:18px;padding:14px 14px 13px}}
+.tl{{font-size:15px;font-weight:700;color:#334155;line-height:1.2}}
+.tv{{font-size:38px;font-weight:800;margin-top:5px;letter-spacing:-1px;line-height:1.05}}
+.ts{{font-size:14px;color:{_MUTED};margin-top:3px;font-weight:600}}
+.panels{{display:grid;grid-template-columns:1fr;gap:12px}}
+.panel{{border:2px solid #eef2f7;border-radius:18px;padding:16px 18px}}
+.panel h3{{font-size:20px;font-weight:800;margin-bottom:12px}}
+.donut{{display:flex;align-items:center;gap:20px}}
+.ring{{width:150px;height:150px;border-radius:50%;display:flex;align-items:center;justify-content:center;flex:none}}
+.hole{{width:92px;height:92px;border-radius:50%;background:#fff;display:flex;flex-direction:column;align-items:center;justify-content:center}}
+.hole b{{font-size:30px;font-weight:800;line-height:1}} .hole span{{font-size:14px;color:{_MUTED};font-weight:600}}
 .legend{{flex:1}}
-.lg{{display:grid;grid-template-columns:22px 1fr auto 62px;align-items:center;gap:10px;font-size:21px;padding:9px 0;border-bottom:1px solid #f1f5f9}}
-.lg i{{width:18px;height:18px;border-radius:5px;display:block}} .lg b{{text-align:right}} .lg em{{font-style:normal;font-weight:800;text-align:right}}
-.bar{{display:grid;grid-template-columns:150px 54px 1fr;align-items:center;gap:12px;font-size:21px;margin:12px 0}}
+.lg{{display:grid;grid-template-columns:18px 1fr auto 52px;align-items:center;gap:8px;font-size:18px;padding:8px 0;border-bottom:1px solid #f1f5f9}}
+.lg i{{width:15px;height:15px;border-radius:4px;display:block}} .lg b{{text-align:right}} .lg em{{font-style:normal;font-weight:800;text-align:right}}
+.bar{{display:grid;grid-template-columns:128px 50px 1fr;align-items:center;gap:10px;font-size:18px;margin:10px 0}}
 .bn{{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}} .bar b{{text-align:right}}
-.bt{{height:22px;background:#eef2f7;border-radius:999px;overflow:hidden}} .bt div{{height:100%;border-radius:999px}}
-.none{{color:{_MUTED};font-size:20px}}
-.act{{margin-top:20px;background:#fef2f2;border:2px solid #fecaca;border-radius:24px;padding:22px 28px}}
-.act h3{{display:flex;align-items:center;gap:12px;font-size:28px;font-weight:800;color:#991b1b;margin-bottom:8px}}
+.bt{{height:16px;background:#eef2f7;border-radius:999px;overflow:hidden}} .bt div{{height:100%;border-radius:999px}}
+.none{{color:{_MUTED};font-size:17px}}
+.act{{margin-top:12px;background:#fef2f2;border:2px solid #fecaca;border-radius:18px;padding:14px 18px}}
+.act h3{{display:flex;align-items:center;gap:8px;font-size:21px;font-weight:800;color:#991b1b;margin-bottom:4px}}
 .act ul{{list-style:none}}
-.act li{{font-size:23px;padding:11px 0 11px 26px;position:relative;border-bottom:1px solid #fde2e2;color:#1f2937}}
+.act li{{font-size:18px;line-height:1.35;padding:8px 0 8px 20px;position:relative;border-bottom:1px solid #fde2e2;color:#1f2937}}
 .act li:last-child{{border-bottom:none}}
-.act li:before{{content:"";position:absolute;left:0;top:21px;width:10px;height:10px;border-radius:50%;background:#ef4444}}
-.foot{{margin-top:20px;text-align:center;font-size:17px;color:#94a3b8}}
+.act li:before{{content:"";position:absolute;left:0;top:16px;width:9px;height:9px;border-radius:50%;background:#ef4444}}
+.foot{{margin-top:14px;text-align:center;font-size:12px;color:#94a3b8}}
 </style></head><body><div id="card">
-<div class="top"><div class="brand">{f'<img src="{mark}">' if mark else ''}Cargora</div>
-<div class="ttl"><b>{_svg(icon, "#ef4444", 42)}{e(title or "BI Snapshot")}</b>
-<div class="meta"><span>{_svg("calendar", "#475569", 26)}{e(period_label)}</span><span>{_svg("building", "#475569", 26)}{e(tenant_name)}</span></div></div></div>
+<div class="brand">{f'<img src="{mark}">' if mark else ''}Cargora</div>
+<div class="ttl"><b>{_svg(icon, "#ef4444", 30)}{e(title or "BI Snapshot")}</b>
+<div class="meta"><span>{_svg("calendar", "#475569", 18)}{e(period_label)}</span><span>{_svg("building", "#475569", 18)}{e(tenant_name)}</span></div></div>
 {f'<div class="head">{e(headline)}</div>' if headline else ''}
 <div class="tiles">{tile_html}</div>
 <div class="panels">{panel_html}</div>
@@ -273,7 +277,7 @@ def coverage_card(d: dict) -> dict:
                   tile("By Cargora", d["cargora"], f"{d['pct']}% of jobs", "green"),
                   tile("Typed by hand", d["hand"], f"{d['hand_pct']}% of jobs", "orange")],
         "panels": [("Who created the jobs", donut([("Cargora", d["cargora"]), ("By hand", d["hand"])], d["total"], "Jobs")),
-                   ("By Shipment Type",
+                   ("Cargora share by Shipment Type",
                     bars([(r["name"], round(r["cargora"] * 100 / r["total"]) if r["total"] else 0)
                           for r in d["by_stream"]], "#10b981", "%"))],
         "actions": actions,
@@ -296,7 +300,8 @@ def render_png(page_html: str, out: Path) -> Path:
         except Exception:  # noqa: BLE001 - Playwright's own Chromium not there: the installed Chrome
             browser = p.chromium.launch(headless=True, channel="chrome")
         try:
-            page = browser.new_page(viewport={"width": 1080, "height": 1600}, device_scale_factor=1)
+            # Laid out for a phone (CARD_WIDTH CSS px), drawn at PHONE_SCALE so it is 1080 px wide and sharp.
+            page = browser.new_page(viewport={"width": CARD_WIDTH, "height": 1400}, device_scale_factor=PHONE_SCALE)
             page.set_content(page_html, wait_until="load")
             page.locator("#card").screenshot(path=str(out))
         finally:
