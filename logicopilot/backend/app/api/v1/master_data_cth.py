@@ -33,6 +33,13 @@ def _group(db: Session, user: User, group_id: str) -> TemplateGroup:
     return group
 
 
+def _keep_product_master(db: Session, user: User, group: TemplateGroup) -> None:
+    """CTH phase 2: the dump changed - load it into the Product Master again (only once it was copied)."""
+    from app.core import product_import as pi
+
+    pi.resync_dump(db, group.tenant_id, group.id, by_name=f"CTH Master - {user.full_name or user.email}")
+
+
 def _raise(exc: cth.DumpError):
     raise HTTPException(status_code=exc.status, detail=str(exc)) from exc
 
@@ -105,18 +112,20 @@ class CthEdit(BaseModel):
 def edit_row(group_id: str, row: int, payload: CthEdit, db: Session = Depends(get_db),
              user: User = Depends(require_role(TENANT_ADMIN))) -> dict:
     """Edit one row of the dump (written into the workbook)."""
-    _group(db, user, group_id)
+    group = _group(db, user, group_id)
     try:
-        return cth.update_row(group_id, row, payload.expected.model_dump(), payload.values.model_dump())
+        result = cth.update_row(group_id, row, payload.expected.model_dump(), payload.values.model_dump())
     except cth.DumpError as exc:
         _raise(exc)
+    _keep_product_master(db, user, group)
+    return result
 
 
 @router.post("/{group_id}/rows")
 def add_row(group_id: str, payload: CthValues, db: Session = Depends(get_db),
             user: User = Depends(require_role(TENANT_ADMIN))) -> dict:
     """Add one row to the dump."""
-    _group(db, user, group_id)
+    group = _group(db, user, group_id)
     try:
         result = cth.add_rows(group_id, [payload.model_dump()])
     except cth.DumpError as exc:
@@ -124,6 +133,7 @@ def add_row(group_id: str, payload: CthValues, db: Session = Depends(get_db),
     if not result["added"]:
         raise HTTPException(status_code=409 if "already" in result["skipped"][0]["reason"] else 422,
                             detail=result["skipped"][0]["reason"])
+    _keep_product_master(db, user, group)
     return result["added_rows"][0]
 
 
@@ -132,16 +142,19 @@ def add_rows_from_file(group_id: str, file: UploadFile = File(...), db: Session 
                        user: User = Depends(require_role(TENANT_ADMIN))) -> dict:
     """Add a small batch of new rows from the 3-column template. Only ADDS - existing part codes
     are skipped (edit those rows instead); the dump is never replaced from here."""
-    _group(db, user, group_id)
+    group = _group(db, user, group_id)
     if not (file.filename or "").lower().endswith((".xlsx", ".xlsm")):
         raise HTTPException(status_code=422, detail="Upload the filled-in Template (.xlsx).")
     content = file.file.read(MAX_ADD_FILE_BYTES + 1)
     if len(content) > MAX_ADD_FILE_BYTES:
         raise HTTPException(status_code=413, detail="That file is too big for adding rows. A full update of the dump is done by the backend team.")
     try:
-        return cth.add_rows(group_id, cth.read_add_file(content))
+        result = cth.add_rows(group_id, cth.read_add_file(content))
     except cth.DumpError as exc:
         _raise(exc)
+    if result.get("added"):
+        _keep_product_master(db, user, group)
+    return result
 
 
 @router.get("/{group_id}/download")

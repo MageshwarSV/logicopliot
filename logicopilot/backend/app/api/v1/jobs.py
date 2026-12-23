@@ -4832,6 +4832,21 @@ def _build_detail(db: Session, job: Job) -> JobDetailOut:
         for fv in fvs:
             if fv.custom_field_id and fv.row_index is not None:
                 by_cf.setdefault(fv.custom_field_id, []).append(fv)
+        # Product Master On: a plain CTH box may have been filled from the Product Master, so its
+        # badge checks that list too (app/core/product_switch.py).
+        pm_on_idx = None
+        try:
+            from app.core import product_master as _pm
+            from app.core.product_switch import plain_cth_field as _plain_cth
+            from app.models.product_master import MODE_ON as _PM_ON
+
+            if (any(_plain_cth(c) for c in per_row_lookup_cfs)
+                    and _pm.mode_for(db, job.tenant_id, group.id) == _PM_ON):
+                from app.core import product_lookup as _pl
+
+                pm_on_idx = _pl._index(db, job.tenant_id, "", group.id)
+        except Exception:  # noqa: BLE001 - only a badge
+            logger.exception("product master on: badge index for job %s", job.id)
         for c in per_row_lookup_cfs:
             rows_for_cf = by_cf.get(c.id)
             if not rows_for_cf:
@@ -4869,6 +4884,13 @@ def _build_detail(db: Session, job: Job) -> JobDetailOut:
                 if source and found and found == shown:
                     lookup_source_by_fv[fv.id] = source
                     continue
+                if pm_on_idx is not None and pm_on_idx.master and _plain_cth(c):
+                    found, source = lookup_cth_with_source(
+                        material, pm_on_idx.master, description=desc, accel=pm_on_idx.accel,
+                    )
+                    if source and found and found == shown:
+                        lookup_source_by_fv[fv.id] = source
+                        continue
                 # The sheet did not produce what is on screen. Before leaving the box with no
                 # explanation at all, ask the tier that extraction asks second: what an
                 # operator typed for this same part once before. Same two attempts, in the same
@@ -13081,9 +13103,10 @@ def run_extraction(
                     field_keys = sorted(set(line_keys) | set(keys.keys()))
                 hits = 0
                 cache_hits = 0
-                # Product Master Shadow (app/core/product_switch.py): None unless this Shipment
-                # Type is switched to Shadow. It only RECORDS what the Product Master would have
-                # answered next to the dump's answer below - the job still uses the dump.
+                # Product Master switch (app/core/product_switch.py): None when this Shipment Type
+                # is Off. Shadow only RECORDS what the Product Master would have answered next to
+                # the dump's answer - the job still uses the dump. On: the Product Master answers
+                # first (note / answer / candidates), the dump only for parts it does not know.
                 from app.core.product_switch import Shadow as _PmShadow
                 pm_shadow = _PmShadow.start(db, job, cf) if master else None
                 for key in field_keys:
@@ -13093,7 +13116,7 @@ def run_extraction(
                     # keyed on both, and a line without a code still has words on it.
                     code = lookup_cth(material, master, description=desc)
                     if pm_shadow is not None:
-                        pm_shadow.note(key, material, desc, master, code)
+                        code = pm_shadow.note(key, material, desc, master, code)
                     if not code and secondary_codes.get(key, "").strip():
                         # Not found under the configured key for THIS line - try the Item
                         # Material Code for the same line against the same reference sheet
@@ -13101,7 +13124,9 @@ def run_extraction(
                         # OVERRIDES a genuine non-match, never a match already found above.
                         secondary_material = material_from(secondary_codes.get(key, ""), desc)
                         if secondary_material and secondary_material != material:
-                            code = lookup_cth(secondary_material, master, description=desc)
+                            code = (pm_shadow.answer(secondary_material, desc, master)
+                                    if pm_shadow is not None
+                                    else lookup_cth(secondary_material, master, description=desc))
                     if code:
                         hits += 1
                     elif material or desc:
@@ -13112,7 +13137,8 @@ def run_extraction(
                         # A part number the dump lists with SEVERAL CTHs (one per description):
                         # the AI picks among just that part's rows by the line's description,
                         # and the answer is remembered on part + description like an operator's.
-                        rows_of_part = part_candidates(material, master)
+                        rows_of_part = (pm_shadow.candidates(material, master) if pm_shadow is not None
+                                        else part_candidates(material, master))
                         if not cached and rows_of_part and desc:
                             from app.core.llm import pick_cth_for_description
                             from app.core.reference_cache import remember_reference
@@ -15198,7 +15224,7 @@ def _recompute_per_row_custom_field(
             # see the identical reasoning (and field_keys) in run_extraction's own per-row
             # lookup block.
             field_keys = sorted(set(line_keys) | set(keys.keys()))
-        # Product Master Shadow - records only, see run_extraction's identical block.
+        # Product Master switch - Shadow records only, On answers first; see run_extraction's block.
         from app.core.product_switch import Shadow as _PmShadow
         pm_shadow = _PmShadow.start(db, job, cf) if master else None
         for key in field_keys:
@@ -15206,14 +15232,15 @@ def _recompute_per_row_custom_field(
             material = material_from(codes.get(key, ""), desc)
             code = lookup_cth(material, master, description=desc)
             if pm_shadow is not None:
-                pm_shadow.note(key, material, desc, master, code)
+                code = pm_shadow.note(key, material, desc, master, code)
             if not code and (material or desc):
                 # material+desc first, then material ALONE, then (if opted in) an AI classifier
                 # - see the identical fallbacks (and their full reasoning) in run_extraction's
                 # own per-row lookup block above. A part with several CTHs in the dump: the AI
                 # picks among just its rows, and material alone is never used for it.
                 code = lookup_reference(db, cf.id, [material, desc]) or ""
-                rows_of_part = part_candidates(material, master)
+                rows_of_part = (pm_shadow.candidates(material, master) if pm_shadow is not None
+                                else part_candidates(material, master))
                 if not code and rows_of_part and desc:
                     from app.core.llm import pick_cth_for_description
                     from app.core.reference_cache import remember_reference

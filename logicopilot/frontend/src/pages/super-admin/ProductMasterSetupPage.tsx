@@ -2,8 +2,8 @@
 // Per company: copy each Shipment Type's CTH dump into the company's Product Master (the dump file is
 // only read, never changed) and re-sync it when the dump changes; upload any other product file with
 // a column mapping. Every load is counted first (what it will add, change, leave, and the conflicts
-// a person must look at) and only loaded on "Load into Product Master". No job reads the Product
-// Master yet (docs/knowledge/modules/product-master.md).
+// a person must look at) and only loaded on "Load into Product Master". Jobs read it per Shipment Type's
+// switch (CTH phase 2, 23 Dec 2026: Off / Shadow / On - SwitchCard below).
 // Phase 5: "Try a line" runs one line through the Product Master lookup (and today's dump lookup next to
 // it), and "Compare" checks every row of a dump gives the same CTH both ways.
 import { useCallback, useEffect, useRef, useState } from "react";
@@ -115,7 +115,7 @@ export function ProductMasterSetupPage() {
   const changed = data?.dumps.filter((d) => d.changed_since_copy).length ?? 0;
   return (
     <AppShell title="Product Master setup" icon={<Boxes className="h-5 w-5" />}
-      subtitle="Load each company's products into its Product Master: copy the CTH dumps (read only) and upload other product files. Jobs do not use it yet."
+      subtitle="Load each company's products into its Product Master: copy the CTH dumps (read only) and upload other product files. Each Shipment Type's switch decides whether jobs use it."
       actions={tenantId ? <>
         <input ref={fileRef} type="file" accept=".xlsx,.xlsm,.csv" className="hidden" onChange={(e) => void upload(e.target.files?.[0])} />
         <Button className="whitespace-nowrap" onClick={() => fileRef.current?.click()} isLoading={starting === "upload"}><Upload className="h-4 w-4" />Upload product file</Button>
@@ -174,6 +174,8 @@ export function ProductMasterSetupPage() {
               ]}
             />
           </Card>
+
+          <SwitchCard tenantId={tenantId} />
 
           <TryLineCard tenantId={tenantId} groups={data.groups} />
 
@@ -632,6 +634,158 @@ function JobCheckModal({ id, labels, onClose }: { id: string; labels: Record<str
           {samples.length > 0 && <p className="text-xs text-slate-500">The first 50 of each kind are shown. "Final" is the latest checklist's value where the team changed it after entry, otherwise what was sent.</p>}
         </>}
         <div className="flex justify-end"><Button variant="secondary" onClick={onClose}>Close</Button></div>
+      </div>
+    </Modal>
+  );
+}
+
+
+// ---------------------------------------------------------------- CTH phase 2: which list jobs use
+
+const MODE_TEXT: Record<api.SwitchMode, string> = {
+  off: "Off - the CTH dump",
+  shadow: "Shadow - dump, Product Master recorded",
+  on: "On - Product Master first",
+};
+const SHADOW_OUTCOMES: { key: api.ShadowOutcome; label: string; cls: string }[] = [
+  { key: "same", label: "Same", cls: "bg-emerald-50 text-emerald-800" },
+  { key: "different", label: "Different", cls: "bg-rose-50 text-rose-800" },
+  { key: "dump_only", label: "Only the dump", cls: "bg-amber-50 text-amber-800" },
+  { key: "master_only", label: "Only the Product Master", cls: "bg-cyan-50 text-cyan-800" },
+  { key: "candidates_differ", label: "AI choices differ", cls: "bg-violet-50 text-violet-800" },
+  { key: "neither", label: "Neither", cls: "bg-slate-100 text-slate-700" },
+];
+const SHADOW_DAYS = 7;
+
+function ShadowCounts({ g }: { g?: api.ShadowGroup }) {
+  if (!g || !g.lines) return <span className="text-xs text-slate-400">No job lines in the last {SHADOW_DAYS} days</span>;
+  const parts = SHADOW_OUTCOMES.filter((o) => (g.outcomes[o.key] ?? 0) > 0);
+  return (
+    <span className="flex w-80 flex-wrap gap-1 whitespace-normal">
+      <span className="rounded-md bg-slate-100 px-2 py-0.5 text-xs font-medium text-slate-700">{n(g.jobs)} jobs, {n(g.lines)} lines</span>
+      {parts.map((o) => <span key={o.key} className={`rounded-md px-2 py-0.5 text-xs font-medium ${o.cls}`}>{n(g.outcomes[o.key])} {o.label.toLowerCase()}</span>)}
+    </span>
+  );
+}
+
+function SwitchCard({ tenantId }: { tenantId: string }) {
+  const [rows, setRows] = useState<api.SwitchRow[] | null>(null);
+  const [modes, setModes] = useState<api.SwitchMode[]>([]);
+  const [shadow, setShadow] = useState<Record<string, api.ShadowGroup>>({});
+  const [error, setError] = useState("");
+  const [busy, setBusy] = useState<string | null>(null);
+  const [confirm, setConfirm] = useState<{ row: api.SwitchRow; mode: api.SwitchMode } | null>(null);
+  const [linesOf, setLinesOf] = useState<api.SwitchRow | null>(null);
+
+  const load = useCallback(async () => {
+    try {
+      const [s, r] = await Promise.all([api.listSwitches(tenantId), api.shadowResults(tenantId, SHADOW_DAYS)]);
+      setRows(s.switches); setModes(s.settable_modes);
+      setShadow(Object.fromEntries(r.groups.map((g) => [g.group_id, g])));
+      setError("");
+    } catch (e) { setError(apiError(e, "Could not load the switches.")); }
+  }, [tenantId]);
+  useEffect(() => { setRows(null); void load(); }, [load]);
+
+  const set = async (row: api.SwitchRow, mode: api.SwitchMode) => {
+    setConfirm(null); setBusy(row.group_id); setError("");
+    try { await api.setSwitch(tenantId, row.group_id, mode); await load(); }
+    catch (e) { setError(apiError(e, "Could not change the switch.")); }
+    setBusy(null);
+  };
+  const pick = (row: api.SwitchRow, mode: api.SwitchMode) => {
+    if (mode === row.mode) return;
+    if (mode === "on") setConfirm({ row, mode });
+    else void set(row, mode);
+  };
+
+  return (
+    <Card>
+      <div className="border-b border-slate-100 px-5 py-3">
+        <p className="font-semibold text-ink">Which list jobs use</p>
+        <p className="text-xs text-slate-500">
+          Per Shipment Type. Shadow: jobs use the dump and the Product Master's answer is recorded beside it. On: the Product Master answers first, the dump only for a part the Product Master does not know; lines are still recorded.
+          Changes on the CTH Master page and dump uploads are loaded into the Product Master by themselves.
+        </p>
+      </div>
+      <div className="grid gap-3 p-5">
+        {error && <Alert>{error}</Alert>}
+        {!rows ? (!error && <p className="text-sm text-slate-400">Loading…</p>) : (
+          <div className="rounded-xl border border-slate-200">
+            <DataTable<api.SwitchRow>
+              rows={rows}
+              keyFor={(r) => r.group_id}
+              emptyMessage="This company has no Shipment Types."
+              columns={[
+                { header: "Shipment Type", render: (r) => (
+                  <span><span className="block font-semibold text-ink">{r.name}</span>
+                    {r.changed_at && <span className="block text-xs text-slate-500">changed {formatDateTime(r.changed_at)}{r.changed_by_name ? ` by ${r.changed_by_name}` : ""}</span>}</span>) },
+                { header: "Jobs read", render: (r) => (
+                  <span className="flex w-72 items-center gap-2">
+                    <FilterSelect value={r.mode} disabled={busy === r.group_id} onChange={(e) => pick(r, e.target.value as api.SwitchMode)}>
+                      {(["off", "shadow", "on"] as api.SwitchMode[]).map((m) => <option key={m} value={m} disabled={!modes.includes(m)}>{MODE_TEXT[m]}</option>)}
+                    </FilterSelect>
+                    {busy === r.group_id && <Loader2 className="h-4 w-4 animate-spin text-slate-400" />}
+                  </span>) },
+                { header: `Last ${SHADOW_DAYS} days`, render: (r) => <ShadowCounts g={shadow[r.group_id]} /> },
+                { header: "Actions", className: "text-right", render: (r) => (
+                  shadow[r.group_id]?.lines
+                    ? <Button size="sm" variant="secondary" className="whitespace-nowrap" onClick={() => setLinesOf(r)}><Search className="h-4 w-4" />Lines that differ</Button>
+                    : null) },
+              ]}
+            />
+          </div>
+        )}
+      </div>
+      {confirm && (
+        <Modal open title={`Switch ${confirm.row.name} On?`} onClose={() => setConfirm(null)} maxWidth="max-w-lg">
+          <div className="grid gap-4">
+            <p className="text-sm text-slate-700">
+              From the next job, a CTH line is answered from the Product Master first. The dump answers only a part or description the Product Master does not know.
+              Shadow results keep being recorded, and you can switch back to Shadow at any time.
+            </p>
+            <ShadowCounts g={shadow[confirm.row.group_id]} />
+            <div className="flex justify-end gap-2">
+              <Button variant="secondary" onClick={() => setConfirm(null)}>Cancel</Button>
+              <Button onClick={() => void set(confirm.row, confirm.mode)}><CheckCircle2 className="h-4 w-4" />Switch On</Button>
+            </div>
+          </div>
+        </Modal>
+      )}
+      {linesOf && <ShadowLinesModal tenantId={tenantId} row={linesOf} onClose={() => setLinesOf(null)} />}
+    </Card>
+  );
+}
+
+function ShadowLinesModal({ tenantId, row, onClose }: { tenantId: string; row: api.SwitchRow; onClose: () => void }) {
+  const [lines, setLines] = useState<api.ShadowLine[] | null>(null);
+  const [error, setError] = useState("");
+  useEffect(() => {
+    void api.shadowResults(tenantId, SHADOW_DAYS, row.group_id).then((r) => setLines(r.lines ?? []))
+      .catch((e) => setError(apiError(e, "Could not load the lines.")));
+  }, [tenantId, row.group_id]);
+  const label = (o: api.ShadowOutcome) => SHADOW_OUTCOMES.find((x) => x.key === o);
+  return (
+    <Modal open title={`${row.name} - lines where the two lists differ`} onClose={onClose} maxWidth="max-w-5xl">
+      <div className="grid gap-3">
+        <p className="text-xs text-slate-500">The newest 50 job lines of the last {SHADOW_DAYS} days where the dump and the Product Master did not give the same answer.</p>
+        {error && <Alert>{error}</Alert>}
+        {!lines ? (!error && <p className="text-sm text-slate-400">Loading…</p>) : (
+          <div className="max-h-[60vh] overflow-auto rounded-xl border border-slate-200">
+            <DataTable<api.ShadowLine>
+              rows={lines}
+              keyFor={(l) => `${l.job_id}:${l.field}:${l.line}`}
+              emptyMessage="No differences - every line gave the same answer both ways."
+              columns={[
+                { header: "Job", render: (l) => <span><span className="block font-medium text-ink">{l.job || "—"}</span>{l.at && <span className="block text-xs text-slate-500">{formatDateTime(l.at)}</span>}</span> },
+                { header: "Part / description", render: (l) => <span className="block w-72 whitespace-normal"><span className="block text-slate-800">{l.part || "—"}</span><span className="block text-xs text-slate-500">{l.description}</span></span> },
+                { header: "Dump", render: (l) => <span className="font-mono text-slate-800">{l.dump_cth || "—"}</span> },
+                { header: "Product Master", render: (l) => <span className="font-mono text-slate-800">{l.master_cth || "—"}</span> },
+                { header: "Result", render: (l) => { const o = label(l.outcome); return <span className={`rounded-md px-2 py-0.5 text-xs font-medium ${o?.cls ?? ""}`}>{o?.label ?? l.outcome}</span>; } },
+              ]}
+            />
+          </div>
+        )}
       </div>
     </Modal>
   );

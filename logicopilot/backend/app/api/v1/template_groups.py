@@ -1094,6 +1094,10 @@ def upload_material_master(
     # down live traffic. Parsed off-thread instead; poll GET .../material-master, which reports
     # processing=true until it is done (see material_master_status).
     start_background_parse(group_id)
+    # CTH phase 2: a Shipment Type whose dump was copied into the Product Master gets the new dump there too.
+    from app.core import product_import as _pi
+
+    _pi.resync_dump(db, group.tenant_id, group.id, by_name=f"Dump upload - {user.full_name or user.email}")
     return {"ok": True, "attached": True, "processing": True, "file_name": name, "materials": 0}
 
 

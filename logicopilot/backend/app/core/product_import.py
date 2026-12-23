@@ -646,3 +646,73 @@ def start(db: Session, import_id: str, apply: bool) -> None:
             s.close()
 
     threading.Thread(target=_run, daemon=True, name=f"product-import-{import_id[:8]}").start()
+
+
+# ---------------------------------------------------------------- CTH phase 2: the dump and the Product Master stay together
+
+# group_id -> True while a re-sync of that dump runs and another change came in meanwhile (one more run then).
+_RESYNC_RUNNING: dict[str, bool] = {}
+_RESYNC_LOCK = threading.Lock()
+
+
+def follows_dump(db: Session, tenant_id: str, group_id: str) -> bool:
+    """Has this Shipment Type's dump been copied into the Product Master (a finished dump load)?"""
+    return db.query(ProductImport.id).filter(
+        ProductImport.tenant_id == tenant_id, ProductImport.kind == "dump", ProductImport.group_id == group_id,
+        ProductImport.status == "done").first() is not None
+
+
+def _resync_once(db: Session, tenant_id: str, group_id: str, by_name: str) -> str | None:
+    stamp = dump_stamp(group_id)
+    if not stamp:
+        return None
+    imp = ProductImport(tenant_id=tenant_id, kind="dump", group_id=group_id, file_name=dump_name(group_id),
+                        dump_stamp=stamp, status="applying", by_name=by_name, applied_by_name=by_name,
+                        options={"auto": True})
+    db.add(imp)
+    db.commit()
+    work(db, imp.id, apply=True)
+    return imp.id
+
+
+def resync_dump(db: Session, tenant_id: str, group_id: str, by_name: str = "") -> bool:
+    """After the dump file was changed (CTH Master edit / add / upload, or a new dump uploaded): load it into
+    the Product Master again, so a Shipment Type switched On never reads an older list than the dump.
+    Only for a dump already copied once. The same rules as a person's re-sync (a product someone edited
+    is kept and listed as a conflict). Runs in the background, one at a time per Shipment Type; never raises.
+    Returns True when a re-sync was started or queued."""
+    try:
+        if not group_id or not follows_dump(db, tenant_id, group_id):
+            return False
+        by_name = (by_name or "CTH Master change")[:150]
+        if not BACKGROUND:
+            _resync_once(db, tenant_id, group_id, by_name)
+            return True
+        with _RESYNC_LOCK:
+            if group_id in _RESYNC_RUNNING:
+                _RESYNC_RUNNING[group_id] = True
+                return True
+            _RESYNC_RUNNING[group_id] = False
+        from app.db.session import SessionLocal
+
+        def _run():
+            while True:
+                s = SessionLocal()
+                try:
+                    _resync_once(s, tenant_id, group_id, by_name)
+                except Exception:  # noqa: BLE001
+                    logger.exception("product master: dump re-sync of %s failed", group_id)
+                finally:
+                    s.close()
+                with _RESYNC_LOCK:
+                    if _RESYNC_RUNNING.get(group_id):
+                        _RESYNC_RUNNING[group_id] = False
+                        continue
+                    _RESYNC_RUNNING.pop(group_id, None)
+                    return
+
+        threading.Thread(target=_run, daemon=True, name=f"product-resync-{group_id[:8]}").start()
+        return True
+    except Exception:  # noqa: BLE001 - the dump change itself has succeeded; never undo it for this
+        logger.exception("product master: could not start the dump re-sync of %s", group_id)
+        return False
