@@ -586,9 +586,8 @@ export function AppShell({
               ] },
               { id: "admin", title: "Administration", Icon: UsersIcon, items: [
                 { label: "Users & Access", to: "/tenant-admin/users" },
-                // The Role rules page (route /tenant-admin/masters) - was listed four times as
-                // "Shipment Type / Ports / Consignees / Others", none of which it holds.
-                { label: "Roles & Rules", to: "/tenant-admin/masters" },
+                // Not in the menu (2026-12-23): the Role rules page /tenant-admin/masters (once listed as
+                // "Shipment Type / Ports / Consignees / Others") - one Operator role, nothing to set.
               ] },
               // "Shipments" (/tenant-admin/customers - each Shipment Type's mailbox, operator and
               // transport mode) is onboarding setup done by Cargora: no longer in this menu, the

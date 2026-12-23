@@ -2034,7 +2034,7 @@ function CustomerAccess() {
       const msg = kind === "checklist"
         ? `Switch on Skills from Checklists for ${c.name}?\n\nIts Tenant Admin, Managers and Operators get the "Skills from Checklists" menu: pick jobs already in the ERP, upload the final checklists, and see what the team changed. Suggested skills still need approval; nothing changes on its jobs.`
         : kind === "customer"
-        ? `Let ${c.name} manage its own skills?\n\nIts users get a "Skills" page in Cargora: operators and GK2 create and test skills and send them to their Tenant Admin; the Tenant Admin sends them on to you. Every approval comes to Customer requests for your yes. A stop by the customer works at once and comes to you for review.`
+        ? `Let ${c.name} manage its own skills?\n\nIts users get a "Skills" page in Cargora: operators create and test skills and send them to their Tenant Admin; the Tenant Admin sends them on to you. Every approval comes to Customer requests for your yes. A stop by the customer works at once and comes to you for review.`
         : `Switch on ${ORIGIN_LABEL[kind].toLowerCase()} for ${c.name}?\n\nTheir approved ${ORIGIN_LABEL[kind].toLowerCase()} will set values in the ERP Excel of every new job. The job screen keeps what was read, and a value corrected by hand is never changed.`;
       if (!window.confirm(msg)) return;
     }
@@ -2087,7 +2087,7 @@ function CustomerAccess() {
               </div>
               <div className="mt-3 grid gap-2">
                 {row(c, "customer", "Skills page for the customer",
-                  "On - Tenant Admin reviews and sends to you, operators and GK2 teach and test, Manager reads. Menu: Skills.",
+                  "On - Tenant Admin reviews and sends to you, operators teach and test, Manager reads. Menu: Skills.",
                   "Off - the customer does not see skills; only the Cargora team works on them.")}
                 {row(c, "checklist", "Skills from Checklists",
                   "On - Tenant Admin, Managers and Operators compare jobs with the final ERP checklists. Menu: Skills from Checklists.",
@@ -2144,7 +2144,7 @@ function ApplyToJobs() {
   };
   const flipCustomer = async (c: api.ApplyCustomer) => {
     const now = c.customer_access;
-    if (!now && !window.confirm(`Let ${c.name} manage its own skills?\n\nIts users get a "Skills" page: operators and GK2 create and test skills and send them to their Tenant Admin; the Tenant Admin sends them on to you. Every approval, applying on and switching on again comes to Customer requests for your yes. A stop by the customer takes effect at once and comes to you for review.`)) return;
+    if (!now && !window.confirm(`Let ${c.name} manage its own skills?\n\nIts users get a "Skills" page: operators create and test skills and send them to their Tenant Admin; the Tenant Admin sends them on to you. Every approval, applying on and switching on again comes to Customer requests for your yes. A stop by the customer takes effect at once and comes to you for review.`)) return;
     setBusy(`${c.id}-customer`); setError("");
     try {
       const out = await api.setApply(c.id, "customer", !now);

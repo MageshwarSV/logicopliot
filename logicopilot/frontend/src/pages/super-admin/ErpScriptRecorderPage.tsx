@@ -3055,8 +3055,8 @@ export function ErpScriptRecorderPage() {
                   <button
                     type="button"
                     title={(s.capture_usage ?? "both") === "internal"
-                      ? "Hidden — Gatekeeper 1, Gatekeeper 2 and Super Admin never see this screenshot. Press to show it."
-                      : "Shown to Gatekeeper 1, Gatekeeper 2 and Super Admin on the completed job screen. Press to hide it."}
+                      ? "Hidden — Operators and Super Admin never see this screenshot. Press to show it."
+                      : "Shown to Operators and Super Admin on the completed job screen. Press to hide it."}
                     onClick={() =>
                       setSteps((arr) => arr.map((st, j) => (
                         j === i
