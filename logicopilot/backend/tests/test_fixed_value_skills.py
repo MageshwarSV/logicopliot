@@ -441,3 +441,36 @@ def test_an_operator_creates_and_changes_live_at_once_but_cannot_delete_or_uploa
     make_user(db, role=GK2, tenant=tenant, email="gk2@example.com")
     login(client, "gk2@example.com")
     assert client.get("/api/v1/fixed-value-skills").status_code == 403
+
+
+def test_a_skill_for_the_printed_name_sets_the_party_and_keeps_covering_the_job(db_session):
+    """23 Dec 2026: documents printing only "NOKIA CHENNAI" - a skill for that name sets the ERP Party
+    (and its branch), and still covers the job once the Party it set is the client."""
+    db = db_session
+    tenant, group = _world(db)
+    party, branch = "ERP Consignee Name", "ERP Importer Address / Branch Code"
+    for label in (party, branch):
+        db.add(CustomField(tenant_id=tenant.id, group_id=group.id, label_name=label, kind="text"))
+    db.commit()
+    ck = fvs_key("NOKIA CHENNAI")
+    _skill(db, tenant, group, "NOKIA SOLUTIONS AND NETWORKS INDIA PRIVATE LIMITED", field=party,
+           client="NOKIA CHENNAI", client_key=ck)
+    _skill(db, tenant, group, "ORAGADAM", field=branch, client="NOKIA CHENNAI", client_key=ck)
+    job = _job(db, tenant, group, "J1", "NOKIA CHENNAI", "MAA")
+    db.add(JobFieldValue(tenant_id=tenant.id, job_id=job.id, label_name=party, extracted_value="INABATA INDIA PVT LTD (CHENNAI)"))
+    db.add(JobFieldValue(tenant_id=tenant.id, job_id=job.id, label_name=branch, extracted_value="SRIPERUMBUDUR"))
+    db.commit()
+
+    def val(label):
+        return db.query(JobFieldValue).filter(JobFieldValue.job_id == job.id, JobFieldValue.label_name == label).one().value
+
+    for _ in range(2):                  # applied again (the ERP Excel build): still covered, nothing given back
+        fvs.apply_to_job(db, job, force=True)
+        db.commit()
+        assert (val(party), val(branch)) == ("NOKIA SOLUTIONS AND NETWORKS INDIA PRIVATE LIMITED", "ORAGADAM")
+    other = _job(db, tenant, group, "J2", "NOKIA BANGALORE", "BLR")
+    db.add(JobFieldValue(tenant_id=tenant.id, job_id=other.id, label_name=party, extracted_value="X LTD"))
+    db.commit()
+    fvs.apply_to_job(db, other)
+    db.commit()
+    assert db.query(JobFieldValue).filter(JobFieldValue.job_id == other.id, JobFieldValue.label_name == party).one().value == "X LTD"
