@@ -15,15 +15,14 @@ import * as userTypesApi from "../../api/userTypes";
 import * as printingApi from "../../api/printing";
 import { customTypeIdOf, type TypeSelection, type UserType } from "../../api/userTypes";
 import type { User } from "../../types/auth";
-import { Crown, ShieldCheck, UserCheck, Users } from "lucide-react";
+import { Crown, UserCheck, Users } from "lucide-react";
 import { Tabs } from "../../components/ui/Tabs";
 
 type CreatableRole = "operator" | "gk2" | "manager" | "tenant_admin";
 type StatusFilter = "all" | "active" | "disabled";
 
 const USER_TYPES: { value: CreatableRole; label: string; tabLabel: string; description: string }[] = [
-  { value: "operator", label: "Gate Keeper 1 (Operator)", tabLabel: "Gate Keeper 1", description: "Can review, validate and process jobs." },
-  { value: "gk2", label: "Gate Keeper 2", tabLabel: "Gate Keeper 2", description: "Gives the final approval before a job goes to the ERP." },
+  { value: "operator", label: "Operator", tabLabel: "Operators", description: "Fixes and finishes the jobs that need a person (most go to the ERP on their own)." },
   { value: "manager", label: "Manager", tabLabel: "Manager", description: "Works the jobs of its templates, plus reports." },
   { value: "tenant_admin", label: "Tenant Admin", tabLabel: "Tenant Admin", description: "Full access to the company. Only the Cargora team can change or remove a Tenant Admin." },
 ];
@@ -357,8 +356,7 @@ export function UsersPage() {
   ];
 
   const statCards: { value: CreatableRole; label: string; icon: ReactNode; tone: "brand" | "violet" | "amber" }[] = [
-    { value: "operator", label: "Gate Keeper 1 (Operator)", icon: <UserCheck className="h-5 w-5" />, tone: "brand" },
-    { value: "gk2", label: "Gate Keeper 2", icon: <ShieldCheck className="h-5 w-5" />, tone: "violet" },
+    { value: "operator", label: "Operators", icon: <UserCheck className="h-5 w-5" />, tone: "brand" },
     { value: "manager", label: "Managers", icon: <Crown className="h-5 w-5" />, tone: "amber" },
   ];
 

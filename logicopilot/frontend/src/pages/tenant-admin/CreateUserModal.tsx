@@ -15,9 +15,9 @@ import { PlaneIcon, ShipIcon } from "../../components/ui/icons";
 
 type CreatableRole = "operator" | "gk2" | "manager" | "tenant_admin";
 
+// One working role, Operator (2026-12-23): Gate Keeper 2 is retired - no new GK2 accounts.
 const ROLE_OPTIONS: { value: CreatableRole; label: string }[] = [
-  { value: "operator", label: "Gate Keeper 1 (Operator)" },
-  { value: "gk2", label: "Gate Keeper 2" },
+  { value: "operator", label: "Operator" },
   { value: "manager", label: "Manager" },
   { value: "tenant_admin", label: "Tenant Admin" },
 ];
@@ -364,7 +364,7 @@ export function CreateUserModal({
               this user's queue — you can change this anytime.
             </p>
             {operators.length === 0 ? (
-              <p className="text-xs text-slate-400">No Gate Keeper 1 (operator) accounts yet.</p>
+              <p className="text-xs text-slate-400">No Operator accounts yet.</p>
             ) : (
               <div className="flex max-h-40 flex-col gap-1.5 overflow-y-auto rounded-lg border border-slate-200 p-2 dark:border-slate-700">
                 {operators.map((op) => (
@@ -384,7 +384,7 @@ export function CreateUserModal({
 
         {role === "manager" && (
           <p className="text-xs text-slate-400">
-            A Manager works the jobs of the templates picked above, as Gate Keeper 1 does, and also
+            A Manager works the jobs of the templates picked above, as an Operator does, and also
             gets Productivity & Growth and User Job Summary.
           </p>
         )}

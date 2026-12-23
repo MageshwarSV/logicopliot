@@ -3523,18 +3523,19 @@ def approve_validation(
 
 def _gk2_required_for_job(db: Session, job: Job) -> bool:
     """Whether this job's shipment type still needs a human GK2 review before the real ERP
-    submission runs - see Tenant.gk2_required_by_mode. True (GK2 required) is the default for
-    a mode with no entry, a job whose template has no mode at all, or a tenant with nothing
-    configured here - every tenant/job that existed before this setting did keeps behaving
-    exactly as it always has."""
+    submission runs - see Tenant.gk2_required_by_mode. Since 2026-12-23 GK2 is retired from the
+    screens (one Operator role; most jobs go to the ERP on their own), so GK2 is required ONLY
+    where a tenant has explicitly set True for the job's shipment type. No entry, no mode, or
+    nothing configured = not required (before, those meant required - but no live tenant used
+    GK2 review any more: 4S and 5WAY had every shipment type set to False)."""
     tenant = db.get(Tenant, job.tenant_id)
     if tenant is None or not tenant.gk2_required_by_mode:
-        return True
+        return False
     group = db.get(TemplateGroup, job.group_id)
     mode = group.mode if group is not None else None
     if mode is None:
-        return True
-    return tenant.gk2_required_by_mode.get(mode, True)
+        return False
+    return bool(tenant.gk2_required_by_mode.get(mode, False))
 
 
 @router.post("/jobs/{job_id}/gk2/submit-for-approval", response_model=JobDetailOut)

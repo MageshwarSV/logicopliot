@@ -938,7 +938,7 @@ function UsersSection({ group, act }: { group: LiveGroup; act: Act }) {
               await load();
             }, "Tenant Admin login created.")}>Create login</Button>
         </div>
-        <p className={HELP}>Operators and GK2 users are created and given templates by the Tenant Admin, from their own Users page.</p>
+        <p className={HELP}>Operators are created and given templates by the Tenant Admin, from their own Users page.</p>
       </div>
     </Section>
   );

@@ -209,7 +209,7 @@ export function DesignSystemPage() {
         <Block title="Form fields" code="ui/Input · ui/Select">
           <div className="grid max-w-2xl gap-4 sm:grid-cols-2">
             <Input label="Full name" placeholder="Jane Doe" />
-            <Select label="Role"><option>Gate Keeper 1 (Operator)</option><option>Gate Keeper 2</option><option>Manager</option></Select>
+            <Select label="Role"><option>Operator</option><option>Manager</option></Select>
             <Input label="Email" error="Enter a valid email address." defaultValue="jane@" />
             <Input label="Search" placeholder="Job No or BL / HAWB" trailingAdornment={<Search className="h-4 w-4 text-slate-400" />} />
           </div>

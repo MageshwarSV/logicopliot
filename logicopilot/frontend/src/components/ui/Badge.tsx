@@ -17,7 +17,7 @@ const ROLE_CLASSES: Record<Role, string> = {
 const ROLE_LABELS: Record<Role, string> = {
   super_admin: "Super Admin",
   tenant_admin: "Tenant Admin",
-  operator: "Gate Keeper 1",
+  operator: "Operator",
   admin: "Admin",
   gk2: "Gate Keeper 2",
   manager: "Manager",
