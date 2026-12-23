@@ -481,12 +481,16 @@ def _set_each_mail_new(r: MailIntakeRule, on: bool | None) -> None:
 
 @router.post("/rules", response_model=IntakeRuleOut, status_code=status.HTTP_201_CREATED)
 def add_rule(payload: IntakeRuleIn, db: Session = Depends(get_db), _: User = Depends(require_role(SUPER_ADMIN))) -> IntakeRuleOut:
-    """A rule needs at least one word to look for (must contain or any of) - an empty rule would copy everything."""
+    """A rule needs at least one word to look for - in the subject (must contain / any of) or in
+    the BODY (body contains). An empty rule would copy everything; a rule that reads only the
+    body is not empty. 4S's Chennai air export mailbox needs that one (23 Dec 2026): its
+    subjects are booking references and cargo-movement threads that say nothing about
+    documents, and what marks a real one is the body asking 4S to share the checklist."""
     s = _source_or_404(db, payload.source_id)
     _check_destination(db, s, payload.destination_mailbox_id)
-    if not (payload.must_contain or payload.any_of):
+    if not (payload.must_contain or payload.any_of or payload.body_contains):
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST,
-                            detail="Give at least one word under 'must contain' or 'any of' - otherwise every mail would be copied.")
+                            detail="Give at least one word under 'must contain', 'any of' or 'body contains' - otherwise every mail would be copied.")
     data = payload.model_dump()
     each_new = data.pop("each_mail_new", False)
     r = MailIntakeRule(tenant_id=s.tenant_id, **data)
@@ -517,10 +521,10 @@ def update_rule(rule_id: str, payload: IntakeRuleUpdate, db: Session = Depends(g
     for k, v in data.items():
         if v is not None:
             setattr(r, k, v)
-    if not (r.must_contain or r.any_of):
+    if not (r.must_contain or r.any_of or r.body_contains):
         db.rollback()
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST,
-                            detail="Give at least one word under 'must contain' or 'any of'.")
+                            detail="Give at least one word under 'must contain', 'any of' or 'body contains'.")
     db.commit()
     db.refresh(r)
     if not r.active:
