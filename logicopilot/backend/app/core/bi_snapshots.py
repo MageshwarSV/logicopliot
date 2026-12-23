@@ -135,6 +135,9 @@ TONES = {  # tile background, number colour
 # phone-size text, then drawn at 1.8x -> 1080 px wide, portrait (2026-12-23).
 CARD_WIDTH = 600
 PHONE_SCALE = 1.8
+# WhatsApp full screen, portrait 9:16: every picture is exactly this size, nothing cropped.
+OUT_W, OUT_H = 1080, 1920
+CARD_HEIGHT = round(OUT_H / PHONE_SCALE)
 SERIES = ["#3730a3", "#f97316", "#0891b2", "#a855f7", "#10b981", "#94a3b8"]
 
 
@@ -217,7 +220,7 @@ def card_html(*, title: str, tenant_name: str, period_label: str, tiles: list[di
     return f"""<!DOCTYPE html><html><head><meta charset="utf-8"><style>
 *{{box-sizing:border-box;margin:0;padding:0}}
 body{{font-family:Inter,"Segoe UI",Roboto,Helvetica,Arial,sans-serif;background:#ffffff;color:{_INK}}}
-#card{{width:{CARD_WIDTH}px;padding:26px 24px 18px;background:#ffffff}}
+#card{{width:{CARD_WIDTH}px;min-height:{CARD_HEIGHT}px;padding:26px 24px 18px;background:#ffffff;display:flex;flex-direction:column}}
 .brand{{display:flex;align-items:center;gap:9px;font-size:24px;font-weight:800;letter-spacing:-.5px}}
 .brand img{{height:34px}}
 .ttl{{margin-top:16px;padding-bottom:16px;border-bottom:2px solid #eef2f7}}
@@ -250,7 +253,7 @@ body{{font-family:Inter,"Segoe UI",Roboto,Helvetica,Arial,sans-serif;background:
 .act li{{font-size:18px;line-height:1.35;padding:8px 0 8px 20px;position:relative;border-bottom:1px solid #fde2e2;color:#1f2937}}
 .act li:last-child{{border-bottom:none}}
 .act li:before{{content:"";position:absolute;left:0;top:16px;width:9px;height:9px;border-radius:50%;background:#ef4444}}
-.foot{{margin-top:14px;text-align:center;font-size:12px;color:#94a3b8}}
+.foot{{margin-top:auto;padding-top:14px;text-align:center;font-size:12px;color:#94a3b8}}
 </style></head><body><div id="card">
 <div class="brand">{f'<img src="{mark}">' if mark else ''}Cargora</div>
 <div class="ttl"><b>{_svg(icon, "#ef4444", 30)}{e(title or "BI Snapshot")}</b>
@@ -301,12 +304,29 @@ def render_png(page_html: str, out: Path) -> Path:
             browser = p.chromium.launch(headless=True, channel="chrome")
         try:
             # Laid out for a phone (CARD_WIDTH CSS px), drawn at PHONE_SCALE so it is 1080 px wide and sharp.
-            page = browser.new_page(viewport={"width": CARD_WIDTH, "height": 1400}, device_scale_factor=PHONE_SCALE)
+            page = browser.new_page(viewport={"width": CARD_WIDTH, "height": CARD_HEIGHT}, device_scale_factor=PHONE_SCALE)
             page.set_content(page_html, wait_until="load")
             page.locator("#card").screenshot(path=str(out))
         finally:
             browser.close()
-    return out
+    return fit_portrait(out)
+
+
+def fit_portrait(path: Path) -> Path:
+    """Exactly OUT_W x OUT_H (9:16): a taller card is scaled down to fit - never cropped - and
+    centred on white; a shorter one is padded at the bottom."""
+    from PIL import Image
+
+    img = Image.open(path).convert("RGB")
+    if img.size == (OUT_W, OUT_H):
+        return path
+    scale = min(OUT_W / img.width, OUT_H / img.height)
+    if scale < 1:
+        img = img.resize((round(img.width * scale), round(img.height * scale)), Image.LANCZOS)
+    canvas = Image.new("RGB", (OUT_W, OUT_H), (255, 255, 255))
+    canvas.paste(img, ((OUT_W - img.width) // 2, 0))
+    canvas.save(path, "PNG", optimize=True)
+    return path
 
 
 def build(db, *, tenant_id: str, tenant_name: str, template: str, title: str, frequency: str,

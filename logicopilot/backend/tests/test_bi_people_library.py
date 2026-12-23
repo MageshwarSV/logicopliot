@@ -169,3 +169,17 @@ def test_not_approved_is_never_sent_and_removing_a_person_leaves_schedules(clien
     _tenant_admin(client, db_session, t)
     assert client.delete(f"/api/v1/bi/whatsapp/people/{p['id']}").status_code == 200
     assert client.get("/api/v1/bi/whatsapp/schedules").json()[0]["destination_ids"] == []
+
+
+def test_picture_is_always_whatsapp_full_screen(tmp_path):
+    """Every snapshot picture is exactly 1080 x 1920 (9:16); a taller one is scaled to fit, never cropped."""
+    from PIL import Image
+
+    for size in [(1080, 1860), (1080, 2600), (1080, 1920)]:
+        p = tmp_path / f"{size[1]}.png"
+        Image.new("RGB", size, (200, 0, 0)).save(p)
+        bi_snapshots.fit_portrait(p)
+        img = Image.open(p)
+        assert img.size == (1080, 1920)
+        # nothing cut off: the red card reaches the last row when it was taller, and is all there
+        assert img.getpixel((540, 5)) == (200, 0, 0)
