@@ -4,8 +4,9 @@
 // notification, serial no., flag, type, for which importer / Shipment Type / origin, from when to when).
 // Checked against Cargora's Notifications list and the Indian Customs Tariff. Every change is kept in
 // the product's history. "Replace notification" ends every value on X the day before a date and
-// starts the same value on Y. Jobs do not read the Product Master yet: today's CTH Master is what
-// they use (docs/knowledge/modules/product-master.md).
+// starts the same value on Y. Which list jobs take the CTH from is set per Shipment Type by Cargora
+// (SaaS Admin > Product Master setup): On = this list first, the CTH Master only for parts not here;
+// otherwise the CTH Master (docs/knowledge/modules/product-master.md).
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   AlertTriangle, Boxes, Building2, CheckCircle2, CircleSlash, Download, FileSpreadsheet, History, Info, Pencil, Plus, Replace, Search,
@@ -101,6 +102,7 @@ export function ProductMasterPage() {
   const c = ov?.counts ?? {};
   const refresh = (text?: string) => { if (text) setDone(text); void loadOverview(); void loadRows(); };
   const pick = (s: ProductShow) => setShow(show === s ? "" : s);
+  const onTypes = (ov?.shipment_types ?? []).filter((g) => g.mode === "on").map((g) => g.name);
 
   return (
     <AppShell title="Product Master" icon={<Boxes className="h-5 w-5" />}
@@ -112,7 +114,10 @@ export function ProductMasterPage() {
       </>}>
       <div className="grid gap-4">
         <p className="flex items-start gap-2 rounded-lg border border-cyan-200 bg-cyan-50 px-3.5 py-2.5 text-sm text-cyan-800">
-          <Info className="mt-0.5 h-4 w-4 shrink-0" />Being set up. Jobs still take the CTH from the CTH Master (your dump file) until Cargora switches your Shipment Types over.
+          <Info className="mt-0.5 h-4 w-4 shrink-0" />
+          {onTypes.length === 0
+            ? <span>Being set up. Jobs still take the CTH from the CTH Master (your dump file) until Cargora switches your Shipment Types over.</span>
+            : <span><b>{onTypes.join(", ")}</b>: jobs take the CTH from this Product Master first, and from the CTH Master only for a part that is not here. Other Shipment Types still use the CTH Master. A change in the CTH Master is copied here automatically.</span>}
         </p>
         {error && <Alert>{error}</Alert>}
         {done && <p className="rounded-lg border border-emerald-200 bg-emerald-50 px-3.5 py-2.5 text-sm text-emerald-800">{done}</p>}

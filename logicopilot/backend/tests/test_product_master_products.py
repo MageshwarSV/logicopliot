@@ -72,6 +72,7 @@ def test_product_add_edit_search_filters_and_history(client, db_session):
     ov = client.get(f"{BASE}/overview").json()
     assert ov["counts"]["active"] == 2 and ov["counts"]["importer"] == 1 and ov["counts"]["not_in_tariff"] == 1
     assert ov["tariff_loaded"] is True and [d["code"] for d in ov["duty_types"]][:2] == ["BCD", "SWS"]
+    assert all(g["mode"] in ("off", "shadow", "on") for g in ov["shipment_types"])   # the page's banner
 
 
 def test_a_persons_edit_is_not_overwritten_by_a_dump_resync(client, db_session):

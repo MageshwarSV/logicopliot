@@ -175,7 +175,9 @@ def overview(db: Session = Depends(get_db), user: User = _READ):
     db.commit()
     notes = [{"number": n.number, "issued_by": n.issued_by, "duty_types": n.duty_types or [],
               "status": pm.notification_status(n)} for n in db.query(DutyNotification).all()]
-    groups = [{"id": k, "name": v} for k, v in sorted(_groups(db, tid).items(), key=lambda x: x[1])]
+    # mode: which list the Shipment Type's jobs take the CTH from (off / shadow = CTH Master, on = this list first)
+    groups = [{"id": k, "name": v, "mode": pm.mode_for(db, tid, k)}
+              for k, v in sorted(_groups(db, tid).items(), key=lambda x: x[1])]
     return {"counts": counts, "duty_types": duties, "notifications": notes, "shipment_types": groups,
             "tariff_loaded": _tariff_codes(db) is not None}
 
