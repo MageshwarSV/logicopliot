@@ -74,7 +74,9 @@ if a.apply:
         fvs.record(db, s, "approved", who)
         db.flush()
         made.append(s)
+    db.commit()     # live at once - before the (slow) refresh, so a Retry pressed meanwhile already sees them
+    print("APPLIED: skills", ", ".join(s.id for s in made), "- live now; setting the unsent jobs ...")
     changed = sum(fvs.refresh_open_jobs(db, s) for s in made)
     db.commit()
-    print("APPLIED: skills", ", ".join(s.id for s in made), f"| job values set now on {changed} job(s)")
+    print(f"done: job values set on {changed} job(s)")
 db.close()
