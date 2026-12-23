@@ -75,11 +75,19 @@ def job_levels(db: Session, job) -> dict:
     except Exception:  # noqa: BLE001
         branch = ""
     try:
-        client = skill_party.job_party(db, job, stream)
+        values = skill_party.job_values(db, [job.id], stream).get(job.id, {})
     except Exception:  # noqa: BLE001
-        client = ""
+        values = {}
+    client = skill_party.party_from(values, stream)
+    # Every name the job carries for its client - the ERP Party AND what the documents print
+    # (23 Dec 2026: "NOKIA CHENNAI" on the documents is NOKIA SOLUTIONS AND NETWORKS INDIA in the
+    # ERP). A skill for the printed name keeps covering the job after it has set the Party itself.
+    keys = {skill_party.client_key(v) for lbl, v in values.items()
+            if (lbl or "").strip().lower() in {x.lower() for x in skill_party.labels_for(stream)} and (v or "").strip()}
+    keys.discard("")
     return {"tenant_id": job.tenant_id, "direction": direction, "group_id": job.group_id,
-            "branch": branch, "client_key": skill_party.client_key(client) if client else ""}
+            "branch": branch, "client_key": skill_party.client_key(client) if client else "",
+            "client_keys": keys}
 
 
 def matches(skill, lv: dict) -> bool:
@@ -91,7 +99,8 @@ def matches(skill, lv: dict) -> bool:
         return False
     if skill.branch and _key(skill.branch) != _key(lv["branch"]):
         return False
-    if skill.client_key and skill.client_key != lv["client_key"]:
+    if skill.client_key and skill.client_key != lv["client_key"] \
+            and skill.client_key not in (lv.get("client_keys") or ()):
         return False
     return True
 
