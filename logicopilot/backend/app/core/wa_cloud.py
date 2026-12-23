@@ -363,10 +363,9 @@ def send_image_template(db: Session, *, to: str, template: str, image_path: str 
         db.commit()
         logger.warning("wa_cloud: picture upload for %s to %s failed (code %s)", template, masked(number), exc.code)
         return msg
-    components = [
-        {"type": "header", "parameters": [{"type": "image", "image": {"id": media_id}}]},
-        {"type": "body", "parameters": [{"type": "text", "text": clean_param(v)} for v in body_values]},
-    ]
+    components = [{"type": "header", "parameters": [{"type": "image", "image": {"id": media_id}}]}]
+    if body_values:   # a template whose body has no {{n}} takes no body component
+        components.append({"type": "body", "parameters": [{"type": "text", "text": clean_param(v)} for v in body_values]})
     return send_template(db, to=number, template=template, language=language, components=components,
                          tenant_id=tenant_id, purpose=purpose, dedupe_key=dedupe_key, client=client, sleep=sleep)
 

@@ -1,7 +1,8 @@
 """One-off: submit the Meta WhatsApp template "cargora_bi_snapshot" (UTILITY, en, IMAGE header) and read
-its status. Run on a server whose .env has the WHATSAPP_* cloud keys (SIT), from the Mac:
+its status. With --image-only (first argument) the same for "cargora_bi_snapshot_image": the picture
+with one fixed body line and no values - BI Snapshots send it once WHATSAPP_BI_TEMPLATE names it. Run on a server whose .env has the WHATSAPP_* cloud keys (SIT), from the Mac:
 
-    ssh sit 'cd /root/logicopilot/logicopilot/backend && PYTHONPATH=. venv/bin/python - [--submit | --status]' < logicopilot/deploy/oneoff/wa_template_submit.py
+    ssh sit 'cd /root/logicopilot/logicopilot/backend && PYTHONPATH=. venv/bin/python - [--image-only] [--submit | --status]' < logicopilot/deploy/oneoff/wa_template_submit.py
 
 (no argument)  dry run: builds the sample picture from MADE-UP numbers and prints the request that would
                be sent (no token). Nothing goes to Meta.
@@ -13,6 +14,10 @@ Keys come from the server's settings and are never printed.
 """
 import json
 import sys
+
+IMAGE_ONLY = bool(sys.argv[1:2] == ["--image-only"])
+if IMAGE_ONLY:
+    sys.argv.pop(1)
 import tempfile
 from pathlib import Path
 
@@ -24,6 +29,8 @@ from app.core.config import get_settings
 NAME, LANGUAGE, CATEGORY = "cargora_bi_snapshot", "en", "UTILITY"
 BODY = ("Here is the {{1}} report for {{2}}, covering {{3}}. Summary: {{4}}. "
         "This report was sent by Cargora.")
+if IMAGE_ONLY:   # Meta requires a body; one fixed line, nothing about the report in text
+    NAME, BODY = "cargora_bi_snapshot_image", "Your Cargora BI Snapshot."
 EXAMPLE = ["Import operations – ERP coverage", "Sample Logistics Pvt Ltd", "22 Dec 2026 (yesterday)",
            "Cargora created 18 of 25 jobs in the ERP (72%); 7 were typed by hand."]
 SAMPLE = {"total": 25, "cargora": 18, "hand": 7, "pct": 72, "hand_pct": 28, "clients_never": 2, "clients_total": 11,
@@ -43,8 +50,8 @@ def sample_png() -> Path:
 
 
 def components(handle: str) -> list:
-    return [{"type": "HEADER", "format": "IMAGE", "example": {"header_handle": [handle]}},
-            {"type": "BODY", "text": BODY, "example": {"body_text": [EXAMPLE]}}]
+    body = {"type": "BODY", "text": BODY} if IMAGE_ONLY else {"type": "BODY", "text": BODY, "example": {"body_text": [EXAMPLE]}}
+    return [{"type": "HEADER", "format": "IMAGE", "example": {"header_handle": [handle]}}, body]
 
 
 def graph(path: str) -> str:

@@ -213,3 +213,23 @@ def test_send_now_from_your_snapshots_to_chosen_people_and_a_new_number(client, 
     # a snapshot not approved for this company
     assert client.post("/api/v1/bi/whatsapp/templates/job_status/send-now",
                        json={"person_ids": [a["id"]]}).status_code == 404
+
+
+def test_picture_only_template_sends_no_body_values(monkeypatch):
+    from app.core import bi_cloud
+
+    st = get_settings()
+    assert bi_cloud.template() == "cargora_bi_snapshot"
+    assert len(bi_cloud.body_values("ERP coverage", "4S", "22 Dec", "x")) == 4
+    monkeypatch.setattr(st, "whatsapp_bi_template", "cargora_bi_snapshot_image")
+    assert bi_cloud.template() == "cargora_bi_snapshot_image"
+    assert bi_cloud.body_values("ERP coverage", "4S", "22 Dec", "x") == []
+
+
+def test_picture_keeps_everything_in_the_chat_band():
+    """Content sits between the SAFE top and bottom strips WhatsApp's chat view cuts off."""
+    assert bi_snapshots.SAFE * 2 + bi_snapshots.BAND == bi_snapshots.CARD_HEIGHT
+    assert round(bi_snapshots.BAND * bi_snapshots.PHONE_SCALE) <= 1500
+    page = bi_snapshots.card_html(title="T", tenant_name="Co", period_label="P", tiles=[bi_snapshots.tile("A", 1234)],
+                                  panels=[("H", bi_snapshots.bars([("x", 3), ("y", 1)]), "list")], actions=["**1 job** – x"])
+    assert 'id="band"' in page and "1,234" in page and "75%" in page and "c.style.zoom" in page

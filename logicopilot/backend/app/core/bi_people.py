@@ -110,7 +110,7 @@ def send_to_person(db: Session, *, tenant_name: str, render: BiRender, person: B
         kw["sleep"] = sleep
     try:
         msg = wa_cloud.send_image_template(
-            db, to=person.external_id, template=bi_cloud.TEMPLATE, language=bi_cloud.LANGUAGE,
+            db, to=person.external_id, template=bi_cloud.template(), language=bi_cloud.LANGUAGE,
             image_path=render.file_path, body_values=bi_cloud.body_values(title, tenant_name, label, headline),
             tenant_id=person.tenant_id, purpose=bi_cloud.PURPOSE, dedupe_key=f"bisend:{s.id}", **kw)
     except wa_cloud.WaCloudBlocked as exc:

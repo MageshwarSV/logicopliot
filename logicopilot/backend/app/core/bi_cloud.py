@@ -26,6 +26,14 @@ from sqlalchemy.orm import Session
 from app.core import bi_snapshots, wa_cloud
 
 TEMPLATE = "cargora_bi_snapshot"     # the Meta template (header IMAGE, body {{1}}..{{4}})
+IMAGE_ONLY = "cargora_bi_snapshot_image"   # header IMAGE, a fixed body line, no values (2026-12-23)
+
+
+def template() -> str:
+    """The template in use on this server (WHATSAPP_BI_TEMPLATE), the text one by default."""
+    from app.core.config import get_settings
+
+    return (get_settings().whatsapp_bi_template or "").strip() or TEMPLATE
 LANGUAGE = "en"
 PURPOSE = "bi_snapshot"
 
@@ -60,7 +68,10 @@ def find_tenant(db: Session, name_or_id: str):
 
 
 def body_values(title: str, tenant_name: str, label: str, headline: str) -> list[str]:
-    """{{1}} report, {{2}} company, {{3}} period, {{4}} summary - one line each, within Meta's limits."""
+    """{{1}} report, {{2}} company, {{3}} period, {{4}} summary - one line each, within Meta's limits.
+    None for the picture-only template: its body has no values."""
+    if template() == IMAGE_ONLY:
+        return []
     return [wa_cloud.clean_param(title, 80), wa_cloud.clean_param(tenant_name, 80),
             wa_cloud.clean_param(label, 60), wa_cloud.clean_param(headline, 300)]
 
@@ -92,7 +103,7 @@ def send(db: Session, snap: Snapshot, to: str, *, again: int = 0, client=None, s
     kw = {"client": client}
     if sleep is not None:
         kw["sleep"] = sleep
-    return wa_cloud.send_image_template(db, to=to, template=TEMPLATE, language=LANGUAGE, image_path=snap.png,
+    return wa_cloud.send_image_template(db, to=to, template=template(), language=LANGUAGE, image_path=snap.png,
                                         body_values=snap.values, tenant_id=snap.tenant_id, purpose=PURPOSE,
                                         dedupe_key=dedupe_key(snap, to, again), **kw)
 
