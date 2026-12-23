@@ -9,6 +9,7 @@ Prints the user ids it changed; undo = set those ids back to role 'gk2'.
 """
 import sys
 
+import app.db.base  # noqa: F401 - every model, so the User model's relationships resolve
 from app.db.session import SessionLocal
 from app.models.job import Job
 from app.models.tenant import Tenant
