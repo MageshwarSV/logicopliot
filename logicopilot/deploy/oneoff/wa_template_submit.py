@@ -49,7 +49,9 @@ SAMPLE = {"total": 25, "cargora": 18, "hand": 7, "pct": 72, "hand_pct": 28, "cli
 
 def sample_png() -> Path:
     out = Path(tempfile.mkdtemp()) / "cargora_bi_snapshot_sample.png"
-    page = bi_snapshots.coverage_html(SAMPLE, tenant_name=EXAMPLE[1], title=EXAMPLE[0], period_label=EXAMPLE[2],
+    # the sample picture's own names (not EXAMPLE: the short template has only two values)
+    page = bi_snapshots.coverage_html(SAMPLE, tenant_name="Sample Logistics Pvt Ltd", title="Import operations – ERP coverage",
+                                      period_label="22 Dec 2026 (yesterday)",
                                       headline=bi_snapshots.coverage_headline(SAMPLE))
     return bi_snapshots.render_png(page, out)
 
