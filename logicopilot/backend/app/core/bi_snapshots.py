@@ -10,6 +10,10 @@ headline is built from the same numbers.
 First template - "erp_coverage": the Productivity & Growth numbers (app/core/erp_job_register.py
 coverage): jobs in the ERP, created by Cargora vs typed by hand, by branch and shipment type,
 clients never on Cargora, and jobs that reached Cargora.
+
+"job_status" and "branch_scorecard" (2026-12-23): the jobs open in the ERP right now (pending_now -
+the latest ERP Job Register read), by the step they wait for, and per branch. They are "as of" the
+read, not a period.
 """
 from __future__ import annotations
 
@@ -103,6 +107,81 @@ def coverage_headline(d: dict) -> str:
             f"{d['hand']} were typed by hand.")
 
 
+# How far before the latest ERP read a row still counts as "in the latest read": the robot reads the
+# Pending Jobs report early morning and may top up later the same day.
+LATEST_READ_SPAN = timedelta(hours=20)
+
+
+def pending_now(db, tenant_id: str) -> dict:
+    """The jobs open in the ERP right now: the ERP Job Register rows the latest read saw in the
+    Pending Jobs report. A row the latest read did not see has left the list (or fell out of the
+    robot's read window) and is not counted. Independent of the schedule's period - "as of" the read."""
+    from app.models.erp_job_register import ErpJobRegister as R
+
+    last = (db.query(R.last_seen_at).filter(R.tenant_id == tenant_id, R.last_seen_at.isnot(None))
+            .order_by(R.last_seen_at.desc()).limit(1).scalar())
+    empty = {"total": 0, "imports": 0, "exports": 0, "cargora": 0, "pct": 0, "branches": 0, "aged": 0,
+             "import_steps": [], "export_steps": [], "steps": [], "by_branch": [], "label": ""}
+    if last is None:
+        return empty
+    rows = (db.query(R.branch, R.job_type, R.pending_for, R.cargora_job_id, R.job_date)
+            .filter(R.tenant_id == tenant_id, R.last_seen_at >= last - LATEST_READ_SPAN,
+                    R.report != "completed").all())
+    return summarise_pending(rows, last)
+
+
+def summarise_pending(rows, last: datetime) -> dict:
+    """(branch, job_type, pending_for, cargora_job_id, job_date) rows -> the two snapshots' numbers."""
+    from collections import Counter, defaultdict
+
+    as_of = local_now(now=last if last.tzinfo else last.replace(tzinfo=timezone.utc))
+    today = as_of.date()
+    steps, imp, exp = Counter(), Counter(), Counter()
+    br = defaultdict(lambda: {"total": 0, "cargora": 0, "steps": Counter()})
+    aged = 0
+    for branch, job_type, step, cj, jd in rows:
+        step = (step or "").strip() or "Not given"
+        steps[step] += 1
+        (exp if (job_type or "").lower().startswith("exp") else imp)[step] += 1
+        b = br[(branch or "").strip() or "Other"]
+        b["total"] += 1
+        b["cargora"] += 1 if cj else 0
+        b["steps"][step] += 1
+        if jd and (today - jd).days >= 5:
+            aged += 1
+    total = len(rows)
+    ours = sum(b["cargora"] for b in br.values())
+    by_branch = []
+    for name, b in sorted(br.items(), key=lambda kv: -kv[1]["total"]):
+        top, n = b["steps"].most_common(1)[0]
+        by_branch.append({"name": name, "total": b["total"], "cargora": b["cargora"],
+                          "pct": round(b["cargora"] * 100 / b["total"]), "top_step": top, "top_n": n})
+    return {
+        "total": total, "imports": sum(imp.values()), "exports": sum(exp.values()),
+        "cargora": ours, "pct": round(ours * 100 / total) if total else 0,
+        "branches": len(by_branch), "aged": aged,
+        "import_steps": imp.most_common(), "export_steps": exp.most_common(), "steps": steps.most_common(),
+        "by_branch": by_branch,
+        "label": f"As of {as_of:%d %b %Y, %I:%M %p}".replace(", 0", ", ") + " (ERP read)",
+    }
+
+
+def job_status_headline(d: dict) -> str:
+    if not d["total"]:
+        return "No open jobs in the latest ERP read."
+    step, n = d["steps"][0]
+    return (f"{d['total']} jobs are open in the ERP: {d['imports']} Import, {d['exports']} Export. "
+            f"Most are waiting for {step} ({n}).")
+
+
+def branch_headline(d: dict) -> str:
+    if not d["total"]:
+        return "No open jobs in the latest ERP read."
+    b = d["by_branch"][0]
+    return (f"{d['total']} open jobs across {d['branches']} branches; {b['name']} has the most ({b['total']}, "
+            f"mostly waiting for {b['top_step']}). Cargora created {d['pct']}%.")
+
+
 TEMPLATES = {
     "erp_coverage": {
         "name": "Import operations – ERP coverage",
@@ -111,6 +190,22 @@ TEMPLATES = {
         "data": coverage_data,
         "headline": coverage_headline,
         "card": lambda d: coverage_card(d),  # defined with the card below
+    },
+    "job_status": {
+        "name": "Job Status – where jobs are waiting",
+        "description": "Open jobs in the ERP today and the step each is waiting for (Pending for), Import and "
+                       "Export, from the latest ERP Job Register read.",
+        "data": lambda db, tenant_id, lo, hi: pending_now(db, tenant_id),
+        "headline": lambda d: job_status_headline(d),
+        "card": lambda d: job_status_card(d),
+    },
+    "branch_scorecard": {
+        "name": "Branch scorecard – open jobs",
+        "description": "Per branch: open jobs in the ERP, the step most of them wait for, and the share Cargora "
+                       "created, from the latest ERP Job Register read.",
+        "data": lambda db, tenant_id, lo, hi: pending_now(db, tenant_id),
+        "headline": lambda d: branch_headline(d),
+        "card": lambda d: branch_card(d),
     },
 }
 
@@ -243,10 +338,15 @@ body{{font-family:Inter,"Segoe UI",Roboto,Helvetica,Arial,sans-serif;background:
 .legend{{flex:1}}
 .lg{{display:grid;grid-template-columns:18px 1fr auto 52px;align-items:center;gap:8px;font-size:18px;padding:8px 0;border-bottom:1px solid #f1f5f9}}
 .lg i{{width:15px;height:15px;border-radius:4px;display:block}} .lg b{{text-align:right}} .lg em{{font-style:normal;font-weight:800;text-align:right}}
-.bar{{display:grid;grid-template-columns:128px 50px 1fr;align-items:center;gap:10px;font-size:18px;margin:10px 0}}
+.bar{{display:grid;grid-template-columns:190px 56px 1fr;align-items:center;gap:10px;font-size:18px;margin:10px 0}}
 .bn{{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}} .bar b{{text-align:right}}
 .bt{{height:16px;background:#eef2f7;border-radius:999px;overflow:hidden}} .bt div{{height:100%;border-radius:999px}}
 .none{{color:{_MUTED};font-size:17px}}
+.tbl{{width:100%;border-collapse:collapse;font-size:17px}}
+.tbl th{{text-align:right;font-size:14px;color:{_MUTED};font-weight:700;padding:0 0 8px 8px}}
+.tbl td{{text-align:right;padding:8px 0 8px 8px;border-top:1px solid #f1f5f9;font-weight:600}}
+.tbl th:first-child,.tbl td:first-child{{text-align:left;padding-left:0;font-weight:800}}
+.tbl th:nth-child(2),.tbl td:nth-child(2){{text-align:left}}
 .act{{margin-top:12px;background:#fef2f2;border:2px solid #fecaca;border-radius:18px;padding:14px 18px}}
 .act h3{{display:flex;align-items:center;gap:8px;font-size:21px;font-weight:800;color:#991b1b;margin-bottom:4px}}
 .act ul{{list-style:none}}
@@ -283,6 +383,61 @@ def coverage_card(d: dict) -> dict:
                    ("Cargora share by Shipment Type",
                     bars([(r["name"], round(r["cargora"] * 100 / r["total"]) if r["total"] else 0)
                           for r in d["by_stream"]], "#10b981", "%"))],
+        "actions": actions,
+    }
+
+
+def _top(rows: list[tuple[str, int]], n: int = 6) -> list[tuple[str, int]]:
+    """The n biggest; the rest folded into "Others" so a long list never overflows the card."""
+    if len(rows) <= n:
+        return rows
+    return rows[:n - 1] + [("Others", sum(v for _, v in rows[n - 1:]))]
+
+
+def table(head: list[str], rows: list[list]) -> str:
+    """A small table; the first column is the name, the rest are right-aligned numbers / short text."""
+    if not rows:
+        return '<p class="none">Nothing in this period</p>'
+    e = html.escape
+    th = "".join(f"<th>{e(h)}</th>" for h in head)
+    tr = "".join("<tr>" + "".join(f"<td>{e(str(c))}</td>" for c in r) + "</tr>" for r in rows)
+    return f'<table class="tbl"><thead><tr>{th}</tr></thead><tbody>{tr}</tbody></table>'
+
+
+def job_status_card(d: dict) -> dict:
+    """Job Status: open jobs by the step they wait for, Import and Export."""
+    actions = [f"**{n} jobs** – waiting for {step}" for step, n in d["steps"][:3]]
+    if d["aged"]:
+        actions.append(f"**{d['aged']} jobs** – open 5 days or more")
+    return {
+        "icon": "clock",
+        "tiles": [tile("Open jobs", d["total"], "in the ERP now", "blue"),
+                  tile("Import", d["imports"], "open", "cyan"),
+                  tile("Export", d["exports"], "open", "orange")],
+        "panels": [("Import – waiting for", bars(_top(d["import_steps"]), "#0891b2")),
+                   ("Export – waiting for", bars(_top(d["export_steps"]), "#f97316"))],
+        "actions": actions,
+    }
+
+
+def branch_card(d: dict) -> dict:
+    """Branch scorecard: open jobs per branch, their main waiting step, Cargora's share."""
+    rows = d["by_branch"][:8]
+    actions = [f"**{b['top_n']} jobs** – {b['name']} waiting for {b['top_step']}"
+               for b in sorted(rows, key=lambda b: -b["top_n"])[:2]]
+    none = [b for b in rows if not b["cargora"] and b["total"] >= 10]
+    if none:
+        actions.append(f"**{sum(b['total'] for b in none)} jobs** – none by Cargora at "
+                       + ", ".join(b["name"] for b in none[:4]))
+    return {
+        "icon": "building",
+        "tiles": [tile("Branches", d["branches"], "with open jobs", "violet"),
+                  tile("Open jobs", d["total"], "in the ERP now", "blue"),
+                  tile("By Cargora", d["cargora"], f"{d['pct']}% of open jobs", "green")],
+        "panels": [("Open jobs by branch", bars([(b["name"], b["total"]) for b in rows])),
+                   ("Where each branch waits",
+                    table(["Branch", "Most waiting for", "Waiting", "Cargora"],
+                          [[b["name"], b["top_step"], b["top_n"], f"{b['pct']}%"] for b in rows]))],
         "actions": actions,
     }
 
@@ -338,6 +493,7 @@ def build(db, *, tenant_id: str, tenant_name: str, template: str, title: str, fr
     t = TEMPLATES[template]
     lo, hi, label = report_range(frequency, run_day)
     d = t["data"](db, tenant_id, lo, hi)
+    label = d.get("label") or label  # a "right now" snapshot says when the ERP was read
     if not d["total"]:
         return None, d, label
     headline = t["headline"](d)
