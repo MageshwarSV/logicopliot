@@ -525,12 +525,7 @@ export function AppShell({
             </Link>
           )}
 
-          {user?.role === "tenant_admin" && !tenantJobsWorkspace && (
-            <Link to="/tenant-admin/live" className={navClass("/tenant-admin/live")}>
-              <span className="relative flex h-4 w-4 items-center justify-center"><span className="h-2 w-2 rounded-full bg-emerald-500" /></span>
-              Live Job Monitoring
-            </Link>
-          )}
+          {/* Live Job Monitoring (/tenant-admin/live) is no longer in the menu (2026-12-23) - the page stays. */}
 
           {user?.role === "super_admin" && <SuperAdminNav pathname={location.pathname} dark={dark} />}
 
@@ -562,12 +557,9 @@ export function AppShell({
                   badge: totalJobsCount ?? undefined, badgeTone: "count" },
                 ...((mySkills.allowed || mySkills.checklist) ? [{ label: "Skills", to: "/my-skills", newTab: true,
                   badge: mySkills.to_check + mySkills.news || undefined, badgeTone: "news" as const }] : []),
-                { label: "Job Owners", to: "/tenant-admin/job-owners" },
-                { label: "Checklist Approval", to: "/tenant-admin/checklist-approval" },
-              ] },
-              { id: "reports", title: "Reports", Icon: ChartBarIcon, items: [
-                { label: "Activity & Billing", to: "/tenant-admin/reports" },
-                { label: "User Job Summary", to: "/tenant-admin/reports/user-jobs" },
+                // Not in the menu (2026-12-23, no Tenant Admin uses them) - the pages stay:
+                // Job Owners /tenant-admin/job-owners, Checklist Approval /tenant-admin/checklist-approval,
+                // Reports: Activity & Billing /tenant-admin/reports, User Job Summary /tenant-admin/reports/user-jobs.
               ] },
               { id: "sending", title: "Sending & Printing", Icon: Send, items: [
                 { label: "Daily Status Report", to: "/tenant-admin/dsr" },
