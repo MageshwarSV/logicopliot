@@ -110,3 +110,13 @@ export const editLibraryItem = (id: string, body: LibraryInput) =>
 export const testLibraryItem = (id: string, tenantId: string, phone?: string) =>
   apiClient.post<{ render_id: string | null; label: string; headline?: string; message?: string; sent_to?: string | null }>(
     `/bi/whatsapp/library/${id}/test`, { tenant_id: tenantId, phone: phone || undefined }).then((r) => r.data);
+
+/** One approved snapshot, outside any schedule: build it now (nothing sent), or send it now to chosen
+ *  people - plus a new number, which is saved to People first. */
+export interface SendNowResult { label: string; sent: string[]; failed: { name: string; error: string }[] }
+export const previewTemplate = (key: string, tenantId?: string) =>
+  apiClient.post<{ render_id: string | null; label: string; headline?: string; message?: string }>(
+    `/bi/whatsapp/templates/${key}/preview`, t(tenantId)).then((r) => r.data);
+export const sendTemplateNow = (key: string, personIds: string[], newPerson?: PersonInput | null, tenantId?: string) =>
+  apiClient.post<SendNowResult>(`/bi/whatsapp/templates/${key}/send-now`,
+    { ...t(tenantId), person_ids: personIds, new_person: newPerson ?? undefined }).then((r) => r.data);
