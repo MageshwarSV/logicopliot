@@ -116,6 +116,12 @@ export function ProductTableView({
   const [query, setQuery] = useState("");
   const [filter, setFilter] = useState<"all" | "attention" | "nocth">("all");
   const [filterOpen, setFilterOpen] = useState(false);
+  // Column filters, the way a spreadsheet does them: pick the values you want to see in a
+  // column and only those rows are listed, so a whole set - every line on one CTH, say - can
+  // be worked through and its IGST or unit put right together (4S, 23 Dec 2026).
+  const [colFilters, setColFilters] = useState<Record<string, string[]>>({});
+  const [openFilterCol, setOpenFilterCol] = useState<string | null>(null);
+  const [valueQuery, setValueQuery] = useState("");
   const [pageSize, setPageSize] = useState(20);
   const [page, setPage] = useState(1);
   const listRef = useRef<HTMLDivElement>(null);
@@ -130,7 +136,8 @@ export function ProductTableView({
       // Another popup (a Modal is drawn at the body's top level too) opened over this one.
       const popups = Array.from(document.body.children).filter((el) => el.classList.contains("fixed") && el.classList.contains("inset-0"));
       if (popups.length > 1) return;
-      if (filterOpen) setFilterOpen(false);
+      if (openFilterCol) setOpenFilterCol(null);
+      else if (filterOpen) setFilterOpen(false);
       else if (selected != null) setSelected(null);
       else onClose();
     };
@@ -141,7 +148,7 @@ export function ProductTableView({
       window.removeEventListener("keydown", onKey);
       document.body.style.overflow = overflow;
     };
-  }, [onClose, selected, filterOpen]);
+  }, [onClose, selected, filterOpen, openFilterCol]);
 
   // The list's columns, in the ERP's order, each found by the template field's own name.
   const norm = (x: string) => x.toLowerCase().replace(/[_\s]+/g, " ").trim();
@@ -177,6 +184,39 @@ export function ProductTableView({
     r.lookedUp.find((fv) => fv.label_name === label && !fv.standalone_multi_value) ??
     r.ask.find((fv) => fv.label_name === label);
 
+  /** A column's value for the list and for its filter: "" when the row has none. */
+  const cellText = (r: BulkLine, label: string) => (valueOf(r, label)?.value ?? "").trim();
+  const BLANK = "\u2014 blank \u2014";
+  /** Does this row pass every column filter but `except` (that one is left out so a column's
+   *  own list still offers all of its values, the way a spreadsheet does it)? */
+  const passesColumns = (r: BulkLine, except: string | null) => {
+    for (const [label, wanted] of Object.entries(colFilters)) {
+      if (!wanted.length || label === except) continue;
+      const v = cellText(r, label) || BLANK;
+      if (!wanted.includes(v)) return false;
+    }
+    return true;
+  };
+  /** Every value this column holds, with how many rows have it - narrowed by the OTHER
+   *  columns' filters, so the choices never offer something that would show nothing. */
+  const valuesIn = (label: string) => {
+    const count = new Map<string, number>();
+    for (const r of rows) {
+      if (!passesColumns(r, label)) continue;
+      const v = cellText(r, label) || BLANK;
+      count.set(v, (count.get(v) ?? 0) + 1);
+    }
+    return [...count.entries()].sort((a, b) =>
+      a[0] === BLANK ? 1 : b[0] === BLANK ? -1 : a[0].localeCompare(b[0], undefined, { numeric: true }));
+  };
+  const activeFilters = Object.entries(colFilters).filter(([, v]) => v.length);
+  const clearColumn = (label: string) =>
+    setColFilters((f) => {
+      const next = { ...f };
+      delete next[label];
+      return next;
+    });
+
   const shown = useMemo(() => {
     const q = query.trim().toLowerCase();
     const cthCol = listColumns.find((c) => isCth(c.label));
@@ -186,12 +226,12 @@ export function ProductTableView({
         && !vals.some((fv) => (fv?.value ?? "").toLowerCase().includes(q))) return false;
       if (filter === "attention" && !vals.some((fv) => fv && isFlagged(fv))) return false;
       if (filter === "nocth" && cthCol && (valueOf(r, cthCol.label)?.value ?? "").trim()) return false;
-      return true;
+      return passesColumns(r, null);
     });
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [rows, query, filter, columns, isFlagged, showInvoice]);
+  }, [rows, query, filter, colFilters, columns, isFlagged, showInvoice]);
   const lastPage = Math.max(1, Math.ceil(shown.length / pageSize));
-  useEffect(() => setPage(1), [query, filter, pageSize, scope]);
+  useEffect(() => setPage(1), [query, filter, colFilters, pageSize, scope]);
   useEffect(() => {
     if (page > lastPage) setPage(lastPage);
   }, [page, lastPage]);
@@ -335,6 +375,32 @@ export function ProductTableView({
         </div>
       </div>
 
+      {activeFilters.length > 0 && (
+        <div className="mx-6 mb-2 flex flex-wrap items-center gap-2">
+          <span className="text-xs font-medium text-slate-500">Showing only:</span>
+          {activeFilters.map(([label, values]) => {
+            const col = listColumns.find((c) => c.label === label);
+            return (
+              <span key={label} className="inline-flex items-center gap-1 rounded-full border border-brand-200 bg-brand-50 px-2.5 py-1 text-xs text-brand-700">
+                {col?.name ?? label}: {values.length === 1 ? values[0] : `${values.length} values`}
+                <button
+                  type="button"
+                  onClick={() => clearColumn(label)}
+                  aria-label={`Stop filtering by ${col?.name ?? label}`}
+                  className="ml-0.5 rounded-full px-1 text-brand-500 hover:bg-brand-100 hover:text-brand-800"
+                >
+                  &times;
+                </button>
+              </span>
+            );
+          })}
+          <button type="button" onClick={() => setColFilters({})} className="text-xs text-slate-500 underline hover:text-slate-700">
+            Clear all
+          </button>
+          <span className="text-xs text-slate-500">{shown.length} of {rows.length} products</span>
+        </div>
+      )}
+
       <div className={`mx-6 flex min-h-0 flex-col rounded-xl border border-slate-200 bg-white shadow-sm ${selected == null ? "flex-1" : ""}`}>
         <div ref={listRef} className="min-h-0 flex-1 overflow-auto rounded-t-xl" style={selected == null ? undefined : { maxHeight: "34vh" }}>
           <table className="min-w-full border-separate border-spacing-0 text-left text-sm">
@@ -366,8 +432,86 @@ export function ProductTableView({
                       key={c.label}
                       className={`sticky top-0 z-10 whitespace-nowrap border-b border-l border-slate-200 bg-slate-50 px-3 py-2.5 text-xs font-semibold text-ink ${numeric(c.label) ? "text-right" : ""}`}
                     >
-                      <span className="inline-flex items-center gap-2">
+                      <span className="relative inline-flex items-center gap-2">
                         {c.name}
+                        <button
+                          type="button"
+                          onClick={() => {
+                            confirmTyping();
+                            setValueQuery("");
+                            setOpenFilterCol((o) => (o === c.label ? null : c.label));
+                          }}
+                          title={`Filter by ${c.name}`}
+                          aria-label={`Filter by ${c.name}`}
+                          className={`inline-flex h-7 w-7 items-center justify-center rounded-md border transition-colors ${
+                            (colFilters[c.label] ?? []).length
+                              ? "border-brand-300 bg-brand-100 text-brand-700"
+                              : "border-slate-200 bg-white text-slate-400 hover:bg-slate-100 hover:text-slate-600"
+                          }`}
+                        >
+                          <Filter className="h-3.5 w-3.5" />
+                        </button>
+                        {openFilterCol === c.label && (
+                          <div className="absolute left-0 top-full z-30 mt-1 w-64 rounded-lg border border-slate-200 bg-white p-2 shadow-lg">
+                            <div className="mb-2 flex items-center gap-1 rounded-md border border-slate-200 px-2 py-1">
+                              <Search className="h-3.5 w-3.5 text-slate-400" />
+                              <input
+                                autoFocus
+                                value={valueQuery}
+                                onChange={(e) => setValueQuery(e.target.value)}
+                                placeholder="Find a value"
+                                className="w-full text-xs font-normal outline-none"
+                              />
+                            </div>
+                            <div className="mb-2 flex items-center justify-between text-xs font-normal">
+                              <button
+                                type="button"
+                                className="text-brand-600 hover:underline"
+                                onClick={() =>
+                                  setColFilters((f) => ({
+                                    ...f,
+                                    [c.label]: valuesIn(c.label)
+                                      .filter(([v]) => v.toLowerCase().includes(valueQuery.trim().toLowerCase()))
+                                      .map(([v]) => v),
+                                  }))
+                                }
+                              >
+                                Select all
+                              </button>
+                              <button type="button" className="text-slate-500 hover:underline" onClick={() => clearColumn(c.label)}>
+                                Clear
+                              </button>
+                            </div>
+                            <div className="max-h-60 overflow-auto">
+                              {valuesIn(c.label)
+                                .filter(([v]) => v.toLowerCase().includes(valueQuery.trim().toLowerCase()))
+                                .map(([v, n]) => {
+                                  const on = (colFilters[c.label] ?? []).includes(v);
+                                  return (
+                                    <label key={v} className="flex cursor-pointer items-center gap-2 rounded px-1 py-1 text-xs font-normal hover:bg-slate-50">
+                                      <input
+                                        type="checkbox"
+                                        checked={on}
+                                        onChange={() =>
+                                          setColFilters((f) => {
+                                            const cur = f[c.label] ?? [];
+                                            const next = on ? cur.filter((x) => x !== v) : [...cur, v];
+                                            return { ...f, [c.label]: next };
+                                          })
+                                        }
+                                        className="h-3.5 w-3.5 rounded border-slate-300 accent-brand-600"
+                                      />
+                                      <span className="flex-1 truncate" title={v}>{v}</span>
+                                      <span className="text-slate-400">{n}</span>
+                                    </label>
+                                  );
+                                })}
+                              {valuesIn(c.label).length === 0 && (
+                                <p className="px-1 py-2 text-xs font-normal text-slate-500">Nothing to filter by.</p>
+                              )}
+                            </div>
+                          </div>
+                        )}
                         {b && (
                           <button
                             type="button"
