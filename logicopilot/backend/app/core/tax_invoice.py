@@ -168,6 +168,12 @@ def printable(invoice, tenant, settings) -> dict:
     if getattr(invoice, "ooc_copies", 0):
         add(f"OOC copy forwarding (per copy) – {month}", settings.sac_usage or "998313",
             invoice.ooc_copies, invoice.ooc_rate, invoice.ooc_amount)
+    if getattr(invoice, "exbond_entries", 0):
+        add(f"Ex-Bond ERP entries (per entry) – {month}", settings.sac_usage or "998313",
+            invoice.exbond_entries, invoice.exbond_rate, invoice.exbond_amount)
+    if getattr(invoice, "bond_pages", 0):
+        add(f"Bond Documents (per page) – {month}", settings.sac_usage or "998313",
+            invoice.bond_pages, invoice.bond_page_rate, invoice.bond_amount)
 
     if invoice.tax_mode:
         cgst, sgst, igst = invoice.cgst_amount or 0, invoice.sgst_amount or 0, invoice.igst_amount or 0

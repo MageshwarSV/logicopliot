@@ -6,6 +6,7 @@ instead of on a timer)."""
 from __future__ import annotations
 
 import calendar
+import logging
 from datetime import date, datetime, timedelta, timezone
 from typing import NamedTuple
 
@@ -29,6 +30,8 @@ PLATFORM_PLANS: dict[str, dict] = {
     "semi_annual": {"label": "Semi-Annually", "months": 6, "monthly_price": 6999.0},
     "annual": {"label": "Annually", "months": 12, "monthly_price": 4999.0},
 }
+
+logger = logging.getLogger(__name__)
 
 
 def plan_months(plan: str | None) -> int:
@@ -576,6 +579,67 @@ class BillBreakdown(NamedTuple):
     ooc_copies: int = 0
     ooc_rate: float = 0.0
     ooc_amount: float = 0.0
+    # Add-ons billed "Usage based" (addon_usage rows from the add-on start date). In usage_charges.
+    exbond_entries: int = 0
+    exbond_rate: float = 0.0
+    exbond_amount: float = 0.0
+    bond_pages: int = 0
+    bond_page_rate: float = 0.0
+    bond_amount: float = 0.0
+
+
+def record_addon_use(db: Session, *, tenant_id: str, kind: str, ref: str, quantity: int = 1,
+                     at: datetime | None = None) -> bool:
+    """Write one billable add-on use (app/models/addon_usage.py) - once per kind + ref, so a re-run
+    or a re-save never counts twice. Commits; never raises (billing must not break the work it
+    follows). True when a new row was written."""
+    from sqlalchemy.exc import IntegrityError
+
+    from app.models.addon_usage import AddonUsage
+
+    try:
+        if db.query(AddonUsage.id).filter(AddonUsage.kind == kind, AddonUsage.ref == ref).first():
+            return False
+        db.add(AddonUsage(tenant_id=tenant_id, kind=kind, ref=ref, quantity=quantity,
+                          used_at=at or datetime.now(timezone.utc)))
+        db.commit()
+        return True
+    except IntegrityError:
+        db.rollback()
+        return False
+    except Exception:  # noqa: BLE001
+        db.rollback()
+        logger.exception("add-on use not recorded (%s %s)", kind, ref)
+        return False
+
+
+def addon_usage(db: Session, config: TenantBillingConfig, period_start: date, *,
+                bounds: tuple[datetime, datetime] | None = None) -> dict[str, int]:
+    """{"exbond_entries": n, "bond_pages": n} billable in the month (or the window `bounds`): only
+    when the customer is on "Usage based", and only uses from its add-on start date. Off = zeros."""
+    from app.models.addon_usage import BOND_PACK, EXBOND, AddonUsage
+
+    out = {"exbond_entries": 0, "bond_pages": 0}
+    if (getattr(config, "addon_billing", None) or "off") != "usage":
+        return out
+    start_dt, end_dt = bounds or _month_bounds(period_start)
+    raw = getattr(config, "addon_start_date", None)
+    if raw:
+        try:
+            from_dt = datetime.combine(date.fromisoformat(raw), datetime.min.time(), tzinfo=timezone.utc)
+        except ValueError:
+            from_dt = None
+        if from_dt is not None and from_dt > start_dt:
+            start_dt = from_dt
+    if start_dt >= end_dt:
+        return out
+    rows = (db.query(AddonUsage.kind, func.coalesce(func.sum(AddonUsage.quantity), 0))
+            .filter(AddonUsage.tenant_id == config.tenant_id, AddonUsage.used_at >= start_dt,
+                    AddonUsage.used_at < end_dt).group_by(AddonUsage.kind).all())
+    got = {k: int(n or 0) for k, n in rows}
+    out["exbond_entries"] = got.get(EXBOND, 0)
+    out["bond_pages"] = got.get(BOND_PACK, 0)
+    return out
 
 
 def ooc_usage(db: Session, tenant_id: str, period_start: date, *,
@@ -702,6 +766,10 @@ def default_billing_config(tenant_id: str) -> TenantBillingConfig:
     config.cargora_tier2_rate_per_page = 2.00
     config.not_required_page_rate = 1.00
     config.ooc_copy_rate = 1.00
+    config.addon_billing = "off"
+    config.addon_start_date = None
+    config.exbond_entry_rate = 10.0
+    config.bond_page_rate = 2.5
     config.gst_percent = 18.0
     config.billing_start_date = None
     return config
@@ -709,7 +777,7 @@ def default_billing_config(tenant_id: str) -> TenantBillingConfig:
 
 def calculate_bill(
     config: TenantBillingConfig, total_pages: int, period_start: date, not_required_pages: int = 0,
-    ooc_copies: int = 0, ooc_amount: float = 0.0,
+    ooc_copies: int = 0, ooc_amount: float = 0.0, addons: dict[str, int] | None = None,
 ) -> BillBreakdown:
     """total_pages is EVERY billed page - Not Required pages are NOT carved out, they count
     toward tier1_pages/tier2_pages exactly like any other page. The ₹/page flat-rate
@@ -722,14 +790,21 @@ def calculate_bill(
     if not started:
         platform_fee, billed_days, total_pages = 0.0, 0, 0
         ooc_copies, ooc_amount = 0, 0.0
+        addons = None
     ooc_amount = round(float(ooc_amount or 0.0), 2)
+    addons = addons or {}
+    exbond_entries, bond_pages = int(addons.get("exbond_entries") or 0), int(addons.get("bond_pages") or 0)
+    exbond_rate = float(getattr(config, "exbond_entry_rate", None) or 0.0) if exbond_entries else 0.0
+    bond_page_rate = float(getattr(config, "bond_page_rate", None) or 0.0) if bond_pages else 0.0
+    exbond_amount = round(exbond_entries * exbond_rate, 2)
+    bond_amount = round(bond_pages * bond_page_rate, 2)
     not_required_pages = 0
     tier1_pages = min(total_pages, config.cargora_tier1_page_limit)
     tier2_pages = max(0, total_pages - config.cargora_tier1_page_limit)
     tier1_amount = round(tier1_pages * config.cargora_tier1_rate_per_page, 2)
     tier2_amount = round(tier2_pages * config.cargora_tier2_rate_per_page, 2)
     not_required_amount = 0.0
-    usage_charges = round(tier1_amount + tier2_amount + ooc_amount, 2)
+    usage_charges = round(tier1_amount + tier2_amount + ooc_amount + exbond_amount + bond_amount, 2)
     subtotal = round(platform_fee + usage_charges, 2)
     gst_amount = round(subtotal * config.gst_percent / 100, 2)
     total_amount = round(subtotal + gst_amount, 2)
@@ -745,6 +820,8 @@ def calculate_bill(
         billing_started=started,
         ooc_copies=int(ooc_copies or 0), ooc_amount=ooc_amount,
         ooc_rate=round(ooc_amount / ooc_copies, 2) if ooc_copies else 0.0,
+        exbond_entries=exbond_entries, exbond_rate=exbond_rate, exbond_amount=exbond_amount,
+        bond_pages=bond_pages, bond_page_rate=bond_page_rate, bond_amount=bond_amount,
     )
 
 
@@ -808,7 +885,7 @@ def ensure_invoices_finalized(db: Session, tenant_id: str) -> None:
         if exists is None:
             usage = compute_usage(db, tenant_id, month)
             bill = calculate_bill(config, usage.total_pages, month, usage.final_unclassified_pages,
-                                  *ooc_usage(db, tenant_id, month))
+                                  *ooc_usage(db, tenant_id, month), addons=addon_usage(db, config, month))
             last_day = calendar.monthrange(month.year, month.month)[1]
             seller = seller_snapshot(inv_settings)
             buyer = buyer_snapshot(tenant_row) if tenant_row is not None else {}
@@ -834,6 +911,8 @@ def ensure_invoices_finalized(db: Session, tenant_id: str) -> None:
                 not_required_rate=bill.not_required_rate, not_required_pages=bill.not_required_pages,
                 not_required_amount=bill.not_required_amount,
                 ooc_copies=bill.ooc_copies, ooc_rate=bill.ooc_rate, ooc_amount=bill.ooc_amount,
+                exbond_entries=bill.exbond_entries, exbond_rate=bill.exbond_rate, exbond_amount=bill.exbond_amount,
+                bond_pages=bill.bond_pages, bond_page_rate=bill.bond_page_rate, bond_amount=bill.bond_amount,
                 usage_charges=bill.usage_charges, subtotal=bill.subtotal,
                 gst_percent=bill.gst_percent, gst_amount=bill.gst_amount, total_amount=bill.total_amount,
                 by_shipment_type=usage.by_shipment_type,

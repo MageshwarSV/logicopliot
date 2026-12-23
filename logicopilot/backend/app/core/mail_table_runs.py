@@ -843,6 +843,7 @@ def run_item(item_id: str) -> None:
                 _finish(db, item, "failed", error=_reason(result))
         elif got:
             _finish(db, item, "done", result=got)
+            _bill_entry(db, item)
         elif _reached_success_check(result):
             # Every step up to the job-number read ran - Save included - but no number came
             # back. The entry may well BE in the ERP (9 Dec 2026: six BOEs saved this way), so
@@ -902,6 +903,23 @@ def _reason(result: dict | None) -> str:
                     parts.append(" ".join(str(line).split()))
                     break
     return " ".join(parts)[:2000]
+
+
+def _bill_entry(db, item, run=None) -> None:
+    """Billing: one Ex-Bond ERP entry made - the item finished with a job number, by the robot or
+    typed by a person (23 Dec 2026, ₹ per entry on "Usage based"). Once per item (addon_usage is
+    unique per item): a re-run or a corrected number never counts twice. Never on a dry run."""
+    try:
+        from app.core.billing import record_addon_use
+        from app.models.addon_usage import EXBOND
+        from app.models.mail_table_run import MailTableRun
+
+        run = run or db.get(MailTableRun, item.run_id)
+        if run is None or not run.tenant_id or not (item.result or "").strip() or (item.result or "").startswith("DRY RUN"):
+            return
+        record_addon_use(db, tenant_id=run.tenant_id, kind=EXBOND, ref=item.id, at=item.finished_at)
+    except Exception:  # noqa: BLE001 - billing never stops the run
+        logger.exception("table run item %s: the ERP entry was not recorded for billing", item.id)
 
 
 def _finish(db, item, status: str, *, result: str | None = None, error: str | None = None) -> None:
@@ -1118,6 +1136,7 @@ def set_result(db, item, result: str) -> None:
     run = db.get(MailTableRun, item.run_id)
     run.replied_at, run.reply_error = None, None
     db.commit()
+    _bill_entry(db, item, run)
     finalize(run.id)
 
 

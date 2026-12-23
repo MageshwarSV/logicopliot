@@ -78,6 +78,12 @@ export interface TenantBillingConfig {
   not_required_page_rate: number;
   /** OOC Copy Automation: charge per OOC copy sent to the customer (1.00 standard, 0 = free). */
   ooc_copy_rate?: number;
+  /** Add-on billing: "off" (nothing extra) or "usage" - Ex-Bond ERP entries and Bond Documents
+   *  pages billed at the rates below from addon_start_date (YYYY-MM-DD). */
+  addon_billing?: "off" | "usage";
+  addon_start_date?: string | null;
+  exbond_entry_rate?: number;
+  bond_page_rate?: number;
   trackcontainer_plan: "starter" | "professional" | null;
   trackcontainer_starter_price: number;
   trackcontainer_starter_container_limit: number;
@@ -233,6 +239,13 @@ export interface BillingUsage {
   ooc_copies?: number;
   ooc_rate?: number;
   ooc_amount?: number;
+  /** Add-ons on "Usage based": Ex-Bond ERP entries and Bond Documents pages - in usage_charges. */
+  exbond_entries?: number;
+  exbond_rate?: number;
+  exbond_amount?: number;
+  bond_pages?: number;
+  bond_page_rate?: number;
+  bond_amount?: number;
   usage_charges: number;
   subtotal: number;
   gst_percent: number;
@@ -270,6 +283,13 @@ export interface Invoice {
   ooc_copies?: number;
   ooc_rate?: number;
   ooc_amount?: number;
+  /** Add-ons on "Usage based": Ex-Bond ERP entries and Bond Documents pages - in usage_charges. */
+  exbond_entries?: number;
+  exbond_rate?: number;
+  exbond_amount?: number;
+  bond_pages?: number;
+  bond_page_rate?: number;
+  bond_amount?: number;
   usage_charges: number;
   subtotal: number;
   gst_percent: number;

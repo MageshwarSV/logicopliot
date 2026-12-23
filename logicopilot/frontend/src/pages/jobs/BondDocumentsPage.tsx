@@ -59,6 +59,16 @@ export function BondDocumentsPage() {
     }, 800);
   }, [jobId]);
 
+  // Print / Download PDF save the pack first (a saved pack is what is billed - 3 pages a job,
+  // once): what prints is then also on file for a reprint. A failed save still prints.
+  const printNow = () => {
+    if (saveTimer.current) window.clearTimeout(saveTimer.current);
+    bondApi.saveBondPack(jobId, typed)
+      .then((p) => { setPack(p); setSavedAt(p.saved_at); })
+      .catch(() => undefined)
+      .finally(() => window.print());
+  };
+
   const set: Setter = (key, value) => {
     const next = { ...typed, [key]: value };
     setTyped(next);
@@ -91,11 +101,11 @@ export function BondDocumentsPage() {
           </label>
         )}
         <span style={{ marginLeft: "auto", display: "flex", gap: 8 }}>
-          <button type="button" style={BTN} onClick={() => window.print()}
+          <button type="button" style={BTN} onClick={printNow}
             title="Opens the print dialog — choose ‘Save as PDF’ as the destination to download">
             Download PDF
           </button>
-          <button type="button" onClick={() => window.print()}
+          <button type="button" onClick={printNow}
             style={{ ...BTN, background: "#4f46e5", color: "#fff", borderColor: "#4f46e5" }}>
             Print
           </button>

@@ -47,6 +47,14 @@ class TenantBillingConfig(Base, TimestampMixin):
     # OOC Copy Automation: charge per OOC copy SENT to the customer (app/models/ooc_copies.OocCharge).
     # Standard 1.00; 2.00 where agreed; 0 = free. The rate is kept on each charge when it is sent.
     ooc_copy_rate: Mapped[float] = mapped_column(Float, nullable=False, default=1.00, server_default="1")
+    # Add-on billing (23 Dec 2026): "off" (default - nothing extra; OOC copies still follow
+    # ooc_copy_rate as before) or "usage" - Ex-Bond ERP entries and Bond Documents pages are billed
+    # at the rates below from addon_start_date (YYYY-MM-DD; also never before go-live). Each use is
+    # recorded in addon_usage whatever is chosen here.
+    addon_billing: Mapped[str] = mapped_column(String(10), nullable=False, default="off", server_default="off")
+    addon_start_date: Mapped[str | None] = mapped_column(String(10), nullable=True)
+    exbond_entry_rate: Mapped[float] = mapped_column(Float, nullable=False, default=10.0, server_default="10")
+    bond_page_rate: Mapped[float] = mapped_column(Float, nullable=False, default=2.5, server_default="2.5")
 
     # TrackContainer.in — which plan this tenant is on (null = none/not subscribed), plus
     # both plans' own price/limit so a changed standard rate doesn't need a new column.

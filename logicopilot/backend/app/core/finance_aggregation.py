@@ -76,15 +76,16 @@ def summarize_tenant_bill(db: Session, tenant: Tenant, period_start: date) -> Te
         # monthly platform fee while it is off. A transient copy - the saved config is untouched.
         off = default_billing_config(tenant.id)
         for col in ("cargora_tier1_rate_per_page", "cargora_tier1_page_limit", "cargora_tier2_rate_per_page",
-                    "not_required_page_rate", "gst_percent", "billing_start_date", "ooc_copy_rate"):
+                    "not_required_page_rate", "gst_percent", "billing_start_date", "ooc_copy_rate",
+                    "addon_billing", "addon_start_date", "exbond_entry_rate", "bond_page_rate"):
             setattr(off, col, getattr(config, col))
         off.cargora_monthly_fee = 0.0
         config = off
     usage = compute_usage(db, tenant.id, period_start)
-    from app.core.billing import ooc_usage
+    from app.core.billing import addon_usage, ooc_usage
 
     bill = calculate_bill(config, usage.total_pages, period_start, usage.final_unclassified_pages,
-                          *ooc_usage(db, tenant.id, period_start))
+                          *ooc_usage(db, tenant.id, period_start), addons=addon_usage(db, config, period_start))
     return TenantBillSummary(
         tenant_id=tenant.id, tenant_name=tenant.name, is_active=tenant.is_active,
         is_finalized=False, invoice_id=None, invoice_status=None,

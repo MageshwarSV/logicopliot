@@ -74,7 +74,15 @@ class Invoice(Base, UUIDPrimaryKeyMixin, TimestampMixin):
     ooc_copies: Mapped[int] = mapped_column(Integer, nullable=False, default=0, server_default="0")
     ooc_rate: Mapped[float] = mapped_column(Float, nullable=False, default=0.0, server_default="0")
     ooc_amount: Mapped[float] = mapped_column(Float, nullable=False, default=0.0, server_default="0")
-    usage_charges: Mapped[float] = mapped_column(Float, nullable=False)  # tier1 + tier2 + not_required + ooc_amount
+    # Add-ons billed "Usage based" (TenantBillingConfig.addon_billing): Ex-Bond ERP entries and Bond
+    # Documents pages in the month (addon_usage rows), at the customer's rates. In usage_charges.
+    exbond_entries: Mapped[int] = mapped_column(Integer, nullable=False, default=0, server_default="0")
+    exbond_rate: Mapped[float] = mapped_column(Float, nullable=False, default=0.0, server_default="0")
+    exbond_amount: Mapped[float] = mapped_column(Float, nullable=False, default=0.0, server_default="0")
+    bond_pages: Mapped[int] = mapped_column(Integer, nullable=False, default=0, server_default="0")
+    bond_page_rate: Mapped[float] = mapped_column(Float, nullable=False, default=0.0, server_default="0")
+    bond_amount: Mapped[float] = mapped_column(Float, nullable=False, default=0.0, server_default="0")
+    usage_charges: Mapped[float] = mapped_column(Float, nullable=False)  # tier1 + tier2 + not_required + ooc_amount + exbond_amount + bond_amount
     subtotal: Mapped[float] = mapped_column(Float, nullable=False)  # platform_fee + usage_charges
     gst_percent: Mapped[float] = mapped_column(Float, nullable=False)
     gst_amount: Mapped[float] = mapped_column(Float, nullable=False)

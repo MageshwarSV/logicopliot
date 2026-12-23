@@ -105,6 +105,18 @@ export function SaasFinanceCustomerDetailPage() {
                   <dd className="font-medium text-slate-900">{formatInr(usage.ooc_amount ?? 0)}</dd>
                 </div>
               )}
+              {(usage.exbond_entries ?? 0) > 0 && (
+                <div className="flex justify-between">
+                  <dt className="text-slate-500">Ex-Bond ERP entries ({usage.exbond_entries} × ₹{usage.exbond_rate})</dt>
+                  <dd className="font-medium text-slate-900">{formatInr(usage.exbond_amount ?? 0)}</dd>
+                </div>
+              )}
+              {(usage.bond_pages ?? 0) > 0 && (
+                <div className="flex justify-between">
+                  <dt className="text-slate-500">Bond Documents ({usage.bond_pages} pages × ₹{usage.bond_page_rate})</dt>
+                  <dd className="font-medium text-slate-900">{formatInr(usage.bond_amount ?? 0)}</dd>
+                </div>
+              )}
               <div className="flex justify-between border-t border-slate-200 pt-2 dark:border-slate-800">
                 <dt className="text-slate-500 dark:text-slate-400">Subtotal</dt>
                 <dd className="font-medium text-slate-900 dark:text-slate-100">{formatInr(usage.subtotal)}</dd>

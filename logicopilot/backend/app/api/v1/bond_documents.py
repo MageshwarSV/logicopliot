@@ -76,4 +76,10 @@ def save_bond_pack(
     }
     db.add(job)
     db.commit()
+    # Billing: the first save of a job's pack is one use - 3 pages (Note for Order, FORM, Space
+    # Certificate). Re-saves and reprints never count again (addon_usage is unique per job).
+    from app.core.billing import record_addon_use
+    from app.models.addon_usage import BOND_PACK, BOND_PACK_PAGES
+
+    record_addon_use(db, tenant_id=job.tenant_id, kind=BOND_PACK, ref=job.id, quantity=BOND_PACK_PAGES)
     return bonds.pack_for_job(db, job)
