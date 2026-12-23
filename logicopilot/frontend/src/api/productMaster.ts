@@ -299,7 +299,7 @@ export interface MyOverview {
   counts: Record<string, number>;
   duty_types: { code: string; name: string; parts: DutyPart[] }[];
   notifications: { number: string; issued_by: string; duty_types: string[]; status: NotificationStatus }[];
-  shipment_types: { id: string; name: string }[];
+  shipment_types: { id: string; name: string; mode?: "off" | "shadow" | "on" }[];
   tariff_loaded: boolean;
 }
 
