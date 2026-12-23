@@ -343,6 +343,57 @@ def fill_operator_defaults(db: Session, job, branch: str | None = None,
 
 # ------------------------------------------------------------------------------------- the hook
 
+# Fields that say, in their own words, where a shipment is handled. Only used when the branch
+# field itself came back empty - never to overrule what a job already says.
+_BRANCH_HINTS = ("port_of_entry", "Port of Entry", "Port of Loading", "port of loading",
+                 "Loading Port", "ERP Importer Address / Branch Code", "Shipment City")
+
+
+def branch_from_job(db: Session, job, branch_field: str) -> tuple[str, str]:
+    """Work the branch out when the documents did not fill the branch field: ("", "") when it
+    cannot be, else (branch, how).
+
+    Only an answer the job itself carries counts - a port of entry that IS one of the branch
+    field's own choices, say CHENNAI for Chennai. The field's first choice is never used: it
+    is alphabetical, so a blank would have filed every job under Bangalore (23 Dec 2026).
+    """
+    from app.models.custom_field import CustomField
+    from app.models.job import JobFieldValue
+
+    cf = (db.query(CustomField).filter(CustomField.group_id == job.group_id,
+                                       CustomField.label_name == branch_field).one_or_none())
+    choices = [str(o).strip() for o in (getattr(cf, "fixed_options", None) or []) if str(o).strip()]
+    if not choices:
+        return "", ""
+    by_key = {c.strip().lower(): c for c in choices}
+    for label in _BRANCH_HINTS:
+        for fv in db.query(JobFieldValue).filter(
+                JobFieldValue.job_id == job.id,
+                JobFieldValue.label_name == label).all():
+            value = (fv.corrected_value if fv.corrected_value is not None else fv.extracted_value) or ""
+            key = value.strip().lower()
+            if key and key in by_key:
+                return by_key[key], f"from {label} ({value.strip()})"
+    return "", ""
+
+
+def _write_branch(db: Session, job, branch_field: str, branch: str) -> None:
+    """Put the worked-out branch on the job as its READING, the way an operator-pick default is
+    written (fill_operator_defaults) - so the screen shows it was not a person's choice."""
+    from app.models.job import JobFieldValue
+
+    fv = (db.query(JobFieldValue).filter(JobFieldValue.job_id == job.id,
+                                         JobFieldValue.label_name == branch_field,
+                                         JobFieldValue.row_index.is_(None)).first())
+    if fv is None:
+        fv = JobFieldValue(tenant_id=job.tenant_id, job_id=job.id, label_name=branch_field,
+                           extracted_value=branch)
+        db.add(fv)
+    elif fv.corrected_value is None:
+        fv.extracted_value = branch
+    db.flush()
+
+
 def _hold(db: Session, job, reason: str) -> None:
     job.auto_erp_note = f"Auto ERP submission held for manual review: {reason}"
     db.commit()
@@ -379,9 +430,23 @@ def maybe_auto_submit(db: Session, job) -> bool:
 
     branch_field = (script.branch_field or "").strip()
     branch = ""
+    branch_note = ""
     if branch_field:
         values, _rows = entry_values_and_rows(db, job)
         branch = str(values.get(branch_field) or "").strip()
+        if not branch:
+            # The documents did not fill it. Work it out from what the job DOES say rather
+            # than leave the job waiting with no reason given (23 Dec 2026): until this, a
+            # blank branch returned here silently, and 13 jobs sat in Ready for Review with
+            # no note at all while every switch was on.
+            branch, how = branch_from_job(db, job, branch_field)
+            if branch:
+                _write_branch(db, job, branch_field, branch)
+                branch_note = f"{branch_field} = {branch} ({how})"
+            else:
+                _hold(db, job, f"{branch_field} is empty and could not be worked out from the "
+                               f"documents, so no ERP branch login could be chosen.")
+                return False
     if not branch_matches(rule, branch):
         return False            # another branch: the normal manual review
     if missing:
@@ -397,6 +462,10 @@ def maybe_auto_submit(db: Session, job) -> bool:
 
     items: list = []            # the job screen's checklist (app/core/auto_erp_items.py)
     filled = fill_operator_defaults(db, job, branch, items=items)
+    if branch_note:
+        # The branch was not on the documents; say so in the job's note with everything else
+        # that was filled in for it.
+        filled = [branch_note] + list(filled)
     # Every dropdown field on the job (header and product lines) gets a value too, so the screen
     # shows what goes to the ERP - Total Quantity Unit, each line's unit, ...
     from app.core.auto_erp_complete import fill_job_values, fill_tariff_units, tariff_unit_labels
