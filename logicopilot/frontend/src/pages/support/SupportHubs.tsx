@@ -13,6 +13,7 @@ import { SupportCustomersPage } from "./SupportCustomersPage";
 import { MailIntakeCard } from "./MailIntakeCard";
 import { SupportHealthPage } from "./SupportHealthPage";
 import { SupportIssuesPage } from "./SupportIssuesPage";
+import { SupportInvoiceChecksPage } from "./SupportInvoiceChecksPage";
 import { SupportJobsPage } from "./SupportJobsPage";
 import { SupportOverviewPage } from "./SupportOverviewPage";
 import { SupportPerformancePage } from "./SupportPerformancePage";
@@ -62,12 +63,13 @@ export function SupportJobsHub() {
   const current = params.get("tab")
     ?? (view === "duplicates" ? "duplicates" : (view || params.get("stage") || params.get("customer") || params.get("period")) ? "all" : "attention");
   return (
-    <Hub title="Jobs" subtitle="Failed and delayed jobs with Retry, every customer's jobs, and duplicates."
+    <Hub title="Jobs" subtitle="Failed and delayed jobs with Retry, every customer's jobs, duplicates and invoice checks."
       icon={<Briefcase className="h-6 w-6" />} current={current}
       tabs={[
         { key: "attention", label: "Needs attention", page: <SupportIssuesPage /> },
         { key: "all", label: "All jobs", page: <SupportJobsPage /> },
         { key: "duplicates", label: "Duplicates", page: <DuplicatesTab /> },
+        { key: "invoice-checks", label: "Invoice checks", page: <SupportInvoiceChecksPage /> },
       ]} />
   );
 }

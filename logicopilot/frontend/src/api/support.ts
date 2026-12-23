@@ -250,3 +250,15 @@ export async function getMailIntake(): Promise<MailIntake> {
   const { data } = await apiClient.get<MailIntake>("/support/mail-intake");
   return data;
 }
+
+/** Invoice No / Invoice Date the printed-value check corrected or could not find on the PDF. */
+export interface InvoiceCheckRow {
+  job_id: string; reference: string; erp_job_no: string; client: string; template: string;
+  created_at: string; field: string; invoice: number | null; file: string;
+  status: "corrected" | "unsure"; read: string | null; used: string | null; note: string;
+}
+
+export async function getInvoiceChecks(days: number, status?: string): Promise<{ counts: { corrected: number; unsure: number }; items: InvoiceCheckRow[] }> {
+  const { data } = await apiClient.get("/support/invoice-checks", { params: { days, status: status || undefined } });
+  return data;
+}

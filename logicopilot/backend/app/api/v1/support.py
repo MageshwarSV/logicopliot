@@ -8,6 +8,7 @@
   GET  /support/health        Application Health boxes (S2, app/core/support_health.py)
   GET  /support/jobs          Job Monitoring - every customer's jobs, filters
   GET  /support/customers     Customer View - per customer totals and open problems
+  GET  /support/invoice-checks Invoice No / Date corrected or not found on the PDF (printed check)
   GET  /support/activity      the support log; POST adds a note / customer call (S4)
   GET/PUT /support/settings   SLA minutes, alert emails (S5); POST /support/alerts/test
   POST /support/jobs/{job_id}/restore      an archived duplicate job back on the Jobs lists
@@ -752,6 +753,44 @@ def customers(date_from: str, date_to: str, db: Session = Depends(get_db), _user
             rows[tid]["last_job_at"] = _aware(at).isoformat()
     items = sorted(rows.values(), key=lambda r: (-r["open_issues"], -r["jobs"], r["name"].lower()))
     return {"items": [r for r in items if r["jobs"] or r["open_issues"] or r["last_job_at"]]}
+
+
+# ---------------------------------------------------------------- invoice checks
+
+@router.get("/invoice-checks")
+def invoice_checks(days: int = 7, tenant_id: str | None = None, status: str | None = None,
+                   db: Session = Depends(get_db), _user: User = Depends(_desk)) -> dict:
+    """Invoice No / Invoice Date the printed-value check corrected (one printed close match) or
+    could not find on the PDF, newest job first (app/core/printed_check.py). These jobs went on
+    to the ERP; the list is for checking the ERP entry against the PDF."""
+    from app.core.printed_check import CORRECTED, UNSURE, flagged
+
+    since = datetime.now(timezone.utc) - timedelta(days=max(1, min(days, 90)))
+    query = db.query(Job).filter(Job.created_at >= since, Job.attachment_notes.isnot(None))
+    if tenant_id:
+        query = query.filter(Job.tenant_id == tenant_id)
+    tenants = {t.id: t.name for t in db.query(Tenant).all()}
+    groups = {g.id: g for g in db.query(TemplateGroup).all()}
+    rows, files = [], {}
+    jobs = [(j, flagged(j.attachment_notes)) for j in query.order_by(Job.created_at.desc()).all()]
+    jobs = [(j, f) for j, f in jobs if f]
+    doc_ids = {e.get("doc_id") for _j, f in jobs for e in f if e.get("doc_id")}
+    if doc_ids:
+        files = dict(db.query(JobDocument.id, JobDocument.original_name).filter(JobDocument.id.in_(doc_ids)).all())
+    counts = Counter()
+    for j, entries in jobs:
+        g = groups.get(j.group_id)
+        for e in entries:
+            counts[e["status"]] += 1
+            if status in (CORRECTED, UNSURE) and e["status"] != status:
+                continue
+            rows.append({"job_id": j.id, "reference": j.reference, "erp_job_no": (((j.erp_captured or {}).get("ERP_Job_No") or {}).get("value") or "").strip(),
+                         "client": tenants.get(j.tenant_id) or "", "template": g.name if g else "",
+                         "created_at": _aware(j.created_at).isoformat(), "field": e.get("label"),
+                         "invoice": e.get("set"), "file": files.get(e.get("doc_id")) or "",
+                         "status": e["status"], "read": e.get("read"), "used": e.get("value"),
+                         "note": e.get("note")})
+    return {"counts": {CORRECTED: counts[CORRECTED], UNSURE: counts[UNSURE]}, "items": rows}
 
 
 # ---------------------------------------------------------------- duplicate jobs
