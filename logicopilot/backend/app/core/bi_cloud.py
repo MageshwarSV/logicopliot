@@ -26,7 +26,8 @@ from sqlalchemy.orm import Session
 from app.core import bi_snapshots, wa_cloud
 
 TEMPLATE = "cargora_bi_snapshot"     # the Meta template (header IMAGE, body {{1}}..{{4}})
-IMAGE_ONLY = "cargora_bi_snapshot_image"   # header IMAGE, a fixed body line, no values (2026-12-23)
+IMAGE_ONLY = "cargora_bi_snapshot_image"   # header IMAGE, a fixed body line, no values (2026-12-23) - Meta: MARKETING, not used
+SHORT = "cargora_bi_snapshot_short"   # header IMAGE, "Your {{1}} report for {{2}} is attached." (UTILITY)
 
 
 def template() -> str:
@@ -69,9 +70,12 @@ def find_tenant(db: Session, name_or_id: str):
 
 def body_values(title: str, tenant_name: str, label: str, headline: str) -> list[str]:
     """{{1}} report, {{2}} company, {{3}} period, {{4}} summary - one line each, within Meta's limits.
-    None for the picture-only template: its body has no values."""
+    The short template takes only the report and its date; the picture-only one none."""
     if template() == IMAGE_ONLY:
         return []
+    if template() == SHORT:   # {{1}} the snapshot's name, {{2}} its date - "As of" / "(ERP read)" left out
+        when = label.removeprefix("As of ").replace(" (ERP read)", "")
+        return [wa_cloud.clean_param(title, 60), wa_cloud.clean_param(when, 40)]
     return [wa_cloud.clean_param(title, 80), wa_cloud.clean_param(tenant_name, 80),
             wa_cloud.clean_param(label, 60), wa_cloud.clean_param(headline, 300)]
 

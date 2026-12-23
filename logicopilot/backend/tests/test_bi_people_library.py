@@ -233,3 +233,12 @@ def test_picture_keeps_everything_in_the_chat_band():
     page = bi_snapshots.card_html(title="T", tenant_name="Co", period_label="P", tiles=[bi_snapshots.tile("A", 1234)],
                                   panels=[("H", bi_snapshots.bars([("x", 3), ("y", 1)]), "list")], actions=["**1 job** – x"])
     assert 'id="band"' in page and "1,234" in page and "75%" in page and "c.style.zoom" in page
+
+
+def test_short_template_sends_the_report_and_its_date_only(monkeypatch):
+    from app.core import bi_cloud
+
+    monkeypatch.setattr(get_settings(), "whatsapp_bi_template", "cargora_bi_snapshot_short")
+    assert bi_cloud.body_values("Job Status", "4S", "As of 23 Dec 2026, 8:00 PM (ERP read)", "long summary") == [
+        "Job Status", "23 Dec 2026, 8:00 PM"]
+    assert bi_cloud.body_values("ERP coverage", "4S", "22 Dec 2026 (yesterday)", "x") == ["ERP coverage", "22 Dec 2026 (yesterday)"]
