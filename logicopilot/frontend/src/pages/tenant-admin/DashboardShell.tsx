@@ -7,7 +7,7 @@ import { ExecutiveOverview } from "./ExecutiveOverview";
  *  time, the full ERP job report) stay and are linked from it. */
 export function TenantAdminDashboard() {
   return (
-    <AppShell title="Executive Dashboard" subtitle="Jobs, AI performance, productivity and billing - one view.">
+    <AppShell title="Dashboard" subtitle="Jobs, AI performance, productivity and billing - one view.">
       <ExecutiveOverview />
     </AppShell>
   );

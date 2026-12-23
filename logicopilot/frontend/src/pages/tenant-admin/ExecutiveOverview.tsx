@@ -1,8 +1,7 @@
 import { useEffect, useState } from "react";
 import { Link, useNavigate } from "react-router-dom";
 import {
-  ArrowRight, Boxes, Building2, CalendarDays, CheckCircle2, Clock, Coins, Cpu, FileText, Layers, PenLine, Ship, Target,
-  Timer, Wallet,
+  ArrowRight, Building2, CalendarDays, Coins, Ship, Target, Timer, Wallet,
 } from "lucide-react";
 import { Card } from "../../components/ui/Card";
 import { Button } from "../../components/ui/Button";
@@ -15,7 +14,7 @@ import type { AccuracyDashboard, BillingUsage, ProcessingTimeDashboard } from ".
 import { presetRange } from "../../utils/dateRanges";
 import { Bars } from "../coverage/CoverageReport";
 
-/** Executive Dashboard (2026-12-23): ONE page for a Tenant Admin - jobs in the ERP and how many
+/** Dashboard (was "Executive Dashboard", 2026-12-23): ONE page for a Tenant Admin - jobs in the ERP and how many
  *  Cargora created (was Productivity & Growth), AI accuracy and processing time (were separate
  *  rows), by branch / Shipment Type, and the month's billing. Every number comes from the
  *  existing endpoints (coverage, dashboard/accuracy, dashboard/processing-time, billing/usage);
@@ -48,8 +47,9 @@ const TILE = {
 } as const;
 
 /** One of the four headline numbers (the user's design, 2026-12-23). */
-function Tile({ tone, icon, title, note, value, caption }: {
+function Tile({ tone, icon, title, note, value, caption, children }: {
   tone: keyof typeof TILE; icon: React.ReactNode; title: string; note?: string; value: string; caption?: string;
+  children?: React.ReactNode;
 }) {
   const t = TILE[tone];
   return (
@@ -60,6 +60,7 @@ function Tile({ tone, icon, title, note, value, caption }: {
       </div>
       <p className="text-center text-3xl font-extrabold tabular-nums text-ink">{value}</p>
       {caption && <p className="-mt-1 text-center text-sm font-medium text-slate-600">{caption}</p>}
+      {children}
     </div>
   );
 }
@@ -98,7 +99,6 @@ export function ExecutiveOverview() {
 
   const pagesFor = (m: string) => bill?.by_shipment_type.find((s) => s.shipment_type === m);
   const monthName = bill ? new Date(`${bill.month}-01T00:00:00`).toLocaleString("en-IN", { month: "long", year: "numeric" }) : "";
-  const share = cov && cov.total ? pct(cov.cargora, cov.total) : 0;
 
   return (
     <div className="grid gap-4">
@@ -126,62 +126,18 @@ export function ExecutiveOverview() {
         <Tile tone="emerald" icon={<Coins className="h-6 w-6" />} title="Amount" note="Before Tax"
           value={bill ? inr(bill.subtotal) : "—"} caption={monthName || undefined} />
         <Tile tone="violet" icon={<Timer className="h-6 w-6" />} title="TAT"
-          value={about(tat?.avg_total_tat_minutes)} caption="Avg. turnaround time" />
-        <Tile tone="accent" icon={<Target className="h-6 w-6" />} title="Data Accuracy"
-          value={acc?.accuracy_pct != null ? `${acc.accuracy_pct}%` : "—"} />
-      </div>
-
-      <div className="grid gap-4 lg:grid-cols-3">
-        <Card className="p-5">
-          <SectionHeading icon={<Boxes />} title="Productivity – ERP jobs" />
-          {cov && cov.total > 0 ? (
-            <>
-              <p className="mb-4 text-sm text-slate-600">Cargora created {num(cov.cargora)} of {num(cov.total)} jobs in the ERP ({share}%)</p>
-              <div className="flex items-center gap-5">
-                <div className="relative h-32 w-32 shrink-0 rounded-full"
-                  style={{ background: `conic-gradient(var(--color-brand-600) 0 ${share}%, var(--color-accent-500) ${share}% 100%)` }}>
-                  <div className="absolute inset-5 flex flex-col items-center justify-center rounded-full bg-white">
-                    <span className="text-xl font-bold text-ink">{num(cov.total)}</span><span className="text-xs text-slate-500">jobs</span>
-                  </div>
-                </div>
-                <div className="grid flex-1 gap-2 text-sm">
-                  <p className="flex items-center gap-2"><span className="h-3 w-3 rounded-sm bg-brand-600" /><span className="flex-1">Created by Cargora</span><b>{num(cov.cargora)}</b><span className="text-slate-500">({share}%)</span></p>
-                  <p className="flex items-center gap-2"><span className="h-3 w-3 rounded-sm bg-accent-500" /><span className="flex-1">Typed by hand</span><b>{num(cov.gap)}</b><span className="text-slate-500">({100 - share}%)</span></p>
-                </div>
-              </div>
-            </>
-          ) : <p className="text-sm text-slate-500">No ERP jobs read for these dates yet.</p>}
-        </Card>
-
-        <Card className="p-5">
-          <SectionHeading icon={<Cpu />} title="AI performance"
-            actions={<Link to="/tenant-admin/dashboard/accuracy" className="text-xs font-semibold text-brand-600 hover:text-brand-700">Details</Link>} />
-          <dl className="grid gap-2.5 text-sm">
-            {([[Target, "Data accuracy", acc?.accuracy_pct != null ? `${acc.accuracy_pct}%` : "—"],
-              [FileText, "Documents processed", num(acc?.documents_processed)],
-              [Layers, "Fields extracted by AI", num(acc?.fields_extracted_by_ai)],
-              [PenLine, "Fields edited by hand", num(acc?.fields_manually_edited)],
-              [CheckCircle2, "Completed jobs", num(acc?.jobs_completed)]] as const).map(([Icon, l, v]) => (
-              <div key={l} className="flex items-center gap-3 border-b border-slate-100 pb-2 last:border-0">
-                <Icon className="h-4 w-4 text-emerald-600" /><dt className="flex-1 text-slate-600">{l}</dt><dd className="font-semibold tabular-nums text-ink">{v}</dd>
-              </div>
-            ))}
-          </dl>
-        </Card>
-
-        <Card className="p-5">
-          <SectionHeading icon={<Clock />} title="Job processing time"
-            actions={<Link to="/tenant-admin/dashboard/processing-time" className="text-xs font-semibold text-brand-600 hover:text-brand-700">Details</Link>} />
-          <p className="mb-3 text-sm text-slate-600">Average end to end: <b className="text-ink">{mins(tat?.avg_total_tat_minutes)}</b> over {num(tat?.total_jobs)} jobs that went into the ERP on their own, first time</p>
-          <div className="grid grid-cols-[1fr_auto_1fr_auto_1fr] items-center gap-1.5 text-center">
+          value={about(tat?.avg_total_tat_minutes)} caption="Avg. turnaround time">
+          <div className="grid grid-cols-[1fr_auto_1fr_auto_1fr] items-center gap-1 text-center">
             {([["Extraction", tat?.avg_extraction_minutes], ["Review (human)", tat?.avg_review_minutes], ["ERP submission", tat?.avg_erp_submission_minutes]] as const).map(([l, v], i) => (
               <div key={l} className="contents">
-                {i > 0 && <ArrowRight className="h-4 w-4 text-slate-400" />}
-                <div className="rounded-xl bg-cyan-50 px-2 py-3"><p className="text-xs text-cyan-700">{l}</p><p className="text-lg font-bold tabular-nums text-ink">{mins(v)}</p></div>
+                {i > 0 && <ArrowRight className="h-3 w-3 text-slate-400" />}
+                <div className="rounded-lg bg-white px-1 py-2"><p className="text-xs leading-tight text-violet-700">{l}</p><p className="text-sm font-bold tabular-nums text-ink">{mins(v)}</p></div>
               </div>
             ))}
           </div>
-        </Card>
+        </Tile>
+        <Tile tone="accent" icon={<Target className="h-6 w-6" />} title="Data Accuracy"
+          value={acc?.accuracy_pct != null ? `${acc.accuracy_pct}%` : "—"} />
       </div>
 
       <div className="grid gap-4 lg:grid-cols-3">
