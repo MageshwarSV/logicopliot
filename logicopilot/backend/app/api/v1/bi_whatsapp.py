@@ -664,7 +664,7 @@ def library_test(item_id: str, body: LibraryTestIn, db: Session = Depends(get_db
         meta = r.meta or {}
         try:
             msg = wa_cloud.send_image_template(
-                db, to=to, template=bi_cloud.TEMPLATE, language=bi_cloud.LANGUAGE, image_path=r.file_path,
+                db, to=to, template=bi_cloud.template(), language=bi_cloud.LANGUAGE, image_path=r.file_path,
                 body_values=bi_cloud.body_values(it.name, t.name, meta.get("label", ""), meta.get("headline", "")),
                 tenant_id=t.id, purpose="bi_library_test", dedupe_key=f"libtest:{r.id}:{to}")
         except wa_cloud.WaCloudBlocked as exc:

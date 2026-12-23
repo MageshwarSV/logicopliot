@@ -209,6 +209,10 @@ class Settings(BaseSettings):
     # receive anything. Set true only when sending to customers has been agreed.
     whatsapp_cloud_live: bool = False
     whatsapp_test_recipients: str = ""
+    # The Meta template BI Snapshots go out with. "cargora_bi_snapshot" carries a line of text under the
+    # picture (report, company, period, summary); "cargora_bi_snapshot_image" only a fixed short line.
+    # Switch to the second only once Meta has approved it on this WhatsApp account.
+    whatsapp_bi_template: str = "cargora_bi_snapshot"
     whatsapp_graph_base: str = "https://graph.facebook.com"
 
     # Sales portal collecting agent (app/core/sales_collector.py): Google Places API (New) key -
