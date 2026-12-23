@@ -3,11 +3,11 @@ import { useNavigate } from "react-router-dom";
 import { AppShell } from "../../components/AppShell";
 import { Card } from "../../components/ui/Card";
 import { Button } from "../../components/ui/Button";
-import { ArrowRight, Clock, Target, Users } from "lucide-react";
+import { ArrowRight, Clock, Target } from "lucide-react";
 import { DashboardFilterBar, defaultDashboardRange, type DashboardRange } from "../../components/tenant-admin/DashboardFilterBar";
 import { useAuth } from "../../auth/useAuth";
 import * as tenantsApi from "../../api/tenants";
-import type { AccuracyDashboard, ProcessingTimeDashboard, WorkforceDashboard } from "../../api/tenants";
+import type { AccuracyDashboard, ProcessingTimeDashboard } from "../../api/tenants";
 
 function fmtMinutes(m: number | null | undefined): string {
   if (m == null) return "—";
@@ -25,14 +25,12 @@ function ExecutiveOverview() {
   const [range, setRange] = useState<DashboardRange>(defaultDashboardRange());
   const [accuracy, setAccuracy] = useState<AccuracyDashboard | null>(null);
   const [processing, setProcessing] = useState<ProcessingTimeDashboard | null>(null);
-  const [workforce, setWorkforce] = useState<WorkforceDashboard | null>(null);
 
   useEffect(() => {
     if (!user?.tenant_id) return;
     const filters = { dateFrom: range.dateFrom, dateTo: range.dateTo, mode: range.mode };
     tenantsApi.getAccuracyDashboard(user.tenant_id, filters).then(setAccuracy).catch(() => setAccuracy(null));
     tenantsApi.getProcessingTimeDashboard(user.tenant_id, filters).then(setProcessing).catch(() => setProcessing(null));
-    tenantsApi.getWorkforceDashboard(user.tenant_id, filters).then(setWorkforce).catch(() => setWorkforce(null));
   }, [user?.tenant_id, range.dateFrom, range.dateTo, range.mode]);
 
   return (
@@ -48,14 +46,8 @@ function ExecutiveOverview() {
             ["Fields Manually Edited", (accuracy?.fields_manually_edited ?? 0).toLocaleString()],
           ]}
           onMore={() => navigate("/tenant-admin/dashboard/accuracy")} />
-        <MetricRow icon={<Users className="h-6 w-6" />} title="Workforce Productivity" tone="violet"
-          headline="Employee Requirement (FTE)" headValue={workforce?.employee_requirement_fte != null ? `${workforce.employee_requirement_fte} FTE` : "—"}
-          stats={[
-            ["Total Human Review Hours", `${(workforce?.human_review_hours ?? 0).toLocaleString()} hrs`],
-            ["Avg. Review Time per Job", fmtMinutes(workforce?.avg_review_minutes_per_job)],
-            ["Total Completed Jobs", (workforce?.total_jobs ?? 0).toLocaleString()],
-          ]}
-          onMore={() => navigate("/tenant-admin/dashboard/workforce")} />
+        {/* Workforce Productivity: hidden from the overview (2026-12-23); its detail page
+            /tenant-admin/dashboard/workforce stays. */}
         <MetricRow icon={<Clock className="h-6 w-6" />} title="Job Processing Time" tone="cyan"
           headline="Avg. Total TAT (End-to-End)" headValue={fmtMinutes(processing?.avg_total_tat_minutes)}
           stats={[
