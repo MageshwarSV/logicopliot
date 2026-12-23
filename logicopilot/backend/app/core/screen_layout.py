@@ -121,6 +121,23 @@ def build_from_current(marks, custom_fields, template_document_id: str) -> dict:
     return {"sections": sections, "product_card": {"fields": plain, "groups": groups}}
 
 
+def remap_layout(layout: dict, ref_map: dict[str, str]) -> dict:
+    """The same layout pointing at another template's fields - a duplicated template's own marks
+    and custom fields (ref_map: old "m:<id>" / "c:<id>" -> new). A ref with no new field is left
+    out. Section and group names, ids and order are kept exactly."""
+    def refs(seq) -> list[str]:
+        return [ref_map[r] for r in (seq or []) if r in ref_map]
+
+    out = {k: v for k, v in (layout or {}).items() if k not in ("sections", "product_card", "hidden")}
+    out["sections"] = [{**s, "fields": refs(s.get("fields"))} for s in (layout or {}).get("sections") or []]
+    card = (layout or {}).get("product_card") or {}
+    out["product_card"] = {**card, "fields": refs(card.get("fields")),
+                           "groups": [{**g, "fields": refs(g.get("fields"))} for g in card.get("groups") or []]}
+    if (layout or {}).get("hidden"):
+        out["hidden"] = refs(layout["hidden"])
+    return out
+
+
 class LayoutError(ValueError):
     """A layout that cannot be saved - the message says why, in words for the admin."""
 

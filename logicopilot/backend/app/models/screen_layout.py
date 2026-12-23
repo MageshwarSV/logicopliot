@@ -45,7 +45,7 @@ class ScreenLayoutHistory(Base, UUIDPrimaryKeyMixin, TimestampMixin):
         nullable=False, index=True,
     )
     layout: Mapped[dict | None] = mapped_column(JSON, nullable=True)
-    # "save" | "create_from_current" | "remove" | "restore" | "copy"
+    # "save" | "create_from_current" | "remove" | "restore" | "copy" | "duplicate" (a duplicated template)
     action: Mapped[str] = mapped_column(String(30), nullable=False, default="save")
     saved_by_id: Mapped[str | None] = mapped_column(String(36), nullable=True)
     saved_by_name: Mapped[str | None] = mapped_column(String(255), nullable=True)

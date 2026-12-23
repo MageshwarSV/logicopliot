@@ -1,5 +1,6 @@
 import logging
 import shutil
+from copy import deepcopy
 from pathlib import Path
 
 from fastapi import APIRouter, Depends, File, HTTPException, UploadFile, status
@@ -766,15 +767,32 @@ class DuplicatePayload(BaseModel):
     destination_tenant_id: str | None = None
 
 
+# What a duplicate never takes from the original row: its identity and timestamps, and the owner
+# keys the copy sets for itself.
+_NEVER_COPIED = {"id", "created_at", "updated_at", "tenant_id"}
+
+
+def _columns_of(obj, model, skip: set[str]) -> dict:
+    """Every column of `model` on `obj` except `skip` - a setting added to a model later is copied
+    by duplicate_group without anyone remembering to add it here. Listing them one by one is how
+    a copy lost its screen names, dropdown lists, widths, show_if rules, field order and hidden
+    boxes (SIT "Sea/Air Export Pharma", copied from Sea Export on 21 Dec 2026). JSON values are
+    deep-copied: the copy never shares a list or dict with the original."""
+    return {a.key: deepcopy(getattr(obj, a.key)) for a in model.__mapper__.column_attrs
+            if a.key not in skip and a.key not in _NEVER_COPIED}
+
+
 @router.post("/{group_id}/duplicate", response_model=TemplateGroupDetailOut,
              status_code=status.HTTP_201_CREATED)
 def duplicate_group(
     group_id: str,
     payload: DuplicatePayload,
     db: Session = Depends(get_db),
-    _=Depends(require_role(SUPER_ADMIN)),
+    user: User = Depends(require_role(SUPER_ADMIN)),
 ) -> TemplateGroupDetailOut:
-    """Copy a whole template set - documents, sample files, marks, custom fields, links.
+    """Copy a whole template set - documents, sample files, marks, custom fields, links, the
+    Screen Designer layouts (job-screen order) and every setting of each (_columns_of: every
+    column, apart from the ones named below), with fields created in the original's order.
 
     Used two ways: (1) one customer needs a second variant of the same paperwork - the same
     documents and the same extraction, entered into the ERP a different way (typed field by
@@ -826,15 +844,15 @@ def duplicate_group(
         )
 
     copy = TemplateGroup(
+        # Every template setting (Excel config, ERP column rules, customs tariff switch, ...).
+        # pull_email/pull_operator_id are NOT copied - see this function's own docstring.
+        **_columns_of(src, TemplateGroup, {"name", "pull_email", "pull_operator_id", "erp_column_rules"}),
         tenant_id=dest_tenant_id,
         name=name,
-        status=src.status,
-        mode=src.mode,
-        ruling_prompt=src.ruling_prompt,
-        entry_mode=src.entry_mode,
-        excel_config=src.excel_config,
-        unread_page_titles=src.unread_page_titles,
-        # pull_email/pull_operator_id are NOT copied - see this function's own docstring.
+        # The column rules themselves - not the suggestions / dismissals ("_" keys) learned from
+        # the original's own ERP rejections.
+        erp_column_rules={k: v for k, v in (deepcopy(src.erp_column_rules) or {}).items()
+                          if not str(k).startswith("_")} or None,
     )
     db.add(copy)
     db.flush()
@@ -847,13 +865,9 @@ def duplicate_group(
     doc_ids: dict[str, str] = {}
     for doc in sorted(src.documents, key=lambda d: d.order_index):
         new_doc = TemplateDocument(
+            **_columns_of(doc, TemplateDocument, {"group_id", "file_path"}),
             tenant_id=copy.tenant_id,
             group_id=copy.id,
-            name=doc.name,
-            doc_type=doc.doc_type,
-            order_index=doc.order_index,
-            page_count=doc.page_count,
-            is_required=doc.is_required,
         )
         db.add(new_doc)
         db.flush()
@@ -874,31 +888,13 @@ def duplicate_group(
                                doc.id, doc.file_path)
                 new_doc.page_count = 0
 
-        for mark in doc.marks:
+        # In the original's order: a document without a Screen Designer layout lists its fields
+        # by when they were created, so an unordered copy came out shuffled.
+        for mark in sorted(doc.marks, key=lambda m: (m.created_at, m.id)):
             new_mark = FieldMark(
+                **_columns_of(mark, FieldMark, {"document_id"}),
                 tenant_id=copy.tenant_id,
                 document_id=new_doc.id,
-                label_name=mark.label_name,
-                page_number=mark.page_number,
-                x=mark.x, y=mark.y, width=mark.width, height=mark.height,
-                color=mark.color,
-                detected_anchor=mark.detected_anchor,
-                example_value=mark.example_value,
-                anchor_variations=list(mark.anchor_variations or []) or None,
-                semantic_description=mark.semantic_description,
-                value_format_hint=mark.value_format_hint,
-                extraction_prompt=mark.extraction_prompt,
-                correction_prompt=mark.correction_prompt,
-                tenant_format_prompt=mark.tenant_format_prompt,
-                verify_with_other_document=mark.verify_with_other_document,
-                ask_operator=mark.ask_operator,
-                ask_operator_hint=mark.ask_operator_hint,
-                ask_operator_required=mark.ask_operator_required,
-                is_multi_value=mark.is_multi_value,
-                standalone_multi_value=mark.standalone_multi_value,
-                standalone_group_heading=mark.standalone_group_heading,
-                is_target_value=mark.is_target_value,
-                fuzzy_match=mark.fuzzy_match,
             )
             db.add(new_mark)
             db.flush()
@@ -909,38 +905,28 @@ def duplicate_group(
     # source_document_ids above needs doc_ids built first. Pass 1 creates every field (every
     # column that does NOT reference another custom field); pass 2 patches the two that do,
     # once cf_ids maps every old id to its new one.
-    src_custom_fields = db.query(CustomField).filter(CustomField.group_id == src.id).all()
+    src_custom_fields = (db.query(CustomField).filter(CustomField.group_id == src.id)
+                         .order_by(CustomField.created_at, CustomField.id).all())
     cf_ids: dict[str, str] = {}
     for cf in src_custom_fields:
         new_cf = CustomField(
+            # Every setting; the columns naming other rows are remapped just below (and in pass 2).
+            **_columns_of(cf, CustomField, {"group_id", "hardcoded_value", "source_document_ids",
+                                            "display_document_id", "paired_custom_field_id",
+                                            "sync_field_ids"}),
             tenant_id=copy.tenant_id,
             group_id=copy.id,
-            label_name=cf.label_name,
-            kind=cf.kind,
             # Literal data typed in for the SOURCE customer (a GST number, a fixed consignee
             # name) - template CONFIGURATION this is not, so it must never leak into an
             # unrelated company's copy. Same-tenant duplicate (today's only case before this
             # function took a destination tenant) keeps it exactly as before.
             hardcoded_value=cf.hardcoded_value if not cross_tenant else None,
-            ai_prompt=cf.ai_prompt,
             # The ids point at the ORIGINAL's documents; without remapping the AI would be fed
             # the wrong template set's files.
             source_document_ids=[doc_ids[d] for d in (cf.source_document_ids or [])
                                 if d in doc_ids] or None,
-            multi_value_from_document=cf.multi_value_from_document,
-            ask_operator=cf.ask_operator,
-            ask_operator_hint=cf.ask_operator_hint,
-            ask_operator_required=cf.ask_operator_required,
-            per_row=cf.per_row,
-            lookup_key_label=cf.lookup_key_label,
-            lookup_match_columns=list(cf.lookup_match_columns or []) or None,
-            lookup_return_column=cf.lookup_return_column,
-            verify_with_other_document=cf.verify_with_other_document,
-            is_target_value=cf.is_target_value,
-            fuzzy_match=cf.fuzzy_match,
-            example_value=cf.example_value,
-            picker_heading=cf.picker_heading,
-            composite_source_labels=list(cf.composite_source_labels or []) or None,
+            # The tab it shows on - the copy's own document of the same place.
+            display_document_id=doc_ids.get(cf.display_document_id) if cf.display_document_id else None,
         )
         db.add(new_cf)
         db.flush()
@@ -976,6 +962,25 @@ def duplicate_group(
             target_mark_id=mark_ids[link.target_mark_id],
             condition=link.condition,
         ))
+
+    # The Screen Designer layouts (sections, product card, hidden boxes - the job-screen order),
+    # pointed at the copy's own fields. Before 22 Dec 2026 a copy had none and its screen fell
+    # back to the default order.
+    from app.core.screen_layout import custom_ref, mark_ref, remap_layout
+    from app.models.screen_layout import ScreenLayout, ScreenLayoutHistory
+
+    ref_map = ({mark_ref(o): mark_ref(n) for o, n in mark_ids.items()}
+               | {custom_ref(o): custom_ref(n) for o, n in cf_ids.items()})
+    who = user.full_name or user.email
+    for row in db.query(ScreenLayout).filter(ScreenLayout.group_id == src.id).all():
+        new_doc_id = doc_ids.get(row.template_document_id)
+        if new_doc_id is None or not isinstance(row.layout, dict):
+            continue
+        layout = remap_layout(row.layout, ref_map)
+        db.add(ScreenLayout(tenant_id=copy.tenant_id, group_id=copy.id, template_document_id=new_doc_id,
+                            layout=layout, updated_by_id=user.id, updated_by_name=who))
+        db.add(ScreenLayoutHistory(template_document_id=new_doc_id, layout=layout, action="duplicate",
+                                   saved_by_id=user.id, saved_by_name=who))
 
     # The import workbook, if the original had one - so the copy's Excel step opens with the
     # sheets already readable instead of asking for the file again.

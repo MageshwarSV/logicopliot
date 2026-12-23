@@ -410,3 +410,109 @@ def test_same_tenant_is_a_harmless_no_op(client, db_session):
                         json={"tenant_id": tenant.id})
     assert resp.status_code == 200, resp.text
     assert resp.json()["tenant_id"] == tenant.id
+
+
+# ---- Every setting, the field order and the Screen Designer layouts (22 Dec 2026) -------------
+# SIT "Sea/Air Export Pharma" was copied from Sea Export and lost its screen names, dropdown lists,
+# widths, show_if rules, hidden boxes, field order and both screen layouts - the job screen came
+# out in a different order.
+
+def _dup(client, group):
+    resp = client.post(f"/api/v1/template-groups/{group.id}/duplicate", json={"name": "Sea Import (copy)"})
+    assert resp.status_code == 201, resp.text
+    return resp.json()["id"]
+
+
+def test_every_column_of_a_field_is_copied_except_its_own_keys(client, db_session):
+    from datetime import datetime, timezone
+
+    tenant = make_tenant(db_session, name="4S Logistics")
+    group, doc, mark, fields = _build_trained_group(db_session, tenant)
+    mark.display_label, mark.fixed_options, mark.dropdown_style = "Invoice No", ["A:Alpha", "B"], "search"
+    mark.full_width, mark.multiline, mark.date_picker, mark.date_format = True, True, True, "%d/%m/%Y"
+    mark.show_if, mark.field_order, mark.validation_pattern = {"field": "Scheme Code", "in": ["19"]}, 3, r"^\d+$"
+    mark.ai_aided_prompt, mark.reference_document = "Port Name (UN/LOCODE)", {"name": "DEEC declaration"}
+    cf = fields["hardcoded"]
+    cf.display_label, cf.hidden_from_capture, cf.field_order, cf.third_width = "GST No", True, 2, True
+    cf.fixed_options, cf.display_document_id, cf.standalone_group_heading = ["P:Paid", "NA"], doc.id, "Party"
+    cf.requires_value_of = "CTH"
+    doc.manual_entry_when_missing = True
+    group.use_customs_tariff, group.auto_extract, group.docket_format = True, False, "short"
+    group.erp_column_rules = {"ITEMS|SQC_Quantity_Unit_Code": {"tariff_unit_of": "RITC"},
+                              "_suggested": {"ITEMS|X": {"rule": {"required": True}}}}
+    db_session.commit()
+    _login_super_admin(client, db_session)
+    copy_id = _dup(client, group)
+
+    copy_group = db_session.get(TemplateGroup, copy_id)
+    copy_doc = db_session.query(TemplateDocument).filter(TemplateDocument.group_id == copy_id).one()
+    copy_mark = db_session.query(FieldMark).filter(FieldMark.document_id == copy_doc.id).one()
+    copy_cf = db_session.query(CustomField).filter(CustomField.group_id == copy_id,
+                                                   CustomField.label_name == "GST Number").one()
+    # Every column, by name - a setting added to the model later fails here until it is copied
+    # (or named as deliberately different).
+    for model, a, b, own in ((FieldMark, mark, copy_mark, {"document_id"}),
+                             (CustomField, cf, copy_cf, {"group_id", "display_document_id"}),
+                             (TemplateDocument, doc, copy_doc, {"group_id", "file_path"}),
+                             (TemplateGroup, group, copy_group, {"name", "pull_email", "pull_operator_id",
+                                                                 "erp_column_rules"})):
+        for col in model.__mapper__.column_attrs:
+            if col.key in {"id", "created_at", "updated_at"} | own:
+                continue
+            assert getattr(b, col.key) == getattr(a, col.key), f"{model.__name__}.{col.key} not copied"
+    assert copy_cf.display_document_id == copy_doc.id            # the copy's own tab, not the original's
+    assert copy_group.erp_column_rules == {"ITEMS|SQC_Quantity_Unit_Code": {"tariff_unit_of": "RITC"}}
+    assert copy_group.pull_email is None
+    copy_mark.fixed_options.append("C")                          # never shares a list with the original
+    db_session.refresh(mark)
+    assert mark.fixed_options == ["A:Alpha", "B"]
+
+
+def test_the_screen_layout_comes_along_pointing_at_the_copys_own_fields(client, db_session):
+    from app.models.screen_layout import ScreenLayout
+
+    tenant = make_tenant(db_session, name="4S Logistics")
+    group, doc, mark, fields = _build_trained_group(db_session, tenant)
+    cf = fields["hardcoded"]
+    db_session.add(ScreenLayout(tenant_id=tenant.id, group_id=group.id, template_document_id=doc.id, layout={
+        "sections": [{"id": "s1", "title": "Exporter Details", "fields": [f"c:{cf.id}", "m:gone"]}],
+        "product_card": {"fields": [f"m:{mark.id}"], "groups": [{"id": "g1", "title": "Scheme", "fields": []}]},
+        "hidden": [f"c:{cf.id}"]}))
+    db_session.commit()
+    _login_super_admin(client, db_session)
+    copy_id = _dup(client, group)
+
+    copy_doc = db_session.query(TemplateDocument).filter(TemplateDocument.group_id == copy_id).one()
+    copy_mark = db_session.query(FieldMark).filter(FieldMark.document_id == copy_doc.id).one()
+    copy_cf = db_session.query(CustomField).filter(CustomField.group_id == copy_id,
+                                                   CustomField.label_name == "GST Number").one()
+    row = db_session.query(ScreenLayout).filter(ScreenLayout.template_document_id == copy_doc.id).one()
+    assert row.group_id == copy_id
+    assert row.layout == {
+        "sections": [{"id": "s1", "title": "Exporter Details", "fields": [f"c:{copy_cf.id}"]}],
+        "product_card": {"fields": [f"m:{copy_mark.id}"], "groups": [{"id": "g1", "title": "Scheme", "fields": []}]},
+        "hidden": [f"c:{copy_cf.id}"]}
+    # the original keeps its own
+    assert db_session.query(ScreenLayout).filter(ScreenLayout.template_document_id == doc.id).one().layout[
+        "sections"][0]["fields"][0] == f"c:{cf.id}"
+
+
+def test_fields_are_created_in_the_originals_order(client, db_session):
+    from datetime import datetime, timedelta, timezone
+
+    tenant = make_tenant(db_session, name="4S Logistics")
+    group, doc, mark, _fields = _build_trained_group(db_session, tenant)
+    t0 = datetime(2026, 11, 1, tzinfo=timezone.utc)
+    # Inserted last-first, created first-last: the copy must follow the created order.
+    for i, label in reversed(list(enumerate(["A first", "B second", "C third"]))):
+        db_session.add(FieldMark(tenant_id=tenant.id, document_id=doc.id, label_name=label, page_number=1,
+                                 x=0, y=0, width=0.1, height=0.1, created_at=t0 + timedelta(minutes=i)))
+    mark.created_at = t0 - timedelta(days=1)
+    db_session.commit()
+    _login_super_admin(client, db_session)
+    copy_id = _dup(client, group)
+
+    copy_doc = db_session.query(TemplateDocument).filter(TemplateDocument.group_id == copy_id).one()
+    labels = [m.label_name for m in db_session.query(FieldMark).filter(FieldMark.document_id == copy_doc.id)
+              .order_by(FieldMark.created_at).all()]
+    assert labels == ["invoice_number", "A first", "B second", "C third"]
