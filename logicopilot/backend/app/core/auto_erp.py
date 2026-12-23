@@ -502,18 +502,10 @@ def maybe_auto_submit(db: Session, job) -> bool:
         note += " Picked automatically: " + "; ".join(filled) + "."
     if tariff_notes:
         note += " " + ". ".join(tariff_notes) + "."
-    # Invoice No / Date the printed-value check corrected or could not find (decision A: the
-    # job still goes; app/core/printed_check.py).
-    from app.core.printed_check import flagged, note_line
-
-    printed_notes = [note_line(e.get("label") or "", e, e.get("set")) for e in flagged(job.attachment_notes)]
-    if printed_notes:
-        note += " Invoice check: " + "; ".join(printed_notes) + "."
     job.auto_erp_note = note
     from app.core.auto_erp_items import note_item
 
     items += [note_item(t) for t in (tariff_notes or [])]
-    items += [note_item(t, "Invoice check") for t in printed_notes]
     job.auto_erp_items = {"items": items}
     db.add(JobEvent(tenant_id=job.tenant_id, job_id=job.id, status="extracted",
                     stage="ERP Entry", note=note[:2000]))

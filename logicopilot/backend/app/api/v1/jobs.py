@@ -11599,38 +11599,6 @@ def _dedupe_excel_rows(rows: list[dict], sheet, labels: list[str]) -> list[dict]
     return kept
 
 
-def _printed_check(job, jd, label: str, val: str, text: str | None) -> str:
-    """The value this field should use after the printed-value check, with the outcome kept on
-    the job (attachment_notes["printed_check"], one entry per file and field, replaced on a
-    re-read) for the Auto ERP notes and Production Support's "Invoice checks" list. A failure
-    here never stops the extraction: the value read is kept."""
-    from app.core import printed_check as _pc
-
-    try:
-        res = _pc.check(label, val, text)
-    except Exception:  # noqa: BLE001 - a check must never break a read
-        logger.exception("printed check failed for job %s %s", job.reference, label)
-        return val
-    if res is None:
-        return val
-    notes = dict(job.attachment_notes) if isinstance(job.attachment_notes, dict) else {}
-    entries = dict(notes.get("printed_check") or {})
-    key = f"{jd.id}|{label}"
-    if res.status == _pc.OK:
-        if key not in entries:
-            return res.value or val
-        entries.pop(key)
-    else:
-        entries[key] = {**res.as_dict(), "label": label, "doc_id": jd.id,
-                        "set": getattr(jd, "set_index", None),
-                        "at": datetime.now(timezone.utc).isoformat()}
-    notes["printed_check"] = entries
-    job.attachment_notes = notes
-    if res.status == _pc.CORRECTED:
-        logger.info("job %s: %s %s", job.reference, label, res.note)
-    return res.value or val
-
-
 def run_extraction(
     db: Session, job: Job, only_job_document_id: str | None = None, *, is_rerun: bool = False,
 ) -> None:
@@ -12119,11 +12087,6 @@ def run_extraction(
             # 07-12-2026 read as 12-Jul when the job came in on 11 Dec: the document's own date
             # is settled by the calendar, not by a guess about the supplier (MAA/AI/37626).
             val = settle_day_month(mark.label_name, val, received_day(job.created_at))
-            # Invoice No / Invoice Date read from a page picture are compared with the PDF's own
-            # text: a value one printed value is a close match to becomes that printed value,
-            # anything else is kept and noted (app/core/printed_check.py). The job still goes on.
-            if not is_excel_doc and val:
-                val = _printed_check(job, jd, mark.label_name, str(val), ocr_text)
             # is_target_value: the raw extraction is never shown as-is. It is looked up in
             # this mark's own reference table (keyed on nothing but itself - see
             # CustomFieldReferenceValue.mark_id); a match REPLACES it with the table's stored

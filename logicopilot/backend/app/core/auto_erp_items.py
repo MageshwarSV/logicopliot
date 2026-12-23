@@ -75,8 +75,8 @@ def document_item(name: str) -> dict:
             "how": "not received - sent without it", "where": "", "status": "confirm", "fv_ids": []}
 
 
-def note_item(text: str, label: str = "Customs tariff") -> dict:
-    return {"key": _key("note", text, "", ""), "kind": "note", "label": label, "value": "",
+def note_item(text: str) -> dict:
+    return {"key": _key("note", text, "", ""), "kind": "note", "label": "Customs tariff", "value": "",
             "how": text, "where": "", "status": "suggested", "fv_ids": []}
 
 
