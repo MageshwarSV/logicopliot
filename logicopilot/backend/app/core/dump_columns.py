@@ -17,6 +17,22 @@ Run when a job is read (jobs.run_extraction) and again when any value on a produ
 typed into the box (corrected_value) is never touched. A field without both columns set is not a
 column lookup and keeps the CTH lookup's behaviour, so no existing field changes (none in
 production had either column set on 22 Dec 2026).
+
+Two more sources, opt-in the same way (24 Dec 2026, 5WAY - the SQC quantity and unit the ERP's
+Single Window info needs per product, which 5WAY's team typed by hand off the packing list):
+
+    lookup_match_columns=["@tariff"], lookup_return_column="unit", lookup_key_label="CTH"
+        the Indian Customs Tariff's standard unit for the line's CTH (customs_tariff.unit_of):
+        84833000 -> NOS, a screw -> KGS. Not the dump at all.
+
+    lookup_match_columns=["@pick"], lookup_key_label="SQC Unit",
+    lookup_return_column="KGS=PL Item Net Weight; *=PL Item Quantity, item_quantity"
+        another box OF THE SAME LINE, chosen by the key's value: a KGS line sends its net
+        weight, any other line its quantity. Each side may name fallbacks after a comma - the
+        first one holding a value wins.
+
+Pick fields go after tariff fields, which go after dump fields, so a line's unit is settled
+before its quantity is chosen.
 """
 from __future__ import annotations
 
@@ -32,6 +48,50 @@ logger = logging.getLogger(__name__)
 
 _CACHE: dict[str, tuple[tuple, list[str], list[list[str]]]] = {}
 _LOCK = threading.Lock()
+
+
+TARIFF = "@tariff"
+PICK = "@pick"
+
+
+def source(cf) -> str:
+    """"@tariff", "@pick" or "dump" - where a column lookup's answer comes from."""
+    cols = getattr(cf, "lookup_match_columns", None) or []
+    first = str(cols[0]).strip().lower() if cols else ""
+    return first if first in (TARIFF, PICK) else "dump"
+
+
+def parse_pick(spec: str) -> list[tuple[str, list[str]]]:
+    """"KGS=A; *=B, C" -> [("KGS", ["A"]), ("*", ["B", "C"])]."""
+    out = []
+    for part in (spec or "").split(";"):
+        if "=" not in part:
+            continue
+        when, labels = part.split("=", 1)
+        names = [x.strip() for x in labels.split(",") if x.strip()]
+        if when.strip() and names:
+            out.append((when.strip().upper(), names))
+    return out
+
+
+def pick_labels(cf) -> list[str]:
+    """Every line box a pick field may read (so its caller can load them)."""
+    return [n for _w, names in parse_pick(getattr(cf, "lookup_return_column", "") or "") for n in names]
+
+
+def pick(cf, key: str, line: dict[str, str]) -> str:
+    """The chosen box's value: the rule whose unit equals key, else the "*" rule; within a rule
+    the first label holding a value. "" when nothing matches or every named box is empty."""
+    k = (key or "").strip().upper()
+    rules = parse_pick(getattr(cf, "lookup_return_column", "") or "")
+    chosen = next((names for when, names in rules if when == k), None)
+    if chosen is None:
+        chosen = next((names for when, names in rules if when == "*"), [])
+    for name in chosen:
+        v = (line.get(name) or "").strip()
+        if v:
+            return v
+    return ""
 
 
 def is_column_lookup(cf) -> bool:
@@ -92,12 +152,36 @@ def value_for(group_id: str, key: str, match_column: str, return_column: str) ->
     return found.pop() if len(found) == 1 else ""
 
 
-def answer(cf, key: str) -> str:
+def answer(cf, key: str, db: Session | None = None, line: dict[str, str] | None = None) -> str:
+    kind = source(cf)
+    if kind == TARIFF:
+        if db is None:
+            return ""
+        from app.core.customs_tariff import unit_of
+
+        return unit_of(db, key)
+    if kind == PICK:
+        return pick(cf, key, line or {})
     cols = getattr(cf, "lookup_match_columns", None) or []
     return value_for(cf.group_id, key, str(cols[0]), cf.lookup_return_column)
 
 
-def refill_lines(db: Session, job, lines: set) -> int:
+_ORDER = {"dump": 0, TARIFF: 1, PICK: 2}
+
+
+def _line_value(fvs: list, label: str) -> str:
+    """A line's value for a label: a filled copy beats a blank one (the same box can sit on the
+    invoice and on a cross-check copy)."""
+    for fv in fvs:
+        if fv.label_name != label:
+            continue
+        v = (fv.corrected_value if fv.corrected_value is not None else fv.extracted_value) or ""
+        if v.strip():
+            return v.strip()
+    return ""
+
+
+def refill_lines(db: Session, job, lines: set, only_sources: set[str] | None = None) -> int:
     """Re-read every column-lookup field on these product lines ((set, row) pairs) from the line's
     current key value. Boxes a person typed into are left alone. Returns how many changed.
     Flushes nothing; the caller commits."""
@@ -107,7 +191,8 @@ def refill_lines(db: Session, job, lines: set) -> int:
     if not lines:
         return 0
     fields = [cf for cf in db.query(CustomField).filter(CustomField.group_id == job.group_id).all()
-              if is_column_lookup(cf)]
+              if is_column_lookup(cf) and (only_sources is None or source(cf) in only_sources)]
+    fields.sort(key=lambda cf: _ORDER[source(cf)])
     if not fields:
         return 0
     changed = 0
@@ -115,18 +200,17 @@ def refill_lines(db: Session, job, lines: set) -> int:
         line = db.query(JobFieldValue).filter(
             JobFieldValue.job_id == job.id, JobFieldValue.row_index == row_index).all()
         line = [fv for fv in line if (fv.set_index or 1) == (set_index or 1)]
-        by_label = {fv.label_name: fv for fv in line}
         for cf in fields:
-            key_fv = by_label.get(cf.lookup_key_label.strip())
-            key = ((key_fv.corrected_value if key_fv is not None and key_fv.corrected_value is not None
-                    else key_fv.extracted_value if key_fv is not None else "") or "").strip()
-            value = answer(cf, key)
+            key = _line_value(line, cf.lookup_key_label.strip())
+            boxes = {n: _line_value(line, n) for n in pick_labels(cf)} if source(cf) == PICK else None
+            value = answer(cf, key, db=db, line=boxes)
             target = next((fv for fv in line if fv.custom_field_id == cf.id), None)
             if target is None:
                 target = JobFieldValue(tenant_id=job.tenant_id, job_id=job.id, custom_field_id=cf.id,
                                        label_name=cf.label_name, extracted_value=value,
                                        set_index=set_index, row_index=row_index)
                 db.add(target)
+                line.append(target)
                 changed += 1
                 continue
             if target.corrected_value is not None:

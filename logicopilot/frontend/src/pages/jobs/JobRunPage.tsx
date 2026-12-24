@@ -7758,13 +7758,21 @@ function ExtractionReview({
       // not be approved). Same (set, row) rule - blank set = 1 - the product cards below
       // (lookedUpByRow) and the backend already use to decide which line a field belongs to.
       const activeSet = active.set_index ?? 1;
+      // Per-row fields placed on a document (display_document_id) belong to that document's
+      // approval only; a document with fields placed on it asks only for those - the same
+      // rule as the product cards (lookedUpByRow).
+      const activeTdoc = active.template_document_id;
+      const placedOnActive = job.field_values.some(
+        (fv) => fv.row_index != null && !!fv.custom_field_id && fv.display_document_id === activeTdoc,
+      );
       const productRows = job.field_values.filter(
         (fv) =>
           fv.row_index != null &&
           (fv.job_document_id === active.id ||
             (fv.job_document_id == null &&
               (fv.set_index ?? 1) === activeSet &&
-              linesOnThisDocument.has(fv.row_index))) &&
+              linesOnThisDocument.has(fv.row_index) &&
+              (placedOnActive ? fv.display_document_id === activeTdoc : !fv.display_document_id))) &&
           !fv.standalone_multi_value &&
           (fv.self_filled !== true ||
             (fv.custom_field_id != null && answerFieldIds.has(fv.custom_field_id))) &&
@@ -8367,7 +8375,22 @@ function ExtractionReview({
     // alone is ambiguous: set 1's row 1 and set 3's row 1 are two different products. Scoped
     // to the SAME invoice-set as the active document, the same normalization (blank = 1) the
     // backend itself uses when writing these rows.
-    () => lookedUpForSet(job.field_values, active?.set_index ?? 1),
+    // A per-row field placed on a document (CustomField.display_document_id - 5WAY's SQC Qty /
+    // SQC Unit on the Packing List, 24 Dec 2026) shows on THAT document's product cards only,
+    // and that document then shows only the fields placed on it - not CTH and the notification
+    // numbers a second time. Fields placed nowhere stay where they always were.
+    () => {
+      const all = lookedUpForSet(job.field_values, active?.set_index ?? 1);
+      const tdoc = active?.template_document_id;
+      const placedHere = !!tdoc && job.field_values.some(
+        (fv) => fv.row_index != null && !!fv.custom_field_id && fv.display_document_id === tdoc,
+      );
+      const out = new Map<number, JobFieldValue[]>();
+      for (const [n, fvs] of all) {
+        out.set(n, fvs.filter((fv) => (placedHere ? fv.display_document_id === tdoc : !fv.display_document_id)));
+      }
+      return out;
+    },
     [job.field_values, active],
   );
 

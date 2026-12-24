@@ -13037,8 +13037,14 @@ def run_extraction(
                 # are sorted after the field they key on, so this line's CTH is already written.
                 keys = _line_values(cf.lookup_key_label.strip())
                 field_keys = sorted(set(line_keys) | set(keys.keys()))
+                # "@pick" reads other boxes of the same line (the SQC quantity: net weight on a
+                # KGS line, else the quantity) - loaded once per box, not per line.
+                boxes = ({n: _line_values(n) for n in _dump_columns.pick_labels(cf)}
+                         if _dump_columns.source(cf) == _dump_columns.PICK else {})
                 for key in field_keys:
-                    looked_up[key] = _dump_columns.answer(cf, keys.get(key, ""))
+                    looked_up[key] = _dump_columns.answer(
+                        cf, keys.get(key, ""), db=db,
+                        line={n: v.get(key, "") for n, v in boxes.items()})
             elif cf.kind == "lookup":
                 # Loaded per field, because two fields can ask the same sheet different
                 # questions - the CTH from one column, a duty rate from another. Parsing is
@@ -13387,6 +13393,20 @@ def run_extraction(
         # depends on (see the sort above) still needs that field's row to actually be
         # QUERYABLE, not merely pending, the moment its own turn comes.
         db.flush()
+
+    # The tariff unit and the box picked by it (app/core/dump_columns.py "@tariff" / "@pick")
+    # once more, now that every line's CTH and packing-list values are written: two keyed fields
+    # can run in either order above, and a pick read before its unit would choose blind.
+    try:
+        from app.core import dump_columns as _dump_columns_late
+
+        with db.begin_nested():
+            _dump_columns_late.refill_lines(
+                db, job, _product_line_keys(db, job),
+                only_sources={_dump_columns_late.TARIFF, _dump_columns_late.PICK})
+            db.flush()
+    except Exception:  # noqa: BLE001 - the SQC boxes never stop an extraction
+        logger.warning("job %s: tariff unit / SQC pick not refilled", job.reference, exc_info=True)
 
     # Every product line now has a slot on every per-row field. Checked here, not assumed.
     #
@@ -15191,7 +15211,19 @@ def _recompute_per_row_custom_field(
     # The product-anchored set, unless the "lookup" branch below extends it for a field keyed
     # on something other than a product - see the identical field_keys in run_extraction.
     field_keys = line_keys
-    if cf.kind == "lookup":
+    from app.core import dump_columns as _dump_columns
+
+    if _dump_columns.is_column_lookup(cf):
+        # A dump column, the tariff unit or a picked box (app/core/dump_columns.py) - the same
+        # answer run_extraction gives, never the CTH lookup below.
+        keys = _row_values(cf.lookup_key_label.strip())
+        field_keys = sorted(set(line_keys) | set(keys.keys()))
+        boxes = ({n: _row_values(n) for n in _dump_columns.pick_labels(cf)}
+                 if _dump_columns.source(cf) == _dump_columns.PICK else {})
+        for key in field_keys:
+            computed[key] = _dump_columns.answer(cf, keys.get(key, ""), db=db,
+                                                 line={n: v.get(key, "") for n, v in boxes.items()})
+    elif cf.kind == "lookup":
         from app.core.material_master import load_master, lookup_cth, material_from, part_candidates
         from app.core.reference_cache import lookup_reference
 
