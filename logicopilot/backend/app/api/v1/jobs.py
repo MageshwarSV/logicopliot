@@ -3644,6 +3644,41 @@ def sync_gk2_status(
     return _build_detail(db, job)
 
 
+@router.post("/jobs/{job_id}/erp-resubmit", response_model=JobDetailOut)
+def erp_resubmit(
+    job_id: str,
+    db: Session = Depends(get_db),
+    scope: TenantScope = Depends(get_tenant_scope),
+    user: User = Depends(require_write_access(OPERATOR, MANAGER, TENANT_ADMIN, GK2, SUPER_ADMIN)),
+) -> JobDetailOut:
+    """Send a job already in the ERP again, into the SAME ERP job (app/core/erp_resubmit.py).
+
+    Only where the job's entry script can update an existing ERP job - its IF "ERP_Job_No has a
+    value" branch. The job is marked allowed for one run and queued exactly as GK2's approval
+    queues an entry: the same Excel build (the edited copy when there is one), the same script,
+    the same outcome handling. The script's IF branch opens ERP job <number> and updates it."""
+    from app.core import erp_resubmit as _resubmit
+
+    job = _load_job(db, job_id, scope, user)
+    if _resubmit.running(job):
+        raise HTTPException(status_code=status.HTTP_409_CONFLICT,
+                            detail="The ERP entry is running now - wait for it to finish.")
+    if (job.erp_status or "") != "ok" or not _resubmit.erp_job_no(job):
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST,
+                            detail="This job is not in the ERP yet - send it with the normal approval.")
+    if not _resubmit.can_resubmit(db, job):
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST,
+                            detail="This job's ERP script cannot update an existing ERP job, so it cannot be resubmitted.")
+    number = _resubmit.erp_job_no(job)
+    _resubmit.mark(job)
+    db.add(JobEvent(tenant_id=job.tenant_id, job_id=job.id, status=job.status, stage=None,
+                    note=f"{user.full_name or user.email} resubmitted this job into ERP job {number}"))
+    db.commit()
+    _kick_off_real_erp_submission(db, job)
+    db.refresh(job)
+    return _build_detail(db, job)
+
+
 @router.post("/jobs/{job_id}/gk2/approve", response_model=JobDetailOut)
 def gk2_approve(
     job_id: str,
@@ -4004,6 +4039,13 @@ def _run_gk2_submission(db: Session, job_id: str, is_excel_entry: bool) -> None:
         db.commit()
         logger.warning("job %s: not entered into the ERP - %s", job.reference, blocked)
         return
+    from app.core.erp_resubmit import consume as _consume_resubmit
+
+    if _consume_resubmit(job):
+        # One press, one run: the mark is used up here, whatever the run's outcome.
+        db.commit()
+        logger.info("job %s: resubmitting into ERP job %s", job.reference,
+                    ((job.erp_captured or {}).get("ERP_Job_No") or {}).get("value"))
     if not is_excel_entry:
         job.gk2_status = "submitted"
         if job.ai_submitted_at is None:
@@ -4276,7 +4318,7 @@ def open_job_excel(
     from app.core.erp_excel_edit import locked_reason
 
     return {"edited": edited_meta(job.id), "file": book.name, "sheets": read_sheets(book),
-            "locked": locked_reason(job)}
+            "locked": locked_reason(job, db)}
 
 
 @router.put("/jobs/{job_id}/erp-excel/sheets")
@@ -4292,7 +4334,7 @@ def save_job_excel(
     from app.core.erp_excel_edit import edited_file, edited_meta, locked_reason, save_sheets
 
     job = _load_job(db, job_id, scope, user)
-    if (why := locked_reason(job)):
+    if (why := locked_reason(job, db)):
         raise HTTPException(status_code=409, detail=why)
     try:
         base = edited_file(job.id) or _build_job_excel(db, job, ignore_edited=True)
@@ -4317,7 +4359,7 @@ def reset_job_excel(
     from app.core.erp_excel_edit import edited_file, locked_reason, reset
 
     job = _load_job(db, job_id, scope, user)
-    if (why := locked_reason(job)):
+    if (why := locked_reason(job, db)):
         raise HTTPException(status_code=409, detail=why)
     if edited_file(job.id) is not None:
         reset(job.id)
@@ -5178,7 +5220,11 @@ def _build_detail(db: Session, job: Job) -> JobDetailOut:
     )
     job_stage = _job_stage(db, job)
     outer_status = _outer_status(db, job, stage=job_stage)
+    from app.core import erp_resubmit as _resubmit
+
     return JobDetailOut(
+        erp_resubmit_job_no=(_resubmit.erp_job_no(job) or None) if (job.erp_status or "") == "ok"
+        and _resubmit.can_resubmit(db, job) else None,
         has_bond_profile=bond_documents.has_profile(
             db, job.tenant_id, bond_documents.consignee_from_values(fvs)),
         id=job.id,
@@ -6284,11 +6330,24 @@ def entry_values_and_rows(db: Session, job: Job) -> tuple[dict, dict]:
             continue
         values.setdefault(label, vals[0] if vals else "")
     values.setdefault("job_reference", job.reference or "")
+    # The ERP job number the entry read back, when the job is already in the ERP - an ERP
+    # script's IF "ERP_Job_No has a value" then opens that ERP job and updates it (a resubmit)
+    # instead of making a new one. Absent on a job never entered, so the script goes "+ New".
+    _cap_no = (job.erp_captured or {}).get("ERP_Job_No") if isinstance(job.erp_captured, dict) else None
+    _erp_no = str((_cap_no.get("value") if isinstance(_cap_no, dict) else _cap_no) or "").strip()
+    if _erp_no:
+        values.setdefault("ERP_Job_No", _erp_no)
     # The day the workbook is made (India time), dd/mm/yyyy - an ERP job's own "job date" is
     # the day it is entered (eRoyal GENERAL.JOBDATE, 5WAY 21 Dec 2026). A transform reshapes it.
+    # A job already in the ERP keeps the day it was first entered: a resubmit must not move
+    # the ERP job's own date to today.
     from datetime import datetime, timedelta, timezone
 
-    values.setdefault("job_date", (datetime.now(timezone.utc) + timedelta(hours=5, minutes=30)).strftime("%d/%m/%Y"))
+    _entered = job.erp_first_submitted_at if _erp_no else None
+    if _entered is not None and _entered.tzinfo is None:
+        _entered = _entered.replace(tzinfo=timezone.utc)
+    values.setdefault("job_date", ((_entered or datetime.now(timezone.utc))
+                                   + timedelta(hours=5, minutes=30)).strftime("%d/%m/%Y"))
 
     # Each document's OWN reading of a job-level label, under "<label>@@<document name>" - for an
     # Excel column set to "from_document" (see excel_entry._picked_field). The plain label above

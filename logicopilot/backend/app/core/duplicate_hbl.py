@@ -371,6 +371,12 @@ def same_shipment_in_erp(db: Session, job):
 
 def erp_block_reason(db: Session, job) -> str | None:
     """The reason this job must not be entered into the ERP, or None. Never raises."""
+    from app.core.erp_resubmit import marked as _resubmit_marked
+
+    if _resubmit_marked(job):
+        # Resubmit pressed: this run goes INTO the job's own ERP job (app/core/erp_resubmit.py),
+        # it does not make a second one - the duplicate checks are about exactly that.
+        return None
     try:
         num = erp_job_number(db, job)
         if num and ALLOW_REENTER_TAG not in (job.accepted_verifications or []):

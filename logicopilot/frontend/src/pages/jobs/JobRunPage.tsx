@@ -1723,6 +1723,26 @@ export function JobRunPage() {
    *  carries a value. Nothing is rubber-stamped into existence: a field that is genuinely
    *  blank still blocks, exactly as before.
    */
+  /** Resubmit to ERP: this job is already ERP job N - send its Excel (the edited copy when there
+   *  is one) into that same ERP job again. Overwrites what the ERP job holds, so it asks first. */
+  async function runErpResubmit() {
+    const no = job?.erp_resubmit_job_no;
+    if (!no) return;
+    if (!window.confirm(`Resubmit this job into ERP job ${no}?\n\nWhat ERP job ${no} holds now is replaced by `
+      + "this job's current Excel, and a new checklist is made.")) return;
+    setGk2Busy(true);
+    setError(null);
+    try {
+      const fresh = await jobsApi.erpResubmit(jobId);
+      setJob(fresh);
+      if (isErpRunning(fresh)) leaveWhileErpRuns();
+    } catch (err) {
+      if (axios.isAxiosError(err)) setError(err.response?.data?.detail ?? "Could not resubmit to the ERP.");
+    } finally {
+      setGk2Busy(false);
+    }
+  }
+
   async function gk2ApproveAndProceed() {
     if (unconfirmedButFilled) {
       setApproveThenRetry(true);
@@ -1738,6 +1758,9 @@ export function JobRunPage() {
   /** What the ERP Excel editor's Submit does - exactly what this page's own button would. */
   function erpExcelSubmit(j: JobDetail): ErpExcelSubmit | null {
     if (readOnly) return null;
+    if (j.erp_status === "ok" && j.erp_resubmit_job_no) {
+      return { label: `Resubmit to ERP job ${j.erp_resubmit_job_no}`, disabled: gk2Busy, run: runErpResubmit };
+    }
     if (user?.role === "gk2") {
       const canAct = j.gk2_status === "pending" || j.gk2_status === "failed";
       return { label: j.gk2_status === "failed" ? "Retry & submit to ERP" : "Approve & submit to ERP",
@@ -3976,6 +3999,19 @@ export function JobRunPage() {
                   {/* Job actions beside the Excel: "Get checklist" on a job in the ERP without the
                       PDF yet, "Download Checklist" once it has it (ErpActionButtons). */}
                   <ErpActionButtons jobId={job.id} onFinished={() => { void load(); }} />
+                  {/* Already in the ERP, and its script can update that ERP job: send it again. */}
+                  {!readOnly && job.erp_status === "ok" && job.erp_resubmit_job_no && (
+                    <Button
+                      variant="secondary"
+                      onClick={() => { void runErpResubmit(); }}
+                      isLoading={gk2Busy}
+                      disabled={gk2Busy}
+                      title={`Send this job's Excel again into ERP job ${job.erp_resubmit_job_no}`}
+                      className="whitespace-nowrap"
+                    >
+                      Resubmit to ERP
+                    </Button>
+                  )}
                   {!readOnly && isGk2 && (
                     <Button
                       onClick={gk2ApproveAndProceed}
