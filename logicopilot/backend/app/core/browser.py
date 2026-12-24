@@ -7289,6 +7289,22 @@ def _play_steps(
                                 break
                             page.wait_for_timeout(500)
                         if found is None:
+                            # An OPTIONAL switch_tab is the ordinary case for a tab the ERP
+                            # only opens sometimes. A branch login's location dialog is the
+                            # one that matters: pressing its Submit is what makes the ERP open
+                            # the home page in a SECOND tab, and a user with only one branch
+                            # never sees that dialog - it is simply put on the home page in
+                            # the tab it is already in. Aborting there failed the whole login
+                            # on a tab that was never going to exist (Hyderabad, every attempt
+                            # from 23 Dec 12:46 to 24 Dec). Carry on in the tab we are in; the
+                            # caller still checks that the screen it wanted is really there.
+                            if step.get("is_optional"):
+                                log.append(f"step {i + 1} switch_tab skipped — optional, and "
+                                           f"tab {want} never opened; staying on {page.url}")
+                                skipped_optional.add(i)
+                                executed.add(i)
+                                i += 1
+                                continue
                             log.append(f"step {i + 1} switch_tab: tab {want} never appeared — aborting")
                             aborted = True
                             break
