@@ -47,3 +47,5 @@ form .primary{margin-top:14px} .error{background:var(--rose-50);color:var(--rose
 @keyframes wave { from { transform: rotate(8deg); } to { transform: rotate(-20deg); } }
 @keyframes hop { 50% { transform: translateY(-50px); } }
 @media (prefers-reduced-motion: reduce) { #stacky * { animation: none !important; } }
+.open { margin-top: 6px; padding: 5px 11px; border: 1px solid #a0baf6; border-radius: 999px; background: #fff; color: #2555c8; font-weight: 700; font-size: 12px; cursor: pointer; }
+.open:hover { background: #f4f7fe; }
