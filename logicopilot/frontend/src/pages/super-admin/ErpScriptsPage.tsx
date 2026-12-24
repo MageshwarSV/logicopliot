@@ -1,5 +1,5 @@
-import { useEffect, useMemo, useState, type FormEvent } from "react";
-import { useNavigate } from "react-router-dom";
+import { useCallback, useEffect, useMemo, useState, type FormEvent } from "react";
+import { useNavigate, useSearchParams } from "react-router-dom";
 import axios from "axios";
 import { AppShell } from "../../components/AppShell";
 import { Card } from "../../components/ui/Card";
@@ -7,13 +7,21 @@ import { Button } from "../../components/ui/Button";
 import { Modal } from "../../components/ui/Modal";
 import { Input, Select } from "../../components/ui/Input";
 import { Alert } from "../../components/ui/Alert";
+import { DataTable, type Column } from "../../components/ui/DataTable";
+import { Pill } from "../../components/ui/StatusBadge";
+import { RowMenu } from "../../components/ui/RowMenu";
+import { Tabs } from "../../components/ui/Tabs";
 import * as erpApi from "../../api/erpScripts";
 import * as tenantsApi from "../../api/tenants";
 import * as onboardingApi from "../../api/onboarding";
 import type { ErpScript } from "../../types/erpScript";
 import type { Tenant } from "../../types/tenant";
 import type { TemplateGroup } from "../../types/onboarding";
+import type { BranchLogin } from "../../api/erpBranchSessions";
 import { BranchLoginsCard } from "./BranchLoginsCard";
+
+type PageTab = "scripts" | "branches" | "templates";
+type ScriptView = "ready" | "draft" | "all";
 
 export function ErpScriptsPage() {
   const navigate = useNavigate();
@@ -22,6 +30,15 @@ export function ErpScriptsPage() {
   const [groups, setGroups] = useState<TemplateGroup[]>([]);
   const [scripts, setScripts] = useState<ErpScript[]>([]);
   const [error, setError] = useState<string | null>(null);
+
+  // The open tab is in the address, so Back from the recorder returns to the same tab.
+  const [params, setParams] = useSearchParams();
+  const asked = params.get("tab");
+  const tab: PageTab = asked === "branches" || asked === "templates" ? asked : "scripts";
+  const [picked, setPicked] = useState<ScriptView | null>(null);
+  const [search, setSearch] = useState("");
+  const [branches, setBranches] = useState<BranchLogin[]>([]);
+  const onBranchRows = useCallback((rows: BranchLogin[]) => setBranches(rows), []);
 
   const [modalOpen, setModalOpen] = useState(false);
   const [name, setName] = useState("");
@@ -76,6 +93,21 @@ export function ErpScriptsPage() {
     return s;
   }, [scripts]);
 
+  const readyCount = scripts.filter((s) => s.status === "ready").length;
+  // Ready scripts first; a customer with none yet sees all of them.
+  const view: ScriptView = picked ?? (readyCount > 0 ? "ready" : "all");
+  const q = search.trim().toLowerCase();
+  const shown = scripts.filter((s) =>
+    (view === "all" || (s.status === "ready") === (view === "ready"))
+    && (!q || s.name.toLowerCase().includes(q) || s.url.toLowerCase().includes(q)
+      || (s.template_ids ?? []).some((id) => (groupName.get(id) ?? "").toLowerCase().includes(q))));
+  const names = (ids: string[] | null | undefined) =>
+    (ids ?? []).map((id) => groupName.get(id) ?? "Deleted template").join(", ") || "—";
+
+  const branchesNotLive = branches.filter((b) => b.enabled && b.status === "error").length;
+  const branchesOff = branches.filter((b) => !b.enabled).length;
+  const templatesReady = groups.filter((g) => readyCovered.has(g.id)).length;
+
   async function createScript(e: FormEvent) {
     e.preventDefault();
     setSubmitting(true);
@@ -105,6 +137,7 @@ export function ErpScriptsPage() {
   }
 
   async function remove(s: ErpScript) {
+    if (!window.confirm(`Delete the ERP script "${s.name}"? This cannot be undone.`)) return;
     await erpApi.deleteErpScript(s.id);
     refresh(tenantId);
   }
@@ -161,81 +194,138 @@ export function ErpScriptsPage() {
     }
   }
 
+  const scriptColumns: Column<ErpScript>[] = [
+    {
+      header: "Script",
+      className: "whitespace-normal",
+      render: (s) => (
+        <div className="min-w-56">
+          <div className="flex flex-wrap items-center gap-2">
+            <span className="font-medium text-ink">{s.name}</span>
+            {s.branch_field && <Pill tone="brand">by branch: {s.branch_field}</Pill>}
+            {s.action_label && <Pill tone="violet">job action: {s.action_label}</Pill>}
+          </div>
+          <p className="mt-0.5 break-all text-xs text-slate-500">{s.url}</p>
+        </div>
+      ),
+    },
+    {
+      header: "Templates",
+      className: "whitespace-normal",
+      render: (s) => (
+        <div className="min-w-40">
+          <p>{names(s.template_ids)}</p>
+          {s.action_label && <p className="text-xs text-slate-500">Button on finished jobs of: {names(s.action_template_ids)}</p>}
+        </div>
+      ),
+    },
+    { header: "Steps", render: (s) => s.steps?.length ?? 0 },
+    { header: "Status", render: (s) => <Pill tone={s.status === "ready" ? "emerald" : "slate"}>{s.status === "ready" ? "Ready" : "Draft"}</Pill> },
+    {
+      header: "Actions",
+      headerNode: <span className="sr-only">Actions</span>,
+      className: "text-right",
+      render: (s) => (
+        <div className="flex items-center justify-end gap-1">
+          <Button size="sm" variant="secondary" onClick={() => navigate(`/super-admin/erp-scripts/${s.id}`)}>Open recorder</Button>
+          <RowMenu label={`More actions for ${s.name}`} items={[
+            { label: "Edit", onSelect: () => openEdit(s) },
+            { label: s.status === "ready" ? "Set draft" : "Mark ready", onSelect: () => toggleReady(s) },
+            { label: "Duplicate", onSelect: () => duplicate(s) },
+            { label: "Delete", danger: true, onSelect: () => remove(s) },
+          ]} />
+        </div>
+      ),
+    },
+  ];
+
+  const templateColumns: Column<TemplateGroup>[] = [
+    { header: "Template", render: (g) => <span className="font-medium text-ink">{g.name}</span> },
+    {
+      header: "Ready script",
+      className: "whitespace-normal",
+      render: (g) => scripts.filter((s) => s.status === "ready" && (s.template_ids ?? []).includes(g.id)).map((s) => s.name).join(", ") || "—",
+    },
+    {
+      header: "Status",
+      render: (g) => readyCovered.has(g.id) ? <Pill tone="emerald">ERP script ready</Pill> : <Pill tone="amber">Needs ERP script</Pill>,
+    },
+  ];
+
   return (
     <AppShell
-      title="ERP Script Creation"
+      title="ERP Script Management"
       subtitle="Record how each template's data is entered into the ERP."
-      actions={<Button size="sm" onClick={() => setModalOpen(true)} disabled={!tenantId}>+ New ERP Script</Button>}
+      actions={tab === "branches" ? undefined : <Button size="sm" onClick={() => setModalOpen(true)} disabled={!tenantId}>+ New ERP Script</Button>}
     >
       {error && <div className="mb-6"><Alert>{error}</Alert></div>}
 
-      <div className="mb-6 w-64">
-        <Select label="Tenant" value={tenantId} onChange={(e) => setTenantId(e.target.value)}>
-          {tenants.length === 0 && <option value="">No tenants</option>}
-          {tenants.map((t) => <option key={t.id} value={t.id}>{t.name}</option>)}
-        </Select>
+      <div className="mb-6 flex flex-wrap items-end justify-between gap-4">
+        <Tabs
+          value={tab}
+          onChange={(k) => setParams(k === "scripts" ? {} : { tab: k }, { replace: true })}
+          items={[
+            { key: "scripts", label: "ERP scripts", count: scripts.length },
+            {
+              key: "branches",
+              label: "Branch logins",
+              badge: branchesNotLive > 0 ? <Pill tone="rose">{branchesNotLive} can't log in</Pill>
+                : branchesOff > 0 ? <Pill tone="amber">{branchesOff} off</Pill>
+                : branches.length > 0 ? <Pill tone="emerald">All on</Pill> : undefined,
+            },
+            {
+              key: "templates",
+              label: "Templates",
+              badge: groups.length > 0
+                ? <Pill tone={templatesReady === groups.length ? "emerald" : "amber"}>{templatesReady} of {groups.length} ready</Pill>
+                : undefined,
+            },
+          ]}
+        />
+        <div className="w-64">
+          <Select label="Tenant" className="w-full" value={tenantId} onChange={(e) => { setTenantId(e.target.value); setPicked(null); setSearch(""); setBranches([]); }}>
+            {tenants.length === 0 && <option value="">No tenants</option>}
+            {tenants.map((t) => <option key={t.id} value={t.id}>{t.name}</option>)}
+          </Select>
+        </div>
       </div>
 
-      {/* Templates + whether they have a ready ERP script (required to assign operators) */}
-      <Card className="mb-8">
-        <div className="border-b border-slate-200 px-5 py-4 dark:border-slate-800">
-          <h2 className="font-semibold text-slate-900 dark:text-slate-50">Templates</h2>
-          <p className="text-xs text-slate-500">An operator can only be assigned a template that has a <b>ready</b> ERP script.</p>
-        </div>
-        <div className="divide-y divide-slate-100 dark:divide-slate-800">
-          {groups.length === 0 && <p className="px-5 py-4 text-sm text-slate-400">No templates for this tenant yet.</p>}
-          {groups.map((g) => (
-            <div key={g.id} className="flex items-center justify-between px-5 py-3">
-              <span className="text-sm font-medium text-slate-900 dark:text-slate-100">{g.name}</span>
-              {readyCovered.has(g.id) ? (
-                <span className="rounded-full bg-emerald-50 px-2 py-0.5 text-xs font-medium text-emerald-700 dark:bg-emerald-500/10 dark:text-emerald-300">✓ ERP script ready</span>
-              ) : (
-                <span className="rounded-full bg-amber-50 px-2 py-0.5 text-xs font-medium text-amber-700 dark:bg-amber-500/10 dark:text-amber-300">needs ERP script</span>
-              )}
+      {tab === "scripts" && (
+        <Card>
+          <div className="flex flex-wrap items-end justify-between gap-4 border-b border-slate-200 px-5 py-4">
+            <div className="w-72">
+              <Input label="Search" placeholder="Script, template or ERP address" value={search} onChange={(e) => setSearch(e.target.value)} />
             </div>
-          ))}
-        </div>
-      </Card>
+            <Tabs
+              value={view}
+              onChange={(k) => setPicked(k as ScriptView)}
+              items={[
+                { key: "ready", label: "Ready", count: readyCount },
+                { key: "draft", label: "Draft", count: scripts.length - readyCount },
+                { key: "all", label: "All", count: scripts.length },
+              ]}
+            />
+          </div>
+          <DataTable columns={scriptColumns} rows={shown} keyFor={(s) => s.id} headClassName="bg-slate-50"
+            emptyMessage={scripts.length === 0 ? "No ERP scripts yet — create one." : "No ERP script matches."} />
+        </Card>
+      )}
 
-      {/* Existing scripts */}
-      <Card>
-        <div className="border-b border-slate-200 px-5 py-4 dark:border-slate-800">
-          <h2 className="font-semibold text-slate-900 dark:text-slate-50">ERP Scripts</h2>
-        </div>
-        <div className="divide-y divide-slate-100 dark:divide-slate-800">
-          {scripts.length === 0 && <p className="px-5 py-4 text-sm text-slate-400">No ERP scripts yet — create one.</p>}
-          {scripts.map((s) => (
-            <div key={s.id} className="flex items-center justify-between gap-3 px-5 py-3">
-              <div className="min-w-0">
-                <div className="flex items-center gap-2">
-                  <span className="text-sm font-medium text-slate-900 dark:text-slate-100">{s.name}</span>
-                  {s.branch_field && (
-                    <span className="rounded-full bg-brand-50 px-2 py-0.5 text-xs font-medium text-brand-700 dark:bg-brand-500/10 dark:text-brand-300">by branch: {s.branch_field}</span>
-                  )}
-                  {s.action_label && (
-                    <span className="rounded-full bg-cyan-50 px-2 py-0.5 text-xs font-medium text-cyan-700">job action: {s.action_label}</span>
-                  )}
-                  <span className={`rounded-full px-2 py-0.5 text-xs font-medium ${s.status === "ready" ? "bg-emerald-50 text-emerald-700 dark:bg-emerald-500/10 dark:text-emerald-300" : "bg-slate-100 text-slate-500 dark:bg-slate-800 dark:text-slate-300"}`}>{s.status}</span>
-                </div>
-                <p className="truncate text-xs text-slate-400">{s.url}</p>
-                <p className="text-xs text-slate-400">Templates: {(s.template_ids ?? []).map((id) => groupName.get(id) ?? id).join(", ") || "—"} · {s.steps?.length ?? 0} steps</p>
-                {s.action_label && (
-                  <p className="text-xs text-slate-400">Button on finished jobs of: {(s.action_template_ids ?? []).map((id) => groupName.get(id) ?? id).join(", ") || "—"}</p>
-                )}
-              </div>
-              <div className="flex shrink-0 gap-1">
-                <Button size="sm" onClick={() => navigate(`/super-admin/erp-scripts/${s.id}`)}>Open recorder</Button>
-                <Button size="sm" variant="secondary" onClick={() => openEdit(s)}>Edit</Button>
-                <Button size="sm" variant="secondary" onClick={() => toggleReady(s)}>{s.status === "ready" ? "Set draft" : "Mark ready"}</Button>
-                <Button size="sm" variant="secondary" onClick={() => duplicate(s)}>Duplicate</Button>
-                <Button size="sm" variant="danger" onClick={() => remove(s)}>Delete</Button>
-              </div>
-            </div>
-          ))}
-        </div>
-      </Card>
+      {/* Stays loaded behind the other tabs: its status is shown on the tab, and a running
+          "Check now" is not lost by looking at another tab. */}
+      <div className={tab === "branches" ? "" : "hidden"}>
+        {tenantId && <BranchLoginsCard key={tenantId} tenantId={tenantId} scripts={scripts} onRows={onBranchRows} />}
+      </div>
 
-      {tenantId && <BranchLoginsCard tenantId={tenantId} scripts={scripts} />}
+      {tab === "templates" && (
+        <Card>
+          <div className="border-b border-slate-200 px-5 py-4">
+            <p className="text-sm text-slate-500">An operator can only be assigned a template that has a <b>ready</b> ERP script.</p>
+          </div>
+          <DataTable columns={templateColumns} rows={groups} keyFor={(g) => g.id} headClassName="bg-slate-50"
+            emptyMessage="No templates for this tenant yet." />
+        </Card>
+      )}
 
       <Modal open={modalOpen} onClose={() => setModalOpen(false)} title="New ERP Script">
         <form className="flex flex-col gap-4" onSubmit={createScript}>
@@ -311,7 +401,7 @@ export function ErpScriptsPage() {
             />
             <p className="mt-1 text-xs text-slate-400">
               The job field that names the ERP branch. When set, each job runs on that branch's
-              always-on login (see Branch logins below) from after the checkpoint — no login of its
+              always-on login (see the Branch logins tab) from after the checkpoint — no login of its
               own — alongside the branch's other jobs. A job whose branch has no login fails with
               a clear reason. Leave empty to run this script the usual way.
             </p>
