@@ -13,6 +13,12 @@ filled and changes any of them in the usual dropdowns:
     it; several branches and no address that resembles the document's: left empty.
   * ERP Branch Address - that branch's address from the same table.
 
+A template with party_suggest set (TemplateGroup.party_suggest, 5WAY 2026-12-24) works on
+evidence only: its document names are tried in order until one is in the party list (a "to the
+order of <bank>" consignee is simply not found and the next name is tried), and the branch is
+picked by evidence_branch below - the importer GSTIN printed on the documents first, then every
+importer address on them - and only when one branch is clearly ahead. No history guess there.
+
 Written as the field's extracted value, never as a correction, so the screen still shows it was
 not a person's choice. A field that holds a value, or that a person (or the GSTIN rule,
 importer_gstin.py) emptied on purpose, is never touched. The fields come from the template's
@@ -38,6 +44,12 @@ _DOC_ADDRESS_LABELS = ("Consignee Address",)
 _DOC_NAME_LABELS = ("Consignee", "consignee_full_name", "Document Importer Name", "consignee_name")
 _COUNTRY_LABEL = "ERP Consignee Country"
 MIN_SCORE = 0.08            # below this an address resembles the document's no more than chance
+# evidence_branch: an address picks a branch only when it resembles that branch's ERP address this
+# much, and that branch is this far ahead of the next one.
+CLEAR_MIN = 0.3
+CLEAR_GAP = 0.15
+_GSTIN = re.compile(r"\d{2}[A-Z]{5}\d{4}[A-Z][A-Z0-9]Z[A-Z0-9]")
+_ROLE_LINE = re.compile(r"^\s*[A-Za-z][A-Za-z /&.-]{1,30}:\s*\S")
 
 
 def _tokens(text: str | None, drop: set[str]) -> set[str]:
@@ -75,6 +87,73 @@ def nearest_branch(addresses: dict[str, str], doc_address: str | None,
         if s > best_score:
             best, best_score = branch, s
     return (best, best_score) if best_score >= MIN_SCORE else (None, best_score)
+
+
+def gstins_in(texts) -> set[str]:
+    """Every GSTIN written in these texts (spaces inside one are ignored)."""
+    out: set[str] = set()
+    for t in texts:
+        out |= set(_GSTIN.findall(re.sub(r"\s+", "", (t or "").upper())))
+    return out
+
+
+def split_addresses(text: str | None) -> list[str]:
+    """One field's value as addresses: "SHIP TO: ..." / "BILL TO: ..." lines are one address each;
+    any other value is one address."""
+    t = (text or "").strip()
+    if not t:
+        return []
+    lines = [ln.strip() for ln in t.splitlines() if ln.strip()]
+    if len(lines) > 1 and all(_ROLE_LINE.match(ln) for ln in lines):
+        return lines
+    return [" ".join(lines)]
+
+
+def evidence_branch(addresses: dict[str, str], gstin_of: dict[str, str | None], doc_addresses: list[str],
+                    doc_gstins: set[str], company: str | None = None) -> tuple[str | None, str]:
+    """(branch, how) from the documents' own evidence, or (None, why not).
+
+    1. A GSTIN printed on the documents that belongs to some of the importer's branches narrows
+       the choice to those branches (the GSTIN is per state); one branch left = that branch.
+    2. Each document address then names the branch its address clearly resembles (CLEAR_MIN, and
+       CLEAR_GAP ahead of the next). All of them that name one agree: that branch. They disagree,
+       or none is clear: no branch - the person picks."""
+    cands = dict(addresses)
+    via = ""
+    if doc_gstins:
+        same = {b: a for b, a in cands.items() if (gstin_of.get(b) or "").strip().upper() in doc_gstins}
+        if same:
+            cands = same
+            via = "GSTIN " + ", ".join(sorted({(gstin_of.get(b) or "").upper() for b in same}))
+            if len(same) == 1:
+                return next(iter(same)), f"the only branch with {via}"
+    winners: dict[str, float] = {}
+    for addr in doc_addresses:
+        scored = sorted(((address_score(addr, a, company), b) for b, a in cands.items()), reverse=True)
+        if not scored:
+            continue
+        top, branch = scored[0]
+        second = scored[1][0] if len(scored) > 1 else 0.0
+        if top >= CLEAR_MIN and top - second >= CLEAR_GAP:
+            winners[branch] = max(top, winners.get(branch, 0.0))
+    if len(winners) == 1:
+        b = next(iter(winners))
+        return b, f"document address matches it ({winners[b]:.2f})" + (f" among the branches with {via}" if via else "")
+    if winners:
+        return None, "the documents point to different branches: " + ", ".join(sorted(winners))
+    return None, "no document address clearly matches one branch"
+
+
+def branch_gstins(db: Session, address_field_id: str, name: str, country: str | None) -> dict[str, str | None]:
+    """{normalised branch: GSTIN} for one importer, from the same ERP Branch Address rows."""
+    from app.core.reference_cache import normalize_key
+    from app.models.custom_field_reference import CustomFieldReferenceValue as Ref
+
+    q = db.query(Ref).filter(*read_filter(db, address_field_id),
+                             Ref.match_value_1 == normalize_key(name), Ref.is_active.is_(True))
+    if (country or "").strip():
+        q = q.filter(Ref.match_value_3 == normalize_key(country))
+    return {r.match_value_2: getattr(r, "gstin", None) for r in q.all()}
 
 
 def branch_addresses(db: Session, address_field_id: str, name: str, country: str | None) -> dict[str, str]:
@@ -149,15 +228,22 @@ def suggest_importer(db: Session, job) -> list[str]:
     filled: list[str] = []
     country = text((_COUNTRY_LABEL,))
     doc_address = text(_DOC_ADDRESS_LABELS)
+    evidence = (getattr(grp, "party_suggest", None) or None) if grp is not None else None
 
     name_cf = fields["name"]
     name = text((name_cf.label_name,))
     learned_branch_value = ""
     if not name and is_open(name_cf):
-        doc_name = text(_DOC_NAME_LABELS)
-        if doc_name:
-            opts = _reference_options_payload(db, name_cf.id, country=country or None,
-                                              gstin=gstin_rule(db, grp, name_cf) if grp else None)["options"]
+        # party_suggest: every named document field in turn, until one is in the party list.
+        # Otherwise only the first document name found, as before.
+        names = ([text((lab,)) for lab in evidence.get("name_fields") or []] if evidence
+                 else [text(_DOC_NAME_LABELS)])
+        names = list(dict.fromkeys(n for n in names if n))
+        opts = None
+        for doc_name in names:
+            if opts is None:
+                opts = _reference_options_payload(db, name_cf.id, country=country or None,
+                                                  gstin=gstin_rule(db, grp, name_cf) if grp else None)["options"]
             # History first (app/core/party_learning.py): what the ERP finally held for documents
             # naming this party - only when clear and still in the master list.
             from app.core import party_learning
@@ -166,12 +252,13 @@ def suggest_importer(db: Session, job) -> list[str]:
             hit = party_learning.in_options(lp[0], opts) if lp else None
             if hit:
                 put(name_cf, hit, f'learned from {lp[2]} job(s) for "{doc_name}"')
-                name, learned_branch_value = hit, lp[1]
-            else:
-                value, how = match_name(doc_name, opts, country or None, job.tenant_id)
-                if value:
-                    put(name_cf, value, f'{how} for "{doc_name}"')
-                    name = value
+                name, learned_branch_value = hit, ("" if evidence else lp[1])
+                break
+            value, how = match_name(doc_name, opts, country or None, job.tenant_id)
+            if value:
+                put(name_cf, value, f'{how} for "{doc_name}"')
+                name = value
+                break
     if not name:
         db.flush()
         return filled
@@ -186,11 +273,22 @@ def suggest_importer(db: Session, job) -> list[str]:
                                       if o.get("value") and not is_junk(str(o["value"]))))
         from app.core import party_learning
 
-        lb = party_learning.learned_branch(db, job.tenant_id, name)
+        lb = None if evidence else party_learning.learned_branch(db, job.tenant_id, name)
         learned = (party_learning.in_options(learned_branch_value, branches) if learned_branch_value else None) \
             or (party_learning.in_options(lb[0], branches) if lb else None)
         if len(branches) == 1:
             branch, how = branches[0], "only branch"
+        elif evidence:
+            by_key = {normalize_key(b): b for b in branches}
+            doc_texts = [text((lab,)) for lab in (evidence.get("address_fields") or [])] + [doc_address]
+            doc_addrs = [a for t in doc_texts for a in split_addresses(t)]
+            gst = gstins_in([text((lab,)) for lab in (evidence.get("gstin_fields") or [])] + doc_texts)
+            gst_of = branch_gstins(db, addr_cf.id, name, country) if addr_cf is not None else {}
+            pick, how = evidence_branch({k: a for k, a in addresses.items() if k in by_key},
+                                        gst_of, doc_addrs, gst, name)
+            branch = by_key[pick] if pick else ""
+            if not branch:
+                logger.info("job %s: party branch left for the operator - %s", job.reference, how)
         elif learned:
             branch, how = learned, "learned: the branch this importer went into the ERP with"
         else:

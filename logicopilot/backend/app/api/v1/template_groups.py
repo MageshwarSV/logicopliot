@@ -460,6 +460,9 @@ class ProcessingSettingsPayload(BaseModel):
     docket_format: str | None = None
     # Page titles kept on the job but never read (TemplateGroup.unread_page_titles); [] clears.
     unread_page_titles: list[str] | None = None
+    # TemplateGroup.party_suggest: {"name_fields", "address_fields", "gstin_fields"} - lists of job
+    # field labels. {} clears it (the suggestion as before).
+    party_suggest: dict | None = None
 
 
 DOCKET_FORMATS = ("sea_import", "sea_export", "air_import", "air_export")
@@ -512,6 +515,20 @@ def set_group_processing_settings(
         group.excel_ignore_patterns = [p.strip() for p in payload.excel_ignore_patterns if p.strip()][:50]
     if payload.unread_page_titles is not None:
         group.unread_page_titles = [t.strip()[:80] for t in payload.unread_page_titles if t.strip()][:20] or None
+    if payload.party_suggest is not None:
+        keys = ("name_fields", "address_fields", "gstin_fields")
+        unknown = set(payload.party_suggest) - set(keys)
+        if unknown:
+            raise HTTPException(status_code=422, detail=f"Unknown party_suggest key(s): {', '.join(sorted(unknown))}.")
+        clean = {}
+        for k in keys:
+            v = payload.party_suggest.get(k) or []
+            if not isinstance(v, list) or not all(isinstance(x, str) for x in v):
+                raise HTTPException(status_code=422, detail=f"party_suggest.{k} must be a list of field labels.")
+            v = [x.strip() for x in v if x.strip()][:10]
+            if v:
+                clean[k] = v
+        group.party_suggest = clean or None
     db.commit()
     db.refresh(group)
     return TemplateGroupOut.model_validate(group)
