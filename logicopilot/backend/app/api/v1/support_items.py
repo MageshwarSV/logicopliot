@@ -309,6 +309,94 @@ def options(db: Session = Depends(get_db), user: User = Depends(_people)) -> dic
     }
 
 
+@router.get("/dashboard")
+def dashboard(days: int = Query(14, ge=7, le=90), db: Session = Depends(get_db), user: User = Depends(_people)) -> dict:
+    """The Tickets dashboard: what is open and with whom, what needs attention, and how fast tickets
+    are fixed. Every ticket counts, archived ones included (they are Fixed). Read-only."""
+    from datetime import timedelta
+
+    now = datetime.now(timezone.utc)
+    today = now.date()
+    items = db.query(SupportItem).all()
+    users, tenants = _names(db, items)
+
+    def aware(dt):
+        return dt if dt is None or dt.tzinfo else dt.replace(tzinfo=timezone.utc)
+
+    live = [i for i in items if i.status != "fixed"]
+    fixed = [i for i in items if i.status == "fixed" and i.fixed_at]
+    urgent = ("blocker", "critical", "high")
+    week_ago = now - timedelta(days=7)
+    month_ago = now - timedelta(days=30)
+    fix_days = [(aware(i.fixed_at) - aware(i.created_at)).total_seconds() / 86400
+                for i in fixed if aware(i.fixed_at) >= month_ago]
+
+    def count_by(rows, key):
+        out: dict[str, int] = {}
+        for i in rows:
+            k = key(i)
+            out[k] = out.get(k, 0) + 1
+        return sorted(out.items(), key=lambda kv: -kv[1])
+
+    def age(i) -> int:
+        return (today - aware(i.created_at).date()).days
+
+    def brief(i) -> dict:
+        r = _row(i, users, tenants)
+        r["age_days"] = age(i)
+        return r
+
+    people: dict[str, dict] = {}
+    for i in items:
+        name = users.get(i.assigned_to_id, "") if i.assigned_to_id else ""
+        if not name:
+            continue
+        p = people.setdefault(name, {"name": name, "open": 0, "in_progress": 0, "fixed_30d": 0, "urgent": 0})
+        if i.status == "open":
+            p["open"] += 1
+        elif i.status == "in_progress":
+            p["in_progress"] += 1
+        elif i.fixed_at and aware(i.fixed_at) >= month_ago:
+            p["fixed_30d"] += 1
+        if i.status != "fixed" and i.priority in urgent:
+            p["urgent"] += 1
+
+    trend = []
+    for n in range(days - 1, -1, -1):
+        d = today - timedelta(days=n)
+        trend.append({"date": d.isoformat(),
+                      "raised": sum(1 for i in items if aware(i.created_at).date() == d),
+                      "fixed": sum(1 for i in fixed if aware(i.fixed_at).date() == d)})
+
+    attention = [i for i in live if i.priority in urgent and not i.assigned_to_id]
+    attention += [i for i in live if i.due_date and i.due_date < today and i not in attention]
+    return {
+        "totals": {
+            "open": sum(1 for i in items if i.status == "open"),
+            "in_progress": sum(1 for i in items if i.status == "in_progress"),
+            "fixed_7d": sum(1 for i in fixed if aware(i.fixed_at) >= week_ago),
+            "raised_7d": sum(1 for i in items if aware(i.created_at) >= week_ago),
+            "unassigned": sum(1 for i in live if not i.assigned_to_id),
+            "urgent": sum(1 for i in live if i.priority in urgent),
+            "overdue": sum(1 for i in live if i.due_date and i.due_date < today),
+            "from_customer": sum(1 for i in live if i.from_customer),
+            "avg_fix_days": round(sum(fix_days) / len(fix_days), 1) if fix_days else None,
+            "fixed_30d": len(fix_days),
+            "all": len(items),
+        },
+        "by_priority": [{"name": p, "count": sum(1 for i in live if i.priority == p)} for p in PRIORITIES],
+        "by_kind": [{"name": k, "count": sum(1 for i in live if i.kind == k)} for k in KINDS],
+        "by_module": [{"name": k or "Not set", "count": n} for k, n in count_by(live, lambda i: i.module)],
+        "by_customer": [{"name": k or "No customer", "count": n}
+                        for k, n in count_by(live, lambda i: tenants.get(i.tenant_id, "") if i.tenant_id else "")],
+        "people": sorted(people.values(), key=lambda p: -(p["open"] + p["in_progress"])),
+        "trend": trend,
+        "oldest": [brief(i) for i in sorted(live, key=lambda i: aware(i.created_at))[:6]],
+        "attention": [brief(i) for i in attention[:6]],
+        "recent_fixed": [brief(i) for i in sorted(fixed, key=lambda i: aware(i.fixed_at), reverse=True)[:5]],
+    }
+
+
 # ------------------------------------------------------------------------------------ create
 @router.post("", status_code=201)
 def create_item(payload: ItemIn, db: Session = Depends(get_db), user: User = Depends(_people)) -> dict:
