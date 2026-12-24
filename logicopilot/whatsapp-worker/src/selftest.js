@@ -86,11 +86,12 @@ assert.equal(readContent({ ephemeralMessage: { message: { conversation: 'hi' } }
 const r2 = new FakeRedis()
 const posted = []
 let up = false
+let remind = ''
 const box = new InboxSession(INBOX_ID, {
   cfg: { workerId: 'w1', allowOnly: new Set(), gapMinS: 0, gapMaxS: 0 },
   redis: r2,
   backend: {
-    inboxGroups: async () => ({ '1@g.us': 1000 }),
+    inboxGroups: async () => ({ groups: { '1@g.us': 1000 }, remind }),
     inboxMessage: async m => { if (!up) throw new Error('backend POST: HTTP 502'); posted.push(m) },
   },
   log: pino({ level: 'silent' }),
@@ -129,6 +130,26 @@ await box.change({ key: { remoteJid: '2@g.us', id: 'Z' }, update: { message: nul
 await box.step()
 assert.deepEqual(posted.slice(2).map(m => [m.kind, m.wa_id]), [['revoke', 'E']])
 assert.equal(sentByInbox.length, 0)                               // even with a send queued for it
-await assert.rejects(() => box.send('{}'))
+
+// ... except the late ticket reminder, to our own group only, once
+const ev2 = () => (r2.l[keys.events] ?? []).map(e => JSON.parse(e)).reverse()
+const sec = Date.now() / 1000
+const job = (id, jid, more = {}) => r2.lPush(keys.send(INBOX_ID), JSON.stringify({ send_id: id, kind: 'reminder', jid, at: sec, text: '@55 late', mentions: ['55@lid'], ...more }))
+const go = async () => { box.nextSendAt = 0; await box.step() }
+box.groupCache = new Map([['1@g.us', {}], ['3@g.us', { participants: [{ id: '55@lid', phoneNumber: '9155@s.whatsapp.net' }, { id: '9166@s.whatsapp.net' }] }]])
+remind = '3@g.us'
+await job('R1', '3@g.us'); await go()
+assert.deepEqual(sentByInbox, [['3@g.us', { text: '@55 late', mentions: ['55@lid'] }]])
+assert.deepEqual(JSON.parse(r2.s[keys.members(INBOX_ID)]), { jid: '3@g.us', members: [{ id: '55@lid', phone: '9155' }, { id: '9166@s.whatsapp.net', phone: '9166' }] })
+assert.equal(box.ignore('3@g.us'), true)                          // its talk is still not read
+await job('R1', '3@g.us'); await go()                             // the same one again
+await job('R2', '1@g.us'); await go()                             // a group that is read
+await job('R3', '9@s.whatsapp.net'); await go()                   // a private chat
+await job('R4', '3@g.us', { at: sec - 3600 }); await go()         // an hour late
+remind = '1@g.us'
+await job('R5', '1@g.us'); await go()                             // picked, but it is read for tickets
+assert.equal(sentByInbox.length, 1)
+assert.deepEqual(ev2().map(e => [e.type, e.send_id]), [['failed', 'S9'], ['sent', 'R1'], ['failed', 'R2'], ['failed', 'R3'], ['failed', 'R4'], ['failed', 'R5']])
+assert.equal((r2.l[keys.sending(INBOX_ID)] ?? []).length, 0)
 
 console.log('selftest ok')

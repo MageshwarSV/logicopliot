@@ -1,7 +1,8 @@
 """Support WhatsApp inbox (2026-12-24): messages from chosen WhatsApp groups become tickets.
 
 One person's own WhatsApp (settings.support_whatsapp_owner), linked once by QR. Kept apart from the
-customers' BI Snapshots tables (app/models/bi_whatsapp.py): that side only sends, this side only reads.
+customers' BI Snapshots tables (app/models/bi_whatsapp.py): that side only sends, this side reads (and
+sends one thing: the late ticket reminder to our own group).
 
 SupportWaChannel  the link: status, number, the login keys (encrypted), who is on our own team.
 SupportWaGroup    a group the owner ticked. Groups never ticked are not stored at all.
@@ -32,6 +33,8 @@ class SupportWaChannel(Base, TimestampMixin):
     last_error: Mapped[str] = mapped_column(Text, nullable=False, default="")
     down_since: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     down_told: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
+    # Late ticket reminders to our own group (app/core/support_reminders.py). None = never set up.
+    reminders: Mapped[dict | None] = mapped_column(JSON, nullable=True)
 
 
 class SupportWaGroup(Base, UUIDPrimaryKeyMixin, TimestampMixin):

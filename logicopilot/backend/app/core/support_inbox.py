@@ -2,7 +2,8 @@
 
 - One owner only (settings.support_whatsapp_owner, an email). Empty = the feature does not exist.
 - The WhatsApp worker (logicopilot/whatsapp-worker/src/inbox.js) reads ONLY ticked groups and
-  drops everything else before it leaves the worker; ingest() checks the tick again. It never sends.
+  drops everything else before it leaves the worker; ingest() checks the tick again. The only thing
+  it sends is the late ticket reminder, to our own group (app/core/support_reminders.py).
 - Messages are saved first and dealt with later by tick() (worker process): one sender's messages
   are taken together QUIET_SECONDS after the last one (a photo, then its text).
 - The AI says what each problem is: a new ticket, more about an open ticket, or not a problem.
@@ -125,6 +126,10 @@ def live_groups() -> list[dict]:
 def handle_event(db: Session, ev: dict) -> None:
     """The worker's news about the link (app/core/bi_queue.py hands over ours)."""
     t = ev.get("type")
+    if t in ("sent", "failed"):
+        from app.core import support_reminders
+
+        return support_reminders.handle_event(db, ev)
     ch = channel(db)
     if t == "waiting_qr":
         ch.status = "waiting_qr"
@@ -596,6 +601,13 @@ def tick() -> int:
     n = 0
     try:
         check_link(db)
+        try:
+            from app.core import support_reminders
+
+            support_reminders.tick(db)
+        except Exception:  # noqa: BLE001 - a reminder never holds up the tickets
+            db.rollback()
+            logger.exception("support inbox: the late ticket reminder failed")
         for g, msgs in due_batches(db):
             try:
                 deal_with(db, g, msgs)

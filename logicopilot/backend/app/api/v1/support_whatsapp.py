@@ -12,7 +12,7 @@ from fastapi.responses import FileResponse
 from pydantic import BaseModel, Field
 from sqlalchemy.orm import Session
 
-from app.core import bi_queue, support_inbox as inbox
+from app.core import bi_queue, support_inbox as inbox, support_reminders as reminders
 from app.core.deps import get_current_user, get_db
 from app.models.support_item import SupportItem
 from app.models.support_whatsapp import SupportWaGroup, SupportWaMessage, SupportWaReport
@@ -34,6 +34,13 @@ class GroupIn(BaseModel):
     tenant_id: str | None = None
     module: str = ""
     mode: str = "auto"
+
+
+class RemindersIn(BaseModel):
+    jid: str = Field(default="", max_length=128)
+    hour: int = reminders.DEFAULT_HOUR
+    on: bool = True
+    members: dict[str, str] = {}             # login id -> WhatsApp member id
 
 
 class TeamIn(BaseModel):
@@ -121,6 +128,8 @@ def set_group(body: GroupIn, db: Session = Depends(get_db), user: User = Depends
             return groups(db, user)
         g = SupportWaGroup(jid=body.jid, watching=False, watch_since=inbox.now())
         db.add(g)
+    if body.watching and body.jid == reminders.settings(inbox.channel(db))["jid"]:
+        raise HTTPException(status_code=422, detail="Late ticket reminders go to this group, so it cannot be read for tickets.")
     if body.watching and not g.watching:
         g.watch_since = inbox.now()          # nothing written before the tick is ever read
     g.watching, g.tenant_id, g.module, g.mode = body.watching, body.tenant_id or None, body.module, body.mode
@@ -128,6 +137,41 @@ def set_group(body: GroupIn, db: Session = Depends(get_db), user: User = Depends
     db.commit()
     bi_queue.command(inbox.INBOX_ID, "watch")
     return groups(db, user)
+
+
+@router.get("/reminders")
+def get_reminders(db: Session = Depends(get_db), user: User = Depends(_owner)) -> dict:
+    """The late ticket reminder: where it goes, who is who in the group, and the message as it is now."""
+    from app.api.v1.support_items import _assignable, _name
+
+    s = reminders.settings(inbox.channel(db))
+    m = reminders.build(db)
+    seen = next((g for g in inbox.live_groups() if g.get("id") == s["jid"]), {})
+    return {"jid": s["jid"], "name": seen.get("name") or s["name"], "participants": seen.get("participants", 0),
+            "hour": s["hour"], "on": s["on"], "started": s["started"], "last": s["last"],
+            "people": [{"id": u.id, "name": _name(u), "email": u.email, "member": s["members"].get(u.id, "")}
+                       for u in _assignable(db)],
+            "members": reminders.members() if s["jid"] else [],
+            "count": m["count"], "preview": m["preview"], "untagged": m["untagged"]}
+
+
+@router.put("/reminders")
+def put_reminders(body: RemindersIn, db: Session = Depends(get_db), user: User = Depends(_owner)) -> dict:
+    try:
+        reminders.save(db, jid=body.jid, hour=body.hour, on=body.on, people=body.members)
+    except ValueError as e:
+        raise HTTPException(status_code=422, detail=str(e))
+    return get_reminders(db, user)
+
+
+@router.post("/reminders/send")
+def send_reminder(db: Session = Depends(get_db), user: User = Depends(_owner)) -> dict:
+    """Send now: the owner has seen the message and pressed the button."""
+    try:
+        reminders.send(db, user.email)
+    except ValueError as e:
+        raise HTTPException(status_code=409, detail=str(e))
+    return get_reminders(db, user)
 
 
 @router.put("/team")

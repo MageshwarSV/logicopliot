@@ -254,3 +254,77 @@ def test_owner_is_told_once_when_the_link_stays_down(client, db_session, fake, m
     fake.hashes[bi_queue.k_status(inbox.INBOX_ID)] = {"worker": "w1", "state": "connected"}
     inbox.check_link(db_session)
     assert inbox.channel(db_session).down_since is None
+
+
+def test_late_ticket_reminder_goes_to_one_own_group_and_never_by_itself_before_the_first(client, db_session, fake, monkeypatch):
+    """The owner picks one internal group and who is who; Send now queues one message with real tags;
+    the daily one starts only after WhatsApp took the first, at the hour, not on Sunday, once a day."""
+    from datetime import datetime, timezone
+
+    from app.core import support_reminders as rem
+
+    _owner(client, db_session)
+    ash = make_user(db_session, role=SUPPORT, email="ash@x.com", full_name="Ashraf")
+    mag = make_user(db_session, role=DEVELOPER, email="mag@x.com", full_name="Magesh")
+    TEAM = "999@g.us"
+    base = datetime(2026, 12, 28, 3, 0, tzinfo=timezone.utc)            # a Monday, 8:30 am here
+    clock = {"t": base}
+    monkeypatch.setattr(inbox, "now", lambda: clock["t"])
+
+    def ticket(n, title, days, who, priority="medium", status="open"):
+        db_session.add(SupportItem(number=n, kind="defect", title=title, details="", product="", module="", priority=priority,
+                                   status=status, assigned_to_id=who and who.id, raised_by_name="x", source="form",
+                                   created_at=base - timedelta(days=days)))
+        db_session.commit()
+    ticket(1, "Old *one* @all\nhere", 5, ash)
+    ticket(2, "Urgent", 3, ash, "high", "in_progress")
+    ticket(3, "Fresh", 1, ash)
+    ticket(4, "Magesh's", 4, mag)
+    ticket(5, "Fixed", 9, mag, status="fixed")
+    ticket(6, "Nobody's", 3, None)
+
+    def put(**kw):
+        return client.put(f"{API}/reminders", json={"jid": TEAM, "hour": 10, "on": True, "members": {}, **kw})
+    sent = lambda: [json.loads(x) for x in fake.lists.get(bi_queue.k_send(inbox.INBOX_ID), [])]      # noqa: E731
+    remind = lambda: client.get("/api/v1/internal/wa/inbox/groups", headers=WORKER).json()["remind"]  # noqa: E731
+    assert remind() == "" and client.post(f"{API}/reminders/send").status_code == 409                  # nothing picked
+    assert put(jid="5@s.whatsapp.net").status_code == 422 and put(jid="777@g.us").status_code == 422   # private / unknown
+    _tick(client, make_tenant(db_session, name="4S"))
+    assert put(jid=JID).status_code == 422                                      # a group that makes tickets
+    assert put().status_code == 200 and remind() == TEAM
+    assert client.put(f"{API}/groups", json={"jid": TEAM, "watching": True}).status_code == 422       # nor the other way
+    r = put(members={ash.id: "55@lid", mag.id: ""}).json()
+    assert r["untagged"] == ["Magesh"] and r["count"] == 4 and "@Ashraf, 2 tickets" in r["preview"]
+
+    assert client.post(f"{API}/reminders/send").status_code == 409              # not connected
+    inbox.channel(db_session).status = "connected"
+    db_session.commit()
+    monkeypatch.setattr(bi_queue, "live", lambda t: {"worker": "w1"})
+    clock["t"] = base + timedelta(hours=2)                                      # 10:30: not by itself yet
+    assert rem.tick(db_session) is False and sent() == []
+    assert client.post(f"{API}/reminders/send").json()["last"]["status"] == "sending"
+    [job] = sent()
+    assert (job["jid"], job["kind"], job["mentions"]) == (TEAM, "reminder", ["55@lid"])
+    assert job["text"].splitlines()[2:] == [
+        "@55, 2 tickets", "• RD-0002 Urgent: 3 days, in progress, high priority", "• RD-0001 Old one all here: 5 days, not started", "",
+        "Magesh, 1 ticket", "• RD-0004 Magesh's: 4 days, not started", "",
+        "Not assigned, 1 ticket", "• RD-0006 Nobody's: 3 days, not started", "", "Please press Start on the one you take."]
+    assert client.post(f"{API}/reminders/send").status_code == 409              # still being sent
+
+    def event(kind, send_id, **kw):
+        inbox.handle_event(db_session, {"type": kind, "send_id": send_id, "tenant_id": inbox.INBOX_ID, **kw})
+        return client.get(f"{API}/reminders").json()
+    clock["t"] += timedelta(days=1)
+    assert event("failed", job["send_id"], error="gone")["started"] is False and rem.tick(db_session) is False
+    assert event("sent", "somebody-else")["started"] is False
+    assert event("sent", job["send_id"])["started"] is True
+    for days, hours, goes in ((1, 1, False), (1, 5, False), (1, 2, True), (1, 2.5, False), (6, 2, False), (7, 2, True)):
+        clock["t"] = base + timedelta(days=days, hours=hours)                   # early, too late, on time, again, Sunday, Monday
+        assert rem.tick(db_session) is goes, (days, hours)
+    assert len(sent()) == 3
+    put(on=False)
+    clock["t"] = base + timedelta(days=8, hours=2)
+    assert rem.tick(db_session) is False
+    assert client.get(f"{API}/reminders").json()["people"][0]["member"] in ("55@lid", "")
+    login(client, "ash@x.com")
+    assert client.get(f"{API}/reminders").status_code == 404 and client.post(f"{API}/reminders/send").status_code == 404
