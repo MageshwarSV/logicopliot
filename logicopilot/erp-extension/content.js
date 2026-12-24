@@ -68,6 +68,14 @@
     chrome.runtime.sendMessage({ type: "save", page: location.pathname, frame: frameName(), fields: collect() }).catch(() => {});
   }, true);
 
+  // Someone is typing in this frame: Stacky stands still meanwhile.
+  let typed = 0;
+  document.addEventListener("keydown", () => {
+    if (Date.now() - typed < 1000) return;
+    typed = Date.now();
+    try { window.top.document.dispatchEvent(new Event("cargora-typing")); } catch { /* a frame from another site */ }
+  }, true);
+
   if (window.top === window) {
     // Checklist for approval (X2): the job open in the ERP -> a "Checklist for approval" button. The panel
     // shows the client, To (the saved contact, or typed - then remembered for this client), CC and the
@@ -88,14 +96,20 @@
     buddy.type = "button";
     buddy.id = "cargora-buddy-btn";
     buddy.title = "Open Cargora AI Job Buddy";
-    const logo = document.createElement("img");
-    logo.src = chrome.runtime.getURL("icons/stacky.svg");
-    logo.alt = "";
-    css(logo, { width: "26px", height: "22px", verticalAlign: "middle", marginRight: "7px" });
-    buddy.append(logo, "Cargora AI Job Buddy");
-    css(buddy, { position: "fixed", right: "88px", bottom: "48px", zIndex: 2147483646, display: "block", cursor: "pointer",
-      background: "#09153a", color: "#fff", border: "0", borderRadius: "999px", padding: "6px 14px 6px 10px",
+    // Stacky stands on the page with the name under the feet. A click opens the panel; dragging moves it.
+    const stand = document.createElement("img");
+    const pose = (p) => { const u = chrome.runtime.getURL("icons/stacky-stand.svg") + p; if (stand.src !== u) stand.src = u; };
+    pose("");
+    stand.alt = "";
+    stand.draggable = false;
+    css(stand, { display: "block", width: "118px", height: "102px", margin: "0 auto -3px" });
+    const name = document.createElement("span");
+    name.textContent = "Cargora AI Job Buddy";
+    css(name, { display: "block", background: "#09153a", color: "#fff", borderRadius: "999px", padding: "7px 14px",
       font: "700 12px/1 system-ui, sans-serif", boxShadow: "0 4px 12px rgba(9,21,58,.3)" });
+    buddy.append(stand, name);
+    css(buddy, { position: "fixed", right: "88px", bottom: "48px", zIndex: 2147483646, display: "block", cursor: "pointer",
+      background: "none", border: "0", padding: "0", margin: "0", touchAction: "none" });
     document.documentElement.appendChild(buddy);
 
     // The panel: the extension's own page in a frame, docked on the right. Not Chrome's side panel, which
@@ -145,16 +159,53 @@
       dock();
     };
     const closePanel = () => { panel?.remove(); panel = null; keepRoom(false); dock(); };
-    const dock = () => { for (const b of [launcher, buddy]) b.style.right = panel ? `${PANEL + 10}px` : "10px"; showLauncher(); };
-    buddy.onclick = () => { openPanel(); chrome.storage.local.set({ panelOpen: true }).catch(() => {}); };
+    const dock = () => { launcher.style.right = panel ? `${PANEL + 10}px` : "10px"; showLauncher(); };
+    // Where it stands: above the ERP's Close button in a job window, elsewhere left of the ERP's own helper
+    // (BoxyAI). Dragged somewhere else, it stays there: remembered apart for job windows and the other pages.
+    let spots = {}, drag = null, dragged = false;
+    const place = () => {
+      const at = spots[openJob ? "job" : "page"] || (openJob ? { right: 10, bottom: 78 } : { right: 88, bottom: 48 });
+      const keep = (v, room) => `${Math.max(0, Math.min(v, room))}px`;
+      buddy.style.right = keep(at.right, window.innerWidth - buddy.offsetWidth);
+      buddy.style.bottom = keep(at.bottom, window.innerHeight - buddy.offsetHeight);
+    };
+    chrome.storage.local.get("buddySpots").then((x) => { spots = x.buddySpots || {}; place(); }).catch(() => {});
+    window.addEventListener("resize", place);
+    buddy.onpointerdown = (e) => {
+      if (e.button !== 0) return;
+      const b = buddy.getBoundingClientRect();
+      dragged = false;
+      drag = { x: e.clientX, y: e.clientY, right: window.innerWidth - b.right, bottom: window.innerHeight - b.bottom };
+      buddy.setPointerCapture(e.pointerId);
+    };
+    buddy.onpointermove = (e) => {
+      if (!drag || (!dragged && Math.hypot(e.clientX - drag.x, e.clientY - drag.y) < 6)) return;
+      dragged = true;
+      spots[openJob ? "job" : "page"] = { right: drag.right + drag.x - e.clientX, bottom: drag.bottom + drag.y - e.clientY };
+      place();
+    };
+    buddy.onpointerup = buddy.onpointercancel = () => {
+      if (drag && dragged) {
+        spots[openJob ? "job" : "page"] = { right: parseFloat(buddy.style.right), bottom: parseFloat(buddy.style.bottom) };
+        chrome.storage.local.set({ buddySpots: spots }).catch(() => {});
+      }
+      drag = null;
+    };
+    buddy.onmouseenter = () => pose("#wave");
+    buddy.onmouseleave = () => pose("");
+    let quiet = 0;
+    document.addEventListener("cargora-typing", () => { pose("#still"); clearTimeout(quiet); quiet = setTimeout(() => pose(""), 4000); });
+    buddy.onclick = () => {
+      if (dragged) { dragged = false; return; }
+      openPanel();
+      chrome.storage.local.set({ panelOpen: true }).catch(() => {});
+    };
     chrome.runtime.onMessage.addListener((msg) => {
       if (msg.type === "close-panel") { closePanel(); chrome.storage.local.set({ panelOpen: false }).catch(() => {}); }
     });
     const showLauncher = () => {
       buddy.style.display = panel ? "none" : "block";
-      // Job window: above the ERP's Close button. Elsewhere: left of the ERP's own helper (BoxyAI) and below its chat.
-      buddy.style.bottom = openJob ? "78px" : "48px";
-      buddy.style.right = openJob ? "10px" : "88px";
+      place();
       // (an open panel has its own Checklist button)
       if (!openJob || panel || document.getElementById("cargora-approval")) { launcher.style.display = "none"; return; }
       launcher.textContent = sentJobs.has(openJob) ? `✓ Checklist sent · ${openJob}` : `✉ Checklist for approval · ${openJob}`;
