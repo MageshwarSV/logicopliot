@@ -175,3 +175,66 @@ def test_side_panel_shows_the_open_job_its_checks_and_files(client, db_session, 
     assert client.get("/api/v1/ext/job", params={"erp_job_no": no}, headers={"X-Cargora-Ext-Token": tok2}).json()["linked"] is False
     assert client.get("/api/v1/ext/job", params={"erp_job_no": no}).status_code == 401
     assert client.get("/api/v1/ext/job", params={"erp_job_no": "junk"}, headers=h).status_code == 400
+
+
+def test_open_in_cargora_signs_in_once_and_never_replaces_a_login(client, db_session):
+    from datetime import datetime, timedelta, timezone
+
+    import jwt
+
+    from app.core.config import get_settings
+    from app.models.refresh_token import RefreshToken
+
+    t, g, op = _setup(client, db_session)
+    ex.set_enabled(db_session, t.id, True)
+    make_user(db_session, role="tenant_admin", tenant=t, email=f"ta-{uuid.uuid4().hex[:6]}@x.com")
+    _d, tok = ex.new_device(db_session, op, "Chrome", "1.3.2")
+    h, no = {"X-Cargora-Ext-Token": tok}, "MAA/AI/36999/26-27"
+    job = Job(tenant_id=t.id, group_id=g.id, reference=no, status="completed", assigned_operator_id=op.id)
+    db_session.add(job)
+    db_session.commit()
+    link = lambda: client.post("/api/v1/ext/open-link", json={"erp_job_no": no}, headers=h).json()["path"]
+    go = lambda path: client.get(path, follow_redirects=False)
+    me = lambda: client.get("/api/v1/auth/me")
+
+    client.cookies.clear()
+    path = link()
+    r = go(path)
+    assert r.status_code == 303 and r.headers["location"] == f"/jobs/{job.id}" and me().json()["email"] == op.email
+    # the same link a second time lets nobody in, and it is no login token of any other kind
+    client.cookies.clear()
+    assert go(path).status_code == 303 and me().status_code == 401
+    raw = link().split("t=")[1]
+    assert client.get("/api/v1/auth/me", headers={"Authorization": f"Bearer {raw}"}).status_code == 401
+    assert client.post("/api/v1/auth/refresh", json={"refresh_token": raw}).status_code == 401
+    # expired, or made up
+    s = get_settings()
+    old = jwt.encode({**jwt.decode(raw, options={"verify_signature": False}), "exp": datetime.now(timezone.utc) - timedelta(seconds=1)},
+                     s.jwt_secret_key, algorithm=s.jwt_algorithm)
+    for bad in (old, "junk", ""):
+        assert go(f"/api/v1/auth/open-job?t={bad}").headers["location"] == "/login" and me().status_code == 401
+    # somebody already signed in to this browser stays signed in
+    sa = make_user(db_session, role=SUPER_ADMIN, email=f"sa-{uuid.uuid4().hex[:6]}@x.com")
+    login(client, sa.email)
+    go(link())
+    assert me().json()["email"] == sa.email
+    client.cookies.delete("access_token")          # only the longer cookie left: still signed in
+    if client.cookies:
+        go(link())
+        assert client.post("/api/v1/auth/refresh").json()["user"]["email"] == sa.email
+    # switched off between the click and the page: no way in
+    client.cookies.clear()
+    path = link()
+    op.is_active = False
+    db_session.commit()
+    go(path)
+    assert me().status_code == 401
+    assert client.post("/api/v1/ext/open-link", json={"erp_job_no": no}, headers=h).status_code == 401
+    op.is_active = True
+    # a job this person may not open, and no sign-in
+    other = make_user(db_session, role=OPERATOR, tenant=t, email=f"o-{uuid.uuid4().hex[:6]}@x.com")
+    job.assigned_operator_id = other.id
+    db_session.commit()
+    assert client.post("/api/v1/ext/open-link", json={"erp_job_no": no}, headers=h).status_code == 404
+    assert client.post("/api/v1/ext/open-link", json={"erp_job_no": no}).status_code == 401
+    assert db_session.query(RefreshToken).filter(RefreshToken.user_id == op.id).count() >= 3

@@ -86,7 +86,13 @@ function show(j) {
   }
 
   const web = el("button", "secondary", "Open in Cargora");
-  web.onclick = () => chrome.tabs.create({ url: `${site}/jobs/${encodeURIComponent(j.job_id)}` });
+  web.onclick = async () => {                       // a one-time link, so Cargora does not ask for the login again
+    web.disabled = true;
+    const link = await chrome.runtime.sendMessage({ type: "open-link", jobNo: j.erp_job_no }).catch(() => null);
+    const path = link && String(link.path || "").startsWith("/api/v1/auth/open-job?") ? link.path : `/jobs/${encodeURIComponent(j.job_id)}`;
+    await chrome.tabs.create({ url: site + path });
+    web.disabled = false;
+  };
   $("job").replaceChildren(head, work, filesCard(j), approvalButton(), web);
 }
 
@@ -114,7 +120,7 @@ async function refresh(force) {
   if (!signedIn) { jobNo = ""; $("job").replaceChildren(); return; }
   if (!s.cfg.enabled) { jobNo = ""; empty("Not ready", s.cfg.error || "Cargora AI is not switched on for your company."); return; }
 
-  if (!inPage) { empty("Signed in", "Reload the Live IMPEX page once, open a job there and press Job Buddy."); return; }
+  if (!inPage) { empty("Signed in", "Reload the Live IMPEX page once, open a job there and press Cargora Job Buddy."); return; }
   const tab = await chrome.tabs.getCurrent();
   const id = tab ? tab.id : null;
   const key = `j:${id}`;

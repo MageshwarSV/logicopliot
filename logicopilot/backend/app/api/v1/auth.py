@@ -6,7 +6,7 @@ import time
 from pathlib import Path
 
 from fastapi import APIRouter, Depends, File, HTTPException, Request, Response, UploadFile, status
-from fastapi.responses import FileResponse
+from fastapi.responses import FileResponse, RedirectResponse
 from pydantic import BaseModel
 from sqlalchemy.orm import Session
 
@@ -113,11 +113,8 @@ def _issue_tokens(db: Session, user: User, response: Response, app: bool = False
     return access_token, raw_refresh
 
 
-@router.post("/login", response_model=LoginResponse)
-def login(payload: LoginRequest, response: Response, db: Session = Depends(get_db)) -> LoginResponse:
-    user = db.query(User).filter(User.email == payload.email).first()
-    if user is None or not verify_password(payload.password, user.hashed_password):
-        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Invalid email or password")
+def _refuse_blocked(db: Session, user: User) -> None:
+    """The account rules of a sign-in, after the password: raises 401 with the reason."""
     if not user.is_active:
         raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Account is disabled")
     if user.tenant_id and user.tenant is not None and not user.tenant.is_active:
@@ -140,6 +137,14 @@ def login(payload: LoginRequest, response: Response, db: Session = Depends(get_d
                 status_code=status.HTTP_401_UNAUTHORIZED,
                 detail="Your tenant's admin account is disabled. Contact support to regain access.",
             )
+
+
+@router.post("/login", response_model=LoginResponse)
+def login(payload: LoginRequest, response: Response, db: Session = Depends(get_db)) -> LoginResponse:
+    user = db.query(User).filter(User.email == payload.email).first()
+    if user is None or not verify_password(payload.password, user.hashed_password):
+        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Invalid email or password")
+    _refuse_blocked(db, user)
 
     user.last_login_at = datetime.now(timezone.utc)
     db.add(user)
@@ -277,6 +282,55 @@ def refresh(
             else None
         ),
     )
+
+
+def _browser_signed_in(request: Request, db: Session) -> bool:
+    """Is anybody signed in to Cargora in this browser (a live access or refresh cookie)?"""
+    for name, kind in ((ACCESS_TOKEN_COOKIE, TokenType.ACCESS), (REFRESH_TOKEN_COOKIE, TokenType.REFRESH)):
+        try:
+            payload = decode_token(request.cookies.get(name) or "")
+        except jwt.PyJWTError:
+            continue
+        user = db.get(User, payload.get("sub"))
+        if payload.get("type") != kind.value or user is None or not user.is_active:
+            continue
+        if kind is TokenType.ACCESS or db.query(RefreshToken).filter(
+                RefreshToken.jti == payload.get("jti"), RefreshToken.revoked_at.is_(None)).first():
+            return True
+    return False
+
+
+@router.get("/open-job", include_in_schema=False)
+def open_job(request: Request, t: str = "", db: Session = Depends(get_db)) -> RedirectResponse:
+    """Job Buddy's "Open in Cargora" (POST /ext/open-link made the link): signs this browser in as the
+    person of the extension and goes to the job. A browser where somebody is already signed in keeps that
+    sign-in. A used, old or wrong link only leads to the job page, which then asks for the login."""
+    try:
+        payload = decode_token(t)
+    except jwt.PyJWTError:
+        return RedirectResponse("/login", status_code=303)
+    if payload.get("type") != TokenType.OPEN_JOB.value:
+        return RedirectResponse("/login", status_code=303)
+    to_job = RedirectResponse(f"/jobs/{payload.get('job')}", status_code=303)
+    to_job.headers["Referrer-Policy"] = "no-referrer"
+    to_job.headers["Cache-Control"] = "no-store"
+    # One UPDATE, so two requests with the same link can never both get in.
+    first_use = db.query(RefreshToken).filter(
+        RefreshToken.jti == payload.get("jti"), RefreshToken.revoked_at.is_(None),
+    ).update({"revoked_at": datetime.now(timezone.utc)}, synchronize_session=False)
+    db.commit()
+    if not first_use or _browser_signed_in(request, db):
+        return to_job
+    user = db.get(User, payload.get("sub"))
+    if user is None:
+        return to_job
+    try:
+        _refuse_blocked(db, user)
+    except HTTPException:
+        return to_job
+    user.last_login_at = datetime.now(timezone.utc)
+    _issue_tokens(db, user, to_job)
+    return to_job
 
 
 @router.post("/logout", status_code=status.HTTP_204_NO_CONTENT)

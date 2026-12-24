@@ -22,6 +22,7 @@ pwd_context = CryptContext(schemes=["argon2"], deprecated="auto")
 class TokenType(StrEnum):
     ACCESS = "access"
     REFRESH = "refresh"
+    OPEN_JOB = "open_job"      # Job Buddy's "Open in Cargora": one use, one minute, one job
 
 
 def hash_password(password: str) -> str:
@@ -73,6 +74,15 @@ def create_refresh_token(*, user_id: str, app: bool = False) -> tuple[str, str, 
         payload["app"] = True
     raw_token = jwt.encode(payload, settings.jwt_secret_key, algorithm=settings.jwt_algorithm)
     return raw_token, jti, expires_at
+
+
+def create_open_job_token(*, user_id: str, job_id: str) -> tuple[str, str, datetime]:
+    """(raw_token, jti, expires_at): lets a browser in once as this user, onto this job. Good for a minute;
+    the caller keeps the jti in refresh_tokens, which is how it can be used only once."""
+    now = datetime.now(timezone.utc)
+    jti, expires_at = str(uuid.uuid4()), now + timedelta(seconds=60)
+    payload = {"sub": user_id, "job": job_id, "jti": jti, "type": TokenType.OPEN_JOB.value, "iat": now, "exp": expires_at}
+    return jwt.encode(payload, settings.jwt_secret_key, algorithm=settings.jwt_algorithm), jti, expires_at
 
 
 def decode_token(token: str) -> dict[str, Any]:
