@@ -449,7 +449,9 @@ export function EDocketPage() {
   //  this is empty (client, 4 Dec 2026) - a docket that says nothing about who pays a charge
   //  is worse than no docket.
   const unpickedScopes = ADVANCE_PRESET.filter((_name, i) => !scopes[i]);
-  const blockedReason = unpickedScopes.length
+  // A customer may switch the rule off (Tenant.docket_letterhead.require_scopes = false).
+  const scopesRequired = job?.docket_letterhead?.require_scopes !== false;
+  const blockedReason = scopesRequired && unpickedScopes.length
     ? `Tick a scope for ${unpickedScopes.join(", ")} under ADVANCE DETAILS first.`
     : null;
 

@@ -282,6 +282,8 @@ export interface DocketLetterhead {
   phone?: string;
   /** data:image/...;base64,... */
   logo?: string;
+  /** false = the docket may print without a scope ticked on each ADVANCE DETAILS row. */
+  require_scopes?: boolean;
 }
 
 export interface JobDetail {

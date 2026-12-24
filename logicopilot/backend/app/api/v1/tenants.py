@@ -1319,6 +1319,9 @@ class DocketLetterheadIn(BaseModel):
     # data:image/png|jpeg|webp;base64,... - kept inline so the docket's own picture export and
     # print need no second request.
     logo: str = ""
+    # The docket cannot be printed / downloaded until each ADVANCE DETAILS row (DO Charges, CFS
+    # Charges, Transport) has a scope ticked. False lets this customer's dockets go out without.
+    require_scopes: bool = True
 
 
 @router.put("/{tenant_id}/docket-letterhead")
