@@ -726,7 +726,11 @@ def get_render(render_id: str, db: Session = Depends(get_db)):
 # The support inbox (app/core/support_inbox.py): which groups it may read, and what it read there.
 @internal_router.get("/inbox/groups", dependencies=[Depends(_worker)])
 def inbox_groups(db: Session = Depends(get_db)) -> dict:
-    return {"groups": support_inbox.watched(db) if support_inbox.enabled() else {}}
+    from app.core import support_reminders
+
+    if not support_inbox.enabled():
+        return {"groups": {}, "remind": ""}
+    return {"groups": support_inbox.watched(db), "remind": support_reminders.group_jid(db)}
 
 
 class InboxMessageIn(BaseModel):

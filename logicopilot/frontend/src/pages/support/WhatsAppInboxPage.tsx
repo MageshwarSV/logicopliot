@@ -1,9 +1,10 @@
 /** Production Support > WhatsApp inbox (2026-12-24). One login only (the owner of the WhatsApp):
  *  link by QR once, tick the groups to read, and their messages become tickets. Cargora only reads
- *  the ticked groups and never sends. Backend: app/core/support_inbox.py. */
+ *  the ticked groups; the one thing it sends is the late ticket reminder to our own group (Team reminders).
+ *  Backend: app/core/support_inbox.py. */
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { Link } from "react-router-dom";
-import { Inbox, MessageCircle, QrCode, RefreshCw, Unlink, Users } from "lucide-react";
+import { BellRing, Inbox, MessageCircle, QrCode, RefreshCw, Unlink, Users } from "lucide-react";
 import { AppShell } from "../../components/AppShell";
 import { Alert, InfoNote } from "../../components/ui/Alert";
 import { Button } from "../../components/ui/Button";
@@ -20,6 +21,7 @@ import * as api from "../../api/supportWhatsapp";
 import type { InboxGroup, InboxLink, InboxReport, InboxStatus, TeamMember } from "../../api/supportWhatsapp";
 import { pollWhileVisible } from "../../utils/visiblePoll";
 import { errorText, when } from "./items/itemsUi";
+import { TeamReminders } from "./TeamReminders";
 
 const STATUS: Record<InboxStatus, { label: string; tone: Tone }> = {
   off: { label: "Not linked", tone: "slate" },
@@ -112,7 +114,7 @@ export function WhatsAppInboxPage() {
             <p className="text-sm text-slate-500">One moment…</p>
           ) : (
             <InfoNote>Only the groups you tick are read. Private chats and other groups are never read or saved, and nothing is sent
-              from your number. Only your login can see this page.</InfoNote>
+              from your number, except the reminder you set up in Team reminders. Only your login can see this page.</InfoNote>
           )}
           {link.error && <p className="mt-3 text-sm text-rose-700">{link.error}</p>}
           <div className="mt-4 flex gap-2">
@@ -129,7 +131,10 @@ export function WhatsAppInboxPage() {
         <Tabs value={tab} onChange={setTab} items={[
           { key: "messages", label: "Messages", icon: <Inbox className="h-4 w-4" />, count: drafts || undefined },
           { key: "groups", label: "Groups", icon: <Users className="h-4 w-4" />, count: watching || undefined },
+          { key: "reminders", label: "Team reminders", icon: <BellRing className="h-4 w-4" /> },
         ]} />
+
+        {tab === "reminders" && <TeamReminders groups={groups} connected={link.status === "connected"} />}
 
         {tab === "groups" && (
           <Card className="p-5">

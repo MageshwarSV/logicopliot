@@ -16,7 +16,8 @@ export function makeBackend(cfg, fetchImpl = fetch) {
     loadSession: async (tenantId) => (await call('GET', `/session/${tenantId}`)).json(),
     saveSession: async (tenantId, state) => { await call('PUT', `/session/${tenantId}`, { state }) },
     deleteSession: async (tenantId) => { await call('DELETE', `/session/${tenantId}`) },
-    inboxGroups: async () => (await (await call('GET', '/inbox/groups')).json()).groups || {},
+    // { groups: the ones to read, remind: the one group a late ticket reminder may go to }
+    inboxGroups: async () => (await call('GET', '/inbox/groups')).json(),
     inboxMessage: async (body) => (await call('POST', '/inbox/messages', body)).json(),
     picture: async (renderId) => Buffer.from(await (await call('GET', `/renders/${renderId}`)).arrayBuffer()),
   }

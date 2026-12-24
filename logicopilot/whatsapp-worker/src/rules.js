@@ -30,6 +30,7 @@ export const keys = {
   sending: t => `wa:sending:${t}`,
   sent: id => `wa:sent:${id}`,
   groups: t => `wa:groups:${t}`,      // support inbox only: the group list, for ticking (1 hour)
+  members: t => `wa:members:${t}`,    // support inbox only: who is in our own reminder group (1 hour)
   inbox: 'wa:inbox',                  // support inbox only: messages on their way to the backend
   inboxTaken: 'wa:inbox:taken',
   msg: id => `wa:msg:${id}`,          // WhatsApp message id -> send id (delivery receipts, 7 days)

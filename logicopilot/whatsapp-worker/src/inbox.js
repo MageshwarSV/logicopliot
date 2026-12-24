@@ -1,6 +1,7 @@
 // The support inbox: ONE linked WhatsApp (the owner's own) that READS the groups ticked in
 // Production Support, so their messages become tickets. The opposite of a customer's session:
-//   - it never sends: no messages, no "read" marks, no "online" (sendMessage is never called here)
+//   - it sends ONE thing: the late ticket reminder, only to our own group picked on the page, which
+//     can never be a group it reads. No "read" marks, no "online". That group's talk is not read.
 //   - everything outside the ticked groups is refused before it is even decrypted (ignore), and
 //     checked again before it leaves this program; nothing of it is stored or logged
 //   - only messages written after the group was ticked; no chat history
@@ -12,6 +13,7 @@ import { Session } from './session.js'
 export const INBOX_ID = 'support-inbox'
 const GROUPS_EVERY_MS = 60_000
 const MAX_PHOTO = 15 * 1024 * 1024
+const REMINDER_GOOD_FOR_MS = 15 * 60_000     // an older one is dropped, never sent late
 const REVOKE = proto.WebMessageInfo.StubType.REVOKE
 
 const user = jid => String(jid || '').split('@')[0].split(':')[0]
@@ -43,15 +45,31 @@ export class InboxSession extends Session {
   constructor(...a) {
     super(...a)
     this.watch = {}             // group id -> unix time it was ticked
+    this.remind = ''            // the only group a reminder may go to
     this.watchAt = 0
   }
 
   async start() {
     // Nothing is read until the ticked groups are known.
-    this.watch = await this.backend.inboxGroups()
-    this.watchAt = Date.now()
+    await this.fetchGroups()
     for (let raw; (raw = await this.redis.rPop(keys.inboxTaken));) await this.redis.rPush(keys.inbox, raw)
     return super.start()
+  }
+
+  async fetchGroups() {
+    this.watchAt = Date.now()
+    const g = await this.backend.inboxGroups()
+    this.watch = g.groups || {}
+    this.remind = g.remind && isJidGroup(g.remind) && !(g.remind in this.watch) ? g.remind : ''
+    await this.saveMembers()
+  }
+
+  // Who is in the reminder group (numbers only), so the owner can say who is who. No other group.
+  async saveMembers() {
+    const list = (this.remind && this.groupCache.get(this.remind)?.participants) || []
+    if (!list.length) return
+    const members = list.map(p => ({ id: p.id, phone: user(p.phoneNumber || (String(p.id).endsWith('@s.whatsapp.net') ? p.id : '')) }))
+    await this.redis.set(keys.members(this.tenantId), JSON.stringify({ jid: this.remind, members }), { EX: 3600 })
   }
 
   // Only ticked groups and the phone's own housekeeping (keys) get through; the library drops the
@@ -121,6 +139,7 @@ export class InboxSession extends Session {
     this.groupCache = new Map(Object.entries(all))
     const groups = Object.values(all).map(g => ({ id: g.id, name: g.subject || '', participants: (g.participants || []).length }))
     await this.redis.set(keys.groups(this.tenantId), JSON.stringify(groups), { EX: 3600 })     // never an event, never a log line
+    await this.saveMembers()
   }
 
   async step() {
@@ -128,11 +147,11 @@ export class InboxSession extends Session {
     const cmd = raw ? JSON.parse(raw).cmd : ''
     if (cmd === 'logout') return this.logout()
     if (cmd === 'refresh_groups' && this.state === 'connected') await this.refreshGroups()
-    if (cmd === 'watch' || Date.now() - this.watchAt > GROUPS_EVERY_MS) {
-      this.watchAt = Date.now()
-      this.watch = await this.backend.inboxGroups()
-    }
+    if (cmd === 'watch' || Date.now() - this.watchAt > GROUPS_EVERY_MS) await this.fetchGroups()
     await this.deliver()
+    if (this.state !== 'connected' || Date.now() < this.nextSendAt) return
+    const job = await this.redis.rPopLPush(keys.send(this.tenantId), keys.sending(this.tenantId))
+    if (job) await this.send(job)
   }
 
   async deliver() {
@@ -150,5 +169,24 @@ export class InboxSession extends Session {
     }
   }
 
-  async send() { throw new Error('The support inbox never sends.') }
+  // The late ticket reminder, and nothing else. Marked as sent BEFORE it goes: after a crash it may be
+  // missing, but the group never gets it twice.
+  async send(raw) {
+    const job = JSON.parse(raw)
+    const done = () => this.redis.lRem(keys.sending(this.tenantId), 1, raw)
+    if (await this.redis.get(keys.sent(job.send_id))) return done()
+    await this.redis.set(keys.sent(job.send_id), '1', { EX: 7 * 24 * 3600 })
+    try {
+      await this.fetchGroups()          // the group as it is chosen right now
+      if (job.kind !== 'reminder' || !this.remind || job.jid !== this.remind) throw new Error('This is not the reminder group.')
+      if (!(Date.now() - job.at * 1000 < REMINDER_GOOD_FOR_MS)) throw new Error('WhatsApp was not connected in time.')
+      if (!this.groupCache.has(job.jid)) throw new Error('This WhatsApp number is not in the group.')
+      await this.sock.sendMessage(job.jid, { text: job.text, mentions: job.mentions || [] })
+      await this.event('sent', { send_id: job.send_id })
+    } catch (err) {
+      await this.event('failed', { send_id: job.send_id, error: String(err?.message || err).slice(0, 300) })
+    }
+    this.nextSendAt = Date.now() + 10_000
+    await done()
+  }
 }
