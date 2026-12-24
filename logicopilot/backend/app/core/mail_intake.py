@@ -106,6 +106,52 @@ def documents_but_no_job(db: Session, tenant_id: str, answered: list[str], subje
             f"({seen[answered[0]].verdict.replace('_', ' ')}) - sent as the pre-alert")
 
 
+def reply_naming_new_shipment(db: Session, rules: list["RuleView"], sender: str, subject: str, own: set[str],
+                              to, full, known, source_email: str, tenant_id: str) -> tuple["RuleView | None", str]:
+    """A reply / forward ("RE:", "FW:") that no rule took, that is a new pre-alert after all: (the rule that
+    takes it, why) - or (None, "").
+
+    Taken when ALL hold: (1) a rule takes the subject once its RE: / FW: prefix is removed - so the reply marker
+    was the only thing in the way, (2) no skip word a person wrote ("CHECKLIST", "ARRIVAL" ...) is in it,
+    (3) it is from outside the customer, (4) its subject names the house bill with a label ("BL -", "HBL NO",
+    "HAWB:", "HB#" - email_bl.extract_bl_number; a bare number can be a PO, an invoice or a quote), and neither
+    it nor any other number in the subject is a job in Cargora or in a forwarded mail still waiting to be read
+    (shipment_check.Known), and (5) it carries real documents. A real reply names a shipment that already has a
+    job, so it is still held.
+    24 Dec 2026: Jusda sent BL SNLGSKONP00020 only as "RE: SEA - Pre-alert : BL - SNLGSKONP00020" - skipped on
+    imports@ and muthu@ (the AI check said "a reply about an existing shipment"), entered in the ERP by hand.
+    Needs the shipment check or the AI check on (`known`): without it "has no job" cannot be checked."""
+    from app.core import shipment_check as sc
+    from app.core.duplicate_hbl import job_for_bills, usable
+    from app.core.email_bl import extract_bl_number
+
+    if known is None:
+        return None, ""
+    bare = _thread_subject(subject)
+    if not bare or bare == _norm(subject):          # not a reply or a forward
+        return None, ""
+    if not sc.outside(sender, source_email, own) or refused_by_skip_word(rules, sender, subject):
+        return None, ""
+    house = usable(extract_bl_number(subject))
+    if not house:
+        return None, ""
+    nums = sc.numbers(subject) | {house}
+    if known.find(nums):
+        return None, ""
+    rule, why = first_match(rules, sender, bare, own, to, full)
+    if rule is None:
+        return None, ""
+    parts = full() if full else None
+    docs = [n for n, kind in (parts or {}).get("files", []) if kind in DOCUMENT_KINDS]
+    if not docs:
+        return None, ""
+    job, _ = job_for_bills(db, tenant_id, nums)
+    if job is not None:
+        return None, ""
+    return rule, (f"{why} once its reply prefix is removed | a reply, but house bill {house} has no job in Cargora "
+                  f"and it carries documents ({', '.join(docs[:3])}) - sent as a new pre-alert")
+
+
 def new_in_thread(rule: "RuleView", date_header: str | None) -> bool:
     """The rule says every mail in a thread is a new pre-alert, and this mail is dated from the moment that
     was switched on. A mail from before (or with a date that cannot be read) is held as before - mail that
@@ -781,6 +827,16 @@ def check_source(db: Session, source, *, connect=None, connect_dest=None) -> dic
                 if rule is None and ai_left > 0 else None
             if skip_word:
                 log.reason = (log.reason + f" | AI check not asked: a skip word of {skip_word}")[:2000]
+            if rule is None and not answers:
+                # A new pre-alert sent as a reply ("RE: ... BL <a number with no job>") - a fixed rule, before the AI.
+                new_rule, new_why = reply_naming_new_shipment(
+                    db, approved, h["sender"], h["subject"], own, h.get("to"), full, known, source.email,
+                    source.tenant_id)
+                if new_rule is not None:
+                    rule = new_rule
+                    log.rule_id, log.rule_name = new_rule.id, new_rule.name
+                    log.destination_email = new_rule.destination_email
+                    log.reason = new_why[:2000]
             if rule is None and ai_left > 0 and not answers and not skip_word \
                     and sc.outside(h["sender"], source.email, own) and not (nums and known.find(nums)):
                 parts = full()
