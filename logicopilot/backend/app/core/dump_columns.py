@@ -152,14 +152,23 @@ def value_for(group_id: str, key: str, match_column: str, return_column: str) ->
     return found.pop() if len(found) == 1 else ""
 
 
+def tariff_unit(db: Session, key: str) -> str:
+    """The Indian Customs Tariff's standard unit for this CTH ("NOS", "KGS" ...), "" when the code
+    is not in the tariff, inactive, or has no unit. Read straight off the tariff row, so it needs
+    nothing beyond get_code - production's customs_tariff has no unit_of (24 Dec 2026: the
+    import failed there and every 5WAY line save with an @tariff box returned 500)."""
+    from app.core.customs_tariff import get_code
+
+    row = get_code(db, key)
+    if row is None or not getattr(row, "is_active", True):
+        return ""
+    return (row.unit or "").strip().upper()
+
+
 def answer(cf, key: str, db: Session | None = None, line: dict[str, str] | None = None) -> str:
     kind = source(cf)
     if kind == TARIFF:
-        if db is None:
-            return ""
-        from app.core.customs_tariff import unit_of
-
-        return unit_of(db, key)
+        return tariff_unit(db, key) if db is not None else ""
     if kind == PICK:
         return pick(cf, key, line or {})
     cols = getattr(cf, "lookup_match_columns", None) or []
@@ -203,7 +212,12 @@ def refill_lines(db: Session, job, lines: set, only_sources: set[str] | None = N
         for cf in fields:
             key = _line_value(line, cf.lookup_key_label.strip())
             boxes = {n: _line_value(line, n) for n in pick_labels(cf)} if source(cf) == PICK else None
-            value = answer(cf, key, db=db, line=boxes)
+            try:
+                value = answer(cf, key, db=db, line=boxes)
+            except Exception:  # noqa: BLE001 - a looked-up box never stops the operator's save
+                logger.warning("job %s: %r not refilled on line %s", job.reference, cf.label_name,
+                               (set_index, row_index), exc_info=True)
+                continue
             target = next((fv for fv in line if fv.custom_field_id == cf.id), None)
             if target is None:
                 target = JobFieldValue(tenant_id=job.tenant_id, job_id=job.id, custom_field_id=cf.id,
