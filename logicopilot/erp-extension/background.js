@@ -132,8 +132,6 @@ async function onSave(tabId, page, clickedFrame, clickedFields) {
 }
 
 chrome.runtime.onMessage.addListener((msg, sender, reply) => {
-  // The page's "Job Buddy" button: Chrome opens the panel only straight from the click, so before any await.
-  if (msg.type === "open-panel" && sender.tab) { chrome.sidePanel.open({ tabId: sender.tab.id }).catch(() => {}); return false; }
   (async () => {
     if (msg.type === "config") return config();
     if (msg.type === "frame" && sender.tab) return rememberFrame(sender.tab.id, msg.frame || "frame", msg.fields || {});
@@ -171,6 +169,5 @@ chrome.runtime.onMessage.addListener((msg, sender, reply) => {
 chrome.tabs.onRemoved.addListener((tabId) => chrome.storage.session.remove([`f:${tabId}`, `j:${tabId}`]));
 // The page itself moved on (another screen, signed out): no job is open until a form says so again.
 chrome.tabs.onUpdated.addListener((tabId, info) => { if (info.url) chrome.storage.session.remove(`j:${tabId}`); });
-chrome.sidePanel.setPanelBehavior({ openPanelOnActionClick: true }).catch(() => {});
 chrome.alarms.create("flush", { periodInMinutes: 1 });
 chrome.alarms.onAlarm.addListener((a) => { if (a.name === "flush") flushQueue(); });

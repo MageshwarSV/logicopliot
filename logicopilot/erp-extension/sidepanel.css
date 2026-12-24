@@ -4,11 +4,13 @@
 *{box-sizing:border-box}
 [hidden]{display:none!important}
 body{margin:0;font:13px/1.45 Inter,system-ui,-apple-system,"Segoe UI",sans-serif;color:var(--ink);background:#f8fafc;min-height:100vh;display:flex;flex-direction:column}
+body.small{width:340px;min-height:0}
 header{display:flex;align-items:center;gap:10px;background:var(--ink);color:#fff;padding:10px 14px;position:sticky;top:0;z-index:1}
 header img{height:28px;width:28px;background:#fff;border-radius:7px;padding:2px}
 header div{flex:1;min-width:0} header b{display:block;font-size:14px}
 header span{display:block;font-size:12px;opacity:.75;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 main{flex:1;padding:12px;display:flex;flex-direction:column;gap:10px}
+#close{text-decoration:none;font-size:15px}
 #job{display:flex;flex-direction:column;gap:10px}
 footer{padding:8px 14px 12px;color:var(--sub);font-size:12px}
 h1{font-size:16px;margin:0 0 6px} h2{font-size:13px;margin:0;display:flex;align-items:center;gap:6px}

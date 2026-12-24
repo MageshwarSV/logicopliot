@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "Cargora AI",
-  "version": "1.3.0",
+  "version": "1.3.1",
   "description": "Cargora AI Job Buddy beside Live IMPEX: job details, values to check, documents. Learns when you save. Never saves by itself.",
   "icons": {
     "128": "icons/icon128.png"
@@ -10,7 +10,8 @@
     "default_title": "Cargora AI",
     "default_icon": {
       "128": "icons/icon128.png"
-    }
+    },
+    "default_popup": "sidepanel.html"
   },
   "background": {
     "service_worker": "background.js",
@@ -19,8 +20,7 @@
   "permissions": [
     "storage",
     "alarms",
-    "scripting",
-    "sidePanel"
+    "scripting"
   ],
   "host_permissions": [
     "https://*.liveimpex.pro/*",
@@ -39,8 +39,14 @@
       "run_at": "document_idle"
     }
   ],
-  "minimum_chrome_version": "116",
-  "side_panel": {
-    "default_path": "sidepanel.html"
-  }
+  "web_accessible_resources": [
+    {
+      "resources": [
+        "sidepanel.html"
+      ],
+      "matches": [
+        "https://*.liveimpex.pro/*"
+      ]
+    }
+  ]
 }

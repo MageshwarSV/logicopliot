@@ -1,11 +1,13 @@
-// Cargora AI Job Buddy - the side panel. Shows the job open in the ERP tab in front of it and follows it
-// when another job or another tab is opened. Read only: it changes nothing in Cargora or the ERP.
+// Cargora AI Job Buddy - the panel inside the Live IMPEX page (content.js puts it there). Shows the job
+// open on that page and follows it when another job is opened. The same page opens small from Chrome's
+// toolbar, only to sign in. Read only: it changes nothing in Cargora or the ERP.
 import { opensInTab, when } from "./lib/core.js";
 
 const $ = (id) => document.getElementById(id);
 const send = async (msg) => {
   try { return await chrome.runtime.sendMessage(msg); } catch (e) { return { ok: false, error: String(e.message || e) }; }
 };
+const inPage = window.top !== window;
 let tabId = null, jobNo = "", site = "", turn = 0;
 
 // Every value is put in as text, never as HTML: names and file names come from customers' documents.
@@ -112,7 +114,8 @@ async function refresh(force) {
   if (!signedIn) { jobNo = ""; $("job").replaceChildren(); return; }
   if (!s.cfg.enabled) { jobNo = ""; empty("Not ready", s.cfg.error || "Cargora AI is not switched on for your company."); return; }
 
-  const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
+  if (!inPage) { empty("Signed in", "Reload the Live IMPEX page once, open a job there and press Job Buddy."); return; }
+  const tab = await chrome.tabs.getCurrent();
   const id = tab ? tab.id : null;
   const key = `j:${id}`;
   const no = (await chrome.storage.session.get(key))[key] || "";
@@ -121,7 +124,7 @@ async function refresh(force) {
   tabId = id;
   jobNo = no;
   fail("");
-  if (!no) { empty("No job open", "Open a job in Live IMPEX and it shows here by itself. Signed in just now? Reload the Live IMPEX page once."); return; }
+  if (!no) { empty("No job open", "Open a job in Live IMPEX and it shows here by itself."); return; }
   empty(no, "Loading…");
   const r = await send({ type: "job", jobNo: no });
   if (mine !== turn) return;
@@ -147,5 +150,10 @@ $("signin").addEventListener("submit", async (e) => {
 $("logout").addEventListener("click", async () => { await send({ type: "logout" }); await refresh(true); });
 chrome.storage.session.onChanged.addListener((c) => { if (Object.keys(c).some((k) => k.startsWith("j:"))) refresh(); });
 chrome.storage.local.onChanged.addListener((c) => { if (c.token || c.count) refresh(); });
-chrome.tabs.onActivated.addListener(() => refresh());
+$("close").hidden = !inPage;
+$("close").addEventListener("click", async () => {
+  const tab = await chrome.tabs.getCurrent();
+  if (tab) chrome.tabs.sendMessage(tab.id, { type: "close-panel" }, { frameId: 0 }).catch(() => {});
+});
+if (!inPage) document.body.classList.add("small");
 refresh(true);
