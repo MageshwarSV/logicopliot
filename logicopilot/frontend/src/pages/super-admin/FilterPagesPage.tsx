@@ -102,7 +102,7 @@ export function FilterPagesPage() {
 
   return (
     <AppShell
-      title="Page Filter"
+      title="Filter Pages"
       subtitle="Upload a page (e.g. a recurring cover sheet or letterhead page). Any email-pulled document containing a near-identical page has it filtered out automatically — matched by content comparison only, never AI."
       actions={<Button size="sm" onClick={() => setModalOpen(true)}>+ Add Filter Page</Button>}
     >

@@ -177,7 +177,9 @@ export function WorkersPanel({ settings, onChange }: { settings: SystemSettings;
 
   const erpAuto = !!settings.erp_script_workers_auto;
   const liveExtract = queues?.servers.length ? queues.servers.reduce((sum, s) => sum + s.extract_workers, 0) : null;
-  const mailState = settings.email_poll_minutes <= 0 ? "off" : settings.email_pull_paused ? "paused" : "active";
+  // Any server that polls mail counts, not only the web server this page is served from.
+  const mailRuns = settings.email_poll_minutes > 0 || !!queues?.servers.some((s) => s.mail_polling && s.seen_seconds_ago <= 90);
+  const mailState = !mailRuns ? "off" : settings.email_pull_paused ? "paused" : "active";
 
   return (
     <div className="space-y-6 p-5">

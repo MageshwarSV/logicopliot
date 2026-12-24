@@ -905,8 +905,8 @@ function UserMenu({
 
 // ---------------------------------------------------------------------------
 // Super Admin menu (2026-11-28): one row per group with its icon, opening to its pages on a
-// guide line - the group holding the current page opens by itself, the others remember
-// whether they were left open. A group with a single page (Jobs) is a plain link.
+// guide line - only the group holding the current page is open (2026-12-25); another one opened
+// by hand closes again on the next page, and the current page is scrolled into view. A group with a single page (Jobs) is a plain link.
 // ---------------------------------------------------------------------------
 const SA_GROUP_ICON: Record<string, (props: SVGProps<SVGSVGElement>) => ReactNode> = {
   "Customers": BuildingIcon,
@@ -1010,22 +1010,15 @@ function TenantAdminNav({ pathname, dark = false, groups }: { pathname: string; 
   );
 }
 
-const SA_OPEN_KEY = "cargora.sa-nav-open";
-
 function SuperAdminNav({ pathname, dark = false }: { pathname: string; dark?: boolean }) {
   const inGroup = (g: string) => superAdminFeatures.some((f) => f.group === g && pathname.startsWith(f.path));
-  const [open, setOpen] = useState<Record<string, boolean>>(() => {
-    try {
-      return JSON.parse(window.localStorage.getItem(SA_OPEN_KEY) || "{}") as Record<string, boolean>;
-    } catch {
-      return {};
-    }
-  });
-  const toggle = (g: string) => setOpen((o) => {
-    const next = { ...o, [g]: !(o[g] ?? inGroup(g)) };
-    try { window.localStorage.setItem(SA_OPEN_KEY, JSON.stringify(next)); } catch { /* private window */ }
-    return next;
-  });
+  const [open, setOpen] = useState<Record<string, boolean>>({});
+  const toggle = (g: string) => setOpen((o) => ({ ...o, [g]: !(o[g] ?? inGroup(g)) }));
+  const activeRef = useRef<HTMLAnchorElement>(null);
+  useEffect(() => {
+    setOpen({});
+    activeRef.current?.scrollIntoView({ block: "nearest" });
+  }, [pathname]);
   const rowBase = "group flex w-full items-center gap-3 rounded-xl px-3 py-2.5 text-sm font-semibold transition";
   return (
     <div className="mt-3 space-y-1">
@@ -1063,7 +1056,7 @@ function SuperAdminNav({ pathname, dark = false }: { pathname: string; dark?: bo
                   const active = pathname === f.path || (f.path !== "/jobs" && pathname.startsWith(f.path + "/"));
                   const step = /^Step (\d+) - (.+)$/.exec(f.navLabel);
                   return (
-                    <Link key={f.path} to={f.path}
+                    <Link key={f.path} to={f.path} ref={active ? activeRef : undefined}
                       className={`flex items-center gap-2 rounded-lg px-3 py-1.5 text-sm transition ${dark
                         ? (active ? "bg-white/20 font-semibold text-white shadow-sm" : "text-white/80 hover:bg-white/10 hover:text-white")
                         : (active ? "bg-brand-600 font-semibold text-white shadow-sm dark:bg-brand-500"

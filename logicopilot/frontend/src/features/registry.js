@@ -50,7 +50,7 @@ export const superAdminFeatures = [
 
   { path: "/super-admin/email-puller", navLabel: "Email Puller", group: "ERP & Integrations", order: 6 },
   // Mail intake (Dec 2026): the customer's own mailbox read for pre-alerts, copied into Cargora by rules.
-  { path: "/super-admin/mail-intake", navLabel: "Mail intake", group: "ERP & Integrations", order: 6.5 },
+  { path: "/super-admin/mail-intake", navLabel: "Mail Intake & Forwarding", group: "ERP & Integrations", order: 6.5 },
   // OOC Copy Automation (Dec 2026): ICEGATE copy mails (OOC / first copy / e-Gatepass / LEO) from the
   // customer's ICEGATE mailbox. First step read-only; the automation is built on this page.
   { path: "/super-admin/ooc-copies", navLabel: "OOC Copy Forwarding", group: "ERP & Integrations", order: 6.6 },
@@ -66,14 +66,10 @@ export const superAdminFeatures = [
 
   // OpenAI's real daily cost next to the pages it paid for - collected nightly (app/core/api_cost.py).
   { path: "/super-admin/api-cost", navLabel: "API Cost & Usage", group: "Platform Settings", order: 13.45 },
-  // Platform Settings (2026-11-29): its own menu - the platform's users, then each settings tab
-  // (kill switches, workers, AI, keys, pricing, reference data) as its own item. Super Admin only.
+  // Platform Settings (2026-11-29): the platform's users, then one Settings item (2026-12-25) - the page's
+  // own tabs open Controls, Workers, AI, Keys and Reference data, each at /super-admin/settings/<tab>.
   { path: "/super-admin/platform-team", navLabel: "Platform Users", group: "Platform Settings", order: 13 },
-  { path: "/super-admin/settings/controls", navLabel: "Controls", group: "Platform Settings", order: 13.1 },
-  { path: "/super-admin/settings/workers", navLabel: "Workers", group: "Platform Settings", order: 13.2 },
-  { path: "/super-admin/settings/ai", navLabel: "AI & Extraction", group: "Platform Settings", order: 13.3 },
-  { path: "/super-admin/settings/keys", navLabel: "OpenAI Keys", group: "Platform Settings", order: 13.4 },
-  { path: "/super-admin/settings/reference", navLabel: "Reference Data", group: "Platform Settings", order: 13.6 },
+  { path: "/super-admin/settings", navLabel: "Settings", group: "Platform Settings", order: 13.1 },
   // The approved UI building blocks, live (docs/knowledge/design/design-system.md).
   { path: "/super-admin/design-system", navLabel: "Brand & Appearance", group: "Platform Settings", order: 13.9 },
 ].sort((a, b) => a.order - b.order);

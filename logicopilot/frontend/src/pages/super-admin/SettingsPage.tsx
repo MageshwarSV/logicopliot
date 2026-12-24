@@ -520,13 +520,16 @@ export function SettingsPage() {
 
         {tab === "controls" && (<>
         {settings && (() => {
-          const emailOff = settings.email_poll_minutes <= 0;
+          // Mail is read by the worker server, so the servers' heartbeats say whether it runs - this
+          // server's own setting is 0 on the web server. Unknown (no heartbeat) falls back to it.
+          const pollers = queues.status?.servers.filter((s) => s.mail_polling && s.seen_seconds_ago <= 90) ?? [];
+          const emailOff = pollers.length === 0 && settings.email_poll_minutes <= 0;
           const cards = [
             { key: "email", title: "Email Work", Icon: MailIcon, paused: settings.email_pull_paused, off: emailOff,
               text: emailOff
-                ? "Off on this server — automatic polling is not turned on here (a deploy setting, not this button)."
-                : settings.email_pull_paused ? "Paused — no mailbox is being checked." : "Running — mailboxes are checked on schedule.",
-              extra: <> Mailboxes: <Link to="/super-admin/email-puller" className="underline">Email Puller</Link> · <Link to="/super-admin/mail-intake" className="underline">Mail intake</Link>.</>,
+                ? "Off - no server is checking the mailboxes on schedule (a server setting, not this button)."
+                : settings.email_pull_paused ? "Paused — no mailbox is being checked." : `Running - mailboxes are checked on schedule${pollers.length ? ` by ${pollers.map((s) => s.host).join(", ")}` : ""}.`,
+              extra: <> Mailboxes: <Link to="/super-admin/email-puller" className="underline">Email Puller</Link> · <Link to="/super-admin/mail-intake" className="underline">Mail Intake &amp; Forwarding</Link>.</>,
               workers: settings.email_poll_workers, busy: busyEmail, toggle: toggleEmailPull },
             { key: "extract", title: "Extraction", Icon: DocumentIcon, paused: settings.extraction_paused, off: false,
               text: settings.extraction_paused ? "Paused — Extract and Smart Upload are refused." : "Running — documents are read as normal.",
