@@ -131,12 +131,24 @@ async function onSave(tabId, page, clickedFrame, clickedFields) {
   return { ok: true, sent, count: n, jobNo: payload.erp_job_no };
 }
 
+// Make a job's pop-up window wider for the panel (by < 0: back again). Returns how much it grew.
+async function widen(tab, { by, left = 0, max = 0 }) {
+  const w = await chrome.windows.get(tab.windowId);
+  if (w.type !== "popup" || w.state !== "normal" || !by) return 0;
+  const width = by > 0 ? Math.max(w.width, Math.min(w.width + by, max)) : w.width + by;
+  const over = by > 0 ? Math.max(0, w.left + width - (left + max)) : 0;      // past the screen's right edge
+  if (width !== w.width) await chrome.windows.update(w.id, { width, left: w.left - over });
+  return width - w.width;
+}
+
 chrome.runtime.onMessage.addListener((msg, sender, reply) => {
   (async () => {
     if (msg.type === "config") return config();
     if (msg.type === "frame" && sender.tab) return rememberFrame(sender.tab.id, msg.frame || "frame", msg.fields || {});
     if (msg.type === "save" && sender.tab) return onSave(sender.tab.id, msg.page || "", msg.frame, msg.fields);
+    if (msg.type === "widen" && sender.tab) return widen(sender.tab, msg);
     if (msg.type === "job") return { ok: true, job: await api("GET", `/ext/job?erp_job_no=${encodeURIComponent(msg.jobNo || "")}`) };
+    if (msg.type === "open-link") return api("POST", "/ext/open-link", { erp_job_no: msg.jobNo || "" });
     if (msg.type === "job-file") return jobFile(msg.jobNo || "", msg.key || "");
     if (msg.type === "approval-preview") return api("GET", `/ext/approval/preview?erp_job_no=${encodeURIComponent(msg.jobNo || "")}`);
     if (msg.type === "approval-send") {

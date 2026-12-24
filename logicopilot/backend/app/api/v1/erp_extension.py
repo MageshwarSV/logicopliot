@@ -8,6 +8,7 @@ user session):
   POST /ext/logout     this device's token stops working
   GET  /ext/job        side panel (Cargora AI Job Buddy): the Cargora job open in the ERP - app/core/erp_panel.py
   GET  /ext/job/file   one file of that job
+  POST /ext/open-link  "Open in Cargora": a one-time link that opens that job without a second login
   GET  /ext/approval/preview   the job open in the ERP: client, To / CC, subject for the checklist mail
   POST /ext/approval/send      Send for approval: the checklist PDF (base64) to the client - app/core/checklist_approval.py
 
@@ -147,6 +148,28 @@ def ext_job_file(erp_job_no: str = "", key: str = "", d: ExtDevice = Depends(_de
     from app.core import erp_panel
 
     return erp_panel.file(db, d.tenant_id, _ext_user(db, d), ex.find_job_no(erp_job_no, {}, []), key)
+
+
+class OpenLinkIn(BaseModel):
+    erp_job_no: str = Field(min_length=3, max_length=100)
+
+
+@router.post("/open-link")
+def ext_open_link(body: OpenLinkIn, d: ExtDevice = Depends(_device), db: Session = Depends(get_db)) -> dict:
+    """"Open in Cargora": a path that opens this job on the website without asking for the login again.
+    Works once, within a minute, and only for a job this person may see (GET /auth/open-job)."""
+    from app.core import erp_panel
+    from app.core.security import create_open_job_token, hash_token
+    from app.models.refresh_token import RefreshToken
+
+    user = _ext_user(db, d)
+    job, _why = erp_panel.job_for_ext(db, d.tenant_id, user, ex.find_job_no(body.erp_job_no, {}, []))
+    if job is None:
+        raise HTTPException(status_code=404, detail="This job is not in your Cargora job list.")
+    raw, jti, expires_at = create_open_job_token(user_id=user.id, job_id=job.id)
+    db.add(RefreshToken(user_id=user.id, jti=jti, token_hash=hash_token(raw), expires_at=expires_at))
+    db.commit()
+    return {"path": f"/api/v1/auth/open-job?t={raw}"}
 
 
 @router.get("/approval/preview")

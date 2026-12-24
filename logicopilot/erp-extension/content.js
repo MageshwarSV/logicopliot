@@ -1,7 +1,7 @@
 // Cargora AI - content script (every frame of the Live IMPEX site only).
 // Keeps this frame's latest job-form values ready (Live IMPEX reloads its frames right after Save),
 // and on a click on the ERP's own Save button tells the background at once. Never clicks Save and
-// never types into the ERP: it only adds a small badge, the "Job Buddy" button with its panel on the right,
+// never types into the ERP: it only adds the "Job Buddy" button with its panel on the right,
 // and the "Checklist for approval" button with its box.
 (async () => {
   const cfg = await chrome.runtime.sendMessage({ type: "config" }).catch(() => null);
@@ -69,14 +69,6 @@
   }, true);
 
   if (window.top === window) {
-    const badge = document.createElement("div");
-    badge.textContent = "● Cargora learning";
-    badge.title = "Cargora reads the job form when you press Save - nothing else.";
-    Object.assign(badge.style, { position: "fixed", right: "10px", bottom: "10px", zIndex: 2147483647, pointerEvents: "none",
-      background: "#3730a3", color: "#fff", font: "600 11px/1 system-ui, sans-serif", padding: "6px 9px", borderRadius: "999px",
-      opacity: "0.85", boxShadow: "0 2px 6px rgba(0,0,0,.2)" });
-    document.documentElement.appendChild(badge);
-
     // Checklist for approval (X2): the job open in the ERP -> a "Checklist for approval" button. The panel
     // shows the client, To (the saved contact, or typed - then remembered for this client), CC and the
     // subject; the operator drops in the checklist PDF Live IMPEX printed and presses Send. Cargora sends it
@@ -95,9 +87,13 @@
     const buddy = document.createElement("button");
     buddy.type = "button";
     buddy.id = "cargora-buddy-btn";
-    buddy.textContent = "Job Buddy";
-    buddy.title = "Open Cargora AI Job Buddy for this job";
-    css(buddy, { position: "fixed", right: "10px", bottom: "78px", zIndex: 2147483646, display: "none", cursor: "pointer",
+    buddy.title = "Open Cargora AI Job Buddy";
+    const logo = document.createElement("img");
+    logo.src = chrome.runtime.getURL("icons/icon128.png");
+    logo.alt = "";
+    css(logo, { width: "18px", height: "18px", borderRadius: "5px", background: "#fff", verticalAlign: "middle", marginRight: "7px" });
+    buddy.append(logo, "Cargora Job Buddy");
+    css(buddy, { position: "fixed", right: "10px", bottom: "110px", zIndex: 2147483646, display: "block", cursor: "pointer",
       background: "#09153a", color: "#fff", border: "0", borderRadius: "999px", padding: "8px 14px",
       font: "700 12px/1 system-ui, sans-serif", boxShadow: "0 4px 12px rgba(9,21,58,.3)" });
     document.documentElement.appendChild(buddy);
@@ -106,8 +102,34 @@
     // does not exist in a pop-up window - and Live IMPEX always runs in one. Open or closed is remembered.
     const PANEL = 360;
     let panel = null;
-    const keepRoom = (on) => {                      // the ERP page makes room instead of being covered
+    let grown = 0, spacer = null;
+    // How far the ERP's own content reaches under the panel (its job form has a fixed width).
+    const hidden = () => {
+      let right = 0;
+      for (const n of document.body.querySelectorAll("table, input, button, select, div")) {
+        const b = n.getBoundingClientRect();
+        if (b.width > 0 && b.height > 0 && b.right > right && b.right < window.innerWidth + 600) right = b.right;
+      }
+      return Math.ceil(right + window.scrollX - (window.innerWidth - PANEL));
+    };
+    // The ERP page makes room for the panel instead of being covered. A job window too narrow for both is
+    // made wider, as far as the screen allows; what still does not fit can be reached by scrolling sideways.
+    const keepRoom = async (on) => {
       document.body.style.marginRight = on ? `${PANEL}px` : "";
+      spacer?.remove(); spacer = null;
+      if (on && openJob && hidden() > 0) {
+        grown = (await chrome.runtime.sendMessage({ type: "widen", by: hidden(), left: screen.availLeft || 0, max: screen.availWidth }).catch(() => 0)) || 0;
+        await new Promise((ok) => setTimeout(ok, 300));
+        const over = hidden();
+        if (panel && over > 0) {
+          spacer = document.createElement("div");
+          css(spacer, { position: "absolute", top: "0", height: "1px", width: "1px", left: `${window.innerWidth + over - 1}px`, visibility: "hidden" });
+          document.body.appendChild(spacer);
+        }
+      } else if (!on && grown) {
+        chrome.runtime.sendMessage({ type: "widen", by: -grown }).catch(() => {});
+        grown = 0;
+      }
       window.dispatchEvent(new Event("resize"));
     };
     const openPanel = () => {
@@ -123,14 +145,16 @@
       dock();
     };
     const closePanel = () => { panel?.remove(); panel = null; keepRoom(false); dock(); };
-    const dock = () => { for (const b of [badge, launcher, buddy]) b.style.right = panel ? `${PANEL + 10}px` : "10px"; showLauncher(); };
+    const dock = () => { for (const b of [launcher, buddy]) b.style.right = panel ? `${PANEL + 10}px` : "10px"; showLauncher(); };
     buddy.onclick = () => { openPanel(); chrome.storage.local.set({ panelOpen: true }).catch(() => {}); };
     chrome.runtime.onMessage.addListener((msg) => {
       if (msg.type === "close-panel") { closePanel(); chrome.storage.local.set({ panelOpen: false }).catch(() => {}); }
     });
     const showLauncher = () => {
-      buddy.style.display = openJob && !panel ? "block" : "none";
-      if (!openJob || document.getElementById("cargora-approval")) { launcher.style.display = "none"; return; }
+      buddy.style.display = panel ? "none" : "block";
+      buddy.style.bottom = openJob ? "78px" : "110px";      // above the ERP's Close button / its chat helper
+      // (an open panel has its own Checklist button)
+      if (!openJob || panel || document.getElementById("cargora-approval")) { launcher.style.display = "none"; return; }
       launcher.textContent = sentJobs.has(openJob) ? `✓ Checklist sent · ${openJob}` : `✉ Checklist for approval · ${openJob}`;
       launcher.style.background = sentJobs.has(openJob) ? C.green : C.blue;
       launcher.style.display = "block";
