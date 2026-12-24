@@ -5,17 +5,19 @@ import { Button } from "../../components/ui/Button";
 import { Modal } from "../../components/ui/Modal";
 import { Input, Select } from "../../components/ui/Input";
 import { Alert } from "../../components/ui/Alert";
+import { Pill, type Tone } from "../../components/ui/StatusBadge";
+import { RowMenu } from "../../components/ui/RowMenu";
 import * as api from "../../api/erpBranchSessions";
 import type { BranchLogin } from "../../api/erpBranchSessions";
 import type { ErpScript } from "../../types/erpScript";
 import { formatTime } from "../../utils/dateTime";
 
-const STATUS_STYLE: Record<string, { label: string; cls: string }> = {
-  live: { label: "Live", cls: "bg-emerald-50 text-emerald-700 dark:bg-emerald-500/10 dark:text-emerald-300" },
-  logging_in: { label: "Logging in…", cls: "bg-cyan-50 text-cyan-700 dark:bg-cyan-500/10 dark:text-cyan-300" },
-  starting: { label: "Starting…", cls: "bg-cyan-50 text-cyan-700 dark:bg-cyan-500/10 dark:text-cyan-300" },
-  error: { label: "Can't log in", cls: "bg-rose-50 text-rose-700 dark:bg-rose-500/10 dark:text-rose-300" },
-  off: { label: "Off", cls: "bg-slate-100 text-slate-500 dark:bg-slate-800 dark:text-slate-300" },
+const STATUS_STYLE: Record<string, { label: string; tone: Tone }> = {
+  live: { label: "Live", tone: "emerald" },
+  logging_in: { label: "Logging in…", tone: "brand" },
+  starting: { label: "Starting…", tone: "brand" },
+  error: { label: "Can't log in", tone: "rose" },
+  off: { label: "Off", tone: "slate" },
 };
 
 function ago(iso: string | null): string {
@@ -27,7 +29,12 @@ function ago(iso: string | null): string {
 }
 
 /** Always-on ERP logins, one per branch. Jobs of a branch-routed script run on these. */
-export function BranchLoginsCard({ tenantId, scripts }: { tenantId: string; scripts: ErpScript[] }) {
+export function BranchLoginsCard({ tenantId, scripts, onRows }: {
+  tenantId: string;
+  scripts: ErpScript[];
+  /** Told each time the list is read, so the page can show the state on its tab. */
+  onRows?: (rows: BranchLogin[]) => void;
+}) {
   const [rows, setRows] = useState<BranchLogin[]>([]);
   const [error, setError] = useState<string | null>(null);
   const [open, setOpen] = useState(false);
@@ -64,6 +71,8 @@ export function BranchLoginsCard({ tenantId, scripts }: { tenantId: string; scri
     const t = window.setInterval(load, 10000); // status changes as the keepers log in / check
     return () => window.clearInterval(t);
   }, [load]);
+
+  useEffect(() => { onRows?.(rows); }, [rows, onRows]);
 
   function openNew() {
     setEditId(null);
@@ -188,10 +197,10 @@ export function BranchLoginsCard({ tenantId, scripts }: { tenantId: string; scri
   }
 
   return (
-    <Card className="mt-8">
-      <div className="flex items-start justify-between gap-4 border-b border-slate-200 px-5 py-4 dark:border-slate-800">
+    <Card>
+      <div className="flex items-start justify-between gap-4 border-b border-slate-200 px-5 py-4">
         <div>
-          <h2 className="font-semibold text-slate-900 dark:text-slate-50">Branch logins</h2>
+          <h2 className="font-semibold text-ink">Branch logins</h2>
           <p className="mt-0.5 max-w-3xl text-xs text-slate-500">
             One ERP user per branch, kept logged in all the time and checked every 5 minutes. A script
             with a <b>branch field</b> runs each job on its branch's login, from after the checkpoint,
@@ -199,56 +208,56 @@ export function BranchLoginsCard({ tenantId, scripts }: { tenantId: string; scri
             user</b> — and nobody else may log in as it, or the live session drops.
           </p>
         </div>
-        <Button size="sm" onClick={openNew} disabled={loginScripts.length === 0}>+ Add branch login</Button>
+        <Button size="sm" className="shrink-0" onClick={openNew} disabled={loginScripts.length === 0}>+ Add branch login</Button>
       </div>
       {error && <div className="px-5 pt-4"><Alert>{error}</Alert></div>}
       {loginScripts.length === 0 && (
-        <p className="px-5 pt-4 text-xs text-amber-700 dark:text-amber-300">
+        <p className="px-5 pt-4 text-xs text-amber-700">
           Mark the checkpoint (the step where login ends) on a script first — that script's steps up to
           the checkpoint are how a branch logs in.
         </p>
       )}
-      <div className="divide-y divide-slate-100 dark:divide-slate-800">
-        {rows.length === 0 && <p className="px-5 py-4 text-sm text-slate-400">No branch logins yet.</p>}
+      <div className="divide-y divide-slate-100">
+        {rows.length === 0 && <p className="px-5 py-4 text-sm text-slate-500">No branch logins yet.</p>}
         {rows.map((r) => {
           // Turned off wins over whatever the keeper last wrote - it may not have stopped yet.
           const st = r.enabled ? (STATUS_STYLE[r.status] ?? STATUS_STYLE.off) : STATUS_STYLE.off;
           return (
-            <div key={r.id} className="flex flex-wrap items-center justify-between gap-3 px-5 py-3">
+            <div key={r.id} className="flex items-center justify-between gap-4 px-5 py-3.5 transition-colors hover:bg-slate-50">
               <div className="min-w-0">
                 <div className="flex flex-wrap items-center gap-2">
-                  <span className="text-sm font-medium text-slate-900 dark:text-slate-100">{r.branch}</span>
-                  <span className={`rounded-full px-2 py-0.5 text-xs font-medium ${st.cls}`}>{st.label}</span>
+                  <span className="text-sm font-medium text-ink">{r.branch}</span>
+                  <Pill tone={st.tone}>{st.label}</Pill>
                   <span className="text-xs text-slate-500">up to {r.max_tabs} job{r.max_tabs === 1 ? "" : "s"} at once</span>
                 </div>
-                <p className="text-xs text-slate-400">
+                <p className="mt-0.5 text-xs text-slate-500">
                   User: {r.username || "the login script's own"} · Logs in with: {scriptName.get(r.login_script_id) ?? "—"} ·
                   Used by: {r.script_ids?.length ? r.script_ids.map((id) => scriptName.get(id) ?? "?").join(", ") : "all scripts"} ·
                   Last check: {ago(r.last_check_at)}
                   {r.enabled && r.live_since && r.status === "live" ? ` · live since ${ago(r.live_since)}` : ""}
                 </p>
-                {r.status_note && r.enabled && <p className="text-xs text-rose-600 dark:text-rose-400">{r.status_note}</p>}
-                {checked[r.id] && r.enabled && <p className="text-xs text-emerald-700 dark:text-emerald-400">{checked[r.id]}</p>}
+                {r.status_note && r.enabled && <p className="text-xs text-rose-600">{r.status_note}</p>}
+                {checked[r.id] && r.enabled && <p className="text-xs text-emerald-700">{checked[r.id]}</p>}
               </div>
-              <div className="flex shrink-0 gap-1">
+              <div className="flex shrink-0 items-center gap-1">
                 <Button size="sm" variant="secondary" onClick={() => checkNow(r)} disabled={!r.enabled || r.id in checking}>
                   {r.id in checking ? "Checking…" : "Check now"}
                 </Button>
-                <Button size="sm" variant="secondary" onClick={() => openEdit(r)}>Edit</Button>
                 <Button size="sm" variant="secondary" onClick={() => act(() => api.updateBranchLogin(r.id, { enabled: !r.enabled }))}>
                   {r.enabled ? "Turn off" : "Turn on"}
                 </Button>
-                <Button
-                  size="sm"
-                  variant="danger"
-                  onClick={() => {
-                    if (window.confirm(`Delete the ${r.branch} branch login? Its jobs will fail until a login for ${r.branch} is added again.`)) {
-                      act(() => api.deleteBranchLogin(r.id));
-                    }
-                  }}
-                >
-                  Delete
-                </Button>
+                <RowMenu label={`More actions for ${r.branch}`} items={[
+                  { label: "Edit", onSelect: () => openEdit(r) },
+                  {
+                    label: "Delete",
+                    danger: true,
+                    onSelect: () => {
+                      if (window.confirm(`Delete the ${r.branch} branch login? Its jobs will fail until a login for ${r.branch} is added again.`)) {
+                        act(() => api.deleteBranchLogin(r.id));
+                      }
+                    },
+                  },
+                ]} />
               </div>
             </div>
           );

@@ -5,6 +5,8 @@ export interface TabItem {
   label: string;
   icon?: ReactNode;
   count?: number;
+  /** A small status label after the name, e.g. <Pill tone="amber">2 off</Pill>. */
+  badge?: ReactNode;
 }
 
 /** Pill tabs (design system): All / Air Import / ... The active tab is filled with the primary
@@ -29,6 +31,7 @@ export function Tabs({ items, value, onChange, className = "" }: {
             {t.count != null && (
               <span className={`rounded-full px-1.5 text-xs font-semibold ${on ? "bg-white/20 text-white" : "bg-slate-100 text-slate-600"}`}>{t.count}</span>
             )}
+            {t.badge}
           </button>
         );
       })}
