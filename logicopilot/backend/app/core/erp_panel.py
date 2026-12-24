@@ -1,0 +1,164 @@
+"""Cargora AI Job Buddy, step 1 (24 Dec 2026): what the extension's side panel shows for the job open in the ERP.
+
+Read only: nothing here changes a job or the ERP. The panel knows one thing, the ERP job number on the
+screen; job_for_ext() finds the Cargora job behind it and applies the SAME access rule as the website
+(jobs._load_job), so a person sees in the panel exactly the jobs they may open in Cargora.
+
+  view   the job (number, customer, Shipment Type, branch, invoices, BL / AWB), when it went into the
+         ERP, the values to check (the Auto ERP checklist, app/core/auto_erp_items.py) and the files.
+  file   one of those files, by the key the view gave. Served by the website's own file endpoints.
+
+A job that never reached the ERP has no ERP job number, so it cannot show here (designed later).
+"""
+from __future__ import annotations
+
+from collections import Counter
+from pathlib import Path
+
+from fastapi import HTTPException
+from sqlalchemy.orm import Session
+
+# The same two that count as open on the job screen (AutoErpChecklist.tsx); the rest are for information.
+TO_CHECK = ("confirm", "default")
+
+
+def job_for_ext(db: Session, tenant_id: str, user, erp_job_no: str):
+    """(job, reason): the job this person may see, else None with "not_linked" or "no_access"."""
+    from app.api.v1.jobs import _load_job
+    from app.core.deps import TenantScope
+    from app.core.erp_extension import cargora_job_for
+
+    job = cargora_job_for(db, tenant_id, erp_job_no)
+    if job is None:
+        return None, "not_linked"
+    try:
+        return _load_job(db, job.id, TenantScope(tenant_id=tenant_id, is_super_admin=False), user), ""
+    except HTTPException:
+        return None, "no_access"
+
+
+def _invoices(values: list[tuple[str, str]]) -> list[str]:
+    """Every different invoice number read, from the first invoice-number field of the job."""
+    label, out = "", []
+    for name, raw in values:
+        low, v = (name or "").lower(), (raw or "").strip()
+        if not v or "invoice" not in low or not ("no" in low.split() or "no." in low or "number" in low):
+            continue
+        label = label or name
+        if name == label and v not in out:
+            out.append(v)
+    return out
+
+
+def _names(db: Session, group_id: str, labels: set[str]) -> dict[str, str]:
+    """Field name -> what the template calls it on screen (display_label), where it has one."""
+    from app.models.custom_field import CustomField
+    from app.models.field_mark import FieldMark
+    from app.models.template_document import TemplateDocument
+
+    if not labels:
+        return {}
+    marks = (db.query(FieldMark.label_name, FieldMark.display_label)
+             .join(TemplateDocument, TemplateDocument.id == FieldMark.document_id)
+             .filter(TemplateDocument.group_id == group_id, FieldMark.label_name.in_(labels)).all())
+    fields = db.query(CustomField.label_name, CustomField.display_label).filter(
+        CustomField.group_id == group_id, CustomField.label_name.in_(labels)).all()
+    return {name: shown.strip() for name, shown in [*marks, *fields] if (shown or "").strip()}
+
+
+def _checks(db: Session, job) -> tuple[list[dict], list[dict]]:
+    """(to check, filled by Cargora). A value a person corrected or confirmed is done and left out."""
+    from app.core.auto_erp_items import current_items
+
+    todo, filled = [], []
+    items = current_items(db, job)
+    names = _names(db, job.group_id, {it.get("label") or "" for it in items})
+    for it in items:
+        if it["checked"] or it["status"] == "matched":
+            continue
+        row = {"label": names.get(it.get("label") or "", it.get("label") or ""), "value": it.get("current") or "", "why": it.get("how") or "",
+               "where": it.get("where") or ""}
+        (todo if it["status"] in TO_CHECK else filled).append(row)
+    return todo, filled
+
+
+def _files(db: Session, job) -> list[dict]:
+    """[{key, name, title, group}]: the job's documents, the mail's own attachments, files from the ERP."""
+    from app.core.job_email import read_email_meta
+    from app.models.job import JobDocument
+    from app.models.supporting_document import SupportingDocument
+    from app.models.template_document import TemplateDocument
+
+    out: list[dict] = []
+    seen: set[str] = set()
+    rows = (db.query(JobDocument, TemplateDocument.name)
+            .join(TemplateDocument, TemplateDocument.id == JobDocument.template_document_id)
+            .filter(JobDocument.job_id == job.id, JobDocument.file_path.isnot(None))
+            .order_by(TemplateDocument.order_index, JobDocument.file_index).all())
+    for d, title in rows:
+        if d.file_path in seen:                       # one Excel file fills several documents (a sheet each)
+            continue
+        seen.add(d.file_path)
+        out.append({"key": f"doc:{d.id}", "title": title, "name": d.original_name or Path(d.file_path).name,
+                    "group": "documents"})
+    same = Counter(f["title"] for f in out)            # ten invoices: "Invoice 1" ... "Invoice 10"
+    at: Counter = Counter()
+    for f in out:
+        if same[f["title"]] > 1:
+            at[f["title"]] += 1
+            f["title"] = f"{f['title']} {at[f['title']]}"
+    for s in db.query(SupportingDocument).filter(SupportingDocument.job_id == job.id).order_by(
+            SupportingDocument.created_at).all():
+        for f in s.files or []:
+            if f.get("stored_as"):
+                out.append({"key": f"sup:{s.id}:{f['stored_as']}", "title": s.label,
+                            "name": f.get("original_name") or f["stored_as"], "group": "documents"})
+    for a in (read_email_meta(job.id) or {}).get("attachments") or []:
+        if a.get("stored_as"):
+            out.append({"key": f"mail:{a['stored_as']}", "title": "", "name": a.get("name") or a["stored_as"],
+                        "group": "mail"})
+    for name, item in (job.erp_captured or {}).items():
+        if isinstance(item, dict) and item.get("file") and item.get("usage") != "internal" \
+                and "screenshot" not in name.lower():
+            out.append({"key": f"erp:{item['file']}", "title": name, "name": Path(item["file"]).name, "group": "erp"})
+    for f in out:
+        f["name"] = " ".join(str(f["name"]).split())    # a mail can break a file name over two lines
+    return out
+
+
+def view(db: Session, tenant_id: str, user, erp_job_no: str) -> dict:
+    from app.core.operator_todo import _row, _values
+
+    job, reason = job_for_ext(db, tenant_id, user, erp_job_no)
+    if job is None:
+        return {"erp_job_no": erp_job_no, "linked": False, "reason": reason}
+    values = _values(db, [job.id]).get(job.id, [])
+    r = _row(db, job, {}, values=values)
+    todo, filled = _checks(db, job)
+    return {"erp_job_no": erp_job_no, "linked": True, "job_id": job.id, "reference": job.reference,
+            "customer": r["client"], "shipment_type": r["stream"], "branch": r["branch"],
+            "invoices": _invoices(values), "bl_no": r["bl_no"], "bl_label": r["bl_label"],
+            "received_at": r["created_at"], "in_erp_at": r["in_erp_at"], "checklist_sent_at": r["checklist_sent_at"],
+            "to_check": todo, "filled": filled, "files": _files(db, job)}
+
+
+def file(db: Session, tenant_id: str, user, erp_job_no: str, key: str):
+    """The file behind one of view()'s keys, through the website's endpoint for that kind of file."""
+    from app.api.v1 import jobs as api
+    from app.core.deps import TenantScope
+
+    job, _reason = job_for_ext(db, tenant_id, user, erp_job_no)
+    if job is None:
+        raise HTTPException(status_code=404, detail="This job is not linked to Cargora.")
+    scope = TenantScope(tenant_id=tenant_id, is_super_admin=False)
+    kind, _, rest = key.partition(":")
+    if kind == "doc":
+        return api.download_document_file(job.id, rest, db=db, scope=scope, user=user)
+    if kind == "sup":
+        doc_id, _, stored = rest.partition(":")
+        return api.download_supporting_document_file(job.id, doc_id, stored, db=db, scope=scope, user=user)
+    if kind == "mail":
+        return api.download_prealert_attachment(job.id, rest, db=db, scope=scope, user=user)
+    if kind == "erp":
+        return api.get_captured_file(job.id, rest, db=db, scope=scope, user=user)
+    raise HTTPException(status_code=404, detail="File not found")

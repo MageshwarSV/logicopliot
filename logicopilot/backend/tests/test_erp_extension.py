@@ -114,3 +114,64 @@ def test_branch_without_a_quotation_is_not_a_quotation_and_no_branch_is_empty():
     job, _h = ex.map_fields({"#ifrmInfo": {"puOrgAddress_ddlCodeTop": "0 (0)"}},
                             {"puOrgAddress_ddlCodeTop": ["ERP Importer Address / Branch Code"]})
     assert job == {}
+
+
+def test_side_panel_shows_the_open_job_its_checks_and_files(client, db_session, tmp_path):
+    from app.models.custom_field import CustomField
+    from app.models.job import JobDocument
+    from app.models.template_document import TemplateDocument
+
+    t, g, op = _setup(client, db_session)
+    ex.set_enabled(db_session, t.id, True)
+    _d, tok = ex.new_device(db_session, op, "Chrome", "1.3.0")
+    h = {"X-Cargora-Ext-Token": tok}
+    no = "MAA/AI/36484/26-27"
+    job = Job(tenant_id=t.id, group_id=g.id, reference="JOB-1", status="completed", erp_status="ok",
+              erp_captured={"ERP_Job_No": {"value": f" {no} "}, "erp_success_screenshot": {"file": "x.png"}})
+    td = TemplateDocument(tenant_id=t.id, group_id=g.id, name="Invoice")
+    db_session.add_all([job, td, CustomField(tenant_id=t.id, group_id=g.id, label_name="Port", display_label="Port of Entry")])
+    db_session.commit()
+    pdf = tmp_path / "inv.pdf"
+    pdf.write_bytes(b"%PDF-1.4 test")
+    docs = [JobDocument(tenant_id=t.id, job_id=job.id, template_document_id=td.id, file_path=str(pdf), file_index=i,
+                        original_name="INV 1.pdf") for i in range(2)]
+    vals = [JobFieldValue(tenant_id=t.id, job_id=job.id, label_name="Invoice Number", extracted_value=v)
+            for v in ("INV-1", "INV-2", "INV-1")]
+    port = JobFieldValue(tenant_id=t.id, job_id=job.id, label_name="Port", extracted_value="CHENNAI")
+    fixed = JobFieldValue(tenant_id=t.id, job_id=job.id, label_name="Terms", extracted_value="CIF", corrected_value="FOB")
+    db_session.add_all([*docs, *vals, port, fixed])
+    db_session.commit()
+
+    def item(label, status, fv=None):
+        return {"key": label, "kind": "field", "label": label, "value": "v", "how": "why", "where": "",
+                "status": status, "fv_ids": [fv.id] if fv else []}
+    job.auto_erp_items = {"items": [item("Port", "default", port), item("Terms", "default", fixed),
+                                    item("Packing List", "confirm"), item("CTH", "suggested"), item("Branch", "matched")]}
+    db_session.commit()
+
+    j = client.get("/api/v1/ext/job", params={"erp_job_no": no}, headers=h).json()
+    assert j["linked"] and j["job_id"] == job.id and j["invoices"] == ["INV-1", "INV-2"]
+    # a corrected value is done, an exact match needs nobody
+    assert {x["label"]: x["value"] for x in j["to_check"]} == {"Packing List": "v", "Port of Entry": "CHENNAI"}
+    assert [x["label"] for x in j["filled"]] == ["CTH"]
+    # one file filling two documents shows once; screenshots of the robot never show
+    assert [(f["title"], f["name"], f["group"]) for f in j["files"]] == [("Invoice", "INV 1.pdf", "documents")]
+    got = client.get("/api/v1/ext/job/file", params={"erp_job_no": no, "key": j["files"][0]["key"]}, headers=h)
+    assert got.status_code == 200 and got.content == b"%PDF-1.4 test" and "pdf" in got.headers["content-type"]
+    for bad in ("erp:x/../../etc/passwd", "mail:../meta.json", "nope", "doc:other"):
+        assert client.get("/api/v1/ext/job/file", params={"erp_job_no": no, "key": bad}, headers=h).status_code == 404
+
+    # not linked / another operator's job / another company / no sign-in
+    assert client.get("/api/v1/ext/job", params={"erp_job_no": "MAA/AI/1111/26-27"}, headers=h).json()["reason"] == "not_linked"
+    other = make_user(db_session, role=OPERATOR, tenant=t, email=f"o-{uuid.uuid4().hex[:6]}@x.com")
+    job.assigned_operator_id = other.id
+    db_session.commit()
+    seen = client.get("/api/v1/ext/job", params={"erp_job_no": no}, headers=h).json()
+    assert seen == {"erp_job_no": no, "linked": False, "reason": "no_access"}
+    assert client.get("/api/v1/ext/job/file", params={"erp_job_no": no, "key": j["files"][0]["key"]}, headers=h).status_code == 404
+    t2, _g2, op2 = _setup(client, db_session)
+    ex.set_enabled(db_session, t2.id, True)
+    _d2, tok2 = ex.new_device(db_session, op2, "Chrome", "1.3.0")
+    assert client.get("/api/v1/ext/job", params={"erp_job_no": no}, headers={"X-Cargora-Ext-Token": tok2}).json()["linked"] is False
+    assert client.get("/api/v1/ext/job", params={"erp_job_no": no}).status_code == 401
+    assert client.get("/api/v1/ext/job", params={"erp_job_no": "junk"}, headers=h).status_code == 400
