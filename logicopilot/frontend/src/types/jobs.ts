@@ -284,6 +284,8 @@ export interface DocketLetterhead {
   logo?: string;
   /** false = the docket may print without a scope ticked on each ADVANCE DETAILS row. */
   require_scopes?: boolean;
+  /** Job field labels the docket's importer name is read from first, in order. */
+  importer_fields?: string[];
 }
 
 export interface JobDetail {
