@@ -25,6 +25,10 @@ is the one the sheet most often gives that CTH (it names the CTH's kind of goods
 
 Reads the rows from cth_master_rows' parsed copy of the workbook (the CTH Master page's own
 "<group>.rows.json"), never parsing the 9 MB sheet inside a request - see row_index(wait=...).
+
+Product Master (2026-12-25): where the Shipment Type's Product Master switch is On, all four pieces
+come from the Product Master, like the CTH itself (product_switch.py); the workbook answers only a
+line whose part the Product Master does not know. Off and Shadow read the workbook - see sources().
 """
 import difflib
 import json
@@ -153,6 +157,75 @@ def row_index(group_id: str, wait: bool = False) -> RowIndex | None:
     with _LOCK:
         _INDEX[group_id] = (stamp, index)
     return index
+
+
+_PM_INDEX: dict[tuple[str, str], tuple[tuple, RowIndex]] = {}
+
+
+def product_master_index(db, tenant_id: str, group_id: str) -> RowIndex:
+    """The products this template may use, indexed like the workbook's rows and in its row order.
+    Read again only when a product changed."""
+    from app.core import product_lookup as pl
+    from app.models.product_master import Product
+
+    version, key = pl._version(db, tenant_id, ""), (tenant_id, group_id)
+    with _LOCK:
+        hit = _PM_INDEX.get(key)
+    if hit and hit[0] == version:
+        return hit[1]
+    rows = [Row(r[0] or "", r[1] or "", r[2] or "", r[6] or "", r[7] or "")
+            for r in pl._rows(db, tenant_id, "", group_id, Product.general_description, Product.end_use)]
+    index = RowIndex(rows, [piece for piece, has in ((GENERAL_PIECE, any(r.general for r in rows)),
+                                                     (END_USE_PIECE, any(r.end_use for r in rows))) if has])
+    with _LOCK:
+        _PM_INDEX[key] = (version, index)
+    return index
+
+
+class Sources:
+    """Where a template's four pieces are read from: the Product Master (None unless its switch is On)
+    and the CTH Master workbook (None when there is none, or its rows are not read yet)."""
+
+    def __init__(self, master: RowIndex | None, workbook: RowIndex | None, workbook_pending: bool = False):
+        self.master, self.workbook, self.workbook_pending = master, workbook, workbook_pending
+
+    @property
+    def columns(self) -> frozenset | None:
+        """The optional pieces there is data for; None while that is not known yet."""
+        if self.master is None:
+            return None if self.workbook is None else self.workbook.columns
+        return self.master.columns | (self.workbook.columns if self.workbook else frozenset())
+
+    def for_parts(self, parts: list[str]) -> RowIndex | None:
+        """The one list a line with these part codes reads: never a mix of the two."""
+        if self.master is None:
+            return self.workbook
+        keys = _keys(parts)
+        if self.workbook is None or any(k in self.master.by_part for k in keys):
+            return self.master
+        return self.workbook if any(k in self.workbook.by_part for k in keys) else self.master
+
+    def ready_for(self, parts: list[str]) -> bool:
+        """False when the line's answer may still change: the workbook it needs is being read."""
+        if self.master is None:
+            return self.workbook is not None
+        return not self.workbook_pending or any(k in self.master.by_part for k in _keys(parts))
+
+
+def sources(db, tenant_id: str, group_id: str, wait: bool = False) -> Sources:
+    """The template's Sources. wait: see row_index. A Product Master problem is logged and the
+    workbook answers - it never fails a job."""
+    from app.core import product_master as pm
+    from app.models.product_master import MODE_ON
+
+    workbook = row_index(group_id, wait=wait)
+    master = None
+    try:
+        if pm.mode_for(db, tenant_id, group_id) == MODE_ON:
+            master = product_master_index(db, tenant_id, group_id)
+    except Exception:  # noqa: BLE001
+        logger.exception("product master pieces: template %s", group_id)
+    return Sources(master, workbook, workbook is None and rows_mod._stamp(group_id) is not None)
 
 
 def _closest(rows, refs: list[str], floor: float):
