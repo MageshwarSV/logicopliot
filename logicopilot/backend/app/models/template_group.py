@@ -60,6 +60,12 @@ class TemplateGroup(Base, UUIDPrimaryKeyMixin, TimestampMixin):
     # slot: it stays on the job in Unclassified, headed "Not read: <title>", and nothing is
     # extracted from it (classifier_common.withhold_unread_title_pages). None = every page as before.
     unread_page_titles: Mapped[list | None] = mapped_column(JSON, nullable=True)
+    # How the job's ERP party is suggested from the documents (app/core/importer_suggest.py):
+    # {"name_fields": [...], "address_fields": [...], "gstin_fields": [...]}. Set: the document
+    # names are tried in order until one is in the party list, and the branch is picked from the
+    # importer GSTIN and every importer address on the documents - only when one branch is clearly
+    # ahead (no history guess). None = the suggestion as before.
+    party_suggest: Mapped[dict | None] = mapped_column(JSON, nullable=True)
     # Start extraction by itself once documents are placed (every existing template: yes). Off:
     # mail and uploads are read, classified and placed, and extraction waits for someone to
     # press Extract - for checking a new customer's documents before spending on extraction.

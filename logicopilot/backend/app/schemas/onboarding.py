@@ -324,6 +324,8 @@ class TemplateGroupOut(BaseModel):
     docket_format: str | None = None
     # See TemplateGroup.unread_page_titles (None = every page read as before).
     unread_page_titles: list[str] | None = None
+    # See TemplateGroup.party_suggest (None = the importer suggestion as before).
+    party_suggest: dict | None = None
     # Jobs run on this template - filled only by the list endpoint (All Templates' Jobs column).
     job_count: int | None = None
 
