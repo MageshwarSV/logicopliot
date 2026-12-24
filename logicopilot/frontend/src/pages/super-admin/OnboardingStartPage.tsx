@@ -170,7 +170,7 @@ export function OnboardingStartPage() {
   const samplesDone = docs?.documents.filter((d) => d.sample).length ?? 0;
 
   return (
-    <AppShell title="Choose Template" subtitle="Customer Onboarding · Step 0 - the customer template, its ERP Excel and sample documents">
+    <AppShell title="Template Creation" subtitle="Step 0 · Choose Template - the customer template, its ERP Excel and sample documents">
       <div className={fullScreen ? "fixed inset-0 z-40 overflow-auto bg-slate-50 p-4 dark:bg-slate-950" : ""}>
         <OnboardingSteps current={0} groupId={groupId} />
         <input ref={excelInput} type="file" accept=".xlsx,.xlsm" className="hidden"

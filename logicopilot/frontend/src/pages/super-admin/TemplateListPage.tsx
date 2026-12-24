@@ -181,7 +181,7 @@ export function TemplateListPage() {
   const openCopy = (g: TemplateGroup) => { setCopyTarget(g); setCopyName(`${g.name}(excel)`); setCopyDestTenantId(g.tenant_id); };
 
   return (
-    <AppShell title="Template List" subtitle="Every template you've configured. Open one to view its crops and edit."
+    <AppShell title="All Templates" subtitle="Every template you've configured. Open one to view its crops and edit."
       icon={<DocumentIcon className="h-6 w-6" />}>
       <div className="mx-auto max-w-[1400px] space-y-5">
         {error && (

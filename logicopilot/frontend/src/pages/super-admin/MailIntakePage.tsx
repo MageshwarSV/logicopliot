@@ -529,6 +529,11 @@ export function MailIntakePage() {
         <span className="mt-1 block text-xs text-slate-500">{m.destination}</span>
       </span>) },
   ];
+  // The checks run on the worker server; every_minutes is the web server's own setting (0 there), so the
+  // mailboxes' last check says whether they really run.
+  const lastCheckAt = sources.reduce((t, s) => Math.max(t, s.last_check_at ? Date.parse(s.last_check_at) : 0), 0);
+  const checkedMinsAgo = lastCheckAt ? Math.max(0, Math.round((Date.now() - lastCheckAt) / 60000)) : null;
+  const checksRun = !!master?.on && checkedMinsAgo !== null && checkedMinsAgo <= 90;
   const forwardTo = Array.from(new Set(rules.filter((r) => r.active).map((r) => r.destination_email).filter(Boolean)));
 
   const approvalBanner = selected && (() => {
@@ -570,8 +575,9 @@ export function MailIntakePage() {
             value={sources.reduce((n, s) => n + (s.forwarded_today || 0), 0)} />
           <StatCard tinted tone="violet" icon={<TriangleAlert className="h-5 w-5" />} label="Mailboxes with a problem"
             value={sources.filter((s) => s.last_error).length} />
-          <StatCard tinted tone="amber" icon={<Clock className="h-5 w-5" />} label="Default check interval"
-            value={master ? (master.every_minutes ? `~${master.every_minutes} min` : "Off") : "-"} />
+          <StatCard tinted tone="amber" icon={<Clock className="h-5 w-5" />} label={master?.every_minutes ? "Default check interval" : "Last mailbox check"}
+            value={!master ? "-" : master.every_minutes ? `~${master.every_minutes} min`
+              : checkedMinsAgo === null ? "Never" : checkedMinsAgo < 1 ? "Just now" : checkedMinsAgo < 120 ? `${checkedMinsAgo} min ago` : `${Math.round(checkedMinsAgo / 60)} h ago`} />
         </div>
       )}
       {master && (
@@ -589,9 +595,9 @@ export function MailIntakePage() {
             {master.on ? " for every customer mailbox below, each on its own interval." : " - no customer mailbox is read. Pre-alerts must be forwarded by hand."}
             {master.changed_at && <span className="text-slate-500"> Changed by {master.changed_by || "someone"} · {when(master.changed_at)}.</span>}
           </p>
-          {master.every_minutes === 0 && (
+          {master.on && master.every_minutes === 0 && !checksRun && (
             <span className="flex items-center gap-2 rounded-lg bg-amber-50 px-3 py-1.5 text-sm text-amber-800">
-              <TriangleAlert className="h-4 w-4" /> Automatic checks are off on the server (MAIL_INTAKE_MINUTES = 0).
+              <TriangleAlert className="h-4 w-4" /> No mailbox was checked in the last 90 minutes - automatic checks may be off on the server.
             </span>
           )}
         </Card>
