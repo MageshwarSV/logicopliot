@@ -972,6 +972,10 @@ export interface ErpJobAction {
   at: string | null;
   /** Files this action has already put on the job ("ERP Checklist" → checklist/ERP_Checklist.pdf). */
   files: { label: string; file: string }[];
+  /** Sends the job's ERP Excel again into its existing ERP job: the button stays beside its files. */
+  resubmit?: boolean;
+  /** The ERP job number the entry picked out ("273"). */
+  erp_job_no?: string;
 }
 
 export async function getErpActions(jobId: string): Promise<ErpJobAction[]> {

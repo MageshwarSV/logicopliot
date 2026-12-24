@@ -6664,6 +6664,14 @@ def _play_steps(
                             log.append(f"step {i + 1} success check still empty after "
                                        f"{SUCCESS_CHECK_WAIT_S}s")
                     if action == "assert_text":
+                        if step.get("exact"):
+                            # The WHOLE value, not a part of it: a job resubmitted into ERP job
+                            # 273 must stop if the screen opened 1273 - and stop when there is no
+                            # number to check against at all, never pass by default.
+                            if not (val or "").strip() or got.strip().lower() != val.strip().lower():
+                                raise AssertionError(
+                                    f"expected exactly {val!r}, found {got[:120]!r}")
+                            return
                         if val and val.lower() not in got.lower():
                             raise AssertionError(
                                 f"expected {val!r} on the page, found {got[:120]!r}")
