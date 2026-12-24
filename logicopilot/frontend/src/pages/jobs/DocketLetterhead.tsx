@@ -1,7 +1,22 @@
 // The company at the top of a job's docket, when the customer has its own (Tenant.docket_letterhead,
 // e.g. 5WAY's "Amaana Logistics"). Without one, each docket keeps its built-in letterhead exactly as
 // before - these pieces are only ever drawn in place of it.
-import type { DocketLetterhead } from "../../types/jobs";
+import type { DocketLetterhead, JobDetail } from "../../types/jobs";
+
+/** The importer name from the customer's own choice of fields (docket_letterhead.importer_fields,
+ *  e.g. the Party the operator picked), first one holding a value. "" = none set or none filled:
+ *  the docket then keeps its own rule (the document's consignee). */
+export function letterheadImporter(job: JobDetail | null | undefined): string {
+  const names = job?.docket_letterhead?.importer_fields ?? [];
+  for (const name of names) {
+    const want = name.trim().toLowerCase();
+    const hit = (job?.field_values ?? []).find(
+      (f) => f.row_index == null && f.label_name.trim().toLowerCase() === want && (f.value ?? "").trim(),
+    );
+    if (hit) return (hit.value ?? "").trim();
+  }
+  return "";
+}
 
 /** Logo + name | title box | address, e-mail, website, phone - the Sea Import docket's header
  *  layout, without the built-in letterhead's AEO / FTWZ / CRISIL badges. */

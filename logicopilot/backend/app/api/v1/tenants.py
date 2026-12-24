@@ -1322,6 +1322,10 @@ class DocketLetterheadIn(BaseModel):
     # The docket cannot be printed / downloaded until each ADVANCE DETAILS row (DO Charges, CFS
     # Charges, Transport) has a scope ticked. False lets this customer's dockets go out without.
     require_scopes: bool = True
+    # Job field labels the docket's IMPORTER name is read from first, in order (e.g. the Party
+    # the operator picks, "ERP Consignee Name"). Empty = the docket's own rule (the document's
+    # consignee). The first one holding a value wins; none filled falls back to that rule too.
+    importer_fields: list[str] = []
 
 
 @router.put("/{tenant_id}/docket-letterhead")
@@ -1337,6 +1341,7 @@ def set_docket_letterhead(
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Tenant not found")
     data = payload.model_dump()
     data["address_lines"] = [" ".join(x.split()) for x in data["address_lines"] if x and x.strip()][:6]
+    data["importer_fields"] = [x.strip() for x in data["importer_fields"] if x and x.strip()][:6]
     for k in ("name", "short_name", "email", "website", "phone"):
         data[k] = " ".join((data[k] or "").split())[:255]
     logo = (data["logo"] or "").strip()

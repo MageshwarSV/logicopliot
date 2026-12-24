@@ -1,5 +1,5 @@
 import { Fragment, useEffect, useMemo, useRef, useState } from "react";
-import { LetterheadBanner, letterheadShort } from "./DocketLetterhead";
+import { LetterheadBanner, letterheadImporter, letterheadShort } from "./DocketLetterhead";
 import { useNavigate, useParams, useSearchParams } from "react-router-dom";
 import { toPng } from "html-to-image";
 import * as jobsApi from "../../api/jobs";
@@ -630,7 +630,10 @@ export function EDocketPage() {
       if (!(HAWB_ROW in prev) && hawbLine) next[HAWB_ROW] = hawbLine;
       if (!(MAWB_ROW in prev) && mawbLine) next[MAWB_ROW] = mawbLine;
       for (const row of rows(docketMode)) {
-        if (!(row.label in next)) next[row.label] = bestValue(job.field_values, row.patterns, row.docName);
+        if (!(row.label in next)) {
+          next[row.label] = (row.label === "Name of the Importer" && letterheadImporter(job))
+            || bestValue(job.field_values, row.patterns, row.docName);
+        }
         if (row.pairWith && !(row.pairWith.label + "\u0000" + row.label in next)) {
           next[row.pairWith.label + "\u0000" + row.label] = bestValue(job.field_values, row.pairWith.patterns);
         }

@@ -5,7 +5,7 @@ import type { EDocketSaved } from "../../api/edocket";
 import type { JobDetail, JobFieldValue } from "../../types/jobs";
 import { formatTime } from "../../utils/dateTime";
 import { AEO_LOGO, CRISIL_LOGO, FOUR_S_LOGO, FTWZ_LOGO } from "./EDocketPage";
-import { LetterheadBanner, LetterheadBox, letterheadShort } from "./DocketLetterhead";
+import { LetterheadBanner, LetterheadBox, letterheadImporter, letterheadShort } from "./DocketLetterhead";
 
 /** The white paper forms, one per template (TemplateGroup.docket_format, set on Document
  *  Processing), reproduced from 4S's own papers (30 Nov 2026):
@@ -77,7 +77,8 @@ const jobNo: Pick = (f) => {
 };
 const receivedOn: Pick = (f) => dmy(f.job.created_at);
 const exporter: Pick = (f) => f.first(/^exporter name$/i, /^exporter$/i, /^shipper$/i, /^shipper name$/i, /^consignor$/i);
-const importer: Pick = (f) => f.first(/^consignee$/i, /^consignee name$/i, /^importer$/i, /^importer name$/i);
+const importer: Pick = (f) => letterheadImporter(f.job)
+  || f.first(/^consignee$/i, /^consignee name$/i, /^importer$/i, /^importer name$/i);
 const quotation: Pick = (f) => f.first(/^erp entry name$/i, /^quotation name$/i);
 // "package[ _]count", not "package_count": the two IMPORT templates spell it with an
 // underscore and the two EXPORT templates with a space, so matching only the underscore left
