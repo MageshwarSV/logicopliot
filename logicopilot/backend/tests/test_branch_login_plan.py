@@ -24,19 +24,30 @@ LOGIN = [
     {"action": "click", "selector": "#btnLogin"},
     {"action": "manual_entry", "selector": "#ddlLocation", "field_label": "Destination"},
     {"action": "click", "selector": "div:nth-of-type(5) > div > button", "description": "Submit"},
-    {"action": "click", "selector": "#afterwards"},
+    {"action": "click", "selector": "div > table > tr:nth-of-type(3) > td > input", "description": "OK"},
+    {"action": "switch_tab", "value": "1", "description": "the home page the ERP opens"},
+    {"action": "wait_for", "selector": "#ToolBarsCtrl1_dvNew", "description": "the screen"},
 ]
 
 
-def test_the_branch_box_and_its_submit_are_both_optional():
+def test_the_whole_location_dialog_is_optional():
+    """The box, its Submit, the OK after it, and the tab the ERP opens when Submit is pressed:
+    a user with one branch gets none of them."""
     steps, _values, _probe = login_plan(_script(LOGIN), _bs())
     assert steps[4]["is_optional"] is True, "the location box"
     assert steps[5]["is_optional"] is True, "its Submit"
+    assert steps[6]["is_optional"] is True, "the OK after it"
+    assert steps[7]["is_optional"] is True, "the new tab"
+
+
+def test_it_stops_at_the_first_step_that_is_not_part_of_the_dialog():
+    steps, _v, _p = login_plan(_script(LOGIN), _bs())
+    assert not steps[8].get("is_optional"), "waiting for the screen is still required"
 
 
 def test_nothing_else_becomes_optional():
     steps, _v, _p = login_plan(_script(LOGIN), _bs())
-    for i in (0, 1, 2, 3, 6):
+    for i in (0, 1, 2, 3, 8):
         assert not steps[i].get("is_optional"), f"step {i + 1} must still be required"
 
 

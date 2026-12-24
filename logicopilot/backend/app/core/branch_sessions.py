@@ -363,9 +363,18 @@ def login_plan(script, bs) -> tuple[list[dict], dict, dict | None]:
         if (s.get("field_label") or "").strip().casefold() != bfield.strip().casefold():
             continue
         s["is_optional"] = True
-        nxt = steps[i + 1] if i + 1 < len(steps) else None
-        if nxt is not None and nxt.get("action") == "click" and not nxt.get("field_label"):
-            nxt["is_optional"] = True
+        # Everything the dialog brings with it: its Submit, the OK that follows, and the new
+        # TAB the ERP opens when that Submit is pressed. A user with one branch gets none of
+        # them - it is simply put on the home page in the tab it is already in - so a required
+        # switch_tab waited 10s for a second tab that never opens (Hyderabad, step 8, 24 Dec).
+        # The login still has to prove itself afterwards: _login checks the probe step and the
+        # branch, so a tab that genuinely fails to open is still caught.
+        for nxt in steps[i + 1:]:
+            action = nxt.get("action")
+            if action == "switch_tab" or (action == "click" and not nxt.get("field_label")):
+                nxt["is_optional"] = True
+                continue
+            break
     probe = None
     if ckpt is not None:
         probe = next((s for s in (script.steps or [])[ckpt + 1:] if s.get("selector")), None)
