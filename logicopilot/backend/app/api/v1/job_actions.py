@@ -49,6 +49,10 @@ def list_actions(
         out.append({
             "files": files,
             "script_id": s.id, "label": s.action_label.strip(),
+            # Sends the job's Excel again into its ERP job: the button stays beside its files.
+            "resubmit": job_actions.sends_excel(s),
+            "erp_job_no": str((cap.get("ERP_Job_No") or {}).get("value") or "")
+            if isinstance(cap.get("ERP_Job_No"), dict) else str(cap.get("ERP_Job_No") or ""),
             # Only once the job is in the ERP: an action opens the job there by its number.
             "available": _has_erp_job(job),
             "state": st.get("value") if isinstance(st, dict) else None,
