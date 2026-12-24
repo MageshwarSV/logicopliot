@@ -156,22 +156,25 @@ export function voiceToText(blob: Blob, name: string) {
   return apiClient.post<{ text: string }>("/support/items/chat/voice", form, { timeout: 180000 }).then((r) => r.data);
 }
 
-/** The Tickets dashboard (GET /support/items/dashboard, 2026-12-24). */
-export interface DashboardTicket extends SupportItem { age_days: number }
+/** The Ticket dashboard (GET /support/items/dashboard): what to do first. */
+export type DashboardWho = "me" | "all";
 export interface TicketDashboard {
+  who: DashboardWho;
+  me: string;
+  /** Not fixed after this many hours = late (the red age). */
+  late_hours: number;
   totals: {
-    open: number; in_progress: number; fixed_7d: number; raised_7d: number; unassigned: number; urgent: number;
-    overdue: number; from_customer: number; avg_fix_days: number | null; fixed_30d: number; all: number;
+    open: number; in_progress: number; urgent: number; late: number; from_customer: number;
+    raised_7d: number; fixed_7d: number;
   };
-  by_priority: { name: ItemPriority; count: number }[];
-  by_kind: { name: ItemKind; count: number }[];
-  by_module: { name: string; count: number }[];
-  by_customer: { name: string; count: number }[];
-  people: { name: string; open: number; in_progress: number; fixed_30d: number; urgent: number }[];
+  /** Not started yet, in the order to take them. */
+  do_first: SupportItem[];
+  working: SupportItem[];
+  people: { id: string; name: string; open: number; in_progress: number; urgent: number; late: number; fixed_7d: number }[];
+  by_module: { name: string; count: number; late: number }[];
   trend: { date: string; raised: number; fixed: number }[];
-  oldest: DashboardTicket[];
-  attention: DashboardTicket[];
-  recent_fixed: DashboardTicket[];
+  recent_fixed: SupportItem[];
 }
-export const ticketDashboard = (days = 14) =>
-  apiClient.get<TicketDashboard>("/support/items/dashboard", { params: { days } }).then((r) => r.data);
+/** who: "auto" = my own when I have something to do, else the whole team. */
+export const ticketDashboard = (who: DashboardWho | "auto" = "auto") =>
+  apiClient.get<TicketDashboard>("/support/items/dashboard", { params: { who } }).then((r) => r.data);

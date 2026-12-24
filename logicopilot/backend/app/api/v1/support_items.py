@@ -25,7 +25,7 @@ import logging
 import os
 import re
 import uuid
-from datetime import date, datetime, timezone
+from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 
 from fastapi import APIRouter, Depends, File, Form, HTTPException, Query, UploadFile
@@ -58,6 +58,8 @@ MODULES = ("Mail intake", "Extraction", "Job screen", "ERP entry", "Checklist", 
            "Skills", "Tracking", "Mobile app", "Login & users", "Customer setup", "Other")   # Customer setup: the Sales hand-over
 STATUS_LABEL = {"open": "Open", "in_progress": "In Progress", "fixed": "Fixed"}
 _ORDER = {s: i for i, s in enumerate(STATUSES)}
+URGENT = ("blocker", "critical", "high")   # "High priority" everywhere: these three
+LATE_HOURS = 48                            # a ticket still not fixed after this is late (red age)
 
 
 # ------------------------------------------------------------------------------------ schemas
@@ -263,18 +265,27 @@ def _ai_client(timeout: float):
 def list_items(
     status: str | None = None, kind: str | None = None, priority: str | None = None,
     assigned: str | None = None, tenant_id: str | None = None, q: str | None = None, archived: bool = False,
+    module: str | None = None, older_hours: int | None = Query(None, ge=1), from_customer: bool = False,
     db: Session = Depends(get_db), user: User = Depends(_people),
 ) -> dict:
     """Items - the ones still to be done first, oldest on top, then the Fixed ones, last fixed on top -
     plus counts per status (for the tabs) and how many of mine are open.
     assigned = "mine" (assigned to me OR raised by me - the My tickets tab) | "me" (assigned to me)
     | "none" | a user id. archived=true: only the Archived tickets (the Archived menu); otherwise
-    they are left out - a Fixed ticket moves there after ARCHIVE_AFTER_DAYS or when Archive is pressed."""
+    they are left out - a Fixed ticket moves there after ARCHIVE_AFTER_DAYS or when Archive is pressed.
+    status = "live": everything not fixed. priority = "urgent": high, critical and blocker.
+    module = "none": no area set. older_hours: came in at least that long ago."""
     base = db.query(SupportItem)
+    if module:
+        base = base.filter(SupportItem.module == ("" if module == "none" else module))
+    if older_hours:
+        base = base.filter(SupportItem.created_at <= datetime.now(timezone.utc) - timedelta(hours=older_hours))
+    if from_customer:
+        base = base.filter(SupportItem.from_customer.is_(True))
     if kind:
         base = base.filter(SupportItem.kind == kind)
     if priority:
-        base = base.filter(SupportItem.priority == priority)
+        base = base.filter(SupportItem.priority.in_(URGENT) if priority == "urgent" else SupportItem.priority == priority)
     if tenant_id:
         base = base.filter(SupportItem.tenant_id == tenant_id)
     mine_cond = or_(SupportItem.assigned_to_id == user.id, SupportItem.raised_by_id == user.id)
@@ -300,7 +311,10 @@ def list_items(
     counts = {s: 0 for s in STATUSES}
     for s, n in base.with_entities(SupportItem.status, func.count(SupportItem.id)).group_by(SupportItem.status).all():
         counts[s] = n
-    rows = base.filter(SupportItem.status == status) if status else base
+    if status == "live":
+        rows = base.filter(SupportItem.status != "fixed")
+    else:
+        rows = base.filter(SupportItem.status == status) if status else base
     items = rows.order_by(SupportItem.status == "fixed", SupportItem.fixed_at.desc(),
                           SupportItem.created_at, SupportItem.number).limit(1000).all()
     users, tenants = _names(db, items)
@@ -323,56 +337,60 @@ def options(db: Session = Depends(get_db), user: User = Depends(_people)) -> dic
 
 
 @router.get("/dashboard")
-def dashboard(days: int = Query(14, ge=7, le=90), db: Session = Depends(get_db), user: User = Depends(_people)) -> dict:
-    """The Tickets dashboard: what is open and with whom, what needs attention, and how fast tickets
-    are fixed. Every ticket counts, archived ones included (they are Fixed). Read-only."""
-    from datetime import timedelta
-
+def dashboard(days: int = Query(14, ge=7, le=90), who: str = "auto",
+              db: Session = Depends(get_db), user: User = Depends(_people)) -> dict:
+    """The Tickets dashboard: what to do first. Read-only; archived tickets count too (they are Fixed).
+    who = "me" (assigned to me) | "all" (the whole team) | "auto" (me when I have something to do, else
+    the team). The team table is always the whole team, and people are counted by login, not by name.
+    do_first: not started yet - high priority, then late or past its due date, then the rest; a
+    customer's own ticket before ours, oldest on top. working: in progress, oldest on top."""
     now = datetime.now(timezone.utc)
     today = now.date()
-    items = db.query(SupportItem).all()
-    users, tenants = _names(db, items)
+    everything = db.query(SupportItem).all()
+    users, tenants = _names(db, everything)
 
     def aware(dt):
         return dt if dt is None or dt.tzinfo else dt.replace(tzinfo=timezone.utc)
 
+    if who not in ("me", "all"):
+        who = "me" if any(i.assigned_to_id == user.id and i.status != "fixed" for i in everything) else "all"
+    items = [i for i in everything if i.assigned_to_id == user.id] if who == "me" else everything
     live = [i for i in items if i.status != "fixed"]
     fixed = [i for i in items if i.status == "fixed" and i.fixed_at]
-    urgent = ("blocker", "critical", "high")
     week_ago = now - timedelta(days=7)
-    month_ago = now - timedelta(days=30)
-    fix_days = [(aware(i.fixed_at) - aware(i.created_at)).total_seconds() / 86400
-                for i in fixed if aware(i.fixed_at) >= month_ago]
 
-    def count_by(rows, key):
-        out: dict[str, int] = {}
-        for i in rows:
-            k = key(i)
-            out[k] = out.get(k, 0) + 1
-        return sorted(out.items(), key=lambda kv: -kv[1])
+    def late(i) -> bool:
+        return now - aware(i.created_at) >= timedelta(hours=LATE_HOURS)
 
-    def age(i) -> int:
-        return (today - aware(i.created_at).date()).days
+    def fixed_this_week(i) -> bool:
+        return i.status == "fixed" and i.fixed_at is not None and aware(i.fixed_at) >= week_ago
+
+    def first(i) -> tuple:
+        overdue = bool(i.due_date and i.due_date < today)
+        group = 0 if i.priority in ("blocker", "critical") else 1 if i.priority == "high" else 2 if late(i) or overdue else 3
+        return group, not i.from_customer, aware(i.created_at)
 
     def brief(i) -> dict:
-        r = _row(i, users, tenants)
-        r["age_days"] = age(i)
-        return r
+        return _row(i, users, tenants)
 
     people: dict[str, dict] = {}
-    for i in items:
-        name = users.get(i.assigned_to_id, "") if i.assigned_to_id else ""
-        if not name:
+    for i in everything:
+        if not users.get(i.assigned_to_id, ""):
             continue
-        p = people.setdefault(name, {"name": name, "open": 0, "in_progress": 0, "fixed_30d": 0, "urgent": 0})
-        if i.status == "open":
-            p["open"] += 1
-        elif i.status == "in_progress":
-            p["in_progress"] += 1
-        elif i.fixed_at and aware(i.fixed_at) >= month_ago:
-            p["fixed_30d"] += 1
-        if i.status != "fixed" and i.priority in urgent:
-            p["urgent"] += 1
+        p = people.setdefault(i.assigned_to_id, {"id": i.assigned_to_id, "name": users[i.assigned_to_id], "open": 0,
+                                                 "in_progress": 0, "urgent": 0, "late": 0, "fixed_7d": 0})
+        if i.status == "fixed":
+            p["fixed_7d"] += fixed_this_week(i)
+            continue
+        p[i.status] += 1
+        p["urgent"] += i.priority in URGENT
+        p["late"] += late(i)
+
+    modules: dict[str, dict] = {}
+    for i in live:
+        m = modules.setdefault(i.module, {"name": i.module, "count": 0, "late": 0})
+        m["count"] += 1
+        m["late"] += late(i)
 
     trend = []
     for n in range(days - 1, -1, -1):
@@ -381,31 +399,24 @@ def dashboard(days: int = Query(14, ge=7, le=90), db: Session = Depends(get_db),
                       "raised": sum(1 for i in items if aware(i.created_at).date() == d),
                       "fixed": sum(1 for i in fixed if aware(i.fixed_at).date() == d)})
 
-    attention = [i for i in live if i.priority in urgent and not i.assigned_to_id]
-    attention += [i for i in live if i.due_date and i.due_date < today and i not in attention]
+    waiting = sorted((i for i in live if i.status == "open"), key=first)
     return {
+        "who": who, "me": user.id, "late_hours": LATE_HOURS,
         "totals": {
-            "open": sum(1 for i in items if i.status == "open"),
-            "in_progress": sum(1 for i in items if i.status == "in_progress"),
-            "fixed_7d": sum(1 for i in fixed if aware(i.fixed_at) >= week_ago),
-            "raised_7d": sum(1 for i in items if aware(i.created_at) >= week_ago),
-            "unassigned": sum(1 for i in live if not i.assigned_to_id),
-            "urgent": sum(1 for i in live if i.priority in urgent),
-            "overdue": sum(1 for i in live if i.due_date and i.due_date < today),
+            "open": len(waiting),
+            "in_progress": len(live) - len(waiting),
+            "urgent": sum(1 for i in live if i.priority in URGENT),
+            "late": sum(1 for i in live if late(i)),
             "from_customer": sum(1 for i in live if i.from_customer),
-            "avg_fix_days": round(sum(fix_days) / len(fix_days), 1) if fix_days else None,
-            "fixed_30d": len(fix_days),
-            "all": len(items),
+            "raised_7d": sum(1 for i in items if aware(i.created_at) >= week_ago),
+            "fixed_7d": sum(1 for i in fixed if fixed_this_week(i)),
         },
-        "by_priority": [{"name": p, "count": sum(1 for i in live if i.priority == p)} for p in PRIORITIES],
-        "by_kind": [{"name": k, "count": sum(1 for i in live if i.kind == k)} for k in KINDS],
-        "by_module": [{"name": k or "Not set", "count": n} for k, n in count_by(live, lambda i: i.module)],
-        "by_customer": [{"name": k or "No customer", "count": n}
-                        for k, n in count_by(live, lambda i: tenants.get(i.tenant_id, "") if i.tenant_id else "")],
-        "people": sorted(people.values(), key=lambda p: -(p["open"] + p["in_progress"])),
+        "do_first": [brief(i) for i in waiting[:8]],
+        "working": [brief(i) for i in sorted((i for i in live if i.status == "in_progress"),
+                                             key=lambda i: aware(i.created_at))[:8]],
+        "people": sorted(people.values(), key=lambda p: (-(p["open"] + p["in_progress"]), p["name"])),
+        "by_module": sorted(modules.values(), key=lambda m: (-m["count"], m["name"])),
         "trend": trend,
-        "oldest": [brief(i) for i in sorted(live, key=lambda i: aware(i.created_at))[:6]],
-        "attention": [brief(i) for i in attention[:6]],
         "recent_fixed": [brief(i) for i in sorted(fixed, key=lambda i: aware(i.fixed_at), reverse=True)[:5]],
     }
 

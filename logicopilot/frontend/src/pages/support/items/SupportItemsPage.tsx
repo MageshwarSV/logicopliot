@@ -1,9 +1,10 @@
 /** Production Support - Tickets: the list. Opens on My tickets (assigned to me or raised by me),
  *  All tickets next to it; then Open / In Progress / Fixed / All, filters, search; + New opens the
  *  chat (type or speak) to raise one. With `archived` it is the Archived tickets page (sidebar):
- *  Fixed tickets that were archived, or Fixed more than archive_after_days ago. */
+ *  Fixed tickets that were archived, or Fixed more than archive_after_days ago. The Ticket
+ *  dashboard opens it already filtered: ?scope, status, priority, assigned, module, older, customers. */
 import { useCallback, useEffect, useState } from "react";
-import { useNavigate } from "react-router-dom";
+import { useNavigate, useSearchParams } from "react-router-dom";
 import { Archive, ClipboardList, Plus } from "lucide-react";
 import { AppShell } from "../../../components/AppShell";
 import { Alert } from "../../../components/ui/Alert";
@@ -17,15 +18,24 @@ import type { ItemList, ItemOptions, SupportItem } from "../../../api/supportIte
 import { AgePill, FromCustomerPill, KindPill, PriorityPill, StatusPill, cameFrom, errorText, when } from "./itemsUi";
 
 type Scope = "mine" | "all";
-type StatusTab = "open" | "in_progress" | "fixed" | "all";
+type StatusTab = "live" | "open" | "in_progress" | "fixed" | "all";
 
+/** A new address (from the dashboard, or the menu) starts the list afresh with that address's filters. */
 export function SupportItemsPage({ archived = false }: { archived?: boolean }) {
+  const [params] = useSearchParams();
+  return <TicketList key={params.toString()} archived={archived} start={params} />;
+}
+
+function TicketList({ archived, start }: { archived: boolean; start: URLSearchParams }) {
   const navigate = useNavigate();
-  const [scope, setScope] = useState<Scope>(archived ? "all" : "mine");
-  const [tab, setTab] = useState<StatusTab>("open");
+  const [scope, setScope] = useState<Scope>(archived || start.get("scope") === "all" ? "all" : "mine");
+  const [tab, setTab] = useState<StatusTab>((start.get("status") as StatusTab | null) ?? "open");
+  const [module, setModule] = useState(start.get("module") ?? "");
+  const [older, setOlder] = useState(start.get("older") ?? "");
+  const [customers, setCustomers] = useState(start.get("customers") ?? "");
   const [kind, setKind] = useState("");
-  const [priority, setPriority] = useState("");
-  const [assigned, setAssigned] = useState("");
+  const [priority, setPriority] = useState(start.get("priority") ?? "");
+  const [assigned, setAssigned] = useState(start.get("assigned") ?? "");
   const [customer, setCustomer] = useState("");
   const [q, setQ] = useState("");
   const [search, setSearch] = useState("");
@@ -44,11 +54,12 @@ export function SupportItemsPage({ archived = false }: { archived?: boolean }) {
         assigned: scope === "mine" ? "mine" : assigned || undefined,
         kind: kind || undefined, priority: priority || undefined,
         tenant_id: customer || undefined, q: search || undefined,
+        module: module || undefined, older_hours: older || undefined, from_customer: customers || undefined,
       }));
     } catch (err) {
       setError(errorText(err, "Could not load the list."));
     }
-  }, [archived, scope, tab, kind, priority, assigned, customer, search]);
+  }, [archived, scope, tab, kind, priority, assigned, customer, search, module, older, customers]);
   useEffect(() => { load(); }, [load]);
 
   const rows = data?.items ?? [];
@@ -63,7 +74,7 @@ export function SupportItemsPage({ archived = false }: { archived?: boolean }) {
     {
       header: "Age",
       render: (i) => <div className="flex flex-col items-start gap-1"><AgePill item={i} />
-        {tab === "all" && !archived && i.status !== "fixed" && <StatusPill status={i.status} />}</div>,
+        {(tab === "all" || tab === "live") && !archived && i.status !== "fixed" && <StatusPill status={i.status} />}</div>,
     },
     {
       header: "Came in",
@@ -109,13 +120,14 @@ export function SupportItemsPage({ archived = false }: { archived?: boolean }) {
             { key: "all", label: "All tickets" },
           ]} />
           {!archived && <Tabs value={tab} onChange={(k) => setTab(k as StatusTab)} items={[
+            { key: "live", label: "Not fixed", count: counts && counts.open + counts.in_progress },
             { key: "open", label: "Open", count: counts?.open },
             { key: "in_progress", label: "In Progress", count: counts?.in_progress },
             { key: "fixed", label: "Fixed", count: counts?.fixed },
             { key: "all", label: "All", count: total },
           ]} />}
         </div>
-        <FilterBar onReset={() => { setKind(""); setPriority(""); setAssigned(""); setCustomer(""); setQ(""); setSearch(""); }}>
+        <FilterBar onReset={() => { setKind(""); setPriority(""); setAssigned(""); setCustomer(""); setModule(""); setOlder(""); setCustomers(""); setQ(""); setSearch(""); }}>
           <FilterField label="Search" width="w-64">
             <input value={q} onChange={(e) => setQ(e.target.value)} onKeyDown={(e) => { if (e.key === "Enter") setSearch(q.trim()); }}
               placeholder="RD-0012, words, job number" onBlur={() => setSearch(q.trim())}
@@ -131,7 +143,28 @@ export function SupportItemsPage({ archived = false }: { archived?: boolean }) {
           <FilterField label="Priority" width="w-40">
             <FilterSelect value={priority} onChange={(e) => setPriority(e.target.value)}>
               <option value="">All</option>
+              <option value="urgent">High and above</option>
               {(opts?.priorities ?? []).map((p) => <option key={p} value={p}>{api.PRIORITY_LABEL[p]}</option>)}
+            </FilterSelect>
+          </FilterField>
+          <FilterField label="Age" width="w-40">
+            <FilterSelect value={older} onChange={(e) => setOlder(e.target.value)}>
+              <option value="">Any</option>
+              <option value="24">Over 1 day</option>
+              <option value="48">Over 2 days</option>
+            </FilterSelect>
+          </FilterField>
+          <FilterField label="Area" width="w-40">
+            <FilterSelect value={module} onChange={(e) => setModule(e.target.value)}>
+              <option value="">All</option>
+              {(opts?.modules ?? []).map((m) => <option key={m} value={m}>{m}</option>)}
+              <option value="none">Not set</option>
+            </FilterSelect>
+          </FilterField>
+          <FilterField label="Raised by" width="w-40">
+            <FilterSelect value={customers} onChange={(e) => setCustomers(e.target.value)}>
+              <option value="">Anyone</option>
+              <option value="true">Customers</option>
             </FilterSelect>
           </FilterField>
           {scope === "all" && (
