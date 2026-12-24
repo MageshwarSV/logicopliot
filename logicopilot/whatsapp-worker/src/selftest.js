@@ -3,6 +3,7 @@ import assert from 'node:assert/strict'
 import pino from 'pino'
 import { makeAuthStore, serialize, deserialize } from './authStore.js'
 import { parseEnv } from './config.js'
+import { INBOX_ID, InboxSession, readContent } from './inbox.js'
 import { backoffMs, keys, nextGapMs, sendRefusal } from './rules.js'
 import { Session } from './session.js'
 
@@ -78,5 +79,56 @@ s.onReceipts([{ key: { id: 'M1', fromMe: true }, update: { status: 3 } }])
 await new Promise(r => setTimeout(r, 5))
 assert.deepEqual(events().filter(e => e.type === 'delivered').map(e => e.send_id), ['S1'])   // once only
 assert.equal((redis.l[keys.sending('T1')] ?? []).length, 0)
+
+// ------------------------------------------------------------ the support inbox: reads, never sends
+assert.equal(readContent({ reactionMessage: { text: 'x' } }), null)
+assert.equal(readContent({ ephemeralMessage: { message: { conversation: 'hi' } } }).text, 'hi')
+const r2 = new FakeRedis()
+const posted = []
+let up = false
+const box = new InboxSession(INBOX_ID, {
+  cfg: { workerId: 'w1', allowOnly: new Set(), gapMinS: 0, gapMaxS: 0 },
+  redis: r2,
+  backend: {
+    inboxGroups: async () => ({ '1@g.us': 1000 }),
+    inboxMessage: async m => { if (!up) throw new Error('backend POST: HTTP 502'); posted.push(m) },
+  },
+  log: pino({ level: 'silent' }),
+})
+box.watch = { '1@g.us': 1000 }
+box.watchAt = Date.now()
+box.state = 'connected'
+box.auth = { state: { creds: { me: { id: '9111:5@s.whatsapp.net', lid: '777:5@lid' } } } }
+box.photo = async () => Buffer.from('jpg')
+const sentByInbox = []
+box.sock = { sendMessage: async (...a) => { sentByInbox.push(a) }, user: { id: '9111:5@s.whatsapp.net' } }
+assert.equal(box.ignore('1@g.us'), false)
+assert.equal(box.ignore('2@g.us'), true)                          // a group that is not ticked
+assert.equal(box.ignore('9222@s.whatsapp.net'), true)             // somebody's private chat
+assert.equal(box.ignore('status@broadcast'), true)
+assert.equal(box.ignore('9111@s.whatsapp.net'), false)            // the phone itself (keys)
+assert.equal(box.ignore('777@lid'), false)
+const msg = (jid, id, at, message) => ({ key: { remoteJid: jid, id, participant: '55@lid' }, pushName: 'Neela', messageTimestamp: at, message })
+await box.take(box.sock, msg('2@g.us', 'A', 2000, { conversation: 'private group' }))
+await box.take(box.sock, msg('9222@s.whatsapp.net', 'B', 2000, { conversation: 'private chat' }))
+await box.take(box.sock, msg('1@g.us', 'C', 999, { conversation: 'before the tick' }))
+assert.equal((r2.l[keys.inbox] ?? []).length, 0)                  // none of it is kept anywhere
+await box.take(box.sock, msg('1@g.us', 'D', 2000, { imageMessage: { caption: 'TERMS MISMATCH', mimetype: 'image/jpeg' } }))
+await box.take(box.sock, msg('1@g.us', 'E', 2001, { extendedTextMessage: { text: 'Noted', contextInfo: { stanzaId: 'D', quotedMessage: { imageMessage: { caption: 'TERMS MISMATCH' } } } } }))
+await r2.lPush(keys.send(INBOX_ID), JSON.stringify({ send_id: 'S9', jid: '1@g.us', render_id: 'R1' }))
+await box.step()
+assert.equal(posted.length, 0)                                    // backend down: both still wait
+assert.equal(r2.l[keys.inbox].length, 2)
+up = true
+await box.step()
+assert.deepEqual(posted.map(m => [m.wa_id, m.text, Boolean(m.photo), m.quoted, m.quoted_text, m.sender_name]),
+  [['D', 'TERMS MISMATCH', true, '', '', 'Neela'], ['E', 'Noted', false, 'D', 'TERMS MISMATCH', 'Neela']])
+assert.equal((r2.l[keys.inboxTaken] ?? []).length, 0)
+await box.change({ key: { remoteJid: '1@g.us', id: 'E' }, update: { message: null, messageStubType: 1 } })
+await box.change({ key: { remoteJid: '2@g.us', id: 'Z' }, update: { message: null, messageStubType: 1 } })
+await box.step()
+assert.deepEqual(posted.slice(2).map(m => [m.kind, m.wa_id]), [['revoke', 'E']])
+assert.equal(sentByInbox.length, 0)                               // even with a send queued for it
+await assert.rejects(() => box.send('{}'))
 
 console.log('selftest ok')

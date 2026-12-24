@@ -1,5 +1,6 @@
 // One customer's linked WhatsApp: their existing business number as a linked device.
-// SEND-ONLY: incoming messages are never subscribed to, stored or logged.
+// SEND-ONLY: incoming messages are never subscribed to, stored or logged. (The one session that
+// reads - our own support inbox - is a separate class: inbox.js.)
 import makeWASocket, { Browsers, DisconnectReason, fetchLatestBaileysVersion, jidNormalizedUser, makeCacheableSignalKeyStore } from '@whiskeysockets/baileys'
 import QRCode from 'qrcode'
 import { makeAuthStore } from './authStore.js'
@@ -71,6 +72,7 @@ export class Session {
       generateHighQualityLinkPreview: false,
       getMessage: async () => undefined,
       cachedGroupMetadata: async jid => this.groupCache.get(jid),
+      ...this.socketOptions(),
     })
     this.sock = sock
     sock.ev.on('creds.update', () => this.auth.markDirty())
@@ -78,7 +80,12 @@ export class Session {
     sock.ev.on('messages.update', updates => this.onReceipts(updates))
     // In groups, delivery comes as per-member receipts, not a status change.
     sock.ev.on('message-receipt.update', updates => this.onGroupReceipts(updates))
+    this.listen(sock)
   }
+
+  // Nothing for a customer's session; inbox.js (the support inbox) fills these in.
+  socketOptions() { return {} }
+  listen() {}
 
   async onConnection(u) {
     if (u.qr) {

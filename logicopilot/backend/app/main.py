@@ -467,6 +467,22 @@ def create_app() -> FastAPI:
             logging.getLogger(__name__).exception("could not start WhatsApp BI events")
 
     @app.on_event("startup")
+    def _start_support_inbox() -> None:
+        """Support WhatsApp inbox (app/core/support_inbox.py): group messages -> tickets. Worker
+        process only (or the single server), singleton. Does nothing without SUPPORT_WHATSAPP_OWNER."""
+        from app.core.process_role import runs
+        from app.core.worker_lock import am_i_the_singleton_worker
+
+        if not runs("whatsapp") or not am_i_the_singleton_worker():
+            return
+        try:
+            from app.core.support_inbox import start
+
+            start()
+        except Exception:  # noqa: BLE001 - must never stop the app starting
+            logging.getLogger(__name__).exception("could not start the support WhatsApp inbox")
+
+    @app.on_event("startup")
     def _start_erp_learning_scheduler() -> None:
         """Self-learning ERP runs (app/core/erp_learning_scheduler.py) - ERP process only (or the
         single server), singleton. Does nothing unless learning is switched on in Skill Studio, or

@@ -36,7 +36,7 @@ from fastapi.responses import FileResponse
 from pydantic import BaseModel, Field
 from sqlalchemy.orm import Session
 
-from app.core import bi_library, bi_people, bi_queue, wa_cloud
+from app.core import bi_library, bi_people, bi_queue, support_inbox, wa_cloud
 from app.core import bi_whatsapp as bw
 from app.core.config import get_settings as get_app_settings
 from app.core.deps import TenantScope, get_db, get_tenant_scope, require_role
@@ -692,17 +692,25 @@ class SessionIn(BaseModel):
 
 @internal_router.get("/session/{tenant_id}", dependencies=[Depends(_worker)])
 def get_session(tenant_id: str, db: Session = Depends(get_db)) -> dict:
+    if tenant_id == support_inbox.INBOX_ID:
+        return {"allowed": support_inbox.enabled(), "state": support_inbox.load_session(db)}
     return {"allowed": bw.allowed(db, tenant_id), "state": bw.load_session(db, tenant_id)}
 
 
 @internal_router.put("/session/{tenant_id}", dependencies=[Depends(_worker)])
 def put_session(tenant_id: str, body: SessionIn, db: Session = Depends(get_db)) -> dict:
+    if tenant_id == support_inbox.INBOX_ID:
+        support_inbox.save_session(db, body.state)
+        return {"ok": True}
     bw.save_session(db, tenant_id, body.state)
     return {"ok": True}
 
 
 @internal_router.delete("/session/{tenant_id}", dependencies=[Depends(_worker)])
 def delete_session(tenant_id: str, db: Session = Depends(get_db)) -> dict:
+    if tenant_id == support_inbox.INBOX_ID:
+        support_inbox.delete_session(db)
+        return {"ok": True}
     bw.delete_session(db, tenant_id)
     return {"ok": True}
 
@@ -713,3 +721,29 @@ def get_render(render_id: str, db: Session = Depends(get_db)):
     if r is None or not r.file_path:
         raise HTTPException(status_code=404, detail="Not found")
     return FileResponse(r.file_path, media_type="image/png")
+
+
+# The support inbox (app/core/support_inbox.py): which groups it may read, and what it read there.
+@internal_router.get("/inbox/groups", dependencies=[Depends(_worker)])
+def inbox_groups(db: Session = Depends(get_db)) -> dict:
+    return {"groups": support_inbox.watched(db) if support_inbox.enabled() else {}}
+
+
+class InboxMessageIn(BaseModel):
+    kind: str = "message"                       # message | edit | revoke
+    group: str = Field(max_length=128)
+    wa_id: str = Field(min_length=1, max_length=128)
+    sender: str = ""
+    sender_name: str = ""
+    from_me: bool = False
+    at: float = 0
+    text: str = ""
+    quoted: str = ""
+    quoted_text: str = ""
+    photo: str = Field(default="", max_length=21_000_000)       # base64
+    photo_type: str = ""
+
+
+@internal_router.post("/inbox/messages", dependencies=[Depends(_worker)])
+def inbox_message(body: InboxMessageIn, db: Session = Depends(get_db)) -> dict:
+    return {"result": support_inbox.ingest(db, body.model_dump())}

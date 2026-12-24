@@ -219,12 +219,14 @@ def process_one(timeout: int = _POP_TIMEOUT) -> bool:
     raw = c.brpoplpush(EVENTS, EVENTS_PROCESSING, timeout=timeout)
     if raw is None:
         return False
-    from app.core import bi_whatsapp
+    from app.core import bi_whatsapp, support_inbox
     from app.db.session import SessionLocal
 
     db = SessionLocal()
     try:
-        bi_whatsapp.handle_event(db, json.loads(raw))
+        ev = json.loads(raw)
+        # The support inbox is not a customer: its link has its own tables and rules.
+        (support_inbox if ev.get("tenant_id") == support_inbox.INBOX_ID else bi_whatsapp).handle_event(db, ev)
     except Exception:  # noqa: BLE001 - one bad event never stops the loop
         logger.exception("WhatsApp BI: event could not be applied: %s", raw[:300])
         db.rollback()

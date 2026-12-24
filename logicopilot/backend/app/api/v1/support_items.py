@@ -400,6 +400,17 @@ def dashboard(days: int = Query(14, ge=7, le=90), db: Session = Depends(get_db),
 # ------------------------------------------------------------------------------------ create
 @router.post("", status_code=201)
 def create_item(payload: ItemIn, db: Session = Depends(get_db), user: User = Depends(_people)) -> dict:
+    item = new_item(db, payload, user, payload.source if payload.source in ("chat", "form") else "form")
+    db.commit()
+    logger.info("support items: %s raised %s (%s)", user.email, _key(item.number), item.kind)
+    _notify_assigned(item, user)
+    users, tenants = _names(db, [item])
+    return _row(item, users, tenants)
+
+
+def new_item(db: Session, payload: ItemIn, user: User, source: str) -> SupportItem:
+    """Make the ticket (the caller commits). The one way a ticket is raised by our side: the form, the
+    chat and the WhatsApp inbox (app/core/support_inbox.py)."""
     kind = _check(payload.kind, KINDS, "Type")
     priority = _check(payload.priority, PRIORITIES, "Priority")
     tenant_id = payload.tenant_id or None
@@ -416,17 +427,13 @@ def create_item(payload: ItemIn, db: Session = Depends(get_db), user: User = Dep
         module=(payload.module or "").strip()[:100], priority=priority, status="open",
         tenant_id=tenant_id, job_id=job.id if job else None, job_ref=(payload.job_ref or "").strip()[:255],
         assigned_to_id=_assignee(db, payload.assigned_to_id), raised_by_id=user.id, raised_by_name=_name(user),
-        due_date=payload.due_date, source=payload.source if payload.source in ("chat", "form") else "form",
+        due_date=payload.due_date, source=source,
         original_text=payload.original_text.strip(),
     )
     db.add(item)
     db.flush()
-    _note(db, item, user, "created", f"Raised by {'chat' if item.source == 'chat' else 'form'}")
-    db.commit()
-    logger.info("support items: %s raised %s (%s)", user.email, _key(item.number), kind)
-    _notify_assigned(item, user)
-    users, tenants = _names(db, [item])
-    return _row(item, users, tenants)
+    _note(db, item, user, "created", f"Raised by {source}")
+    return item
 
 
 # ------------------------------------------------------------------------------------ detail

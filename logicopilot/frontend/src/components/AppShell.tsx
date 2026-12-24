@@ -10,6 +10,7 @@ import * as exbondJobsApi from "../api/exbondJobs";
 import * as printingApi from "../api/printing";
 import * as waApi from "../api/biWhatsapp";
 import * as mySkillsApi from "../api/mySkills";
+import { mayUseInbox } from "../api/supportWhatsapp";
 import { NotificationBell } from "./NotificationBell";
 import { WhatsNew } from "./WhatsNew";
 import { UpdateNotice } from "./UpdateNotice";
@@ -24,7 +25,7 @@ import {
   CheckBadgeIcon, DownloadIcon,
 } from "./ui/icons";
 import { BrandLogo } from "./BrandLogo";
-import { Archive, ClipboardList, Combine, Cpu, Layers, LayoutDashboard, MailCheck, PanelLeftClose, PanelLeftOpen, Send, Ship, UserCheck, Wallet, Warehouse } from "lucide-react";
+import { Archive, ClipboardList, Combine, Cpu, Layers, LayoutDashboard, MailCheck, MessageCircle, PanelLeftClose, PanelLeftOpen, Send, Ship, UserCheck, Wallet, Warehouse } from "lucide-react";
 import * as trackingApi from "../modules/tracking/api";
 import { PORTAL_DEFAULT, PORTAL_LABEL, portalFor, shade, usePortalThemes, type Portal } from "../utils/portal";
 import { pollWhileVisible } from "../utils/visiblePoll";
@@ -213,6 +214,15 @@ export function AppShell({
     const stop = pollWhileVisible(load, 30000);
     return () => { alive = false; stop(); };
   }, [showsJobCategories, ccfDateFrom, ccfDateTo, ccfAssignedTo, ccfCustomer, ccfStatus, ccfShipmentType, ccfErpBranch]);
+
+  // Support WhatsApp inbox: in the menu of the one login it belongs to (the server decides).
+  const [inbox, setInbox] = useState(false);
+  useEffect(() => {
+    if (user?.role !== "support") return;
+    let on = true;
+    mayUseInbox(user.id).then((ok) => { if (on) setInbox(ok); });
+    return () => { on = false; };
+  }, [user?.id, user?.role]);
 
   // "Fix now · Failed jobs (n)" in the top bar: the logged-in user's OWN ERP-failed jobs (the
   // ones assigned to them - same rule as the Jobs list's "Assigned To" filter), all dates, so a
@@ -676,6 +686,7 @@ export function AppShell({
                   { to: "/support/items/dashboard", label: "Ticket dashboard", Icon: LayoutDashboard },
                   { to: "/support/items", label: "Tickets", Icon: ClipboardList },
                   { to: "/support/items/archived", label: "Archived tickets", Icon: Archive },
+                  ...(inbox ? [{ to: "/support/whatsapp", label: "WhatsApp inbox", Icon: MessageCircle }] : []),
                   { to: "/support/reports", label: "Reports", Icon: ChartBarIcon },
                 ].map(({ to, label, Icon }) => (
                   <Link key={to} to={to} className={navClass(to)}>
