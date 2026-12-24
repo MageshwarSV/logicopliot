@@ -15314,8 +15314,14 @@ def _recompute_per_row_custom_field(
             for jdoc in docs_by_tdoc.get(did, []):
                 if not jdoc.file_path:
                     continue
-                cached = jdoc.extracted_json
-                text = cached.get("text", "") if cached else ""
+                if getattr(jdoc, "source_kind", "pdf") == "excel":
+                    # An Excel document keeps no OCR text - read its sheet's cells, as
+                    # run_extraction's text_for_doc does (5WAY's Synkey .xlsx invoices and
+                    # packing lists came back empty here, 24 Dec 2026).
+                    text = _excel_sheet_text(jdoc)
+                else:
+                    cached = jdoc.extracted_json
+                    text = cached.get("text", "") if cached else ""
                 chunks.append(f"=== {name} ===\n{text}")
         docs_text = "\n\n".join(chunks)
         records = _document_records(db, job, group)
@@ -15479,6 +15485,8 @@ def recompute_custom_field(
         custom_filter_texts = get_active_custom_filter_texts(db)
 
         def text_for_doc(jdoc: JobDocument, tdoc_name: str) -> str:
+            if getattr(jdoc, "source_kind", "pdf") == "excel":
+                return _excel_sheet_text(jdoc)   # no OCR text kept for a sheet - its cells
             # Reuse whatever run_extraction already saved rather than re-reading anything, if
             # it is there.
             cached = jdoc.extracted_json
