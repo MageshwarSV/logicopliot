@@ -7751,6 +7751,16 @@ function ExtractionReview({
       const linesOnThisDocument = activeDocIsStandalone
         ? new Set<number>()
         : new Set(rowCells.keys());
+      // A document with no lines of its own but per-row fields placed on it (the Packing List's
+      // SQC boxes) is approved on those fields' lines - the same cards lineRows builds for it.
+      if (!rowCells.size) {
+        for (const fv of job.field_values) {
+          if (fv.row_index != null && fv.custom_field_id && fv.display_document_id === active.template_document_id &&
+              (fv.set_index ?? 1) === (active.set_index ?? 1)) {
+            linesOnThisDocument.add(fv.row_index);
+          }
+        }
+      }
       // ...and only THIS invoice's lines. On a job with two invoices, each has its own line 1,
       // 2, 3 - the per-row custom fields tell them apart only by set_index. Matching on the
       // line number alone made Invoice 1 demand Invoice 2's missing CTH (JOB-3FD847: Invoice
@@ -8345,17 +8355,39 @@ function ExtractionReview({
     return sections;
   }, [active, visibleFields, relocatedFields, activeLayout, job.field_values, isShown]);
 
-  const lineRows = useMemo(
-    () => (active ? lineRowsFor(job.field_values, active.id) : []),
-    [job.field_values, active],
-  );
+  const lineRows = useMemo(() => {
+    if (!active) return [];
+    const own = lineRowsFor(job.field_values, active.id);
+    if (own.length) return own;
+    // A document with no line items of its own, but per-row fields placed on it
+    // (CustomField.display_document_id - 5WAY's Packing List SQC boxes, 24 Dec 2026): one card per
+    // invoice product of the same set, holding just those fields (lookedUpByRow).
+    const tdoc = active.template_document_id;
+    const set = active.set_index ?? 1;
+    const rows = new Set<number>();
+    for (const fv of job.field_values) {
+      if (fv.row_index != null && fv.custom_field_id && fv.display_document_id === tdoc && (fv.set_index ?? 1) === set) {
+        rows.add(fv.row_index);
+      }
+    }
+    return [...rows].sort((a, b) => a - b).map((n): [number, JobFieldValue[]] => [n, []]);
+  }, [job.field_values, active]);
+  // The invoice's description for a product card that has no cells of its own (see lineRows).
+  const productDescriptionOf = (n: number): string => {
+    const set = active?.set_index ?? 1;
+    const fv = job.field_values.find(
+      (f) => f.row_index === n && (f.set_index ?? 1) === set && f.label_name === "product_description" && (f.value ?? "").trim(),
+    );
+    return (fv?.value ?? "").trim();
+  };
 
   // A standalone-row document (e.g. container numbers off the Bill of Lading) is its own
   // table, not a line-item family like the Invoice's products - it has no CTH/RITC to look
   // up and nothing to combine, so it gets its own heading instead of "Product N" and never
   // joins the cross-document reference-sheet lookup below.
   const docIsStandalone =
-    lineRows.length > 0 && lineRows.every(([, cells]) => cells.every((fv) => fv.standalone_multi_value));
+    lineRows.length > 0 &&
+    lineRows.every(([, cells]) => cells.length > 0 && cells.every((fv) => fv.standalone_multi_value));
   // Wordable per tenant/template (FieldMark.standalone_group_heading) - "Container" for one
   // customer's Bill of Lading could be something else for another's. Falls back to the
   // field's own label_name when nothing was set.
@@ -8813,13 +8845,17 @@ function ExtractionReview({
                             <p className="text-xs font-semibold text-slate-500">
                               {docIsStandalone
                                 ? `${standaloneHeading} ${n} — ${cells[0].value || "not found"}`
-                                : `Product ${n}`}
+                                : cells.length === 0 && productDescriptionOf(n)
+                                  ? `Product ${n} — ${productDescriptionOf(n)}`
+                                  : `Product ${n}`}
                             </p>
                             {/* Only while the job is still editable, and only when there is
                                 more than one line - the server refuses to empty the table,
                                 so offering the button on a single line would be a button
-                                that only ever produces an error. */}
-                            {!readOnly && lineRows.length > 1 && (
+                                that only ever produces an error. A card made only of fields
+                                placed on this document (no cells of its own) has no Delete:
+                                the product is deleted from its invoice. */}
+                            {!readOnly && lineRows.length > 1 && cells.length > 0 && (
                               <button
                                 type="button"
                                 onClick={() => void handleDeleteRow(n)}

@@ -235,3 +235,17 @@ def refill_lines(db: Session, job, lines: set, only_sources: set[str] | None = N
     if changed:
         logger.info("job %s: %d dump column value(s) refilled on %d line(s)", job.reference, changed, len(lines))
     return changed
+
+
+def refill_tariff_lines(db: Session, job, lines: set) -> int:
+    """The tariff unit and the box picked by it ("@tariff" / "@pick") on these lines again - for a
+    step that sets a line's CTH outside a person's save (the Customs Tariff step of a read, Auto
+    ERP). Never raises: a failure is logged and the job carries on. Returns how many changed."""
+    try:
+        with db.begin_nested():
+            n = refill_lines(db, job, lines, only_sources={TARIFF, PICK})
+            db.flush()
+        return n
+    except Exception:  # noqa: BLE001
+        logger.warning("job %s: tariff unit / SQC pick not refilled", job.reference, exc_info=True)
+        return 0
