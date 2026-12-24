@@ -5,6 +5,7 @@ import type { EDocketSaved } from "../../api/edocket";
 import type { JobDetail, JobFieldValue } from "../../types/jobs";
 import { formatTime } from "../../utils/dateTime";
 import { AEO_LOGO, CRISIL_LOGO, FOUR_S_LOGO, FTWZ_LOGO } from "./EDocketPage";
+import { LetterheadBanner, LetterheadBox, letterheadShort } from "./DocketLetterhead";
 
 /** The white paper forms, one per template (TemplateGroup.docket_format, set on Document
  *  Processing), reproduced from 4S's own papers (30 Nov 2026):
@@ -283,11 +284,16 @@ export function DocketForm({ job, format, saved, embed }: {
     <input value={values[k] ?? ""} onChange={(e) => set(k, e.target.value)} aria-label={k}
       className={`w-full bg-transparent font-mono text-[13px] outline-none focus:bg-yellow-50 ${cls}`} />
   );
+  // The built-in transporter tick names 4S; a customer with its own letterhead sees its own name
+  // (the saved value stays the option's key, so nothing already saved changes).
+  const own = letterheadShort(job.docket_letterhead);
+  const tickLabel = (option: string) =>
+    own && option === "4S LOGISTICSOLUTION PVT LTD" ? (job.docket_letterhead?.name || own).toUpperCase() : option;
   const tick = (k: string, option: string) => (
     <label key={option} className="mr-4 inline-flex cursor-pointer items-center gap-1.5 whitespace-nowrap">
       <input type="checkbox" checked={values[k] === option} onChange={() => set(k, values[k] === option ? "" : option)}
         className="h-3.5 w-3.5 accent-black" />
-      <span className="text-[12px] font-medium">{option}</span>
+      <span className="text-[12px] font-medium">{tickLabel(option)}</span>
     </label>
   );
 
@@ -300,7 +306,9 @@ export function DocketForm({ job, format, saved, embed }: {
 
   const front = (
     <>
-      {form.letterhead && (
+      {form.letterhead && job.docket_letterhead && <LetterheadBox lh={job.docket_letterhead} title={form.title} />}
+      {form.bannerTitle && job.docket_letterhead && <LetterheadBanner lh={job.docket_letterhead} title={form.bannerTitle} />}
+      {form.letterhead && !job.docket_letterhead && (
         <div className="mb-4 grid items-center gap-3 border-2 border-black p-3" style={{ gridTemplateColumns: "150px 1fr" }}>
           <img src={FOUR_S_LOGO} alt="4S Logisticsolutions" className="h-14 w-auto" />
           <div>
@@ -310,7 +318,7 @@ export function DocketForm({ job, format, saved, embed }: {
           </div>
         </div>
       )}
-      {form.bannerTitle && (
+      {form.bannerTitle && !job.docket_letterhead && (
         <div className="mb-2 grid items-center gap-x-3 gap-y-1 border-b-2 border-black pb-2"
           style={{ gridTemplateColumns: "175px 1fr 210px", gridTemplateRows: "repeat(2, auto)" }}>
           <div className="text-center" style={{ gridColumn: "1", gridRow: "1 / span 2" }}>
@@ -432,7 +440,7 @@ export function DocketForm({ job, format, saved, embed }: {
               <td className={`${cell} text-[12px] font-medium`}>• {label}</td>
               {PAY_COLS.map(([k]) => (
                 <td key={k} className={cell}>
-                  {k === "paid_by" && <div className="text-center text-[10px] font-medium">4S Logistic Solution Pvt. Ltd. Or</div>}
+                  {k === "paid_by" && <div className="text-center text-[10px] font-medium">{job.docket_letterhead?.name || "4S Logistic Solution Pvt. Ltd."} Or</div>}
                   {box(`pay_${i}_${k}`)}
                 </td>
               ))}
