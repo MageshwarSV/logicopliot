@@ -202,6 +202,11 @@ export function MailIntakePage() {
   const [fwdBox, setFwdBox] = useState("");
   // the Pulling Schedule being edited (saved with Save changes)
   const [startEdit, setStartEdit] = useState("");
+  // Switching a mailbox to automatic forwarding asks WHERE TO START first. Switched on with
+  // no starting moment it reads every mail it holds, however old: 4S's shipments of 18
+  // December came back as new jobs on the 24th and the ERP refused them one by one (24 Dec
+  // 2026). The question is asked rather than defaulted so whoever switches it on decides.
+  const [startAsk, setStartAsk] = useState<null | { fromNow: boolean; at: string }>(null);
   const [everyEdit, setEveryEdit] = useState("0");
   const [recheckAt, setRecheckAt] = useState("");
   // Suggested rules (AI check): open / approved / rejected, and the words a person changed before approving
@@ -343,7 +348,24 @@ export function MailIntakePage() {
       setNotice("Automatic forwarding needs at least one approved rule - review them below and approve.");
       return;
     }
+    if (mode === "on") {
+      setStartAsk({ fromNow: true, at: toLocalInput(selected.start_from) || toLocalInput(new Date().toISOString()) });
+      return;
+    }
     run("mode", async () => { await api.updateSource(selected.id, { mode }); await loadSources(); });
+  }
+
+  /** Switch it on, from the moment the question was answered with. */
+  function switchOnFrom(ask: { fromNow: boolean; at: string }) {
+    if (!selected) return;
+    const from = ask.fromNow ? new Date() : new Date(ask.at);
+    if (!ask.fromNow && Number.isNaN(from.getTime())) { setNotice("Give a date and time to start from."); return; }
+    setStartAsk(null);
+    run("mode", async () => {
+      await api.updateSource(selected.id, { mode: "on", start_from: from.toISOString() });
+      await loadSources();
+      setNotice(`${selected.email} is forwarding, from ${from.toLocaleString()}. Mail older than that is never sent.`);
+    });
   }
 
   function toggleEnabled() {
@@ -1072,6 +1094,39 @@ export function MailIntakePage() {
             text="It may have been removed. Go back to the Mail Intake list." /></Card>
         ))}
       </div>
+
+      <Modal open={!!startAsk} onClose={() => setStartAsk(null)} title="Start forwarding from when?" maxWidth="max-w-lg">
+        {startAsk && (
+          <div className="flex flex-col gap-4">
+            <p className="text-sm text-slate-600">
+              <span className="font-medium text-ink">{selected?.email}</span> will forward matching mail and make jobs.
+              Mail older than the moment you pick is never sent, so a shipment already filed does not come back.
+            </p>
+            <label className="flex cursor-pointer items-start gap-3 rounded-lg border border-slate-200 p-3 hover:bg-slate-50">
+              <input type="radio" checked={startAsk.fromNow} onChange={() => setStartAsk({ ...startAsk, fromNow: true })}
+                className="mt-1 h-4 w-4 accent-brand-600" />
+              <span>
+                <span className="block text-sm font-medium text-ink">From now on</span>
+                <span className="block text-xs text-slate-500">Only mail that arrives from this moment. What you want nearly always.</span>
+              </span>
+            </label>
+            <label className="flex cursor-pointer items-start gap-3 rounded-lg border border-slate-200 p-3 hover:bg-slate-50">
+              <input type="radio" checked={!startAsk.fromNow} onChange={() => setStartAsk({ ...startAsk, fromNow: false })}
+                className="mt-1 h-4 w-4 accent-brand-600" />
+              <span className="flex-1">
+                <span className="block text-sm font-medium text-ink">From a time I choose</span>
+                <span className="mb-2 block text-xs text-slate-500">To pick up mail that came in earlier today, say.</span>
+                <Input label="Start from" type="datetime-local" value={startAsk.at} disabled={startAsk.fromNow}
+                  onChange={(e) => setStartAsk({ ...startAsk, at: e.target.value, fromNow: false })} />
+              </span>
+            </label>
+            <div className="flex justify-end gap-2">
+              <Button variant="secondary" onClick={() => setStartAsk(null)}>Cancel</Button>
+              <Button isLoading={busy === "mode"} onClick={() => switchOnFrom(startAsk)}>Switch on</Button>
+            </div>
+          </div>
+        )}
+      </Modal>
 
       <Modal open={!!fwdLog} onClose={() => setFwdLog(null)} title="Forward now" maxWidth="max-w-lg">
         {fwdLog && selected && (
