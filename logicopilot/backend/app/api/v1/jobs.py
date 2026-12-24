@@ -4110,11 +4110,11 @@ def _run_gk2_submission(db: Session, job_id: str, is_excel_entry: bool) -> None:
     if not any(
         st.get("action") == "upload"
         and _resolve_upload(str(st.get("value") or ""), up_map) == str(book)
-        for st in (script.steps or [])
+        for st in _script_steps_all(script.steps)
     ):
         others = sorted({
             str(st.get("value") or "").strip()
-            for st in (script.steps or [])
+            for st in _script_steps_all(script.steps)
             if st.get("action") == "upload" and str(st.get("value") or "").strip()
         })
         _fail(
@@ -6518,6 +6518,20 @@ def entry_values_and_rows(db: Session, job: Job) -> tuple[dict, dict]:
     return values, rows
 
 
+def _script_steps_all(steps):
+    """Every step of an ERP script, including those inside an if / else (then_steps /
+    else_steps) and a per-row block (row_steps / end_steps) - the robot runs those too. The
+    "has an upload step" checks looked at the top level only, so a script whose upload sits in
+    both branches of an if / else (5WAY Eroyale: resubmit vs new job, 24 Dec 2026) was refused
+    as having "no upload step at all". A script without nesting gives exactly its own steps."""
+    for st in steps or []:
+        if not isinstance(st, dict):
+            continue
+        yield st
+        for key in ("then_steps", "else_steps", "row_steps", "end_steps"):
+            yield from _script_steps_all(st.get(key))
+
+
 class ExcelBuildFailed(Exception):
     """Raised by _build_job_excel when the workbook could not be built, or built empty - an
     operator-readable reason, never a bare exception."""
@@ -7498,11 +7512,11 @@ def complete_job(
                     if not any(
                         st.get("action") == "upload"
                         and _resolve_upload(str(st.get("value") or ""), book_only)
-                        for st in (script.steps or [])
+                        for st in _script_steps_all(script.steps)
                     ):
                         others = sorted({
                             str(st.get("value") or "").strip()
-                            for st in (script.steps or [])
+                            for st in _script_steps_all(script.steps)
                             if st.get("action") == "upload" and str(st.get("value") or "").strip()
                         })
                         detail = (
