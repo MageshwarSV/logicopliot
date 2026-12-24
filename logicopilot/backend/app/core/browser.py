@@ -5568,6 +5568,19 @@ class RecorderSession:
                         break
                     p.wait_for_timeout(500)
                 if found is None:
+                    # Optional: the ERP only opens this tab sometimes. A branch login's
+                    # location dialog is the case that matters - pressing its Submit is what
+                    # makes the ERP open the home page in a second tab, and a user with one
+                    # branch never sees the dialog, so the tab is never going to exist. Stay
+                    # on the page we are on; the caller checks afterwards that the screen it
+                    # wanted is really there (branch_sessions._probe_ok).
+                    if step.get("is_optional"):
+                        self._done_set.add(self._idx)
+                        self._idx += 1
+                        self._done_components += 1
+                        return {"ok": True, "status": "skipped", "action": "switch_tab",
+                                "note": f"tab {want + 1} never opened - optional, staying here",
+                                "ran": ran}
                     return {"ok": False, "status": "error", "action": "switch_tab",
                             "note": f"tab {want + 1} never appeared", "ran": ran}
                 self._page = found
