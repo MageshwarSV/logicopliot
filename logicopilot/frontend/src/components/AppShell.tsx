@@ -24,7 +24,7 @@ import {
   CheckBadgeIcon, DownloadIcon,
 } from "./ui/icons";
 import { BrandLogo } from "./BrandLogo";
-import { Archive, ClipboardList, Combine, Cpu, Layers, MailCheck, PanelLeftClose, PanelLeftOpen, Send, Ship, UserCheck, Wallet, Warehouse } from "lucide-react";
+import { Archive, ClipboardList, Combine, Cpu, Layers, LayoutDashboard, MailCheck, PanelLeftClose, PanelLeftOpen, Send, Ship, UserCheck, Wallet, Warehouse } from "lucide-react";
 import * as trackingApi from "../modules/tracking/api";
 import { PORTAL_DEFAULT, PORTAL_LABEL, portalFor, shade, usePortalThemes, type Portal } from "../utils/portal";
 import { pollWhileVisible } from "../utils/visiblePoll";
@@ -673,6 +673,7 @@ export function AppShell({
                     are tabs of Reports (pages/support/SupportHubs.tsx). */}
                 {[
                   { to: "/support/jobs", label: "Jobs", Icon: BriefcaseIcon },
+                  { to: "/support/items/dashboard", label: "Ticket dashboard", Icon: LayoutDashboard },
                   { to: "/support/items", label: "Tickets", Icon: ClipboardList },
                   { to: "/support/items/archived", label: "Archived tickets", Icon: Archive },
                   { to: "/support/reports", label: "Reports", Icon: ChartBarIcon },
@@ -690,6 +691,10 @@ export function AppShell({
             <div className="mt-8">
               <h3 className={groupHead}>Production Support</h3>
               <div className="mt-2 space-y-1">
+                <Link to="/support/items/dashboard" className={navClass("/support/items/dashboard")}>
+                  <LayoutDashboard className="h-4 w-4 shrink-0" />
+                  Ticket dashboard
+                </Link>
                 <Link to="/support/items" className={navClass("/support/items")}>
                   <ClipboardList className="h-4 w-4 shrink-0" />
                   Tickets

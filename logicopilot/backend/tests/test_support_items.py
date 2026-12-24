@@ -230,3 +230,30 @@ def test_my_tickets_are_the_ones_assigned_to_me_or_raised_by_me(client, db_sessi
     assert {i["title"] for i in b_mine["items"]} == {"A raised, B works on it", "B raised for nobody", "B raised for A"}
     assert raised["id"] in {i["id"] for i in b_mine["items"]}
     assert len(client.get(API).json()["items"]) == 4                       # All
+
+
+def test_dashboard_counts_what_is_open_with_whom_and_what_needs_attention(client, db_session):
+    """2026-12-24: the Tickets dashboard - totals, by priority / module / customer, the team's load,
+    the trend, the oldest open and the urgent unassigned."""
+    t = make_tenant(db_session, name="Dash Co")
+    dev = make_user(db_session, role=DEVELOPER, email="dash-dev@x.com", full_name="Divya")
+    make_user(db_session, role=SUPPORT, email="dash-sup@x.com", full_name="Sam")
+    _as(client, "dash-sup@x.com")
+    a = client.post(API, json={"title": "Urgent nobody", "priority": "high", "module": "Extraction", "tenant_id": t.id}).json()
+    b = client.post(API, json={"title": "Divya's", "priority": "medium", "module": "ERP entry",
+                               "assigned_to_id": dev.id}).json()
+    c = client.post(API, json={"title": "Done", "priority": "low", "assigned_to_id": dev.id}).json()
+    client.post(f"{API}/{b['id']}/status", json={"status": "in_progress"})
+    client.post(f"{API}/{c['id']}/status", json={"status": "fixed"})
+    d = client.get(f"{API}/dashboard").json()
+    tot = d["totals"]
+    assert (tot["open"], tot["in_progress"], tot["fixed_7d"], tot["raised_7d"]) == (1, 1, 1, 3)
+    assert (tot["unassigned"], tot["urgent"], tot["fixed_30d"]) == (1, 1, 1) and tot["avg_fix_days"] is not None
+    assert {x["name"]: x["count"] for x in d["by_priority"]}["high"] == 1
+    assert {x["name"] for x in d["by_module"]} == {"Extraction", "ERP entry"}
+    assert {x["name"]: x["count"] for x in d["by_customer"]} == {"Dash Co": 1, "No customer": 1}
+    [p] = d["people"]
+    assert (p["name"], p["in_progress"], p["fixed_30d"]) == ("Divya", 1, 1)
+    assert len(d["trend"]) == 14 and d["trend"][-1]["raised"] == 3 and d["trend"][-1]["fixed"] == 1
+    assert [x["key"] for x in d["attention"]] == [a["key"]]
+    assert [x["key"] for x in d["recent_fixed"]] == [c["key"]] and d["oldest"][0]["age_days"] == 0
