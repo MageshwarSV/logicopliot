@@ -52,7 +52,7 @@ function CountsLine({ c }: { c: ProductImport["counts"] }) {
   const parts = OUTCOMES.filter((o) => (c[o.key] ?? 0) > 0 && o.key !== "same" && o.key !== "repeat");
   if (!parts.length) return <span className="text-xs text-slate-500">{c.rows != null ? `${n(c.rows)} rows, nothing to change` : "—"}</span>;
   return (
-    <span className="flex w-64 flex-wrap gap-1 whitespace-normal">
+    <span className="flex w-52 flex-wrap gap-1 whitespace-normal">
       {parts.map((o) => <span key={o.key} className={`rounded-md px-2 py-0.5 text-xs font-medium ${o.cls}`}>{n(c[o.key])} {o.label.toLowerCase()}</span>)}
     </span>
   );
@@ -151,7 +151,7 @@ export function ProductMasterSetupPage() {
                 { header: "Shipment Type", render: (d) => (
                   <span className="flex items-center gap-3">
                     <span className="flex h-10 w-10 items-center justify-center rounded-xl bg-cyan-50 text-cyan-700"><TypeIcon t={d.mode || d.name} className="h-5 w-5" /></span>
-                    <span><span className="block font-semibold text-ink">{d.name}</span><span className="block text-xs text-slate-500">{d.file_name}</span></span>
+                    <span className="block whitespace-normal break-words min-w-0 max-w-48"><span className="block font-semibold text-ink">{d.name}</span><span className="block text-xs text-slate-500">{d.file_name}</span></span>
                   </span>) },
                 { header: "Last copy", render: (d) => (d.copied_at
                   ? <span><span className="block text-slate-800">{formatDateTime(d.copied_at)}</span>{d.last_counts && <CountsLine c={d.last_counts} />}</span>
@@ -212,7 +212,7 @@ export function ProductMasterSetupPage() {
               columns={[
                 { header: "When", render: (i) => <span><span className="block text-slate-800">{formatDateTime(i.created_at)}</span><span className="block text-xs text-slate-500">by {i.applied_by_name || i.by_name || "—"}</span></span> },
                 { header: "What", render: (i) => (
-                  <span className="flex w-64 items-start gap-2 whitespace-normal">
+                  <span className="flex w-56 items-start gap-2 whitespace-normal break-words">
                     {i.kind === "dump" ? <Database className="mt-0.5 h-4 w-4 shrink-0 text-cyan-600" /> : <FileSpreadsheet className="mt-0.5 h-4 w-4 shrink-0 text-emerald-600" />}
                     <span><span className="block font-medium text-ink">{i.kind === "dump" ? "Dump copy" : "Upload"}</span><span className="block text-xs text-slate-500">{i.file_name}</span></span>
                   </span>) },
@@ -661,7 +661,7 @@ function ShadowCounts({ g }: { g?: api.ShadowGroup }) {
   if (!g || !g.lines) return <span className="text-xs text-slate-400">No job lines in the last {SHADOW_DAYS} days</span>;
   const parts = SHADOW_OUTCOMES.filter((o) => (g.outcomes[o.key] ?? 0) > 0);
   return (
-    <span className="flex w-80 flex-wrap gap-1 whitespace-normal">
+    <span className="flex w-64 flex-wrap gap-1 whitespace-normal">
       <span className="rounded-md bg-slate-100 px-2 py-0.5 text-xs font-medium text-slate-700">{n(g.jobs)} jobs, {n(g.lines)} lines</span>
       {parts.map((o) => <span key={o.key} className={`rounded-md px-2 py-0.5 text-xs font-medium ${o.cls}`}>{n(g.outcomes[o.key])} {o.label.toLowerCase()}</span>)}
     </span>
@@ -718,10 +718,10 @@ function SwitchCard({ tenantId }: { tenantId: string }) {
               emptyMessage="This company has no Shipment Types."
               columns={[
                 { header: "Shipment Type", render: (r) => (
-                  <span><span className="block font-semibold text-ink">{r.name}</span>
+                  <span className="block whitespace-normal break-words min-w-32 max-w-48"><span className="block font-semibold text-ink">{r.name}</span>
                     {r.changed_at && <span className="block text-xs text-slate-500">changed {formatDateTime(r.changed_at)}{r.changed_by_name ? ` by ${r.changed_by_name}` : ""}</span>}</span>) },
                 { header: "Jobs read", render: (r) => (
-                  <span className="flex w-72 items-center gap-2">
+                  <span className="flex w-56 items-center gap-2">
                     <FilterSelect value={r.mode} disabled={busy === r.group_id} onChange={(e) => pick(r, e.target.value as api.SwitchMode)}>
                       {(["off", "shadow", "on"] as api.SwitchMode[]).map((m) => <option key={m} value={m} disabled={!modes.includes(m)}>{MODE_TEXT[m]}</option>)}
                     </FilterSelect>

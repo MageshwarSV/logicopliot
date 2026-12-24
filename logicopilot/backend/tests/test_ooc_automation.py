@@ -270,6 +270,26 @@ def test_screens_mailboxes_and_customer_emails_leave_mail_intake_alone(client, d
     assert r.status_code == 400 and "Switch the mailbox On" in r.json()["detail"]
     assert client.get("/api/v1/ooc-copies/copies", params={"mailbox_id": mb.id}).json()["counts"] == {"would_send": 1}
 
+    # the list: several statuses at once, search, pages; the counts always cover the whole mailbox
+    db_session.add_all([OocCopy(tenant_id=t.id, mailbox_id=mb.id, message_id="<n1>", uid=12, status="no_email", be_no="7654321", party_name="50% Foods"),
+                        OocCopy(tenant_id=t.id, mailbox_id=mb.id, message_id="<n2>", uid=13, status="error", erp_job_no="MAA/AI/9"),
+                        OocCopy(tenant_id=t.id, mailbox_id="other-mailbox", message_id="<n3>", uid=14, status="error")])
+    db_session.commit()
+
+    def listed(**params):
+        d = client.get("/api/v1/ooc-copies/copies", params={"mailbox_id": mb.id, **params}).json()
+        return d["total"], {r["status"] for r in d["rows"]}, d["counts"]
+
+    counts = {"would_send": 1, "no_email": 1, "error": 1}
+    assert listed() == (3, set(counts), counts)
+    assert listed(status="error,no_email") == (2, {"error", "no_email"}, counts)
+    assert listed(status="error") == (1, {"error"}, counts)
+    assert listed(search="ai/9") == (1, {"error"}, counts)
+    assert listed(search="50%") == (1, {"no_email"}, counts)
+    assert listed(search="%")[0] == 1 and listed(search="765", status="error")[0] == 0
+    pages = [client.get("/api/v1/ooc-copies/copies", params={"mailbox_id": mb.id, "limit": 2, "offset": o}).json()["rows"] for o in (0, 2)]
+    assert [len(x) for x in pages] == [2, 1] and len({r["id"] for x in pages for r in x}) == 3
+
     db_session.expire_all()
     assert (db_session.query(MailIntakeSource).count(), db_session.query(MailIntakeLog).count(),
             db_session.get(MailIntakeSource, src.id).mode) == before

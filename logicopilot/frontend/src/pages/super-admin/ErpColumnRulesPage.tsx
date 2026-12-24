@@ -55,6 +55,8 @@ type MandFilter = "all" | "yes" | "no" | "suggested";
 type StatusFilter = "all" | MappingStatus;
 type CardKey = "configured" | "missing" | "invalid" | "mandatory" | "suggested" | "refused";
 
+const LAST_TEMPLATE_KEY = "erp-field-config-template";
+
 export function ErpColumnRulesPage() {
   const [templates, setTemplates] = useState<RuleTemplate[]>([]);
   const [groupId, setGroupId] = useState("");
@@ -85,7 +87,12 @@ export function ErpColumnRulesPage() {
   const [busy, setBusy] = useState<string | null>(null);
 
   useEffect(() => {
-    rulesApi.listTemplates().then(setTemplates).catch((err) => setError(errText(err, "Could not load templates.")));
+    rulesApi.listTemplates().then((list) => {
+      setTemplates(list);
+      // Open on the template looked at last time, in place of an empty page.
+      const last = localStorage.getItem(LAST_TEMPLATE_KEY);
+      if (last && list.some((t) => t.id === last)) setGroupId((cur) => cur || last);
+    }).catch((err) => setError(errText(err, "Could not load templates.")));
   }, []);
 
   async function load(id: string) {
@@ -253,7 +260,7 @@ export function ErpColumnRulesPage() {
           <div className="flex flex-wrap items-end gap-4">
             <label className="flex min-w-[18rem] flex-1 flex-col gap-1">
               <span className="text-xs font-semibold uppercase tracking-wide text-slate-500">ERP template</span>
-              <select value={groupId} onChange={(e) => setGroupId(e.target.value)} className={`${sel} py-2.5 text-base`}>
+              <select value={groupId} onChange={(e) => { setGroupId(e.target.value); if (e.target.value) localStorage.setItem(LAST_TEMPLATE_KEY, e.target.value); }} className={`${sel} py-2.5 text-base`}>
                 <option value="">Choose a template…</option>
                 {templates.map((t) => (
                   <option key={t.id} value={t.id}>{t.tenant} — {t.name}{t.rules_saved ? ` · ${t.rules_saved} rules` : ""}</option>

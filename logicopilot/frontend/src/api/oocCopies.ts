@@ -59,9 +59,13 @@ export async function checkNow(id: string): Promise<Record<string, number>> {
   return data.counts;
 }
 
-export async function listCopies(mailboxId: string, status?: string): Promise<{ counts: Record<string, number>; rows: OocCopy[] }> {
-  const { data } = await apiClient.get<{ counts: Record<string, number>; rows: OocCopy[] }>("/ooc-copies/copies", {
-    params: { mailbox_id: mailboxId, ...(status ? { status } : {}) },
+/** statuses: only these; search: BE, job, party, quotation, branch or email; total = every match. */
+export interface OocCopyList { counts: Record<string, number>; total: number; rows: OocCopy[] }
+
+export async function listCopies(mailboxId: string, opts: { statuses?: string[]; search?: string; page: number; pageSize: number }): Promise<OocCopyList> {
+  const { data } = await apiClient.get<OocCopyList>("/ooc-copies/copies", {
+    params: { mailbox_id: mailboxId, status: opts.statuses?.join(",") || undefined, search: opts.search || undefined,
+      limit: opts.pageSize, offset: (opts.page - 1) * opts.pageSize },
   });
   return data;
 }

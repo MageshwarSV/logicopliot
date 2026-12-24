@@ -6,6 +6,8 @@ import { Button } from "../../components/ui/Button";
 import { Modal } from "../../components/ui/Modal";
 import { Input } from "../../components/ui/Input";
 import { Alert } from "../../components/ui/Alert";
+import { RowMenu } from "../../components/ui/RowMenu";
+import { Pill } from "../../components/ui/StatusBadge";
 import * as filterPagesApi from "../../api/customFilterPages";
 import type { CustomFilterPage } from "../../types/customFilterPage";
 
@@ -59,6 +61,7 @@ export function FilterPagesPage() {
   }
 
   async function remove(p: CustomFilterPage) {
+    if (!window.confirm(`Delete "${p.name}"? Pages like it will stay in the mailed documents again.`)) return;
     await filterPagesApi.deleteCustomFilterPage(p.id);
     refresh();
   }
@@ -103,14 +106,15 @@ export function FilterPagesPage() {
   return (
     <AppShell
       title="Filter Pages"
-      subtitle="Upload a page (e.g. a recurring cover sheet or letterhead page). Any email-pulled document containing a near-identical page has it filtered out automatically — matched by content comparison only, never AI."
-      actions={<Button size="sm" onClick={() => setModalOpen(true)}>+ Add Filter Page</Button>}
+      subtitle="Pages left out of every mailed document, such as a recurring cover sheet."
+      actions={<Button size="sm" className="whitespace-nowrap" onClick={() => setModalOpen(true)}>+ Add Filter Page</Button>}
     >
       {error && <div className="mb-6"><Alert>{error}</Alert></div>}
 
       <Card>
         <div className="border-b border-slate-200 px-5 py-4 dark:border-slate-800">
-          <h2 className="font-semibold text-slate-900 dark:text-slate-50">Filter Pages</h2>
+          <h2 className="font-semibold text-ink">Pages to leave out</h2>
+          <p className="mt-0.5 text-sm text-slate-500">A page in a mailed document that is nearly identical to one of these is taken out automatically. Matched by its text only, never by AI.</p>
         </div>
         <div className="divide-y divide-slate-100 dark:divide-slate-800">
           {pages.length === 0 && (
@@ -128,25 +132,20 @@ export function FilterPagesPage() {
                   <span className="text-sm font-medium text-slate-900 underline decoration-slate-300 decoration-dotted underline-offset-2 dark:text-slate-100">
                     {p.name}
                   </span>
-                  <span
-                    className={`rounded-full px-2 py-0.5 text-xs font-medium ${
-                      p.is_active
-                        ? "bg-emerald-50 text-emerald-700 dark:bg-emerald-500/10 dark:text-emerald-300"
-                        : "bg-slate-100 text-slate-500 dark:bg-slate-800 dark:text-slate-300"
-                    }`}
-                  >
-                    {p.is_active ? "active" : "inactive"}
-                  </span>
+                  <Pill tone={p.is_active ? "emerald" : "slate"}>{p.is_active ? "Active" : "Off"}</Pill>
                 </div>
                 <p className="truncate text-xs text-slate-400">
                   {p.original_filename ?? "—"} · {p.page_count} page{p.page_count === 1 ? "" : "s"}
                 </p>
               </button>
-              <div className="flex shrink-0 gap-1">
+              <div className="flex shrink-0 items-center gap-1">
                 <Button size="sm" variant="secondary" onClick={() => toggleActive(p)}>
-                  {p.is_active ? "Deactivate" : "Activate"}
+                  {p.is_active ? "Turn off" : "Turn on"}
                 </Button>
-                <Button size="sm" variant="danger" onClick={() => remove(p)}>Delete</Button>
+                <RowMenu label={`More actions for ${p.name}`} items={[
+                  { label: "Preview", onSelect: () => openPreview(p) },
+                  { label: "Delete", danger: true, onSelect: () => remove(p) },
+                ]} />
               </div>
             </div>
           ))}

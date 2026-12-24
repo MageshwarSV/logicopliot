@@ -4,10 +4,11 @@ import axios from "axios";
 import { AppShell } from "../../components/AppShell";
 import { Card } from "../../components/ui/Card";
 import { Button } from "../../components/ui/Button";
-import { Input } from "../../components/ui/Input";
+import { Input, Select } from "../../components/ui/Input";
 import { Modal } from "../../components/ui/Modal";
 import { Alert } from "../../components/ui/Alert";
 import { Toggle } from "../../components/ui/Toggle";
+import { RowMenu } from "../../components/ui/RowMenu";
 import { DataTable, type Column } from "../../components/ui/DataTable";
 import * as emailPullerApi from "../../api/emailPullerMailboxes";
 import * as jobsApi from "../../api/jobs";
@@ -17,7 +18,7 @@ import type { Tenant } from "../../types/tenant";
 import { HeldEmailsCard } from "./HeldEmailsCard";
 import { ExbondDrawer } from "./ExbondDrawer";
 import { MailTableRunsCard } from "./MailTableRunsCard";
-import { ChevronDown, ChevronRight } from "lucide-react";
+import { Search } from "lucide-react";
 
 const PROVIDER_LABEL: Record<string, string> = { gmail: "Google", zoho: "Zoho" };
 
@@ -33,6 +34,7 @@ export function EmailPullerPage() {
   const [error, setError] = useState<string | null>(null);
   const [busyRowId, setBusyRowId] = useState<string | null>(null);
   // The mailbox whose drawer (Ex-Bond subjects) is open.
+  const [search, setSearch] = useState("");
   const [openRowId, setOpenRowId] = useState<string | null>(null);
 
   const [connectOpen, setConnectOpen] = useState(false);
@@ -153,20 +155,12 @@ export function EmailPullerPage() {
     }
   }
 
+  const tenantName = (row: emailPullerApi.ConnectedMailbox) => tenants.find((t) => t.id === row.tenant_id)?.name ?? "";
+  const groupName = (row: emailPullerApi.ConnectedMailbox) => groups.find((g) => g.id === row.group_id)?.name ?? "";
+  const words = search.trim().toLowerCase();
+  const shown = mailboxes.filter((m) => !words || [m.email, tenantName(m), groupName(m)].some((v) => v.toLowerCase().includes(words)));
+
   const columns: Column<emailPullerApi.ConnectedMailbox>[] = [
-    {
-      header: " ",
-      render: (row) => (
-        <Button
-          size="sm"
-          variant="ghost"
-          aria-label={openRowId === row.id ? `Close ${row.email} settings` : `Open ${row.email} settings`}
-          onClick={() => setOpenRowId(openRowId === row.id ? null : row.id)}
-        >
-          {openRowId === row.id ? <ChevronDown size={16} strokeWidth={1.75} /> : <ChevronRight size={16} strokeWidth={1.75} />}
-        </Button>
-      ),
-    },
     {
       header: "Mailbox",
       render: (row) => (
@@ -178,41 +172,8 @@ export function EmailPullerPage() {
         </div>
       ),
     },
-    {
-      header: "Tenant",
-      render: (row) => (
-        <select
-          value={row.tenant_id ?? ""}
-          disabled={busyRowId === row.id}
-          onChange={(e) => setTenant(row, e.target.value)}
-          className="w-44 rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-xs text-slate-900 outline-none focus:border-brand-500 focus:ring-2 focus:ring-brand-500/40 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-100"
-        >
-          <option value="">Unassigned</option>
-          {tenants.map((t) => (
-            <option key={t.id} value={t.id}>{t.name}</option>
-          ))}
-        </select>
-      ),
-    },
-    {
-      header: "Template",
-      render: (row) => {
-        const options = row.tenant_id ? groupsByTenant.get(row.tenant_id) ?? [] : [];
-        return (
-          <select
-            value={row.group_id ?? ""}
-            disabled={busyRowId === row.id || !row.tenant_id}
-            onChange={(e) => setGroup(row, e.target.value)}
-            className="w-44 rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-xs text-slate-900 outline-none focus:border-brand-500 focus:ring-2 focus:ring-brand-500/40 disabled:cursor-not-allowed disabled:opacity-50 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-100"
-          >
-            <option value="">{row.tenant_id ? "Any (needs content to identify)" : "Pick a tenant first"}</option>
-            {options.map((g) => (
-              <option key={g.id} value={g.id}>{g.name}</option>
-            ))}
-          </select>
-        );
-      },
-    },
+    { header: "Tenant", render: (row) => tenantName(row) || <span className="text-slate-400">Not set</span> },
+    { header: "Template", render: (row) => groupName(row) || <span className="text-slate-400">{row.tenant_id ? "Any (found from the content)" : "Not set"}</span> },
     {
       header: "Status",
       render: (row) =>
@@ -234,10 +195,14 @@ export function EmailPullerPage() {
     },
     {
       header: "",
+      className: "text-right",
       render: (row) => (
-        <Button size="sm" variant="ghost" onClick={() => setDisconnectTarget(row)}>
-          Disconnect
-        </Button>
+        <div className="flex items-center justify-end gap-1">
+          <Button size="sm" variant="secondary" onClick={() => setOpenRowId(openRowId === row.id ? null : row.id)}>
+            {openRowId === row.id ? "Close" : "Edit"}
+          </Button>
+          <RowMenu label={`More actions for ${row.email}`} items={[{ label: "Disconnect", danger: true, onSelect: () => setDisconnectTarget(row) }]} />
+        </div>
       ),
     },
   ];
@@ -245,27 +210,51 @@ export function EmailPullerPage() {
   return (
     <AppShell
       title="Email Puller"
-      subtitle="Connect any mailbox, then assign it a Tenant and a Template — independently of any operator."
-      actions={<div className="flex gap-2"><Link to="/super-admin/mail-intake"><Button variant="secondary">Mail intake (auto-forward)</Button></Link><Button onClick={() => setConnectOpen(true)}>+ Connect mailbox</Button></div>}
+      subtitle="Connect a mailbox, then press Edit to set its Tenant and Template."
+      actions={<div className="flex gap-2"><Link to="/super-admin/mail-intake"><Button variant="secondary" className="whitespace-nowrap">Mail Intake & Forwarding</Button></Link><Button className="whitespace-nowrap" onClick={() => setConnectOpen(true)}>+ Connect mailbox</Button></div>}
     >
       <Card>
+        <div className="flex flex-wrap items-end justify-between gap-3 px-5 py-4">
+          <h2 className="font-semibold text-ink">Mailboxes ({mailboxes.length})</h2>
+          <div className="w-72">
+            <Input label="Search" value={search} onChange={(e) => setSearch(e.target.value)} placeholder="Mailbox, tenant or template"
+              trailingAdornment={<Search className="h-4 w-4 text-slate-400" />} />
+          </div>
+        </div>
         {loading && <p className="px-5 py-6 text-sm text-slate-500 dark:text-slate-400">Loading…</p>}
         {!loading && (
           <DataTable
             columns={columns}
-            rows={mailboxes}
+            rows={shown}
             keyFor={(row) => row.id}
             renderExpanded={(row) =>
               openRowId === row.id ? (
+                <div className="flex flex-col gap-4">
+                  <div className="flex flex-wrap items-end gap-3">
+                    <div className="w-64">
+                      <Select label="Tenant" value={row.tenant_id ?? ""} disabled={busyRowId === row.id} onChange={(e) => void setTenant(row, e.target.value)}>
+                        <option value="">Unassigned</option>
+                        {tenants.map((t) => <option key={t.id} value={t.id}>{t.name}</option>)}
+                      </Select>
+                    </div>
+                    <div className="w-72">
+                      <Select label="Template" value={row.group_id ?? ""} disabled={busyRowId === row.id || !row.tenant_id} onChange={(e) => void setGroup(row, e.target.value)}>
+                        <option value="">{row.tenant_id ? "Any (needs content to identify)" : "Pick a tenant first"}</option>
+                        {(groupsByTenant.get(row.tenant_id ?? "") ?? []).map((g) => <option key={g.id} value={g.id}>{g.name}</option>)}
+                      </Select>
+                    </div>
+                    <p className="pb-2 text-xs text-slate-500">A change here is saved at once.</p>
+                  </div>
                 <ExbondDrawer
                   mailbox={row}
                   onSaved={(updated) =>
                     setMailboxes((prev) => prev.map((m) => (m.id === updated.id ? updated : m)))
                   }
                 />
+                </div>
               ) : null
             }
-            emptyMessage="No mailbox connected yet — press + Connect mailbox to add one."
+            emptyMessage={words ? "No mailbox matches this search." : "No mailbox connected yet - press + Connect mailbox to add one."}
           />
         )}
         {error && (

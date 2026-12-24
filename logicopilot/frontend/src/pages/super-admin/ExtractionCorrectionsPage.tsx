@@ -188,21 +188,21 @@ export function ExtractionCorrectionsPage() {
   const fix = (f: CorrectedField) => (
     <Button size="sm" variant="secondary" onClick={(e) => { e.stopPropagation(); setFixing(f); }}><Wand2 className="h-4 w-4" /> Fix</Button>);
   const fieldCell = (f: { label_name: string; tenant: string }) => (
-    <span className="font-medium text-ink">{f.label_name}{!tenantId && f.tenant && <span className="block text-xs font-normal text-slate-400">{f.tenant}</span>}</span>);
+    <span className="block whitespace-normal break-words min-w-28 max-w-40 font-medium text-ink">{f.label_name}{!tenantId && f.tenant && <span className="block text-xs font-normal text-slate-400">{f.tenant}</span>}</span>);
   const docCell = (f: { template: string; document: string }) => (
-    <span className="text-slate-600">{f.template}<span className="block text-xs text-slate-400">{f.document}</span></span>);
+    <span className="block whitespace-normal break-words min-w-32 max-w-44 text-slate-600">{f.template}<span className="block text-xs text-slate-400">{f.document}</span></span>);
 
   const editCols: Column<CorrectedField>[] = [
     { header: "Field", render: fieldCell },
     { header: "Template · Document", render: docCell },
-    { header: "Jobs corrected", className: "text-right", render: (f) => <span className="font-semibold tabular-nums">{f.jobs_corrected}</span> },
+    { header: "Jobs corrected", headerNode: <span className="block w-16 whitespace-normal">Jobs corrected</span>, className: "text-right", render: (f) => <span className="font-semibold tabular-nums">{f.jobs_corrected}</span> },
     { header: "Edits", className: "text-right", render: (f) => <span className="tabular-nums">{f.total_edits}</span> },
-    { header: "Correction rate", render: (f) => <span title={`${f.jobs_corrected} of ${f.jobs_with_field} jobs with this field needed a correction`}>
+    { header: "Correction rate", headerNode: <span className="block w-20 whitespace-normal">Correction rate</span>, render: (f) => <span title={`${f.jobs_corrected} of ${f.jobs_with_field} jobs with this field needed a correction`}>
         <Pill tone={rateTone(f.correction_rate)}>{f.correction_rate != null ? `${f.correction_rate}%` : "—"}</Pill></span> },
-    { header: "Wrong / Missed / Cleared", render: (f) => <span className="text-xs tabular-nums"><span className="text-rose-600">{f.wrong}</span>{" / "}<span className="text-amber-600">{f.missed}</span>{" / "}<span className="text-slate-500">{f.cleared}</span></span> },
+    { header: "Wrong / Missed / Cleared", headerNode: <span className="block w-20 whitespace-normal">Wrong / Missed / Cleared</span>, render: (f) => <span className="text-xs tabular-nums"><span className="text-rose-600">{f.wrong}</span>{" / "}<span className="text-amber-600">{f.missed}</span>{" / "}<span className="text-slate-500">{f.cleared}</span></span> },
     { header: "Latest AI → Saved", render: (f) => { const ex = f.examples[f.examples.length - 1]; return ex
-        ? <span className="flex flex-wrap items-center gap-1 font-mono text-xs"><span className="text-slate-400">{ex.ai_value || "blank"}</span><ArrowRight className="h-3 w-3 text-slate-400" /><span className="text-ink">{ex.final_value || "blank"}</span></span> : null; } },
-    { header: "Last seen", render: (f) => <span className="whitespace-nowrap text-xs text-slate-500">{formatDateTime(f.last_seen)}</span> },
+        ? <span className="flex max-w-52 flex-wrap items-center gap-1 whitespace-normal break-words text-xs"><span className="text-slate-400">{ex.ai_value || "blank"}</span><ArrowRight className="h-3 w-3 text-slate-400" /><span className="text-ink">{ex.final_value || "blank"}</span></span> : null; } },
+    { header: "Last seen", render: (f) => <span className="block w-16 whitespace-normal text-xs text-slate-500">{formatDateTime(f.last_seen)}</span> },
     { header: "", className: "text-right", render: fix },
   ];
   const emptyCols: Column<EmptyField>[] = [
@@ -210,22 +210,22 @@ export function ExtractionCorrectionsPage() {
     { header: "Template · Document", render: docCell },
     { header: "Jobs blank", className: "text-right", render: (f) => <span className="font-semibold tabular-nums">{f.jobs_empty}<span className="font-normal text-slate-400"> of {f.jobs_with_field}</span></span> },
     { header: "Empty rate", render: (f) => <Pill tone={f.always_empty ? "slate" : rateTone(f.empty_rate)}>{f.empty_rate}%</Pill> },
-    { header: "Still blank / Filled by a person", render: (f) => <span className="text-xs tabular-nums"><span className="text-rose-600">{f.still_empty}</span>{" / "}<span className="text-emerald-700">{f.filled_by_person}</span></span> },
+    { header: "Still blank / Filled by a person", headerNode: <span className="block w-32 whitespace-normal">Still blank / Filled by a person</span>, render: (f) => <span className="text-xs tabular-nums"><span className="text-rose-600">{f.still_empty}</span>{" / "}<span className="text-emerald-700">{f.filled_by_person}</span></span> },
     { header: "Lines blank", className: "text-right", render: (f) => <span className="text-xs tabular-nums text-slate-500">{f.lines_empty} of {f.lines}</span> },
     { header: "", className: "text-right", render: (f) => fix(asCorrected(f, f.jobs_empty)) },
   ];
   const erpCols: Column<ErpChangedField>[] = [
     { header: "Field", render: fieldCell },
-    { header: "Template · Document", render: (f) => <span className="text-slate-600">{f.template}<span className={`block text-xs ${f.in_template ? "text-slate-400" : "text-amber-700"}`}>{f.document}</span></span> },
-    { header: "Jobs changed", className: "text-right", render: (f) => <span className="font-semibold tabular-nums">{f.jobs_changed}<span className="font-normal text-slate-400"> of {f.jobs_learned}</span></span> },
-    { header: "Change rate", render: (f) => <Pill tone={rateTone(f.change_rate)}>{f.change_rate != null ? `${f.change_rate}%` : "—"}</Pill> },
-    { header: "Changed / Added / Removed", render: (f) => <span className="text-xs tabular-nums"><span className="text-rose-600">{f.changed}</span>{" / "}<span className="text-amber-600">{f.added}</span>{" / "}<span className="text-violet-600">{f.removed}</span></span> },
+    { header: "Template · Document", render: (f) => <span className="block whitespace-normal break-words min-w-32 max-w-44 text-slate-600">{f.template}<span className={`block text-xs ${f.in_template ? "text-slate-400" : "text-amber-700"}`}>{f.document}</span></span> },
+    { header: "Jobs changed", headerNode: <span className="block w-16 whitespace-normal">Jobs changed</span>, className: "text-right", render: (f) => <span className="font-semibold tabular-nums">{f.jobs_changed}<span className="font-normal text-slate-400"> of {f.jobs_learned}</span></span> },
+    { header: "Change rate", headerNode: <span className="block w-14 whitespace-normal">Change rate</span>, render: (f) => <Pill tone={rateTone(f.change_rate)}>{f.change_rate != null ? `${f.change_rate}%` : "—"}</Pill> },
+    { header: "Changed / Added / Removed", headerNode: <span className="block w-28 whitespace-normal">Changed / Added / Removed</span>, render: (f) => <span className="text-xs tabular-nums"><span className="text-rose-600">{f.changed}</span>{" / "}<span className="text-amber-600">{f.added}</span>{" / "}<span className="text-violet-600">{f.removed}</span></span> },
     { header: "Cargora sent → ERP final", render: (f) => (
       <span className="flex flex-col gap-1">{f.examples.map((x) => (
-        <span key={`${x.job_reference}-${x.sent}-${x.final}`} className="flex flex-wrap items-center gap-1 font-mono text-xs">
+        <span key={`${x.job_reference}-${x.sent}-${x.final}`} className="flex max-w-60 flex-wrap items-center gap-1 whitespace-normal break-words text-xs">
           <span className="text-slate-400">{x.sent || "blank"}</span><ArrowRight className="h-3 w-3 text-slate-400" /><span className="text-ink">{x.final || "blank"}</span>
-          <span className="font-sans text-slate-400">{x.job_reference}{x.source === "checklist" ? " · checklist" : ""}</span></span>))}</span>) },
-    { header: "Last seen", render: (f) => <span className="whitespace-nowrap text-xs text-slate-500">{formatDateTime(f.last_seen)}</span> },
+          <span className="text-slate-400">{x.job_reference}{x.source === "checklist" ? " · checklist" : ""}</span></span>))}</span>) },
+    { header: "Last seen", render: (f) => <span className="block w-16 whitespace-normal text-xs text-slate-500">{formatDateTime(f.last_seen)}</span> },
     { header: "", className: "text-right", render: (f) => f.in_template ? fix(asCorrected(f, f.jobs_changed)) : null },
   ];
 
