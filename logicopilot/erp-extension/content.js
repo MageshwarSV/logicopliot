@@ -1,7 +1,7 @@
 // Cargora AI - content script (every frame of the Live IMPEX site only).
 // Keeps this frame's latest job-form values ready (Live IMPEX reloads its frames right after Save),
 // and on a click on the ERP's own Save button tells the background at once. Never clicks Save and
-// never types into the ERP: it only adds a small badge, the "Job Buddy" button that opens the side panel,
+// never types into the ERP: it only adds a small badge, the "Job Buddy" button with its panel on the right,
 // and the "Checklist for approval" button with its box.
 (async () => {
   const cfg = await chrome.runtime.sendMessage({ type: "config" }).catch(() => null);
@@ -44,8 +44,11 @@
     return fields;
   };
 
+  // The job list (ImpDocList.aspx) has a search box with the same id as a job's number: not an open job.
+  const isList = /List\.aspx$/i.test(location.pathname);
   let timer = null;
   const push = () => {
+    if (isList) return;
     clearTimeout(timer);
     timer = setTimeout(() => {
       chrome.runtime.sendMessage({ type: "frame", frame: frameName(), fields: collect() }).catch(() => {});
@@ -97,10 +100,36 @@
     css(buddy, { position: "fixed", right: "10px", bottom: "78px", zIndex: 2147483646, display: "none", cursor: "pointer",
       background: "#09153a", color: "#fff", border: "0", borderRadius: "999px", padding: "8px 14px",
       font: "700 12px/1 system-ui, sans-serif", boxShadow: "0 4px 12px rgba(9,21,58,.3)" });
-    buddy.onclick = () => { chrome.runtime.sendMessage({ type: "open-panel" }).catch(() => {}); };
     document.documentElement.appendChild(buddy);
+
+    // The panel: the extension's own page in a frame, docked on the right. Not Chrome's side panel, which
+    // does not exist in a pop-up window - and Live IMPEX always runs in one. Open or closed is remembered.
+    const PANEL = 360;
+    let panel = null;
+    const keepRoom = (on) => {                      // the ERP page makes room instead of being covered
+      document.body.style.marginRight = on ? `${PANEL}px` : "";
+      window.dispatchEvent(new Event("resize"));
+    };
+    const openPanel = () => {
+      if (panel) return;
+      panel = document.createElement("iframe");
+      panel.id = "cargora-buddy";
+      panel.title = "Cargora AI Job Buddy";
+      panel.src = chrome.runtime.getURL("sidepanel.html");
+      css(panel, { position: "fixed", top: "0", right: "0", width: `${PANEL}px`, height: "100vh", border: "0",
+        borderLeft: "1px solid #e2e8f0", zIndex: 2147483645, background: "#f8fafc", boxShadow: "-4px 0 16px rgba(9,21,58,.12)" });
+      document.documentElement.appendChild(panel);
+      keepRoom(true);
+      dock();
+    };
+    const closePanel = () => { panel?.remove(); panel = null; keepRoom(false); dock(); };
+    const dock = () => { for (const b of [badge, launcher, buddy]) b.style.right = panel ? `${PANEL + 10}px` : "10px"; showLauncher(); };
+    buddy.onclick = () => { openPanel(); chrome.storage.local.set({ panelOpen: true }).catch(() => {}); };
+    chrome.runtime.onMessage.addListener((msg) => {
+      if (msg.type === "close-panel") { closePanel(); chrome.storage.local.set({ panelOpen: false }).catch(() => {}); }
+    });
     const showLauncher = () => {
-      buddy.style.display = openJob ? "block" : "none";
+      buddy.style.display = openJob && !panel ? "block" : "none";
       if (!openJob || document.getElementById("cargora-approval")) { launcher.style.display = "none"; return; }
       launcher.textContent = sentJobs.has(openJob) ? `✓ Checklist sent · ${openJob}` : `✉ Checklist for approval · ${openJob}`;
       launcher.style.background = sentJobs.has(openJob) ? C.green : C.blue;
@@ -110,6 +139,9 @@
       if (msg.type === "open-approval") { if (openJob && !document.getElementById("cargora-approval")) launcher.click(); return; }
       if (msg.type !== "job-open" || !msg.jobNo) return;
       if (msg.jobNo !== openJob) { openJob = msg.jobNo; document.getElementById("cargora-approval")?.remove(); }
+      // Left open last time: open it again, but only in a window with a job in it - Live IMPEX opens each job
+      // in a window of its own, and the job list needs no panel.
+      chrome.storage.local.get("panelOpen").then((x) => { if (x.panelOpen) openPanel(); }).catch(() => {});
       showLauncher();
     });
 
@@ -127,6 +159,7 @@
         background: "#fff", color: C.ink, font: "13px/1.4 system-ui, sans-serif", border: `1px solid ${C.line}`,
         borderRadius: "14px", boxShadow: "0 12px 30px rgba(11,27,63,.2)", padding: "14px" });
       box.id = "cargora-approval";
+      if (panel) box.style.right = `${PANEL + 10}px`;
       const head = el("div", "", { display: "flex", justifyContent: "space-between", alignItems: "center" });
       head.appendChild(el("div", "Checklist for approval", { fontWeight: "800", fontSize: "14px" }));
       const close = el("button", "✕", { border: "0", background: "transparent", cursor: "pointer", fontSize: "14px", color: C.sub });
