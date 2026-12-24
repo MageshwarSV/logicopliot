@@ -127,6 +127,11 @@ SET_VALUES_KEY = "__invoice_values__"
 # writes each set as one more row under the line. Absent on a job without any.
 LINE_EXTRA_KEY = "__line_extra_sets__"
 
+# Reserved key: Excel values that belong to one line and one column, whatever the column reads
+# itself - one {(SHEET, COLUMN HEADING): value} per line in line order (the Product Master's duty
+# notifications, app/core/product_duties.py). A column not named there is written as before.
+LINE_COLUMNS_KEY = "__line_columns__"
+
 
 def _set_values(rows: dict | None) -> list[dict]:
     seq = (rows or {}).get(SET_VALUES_KEY)
@@ -505,6 +510,10 @@ def _picked_field(col: dict, values: dict) -> str:
             or col.get("field") or "")
 
 
+def _head_key(v) -> str:
+    return " ".join(str(v or "").split()).upper()
+
+
 def _rows_for_plan(plan: dict, values: dict, rows: dict) -> list[list]:
     """The data rows for ONE sheet, in its own column order.
 
@@ -547,6 +556,10 @@ def _rows_for_plan(plan: dict, values: dict, rows: dict) -> list[list]:
         # always produced, so an existing template's INVOICES sheet is unchanged.
         depth = max(1, len(_set_values(rows)))
     out: list[list] = []
+    own_cols = rows.get(LINE_COLUMNS_KEY) if plan["scope"] == "line" else None
+    own_cols = own_cols if isinstance(own_cols, list) else []
+    heads = [(_head_key(plan.get("sheet")), _head_key(c.get("header") or c.get("field"))) for c in cols] \
+        if own_cols else []
     for i in range(depth):
         line: list = []
         # On an invoice-scoped sheet, a job-level label takes THAT invoice's value.
@@ -687,6 +700,9 @@ def _rows_for_plan(plan: dict, values: dict, rows: dict) -> list[list]:
             if col.get("value_map") or col.get("chars") or col.get("decimals") not in (None, ""):
                 val = finish_value(col, val)
             line.append(val)
+        # The Product Master's own value for this line and column wins over the fixed one.
+        if i < len(own_cols) and own_cols[i]:
+            line = [own_cols[i].get(h, v) for h, v in zip(heads, line)]
         # Apply each column's own width limit, if it has one.
         line = [(v if cap is None or v is None or len(str(v)) <= cap else str(v)[:cap])
                 for v, cap in zip(line, caps)]

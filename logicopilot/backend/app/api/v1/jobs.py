@@ -6135,7 +6135,7 @@ def entry_values_and_rows(db: Session, job: Job) -> tuple[dict, dict]:
     version of it now.
     """
     from app.core import invoice_copies
-    from app.core.excel_entry import LINE_EXTRA_KEY, LINE_SET_KEY, SET_VALUES_KEY
+    from app.core.excel_entry import LINE_COLUMNS_KEY, LINE_EXTRA_KEY, LINE_SET_KEY, SET_VALUES_KEY
     from app.models.custom_field import CustomField
 
     # Fixed value skills first (app/core/fixed_value_skills): the ERP robot, the Entry Browser and the
@@ -6515,7 +6515,42 @@ def entry_values_and_rows(db: Session, job: Job) -> tuple[dict, dict]:
     from app.core.erp_never_sent import strip_values
 
     strip_values(values, rows)
+    # Duty notifications per product line from the Product Master, for a Shipment Type whose duty
+    # columns are mapped there; a line it does not know keeps today's values. app/core/product_duties.py
+    if line_keys:
+        try:
+            _own = _product_duty_columns(db, job, group, line_keys, rows, job_fvs)
+            if _own:
+                rows[LINE_COLUMNS_KEY] = _own
+        except Exception:  # noqa: BLE001 - the workbook then carries what it carried before
+            logger.exception("job %s: duty notifications not taken from the Product Master", job.id)
     return values, rows
+
+
+def _product_duty_columns(db: Session, job: Job, group, line_keys: list, rows: dict, job_fvs: list) -> list[dict]:
+    """entry_values_and_rows' lines as product_duties.line_columns wants them."""
+    from app.core.material_master import material_from
+    from app.core.product_duties import line_columns
+
+    key_label = _cth_key_label(db, job.group_id)
+
+    def at(label: str, i: int) -> str:
+        seq = rows.get(label)
+        return (seq[i] or "").strip() if label and isinstance(seq, list) and i < len(seq) else ""
+
+    lines = []
+    for i in range(len(line_keys)):
+        code, material = at(key_label, i), at("item_material_code", i)
+        lines.append({"parts": [material_from(code or material, at("product_description", i)), code, material],
+                      "cth": next((c for c in (at(label, i) for label in _CTH_LABELS) if c), "")})
+    index = {k: i for i, k in enumerate(line_keys)}
+    typed = set()
+    for fv in job_fvs:
+        new = (fv.corrected_value or "").strip()
+        if new and new != (fv.extracted_value or "").strip():
+            line = None if fv.row_index is None else index.get(((fv.set_index or 1), fv.row_index), -1)
+            typed.add((fv.label_name, line))
+    return line_columns(db, job, group, lines=lines, typed=typed)
 
 
 def _script_steps_all(steps):
