@@ -11263,7 +11263,8 @@ def _master_piece_values(db: Session, job: Job, read, wait: bool) -> tuple[dict[
     row behind the line's CTH - the Combined Description pieces cth_master_pick.PIECES (4S, Nokia
     Air Import and Flextronics Air Import, 2026-12-08). A line no row fits keeps its own part code
     and the invoice's description (cth_master_pick.line_pieces). The second value is False when
-    the CTH Master's rows were not ready (wait=False only) - every line then has its own values."""
+    the CTH Master's rows were not ready (wait=False only) - every line then has its own values.
+    Read from the Product Master where its switch is On (cth_master_pick.sources)."""
     from app.core import cth_master_pick as pick
     from app.core.material_master import material_from
 
@@ -11272,17 +11273,20 @@ def _master_piece_values(db: Session, job: Job, read, wait: bool) -> tuple[dict[
     codes = (read(key_label) if key_label else {}) or materials
     descs = read("product_description")
     cths = [read(label) for label in _CTH_LABELS]
-    index = pick.row_index(job.group_id, wait=wait)
+    src = pick.sources(db, job.tenant_id, job.group_id, wait=wait)
+    ready = src.master is not None or src.workbook is not None
     out: dict[str, dict] = {piece: {} for piece in pick.PIECES}
     for key in set(descs) | set(codes) | set(materials):
         desc = descs.get(key, "")
         code = codes.get(key, "")
         cth = next((c[key] for c in cths if (c.get(key) or "").strip()), "")
-        pieces = pick.line_pieces(index, [material_from(code, desc), materials.get(key, "")], cth, desc,
+        parts = [material_from(code, desc), materials.get(key, "")]
+        ready = ready and src.ready_for(parts)
+        pieces = pick.line_pieces(src.for_parts(parts), parts, cth, desc,
                                   (code or materials.get(key, "")).strip())
         for piece, value in pieces.items():
             out[piece][key] = value
-    return out, index is not None
+    return out, ready
 
 
 def _composite_piece_values(db: Session, job: Job, pieces_cfg: list, read,
@@ -15702,6 +15706,13 @@ def recompute_custom_field(
     )]
 
 
+def _template_tenant(db: Session, group_id: str) -> str:
+    """The company a template belongs to ("" when it is gone)."""
+    from app.models.template_group import TemplateGroup
+
+    return db.query(TemplateGroup.tenant_id).filter(TemplateGroup.id == group_id).scalar() or ""
+
+
 def _available_composite_labels(db: Session, group_id: str, exclude_label: str | None = None) -> list[str]:
     """Every already-existing per-line field (mark or custom field) a template's composite
     field could combine into one - a Super Admin-free view of just enough of the template to
@@ -15736,13 +15747,14 @@ def _available_composite_labels(db: Session, group_id: str, exclude_label: str |
     # The part code and description of the CTH Master row behind each line's CTH - offered when
     # the template has a CTH Master (see cth_master_pick); its General Description and End Use
     # when the sheet has those columns (all four while its rows are still being read).
-    from app.core.cth_master_pick import OPTIONAL_COLUMNS, PIECES, row_index
+    from app.core.cth_master_pick import OPTIONAL_COLUMNS, PIECES, sources
     from app.core.material_master import master_path
 
-    if master_path(group_id).exists():
-        index = row_index(group_id, wait=False)
+    src = sources(db, _template_tenant(db, group_id), group_id, wait=False)
+    if src.master is not None or master_path(group_id).exists():
+        columns = src.columns
         available += [p for p in PIECES if p not in available
-                      and (p not in OPTIONAL_COLUMNS or index is None or p in index.columns)]
+                      and (p not in OPTIONAL_COLUMNS or columns is None or p in columns)]
     if exclude_label:
         # A composite field can't usefully combine ITSELF - offering its own label as a
         # choosable piece would let someone build a circular reference.
@@ -15816,15 +15828,15 @@ def _composite_sample_rows(
     # The CTH Master pieces, worked out for each sample line the way a job does - only from rows
     # already read (a request never parses the sheet); not read yet -> left out of the preview.
     if master_pieces and out:
-        index = pick.row_index(group_id, wait=False)
-        if index is not None:
+        src = pick.sources(db, _template_tenant(db, group_id), group_id, wait=False)
+        if src.master is not None or src.workbook is not None:
             for row in out:
                 desc = row.get("product_description", "")
                 code = row.get(key_label, "") if key_label else ""
                 cth = next((row[label] for label in _CTH_LABELS if row.get(label)), "")
+                parts = [code or row.get("item_material_code", ""), row.get("item_material_code", "")]
                 row.update(pick.line_pieces(
-                    index, [code or row.get("item_material_code", ""), row.get("item_material_code", "")],
-                    cth, desc, code or row.get("item_material_code", "")))
+                    src.for_parts(parts), parts, cth, desc, code or row.get("item_material_code", "")))
     return out
 
 
