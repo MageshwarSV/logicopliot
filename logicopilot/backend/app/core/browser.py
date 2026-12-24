@@ -1124,7 +1124,21 @@ def _row_selector(page, frames: list | None, text: str) -> str | None:
             break
     needle = ref or raw.split("	")[0].strip()[:60]
     if len(needle) < 4:
-        return None
+        # A short value - an ERP job number like 273 - is part of too many other cells (1273,
+        # 2730, a date) to find its row by "contains". Only a cell holding EXACTLY it, and only
+        # when one such cell is on screen: two is a guess, and a guess opens the wrong job.
+        if not needle:
+            return None
+        esc = needle.replace("\\", "\\\\").replace('"', '\\"')
+        scope = page
+        for f in frames or []:
+            scope = scope.frame_locator(f)
+        try:
+            loc = scope.locator(f'td:text-is("{esc}")')
+            seen = [k for k in range(min(loc.count(), 10)) if loc.nth(k).is_visible()]
+        except Exception:  # noqa: BLE001
+            return None
+        return f'td:text-is("{esc}") >> nth={seen[0]}' if len(seen) == 1 else None
     esc = needle.replace("\\", "\\\\").replace('"', '\\"')
     scope = page
     for f in frames or []:
