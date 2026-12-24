@@ -6337,6 +6337,19 @@ def entry_values_and_rows(db: Session, job: Job) -> tuple[dict, dict]:
     _erp_no = str((_cap_no.get("value") if isinstance(_cap_no, dict) else _cap_no) or "").strip()
     if _erp_no:
         values.setdefault("ERP_Job_No", _erp_no)
+
+    def _captured(name: str) -> str:
+        item = (job.erp_captured or {}).get(name) if isinstance(job.erp_captured, dict) else None
+        return str((item.get("value") if isinstance(item, dict) else item) or "").strip()
+
+    # A job already in the ERP is sent again (a resubmit) as the SAME ERP job: its own file
+    # reference and job date stay what the ERP holds, read back off it after the save
+    # (ERP_File_Ref / ERP_Job_Date). Without them a resubmit rewrote eRoyal job 272's File Ref
+    # JOB-FEE982 with "272" (Cargora renames a job to its ERP number) and its date 22/12 with 21/12.
+    if _erp_no and _captured("ERP_File_Ref"):
+        values["job_reference"] = _captured("ERP_File_Ref")
+    if _erp_no and _captured("ERP_Job_Date"):
+        values.setdefault("job_date", _captured("ERP_Job_Date"))
     # The day the workbook is made (India time), dd/mm/yyyy - an ERP job's own "job date" is
     # the day it is entered (eRoyal GENERAL.JOBDATE, 5WAY 21 Dec 2026). A transform reshapes it.
     # A job already in the ERP keeps the day it was first entered: a resubmit must not move
