@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState, type FormEvent, type ReactNode } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent, type ReactNode } from "react";
 import axios from "axios";
 import { Building2, CalendarClock, CalendarDays, CalendarRange, CheckCircle2, Clock, Download, FileCheck2, FileSearch, FlaskConical, History, Inbox, Mail, MapPin, PauseCircle, ScrollText, XCircle, Pause, Pencil, Play, Plus, RefreshCw, RotateCcw, Search, Send, Settings2, Trash2, Users } from "lucide-react";
 import { AppShell } from "../../components/AppShell";
@@ -45,6 +45,13 @@ const STATUS_TONE: Record<string, Tone> = {
   would_send: "amber", test_sent: "brand", sent: "emerald", no_pdf: "rose", no_job: "amber", hbl_differs: "rose",
   two_jobs: "rose", no_quotation: "amber", no_email: "violet", error: "rose", duplicate: "slate",
 };
+/** The copies grouped by what a person does next. Only the first group waits for someone here. */
+const COPY_GROUPS: { key: string; label: string; statuses: string[] }[] = [
+  { key: "action", label: "Needs action", statuses: ["error", "no_email", "hbl_differs", "two_jobs", "no_pdf"] },
+  { key: "waiting", label: "Waiting", statuses: ["no_quotation", "no_job", "would_send"] },
+  { key: "sent", label: "Sent", statuses: ["sent", "test_sent", "duplicate"] },
+];
+const COPIES_PER_PAGE = 50;
 const FROM_LABEL: Record<string, string> = { register: "read from Live IMPEX", cargora_job: "Cargora job" };
 
 function when(iso: string | null): string {
@@ -222,19 +229,35 @@ function AddMailboxModal({ open, onClose, onAdded, onError, onInfo }: {
 }
 
 function CopiesTab({ mailbox, onError, onInfo, onChanged }: TabProps) {
-  const [data, setData] = useState<{ counts: Record<string, number>; rows: api.OocCopy[] } | null>(null);
+  const [data, setData] = useState<api.OocCopyList | null>(null);
+  const [group, setGroup] = useState("action");
   const [filter, setFilter] = useState("");
+  const [typed, setTyped] = useState("");
+  const [search, setSearch] = useState("");
+  const [page, setPage] = useState(1);
   const [busy, setBusy] = useState("");
+  const loadNo = useRef(0);
+  const groupStatuses = COPY_GROUPS.find((g) => g.key === group)?.statuses;
 
   const load = useCallback(async () => {
+    const mine = ++loadNo.current;
+    const statuses = filter ? [filter] : COPY_GROUPS.find((g) => g.key === group)?.statuses;
     try {
-      setData(await api.listCopies(mailbox.id, filter || undefined));
+      const d = await api.listCopies(mailbox.id, { statuses, search, page, pageSize: COPIES_PER_PAGE });
+      if (mine !== loadNo.current) return;   // a slower, older answer never replaces a newer one
+      setData(d);
+      if (!d.rows.length && page > 1) setPage(1);
     } catch (e) {
-      onError(errText(e));
+      if (mine === loadNo.current) onError(errText(e));
     }
-  }, [mailbox.id, filter, onError]);
+  }, [mailbox.id, group, filter, search, page, onError]);
 
   useEffect(() => { void load(); }, [load]);
+  useEffect(() => {
+    if (typed.trim() === search) return;
+    const t = window.setTimeout(() => { setSearch(typed.trim()); setPage(1); }, 400);
+    return () => window.clearTimeout(t);
+  }, [typed, search]);
 
   const check = async () => {
     setBusy("check");
@@ -327,7 +350,9 @@ function CopiesTab({ mailbox, onError, onInfo, onChanged }: TabProps) {
 
   const mode = mailbox.mode;
   const canTest = (r: api.OocCopy) => Boolean(mailbox.test_email) && ["would_send", "test_sent", "error", "sent"].includes(r.status);
-  const total = Object.values(data?.counts ?? {}).reduce((a, b) => a + b, 0);
+  const counts = data?.counts ?? {};
+  const sum = (keys: string[]) => keys.reduce((n, k) => n + (counts[k] ?? 0), 0);
+  const total = sum(Object.keys(counts));
   const columns: Column<api.OocCopy>[] = [
     { header: "Status", render: (r) => <Pill tone={STATUS_TONE[r.status] ?? "slate"}>{STATUS_LABEL[r.status] ?? r.status}</Pill> },
     { header: "BE No / date", render: (r) => <div><p className="font-medium text-ink">{r.be_no || "-"}</p><p className="text-xs text-slate-500">{r.be_date}</p></div> },
@@ -369,12 +394,6 @@ function CopiesTab({ mailbox, onError, onInfo, onChanged }: TabProps) {
           {mailbox.last_error ? ` · ${mailbox.last_error}` : ""}
         </span>
         <div className="ml-auto flex items-center gap-2">
-          <div className="w-52">
-            <Select label="Show" value={filter} onChange={(e) => setFilter(e.target.value)}>
-              <option value="">All ({total})</option>
-              {Object.entries(data?.counts ?? {}).map(([k, n]) => <option key={k} value={k}>{STATUS_LABEL[k] ?? k} ({n})</option>)}
-            </Select>
-          </div>
           <Button variant="secondary" className="self-end" disabled={busy === "check" || mode === "paused"} onClick={() => void check()}>
             <RefreshCw className="h-4 w-4" /> Read now
           </Button>
@@ -393,8 +412,28 @@ function CopiesTab({ mailbox, onError, onInfo, onChanged }: TabProps) {
       </div>
       {mode === "paused" && <p className="px-5 pt-3 text-sm text-amber-700">This mailbox is Paused. Switch it to Watch only, Test or On under Mailbox settings.</p>}
       {mode === "test" && <p className="px-5 pt-3 text-sm text-slate-600">Test mode: every matched OOC copy goes to {mailbox.test_email} only, marked [TEST]. Customers get nothing.</p>}
+      <div className="mt-4 flex flex-wrap items-end justify-between gap-3 border-t border-slate-100 px-5 pt-4">
+        <Tabs value={group} onChange={(k) => { setGroup(k); setFilter(""); setPage(1); }}
+          items={[...COPY_GROUPS.map((g) => ({ key: g.key, label: g.label, count: sum(g.statuses) })), { key: "all", label: "All", count: total }]} />
+        <div className="flex flex-wrap items-end gap-2">
+          <div className="w-56">
+            <Select label="Status" value={filter} onChange={(e) => { setFilter(e.target.value); setPage(1); }}>
+              <option value="">Every status here</option>
+              {(groupStatuses ?? Object.keys(counts)).filter((k) => counts[k]).map((k) => <option key={k} value={k}>{STATUS_LABEL[k] ?? k} ({counts[k]})</option>)}
+            </Select>
+          </div>
+          <div className="w-72">
+            <Input label="Search" value={typed} onChange={(e) => setTyped(e.target.value)} placeholder="BE, job, party, quotation or email"
+              trailingAdornment={<Search className="h-4 w-4 text-slate-400" />} />
+          </div>
+        </div>
+      </div>
       <div className="mt-3">
-        <DataTable columns={columns} rows={data?.rows ?? []} keyFor={(r) => r.id} emptyMessage="No OOC copy read yet." />
+        <DataTable columns={columns} rows={data?.rows ?? []} keyFor={(r) => r.id}
+          emptyMessage={!data ? "Loading…" : search ? "No copy matches this search." : group === "action" ? "Nothing needs action." : "No OOC copy here."} />
+        {data && data.total > COPIES_PER_PAGE && (
+          <Pagination page={page} pageSize={COPIES_PER_PAGE} total={data.total} onPageChange={setPage} noun="copies" showEnds />
+        )}
       </div>
     </Card>
   );

@@ -18,6 +18,8 @@ function jobStatusBadge(status: string) {
   return <span className={`shrink-0 rounded-full px-1.5 py-0.5 text-[10px] font-medium ${map[status] ?? "bg-slate-100 text-slate-600 dark:bg-slate-800 dark:text-slate-300"}`}>{label}</span>;
 }
 
+const LAST_KEY = "entry-browser-last";
+
 export function ErpEntryBrowserPage() {
   const [params] = useSearchParams();
   const jobParam = params.get("job");
@@ -61,7 +63,18 @@ export function ErpEntryBrowserPage() {
   const [popOption, setPopOption] = useState("");
 
   useEffect(() => {
-    eb.ebCompanies().then(setCompanies).catch(() => setError("Failed to load companies."));
+    eb.ebCompanies().then(async (list) => {
+      setCompanies(list);
+      if (jobParam) return;
+      // Open on the company and template looked at last time. Only the lists are read; nothing is run.
+      const [companyId, templateId] = (localStorage.getItem(LAST_KEY) ?? "").split("|");
+      const c = list.find((x) => x.id === companyId);
+      if (!c) return;
+      const found = await openCompany(c);
+      const t = found.find((x) => x.id === templateId);
+      if (t) await openTemplate(t, c);
+    }).catch(() => setError("Failed to load companies."));
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
   // Deep link from the inbox: ?job=<id> → jump straight to running that job's rerun.
@@ -70,11 +83,16 @@ export function ErpEntryBrowserPage() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [jobParam]);
 
-  async function openCompany(c: eb.EbCompany) {
+  async function openCompany(c: eb.EbCompany): Promise<eb.EbTemplate[]> {
     setCompany(c); setTemplate(null); setJobs([]); setJob(null); setError(null);
-    try { setTemplates(await eb.ebTemplates(c.id)); } catch { setError("Failed to load templates."); }
+    try {
+      const list = await eb.ebTemplates(c.id);
+      setTemplates(list);
+      return list;
+    } catch { setError("Failed to load templates."); return []; }
   }
-  async function openTemplate(t: eb.EbTemplate) {
+  async function openTemplate(t: eb.EbTemplate, of: eb.EbCompany | null = company) {
+    if (of) localStorage.setItem(LAST_KEY, `${of.id}|${t.id}`);
     setTemplate(t); setJob(null); setError(null);
     try { setJobs(await eb.ebFailedJobs(t.id)); } catch { setError("Failed to load failed jobs."); }
   }
@@ -239,7 +257,7 @@ export function ErpEntryBrowserPage() {
           {template && (
             <div>
               <p className="mb-2 text-xs font-semibold text-slate-500">Jobs · {template.name}</p>
-              {jobs.length === 0 ? <p className="text-xs text-slate-400">No jobs yet.</p> : jobs.map((j) => (
+              {jobs.length === 0 ? <p className="text-xs text-slate-400">No jobs yet.</p> : [...jobs].sort((a, b) => Number(b.status === "failed") - Number(a.status === "failed")).map((j) => (
                 <div key={j.id} className={`rounded-md px-2 py-1.5 text-sm ${job?.id === j.id ? "bg-brand-50 dark:bg-brand-500/10" : "hover:bg-slate-100 dark:hover:bg-slate-800"}`}>
                   <button onClick={() => setJob(j)} className="flex w-full items-center justify-between gap-2 text-left">
                     <span className="min-w-0">

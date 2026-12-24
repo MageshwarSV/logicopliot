@@ -3,24 +3,19 @@ import { useNavigate } from "react-router-dom";
 import { AppShell } from "../../components/AppShell";
 import { Card } from "../../components/ui/Card";
 import { Button } from "../../components/ui/Button";
+import { Alert } from "../../components/ui/Alert";
+import { Select } from "../../components/ui/Input";
+import { DataTable, type Column } from "../../components/ui/DataTable";
+import { Pill, type Tone } from "../../components/ui/StatusBadge";
 import * as jobsApi from "../../api/jobs";
 import * as tenantsApi from "../../api/tenants";
 import type { Tenant } from "../../types/tenant";
 
 /** How a template's status reads, and whether its operators can actually run it. */
-const STATUS_LOOK: Record<string, { cls: string; label: string }> = {
-  approved: {
-    cls: "bg-emerald-50 text-emerald-700 dark:bg-emerald-500/10 dark:text-emerald-300",
-    label: "Approved",
-  },
-  ready: {
-    cls: "bg-amber-50 text-amber-700 dark:bg-amber-500/10 dark:text-amber-300",
-    label: "Ready — needs approval",
-  },
-  changes_requested: {
-    cls: "bg-rose-50 text-rose-700 dark:bg-rose-500/10 dark:text-rose-300",
-    label: "Changes requested",
-  },
+const STATUS_LOOK: Record<string, { tone: Tone; label: string }> = {
+  approved: { tone: "emerald", label: "Approved" },
+  ready: { tone: "amber", label: "Ready - needs approval" },
+  changes_requested: { tone: "rose", label: "Changes requested" },
 };
 
 export function DataTransformationPage() {
@@ -62,91 +57,44 @@ export function DataTransformationPage() {
     [groups, tenantId],
   );
 
+  const open = (g: jobsApi.AvailableGroup) => navigate(`/super-admin/data-transformation/${g.id}`);
+  const columns: Column<jobsApi.AvailableGroup>[] = [
+    { header: "Template", render: (g) => <span className="font-semibold text-ink">{g.name}</span> },
+    // Whose template it is: two customers can have similarly named templates.
+    { header: "Customer", render: (g) => nameOf.get(g.tenant_id) ?? "-" },
+    { header: "Status", render: (g) => <Pill tone={STATUS_LOOK[g.status]?.tone ?? "slate"}>{STATUS_LOOK[g.status]?.label ?? g.status}</Pill> },
+    { header: "", className: "text-right", render: (g) => (
+      <Button size="sm" variant="secondary" onClick={(e) => { e.stopPropagation(); open(g); }}>Open</Button>
+    ) },
+  ];
+
   return (
     <AppShell
       title="Data Transformation"
       subtitle="Review each template's fields and transformations, then approve it for the operators."
     >
-      {error && (
-        <div className="mb-6 rounded-lg border border-rose-200 bg-rose-50 px-4 py-3 text-sm text-rose-700 dark:border-rose-500/20 dark:bg-rose-500/10 dark:text-rose-300">
-          {error}
+      {error && <div className="mb-6"><Alert>{error}</Alert></div>}
+
+      <Card>
+        <div className="flex flex-wrap items-end justify-between gap-3 px-5 py-4">
+          <div>
+            <h2 className="font-semibold text-ink">Templates</h2>
+            <p className="mt-0.5 text-sm text-slate-500">{loading ? "Loading…" : `${shown.length} template${shown.length === 1 ? "" : "s"}`}</p>
+          </div>
+          {withTemplates.length > 0 && (
+            <div className="w-64">
+              <Select label="Customer" value={tenantId} onChange={(e) => setTenantId(e.target.value)}>
+                <option value="">All customers</option>
+                {withTemplates.map((t) => <option key={t.id} value={t.id}>{t.name}</option>)}
+              </Select>
+            </div>
+          )}
         </div>
-      )}
-
-      {!loading && withTemplates.length > 0 && (
-        <div className="mb-6 flex flex-wrap items-center gap-3">
-          <label
-            htmlFor="tenant-filter"
-            className="text-sm font-medium text-slate-700 dark:text-slate-300"
-          >
-            Customer
-          </label>
-          <select
-            id="tenant-filter"
-            value={tenantId}
-            onChange={(e) => setTenantId(e.target.value)}
-            className="rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm text-slate-800 focus:border-brand-500 focus:outline-none dark:border-slate-700 dark:bg-slate-800 dark:text-slate-100"
-          >
-            <option value="">All customers</option>
-            {withTemplates.map((t) => (
-              <option key={t.id} value={t.id}>
-                {t.name}
-              </option>
-            ))}
-          </select>
-          <span className="text-sm text-slate-500 dark:text-slate-400">
-            {shown.length} template{shown.length === 1 ? "" : "s"}
-          </span>
-        </div>
-      )}
-
-      {loading && <p className="text-sm text-slate-400">Loading…</p>}
-
-      {!loading && shown.length === 0 && (
-        <Card className="p-8 text-center">
-          <p className="text-sm text-slate-500 dark:text-slate-400">
-            {tenantId
-              ? "This customer has no templates yet."
-              : "No templates yet. Finish a “Customer with Template Creation” first."}
-          </p>
-        </Card>
-      )}
-
-      <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
-        {shown.map((g) => {
-          const look = STATUS_LOOK[g.status] ?? {
-            cls: "bg-slate-100 text-slate-600 dark:bg-slate-800 dark:text-slate-300",
-            label: g.status,
-          };
-          return (
-            <Card key={g.id} className="flex flex-col justify-between p-5">
-              <div>
-                <p className="font-semibold text-slate-900 dark:text-slate-50">{g.name}</p>
-                {/* Whose template it is. Without this, two customers with similarly named
-                    templates are indistinguishable once "All customers" is selected. */}
-                <p className="mt-0.5 text-xs text-slate-500 dark:text-slate-400">
-                  {nameOf.get(g.tenant_id) ?? "—"}
-                </p>
-                <span
-                  className={`mt-2 inline-flex rounded-full px-2 py-0.5 text-[11px] font-medium ${look.cls}`}
-                >
-                  {look.label}
-                </span>
-                <p className="mt-2 text-xs text-slate-400">
-                  Configure how each field's value is formatted, then approve.
-                </p>
-              </div>
-              <Button
-                size="sm"
-                className="mt-4"
-                onClick={() => navigate(`/super-admin/data-transformation/${g.id}`)}
-              >
-                Open →
-              </Button>
-            </Card>
-          );
-        })}
-      </div>
+        {!loading && (
+          <DataTable columns={columns} rows={shown} keyFor={(g) => g.id} onRowClick={open}
+            emptyMessage={tenantId ? "This customer has no templates yet." : "No templates yet. Finish a \"Customer with Template Creation\" first."} />
+        )}
+      </Card>
     </AppShell>
   );
 }

@@ -14,7 +14,7 @@ from datetime import date, datetime, timezone
 
 from fastapi import APIRouter, Depends, HTTPException, Query, status
 from pydantic import BaseModel, Field
-from sqlalchemy import func
+from sqlalchemy import func, or_
 from sqlalchemy.orm import Session
 
 from app.core import ooc_copies as oc
@@ -210,14 +210,21 @@ def _copy_out(r: OocCopy) -> dict:
 
 
 @router.get("/copies")
-def list_copies(mailbox_id: str, status_: str | None = Query(None, alias="status"), limit: int = Query(200, ge=1, le=1000),
+def list_copies(mailbox_id: str, status_: str | None = Query(None, alias="status"), search: str = Query("", max_length=200),
+                limit: int = Query(200, ge=1, le=1000), offset: int = Query(0, ge=0),
                 db: Session = Depends(get_db), _: User = Depends(require_role(SUPER_ADMIN))) -> dict:
+    """One mailbox's OOC copies, newest first. `status` takes one status or several with commas; `search` looks in
+    the BE number, ERP job, party, quotation, branch and emails. `total` counts every match, `counts` every copy."""
     q = db.query(OocCopy).filter(OocCopy.mailbox_id == mailbox_id)
     counts = dict(q.with_entities(OocCopy.status, func.count(OocCopy.id)).group_by(OocCopy.status).all())
     if status_:
-        q = q.filter(OocCopy.status == status_)
-    rows = q.order_by(OocCopy.created_at.desc()).limit(limit).all()
-    return {"counts": counts, "rows": [_copy_out(r) for r in rows]}
+        q = q.filter(OocCopy.status.in_([s.strip() for s in status_.split(",") if s.strip()]))
+    if search.strip():
+        q = q.filter(or_(*[c.icontains(search.strip(), autoescape=True) for c in (
+            OocCopy.be_no, OocCopy.erp_job_no, OocCopy.party_name, OocCopy.quotation, OocCopy.quotation_branch, OocCopy.emails)]))
+    total = q.count()
+    rows = q.order_by(OocCopy.created_at.desc(), OocCopy.id).offset(offset).limit(limit).all()
+    return {"counts": counts, "total": total, "rows": [_copy_out(r) for r in rows]}
 
 
 @router.post("/copies/{copy_id}/send")
@@ -311,7 +318,6 @@ def _send_log(db: Session, where, kind: str, result: str, q: str, date_from: dat
     from datetime import timedelta
     from zoneinfo import ZoneInfo
 
-    from sqlalchemy import or_
 
     ist = ZoneInfo("Asia/Kolkata")
     page, page_size = max(page, 1), min(max(page_size, 10), 200)

@@ -5,6 +5,7 @@ import { Card } from "../../components/ui/Card";
 import { Button } from "../../components/ui/Button";
 import { Alert } from "../../components/ui/Alert";
 import { Modal } from "../../components/ui/Modal";
+import { Tabs } from "../../components/ui/Tabs";
 import { Pagination } from "../../components/ui/Pagination";
 import { DownloadIcon, SearchIcon, UploadIcon } from "../../components/ui/icons";
 import { FIELD_CLASS, OUTLINE_BTN } from "../../components/tenant-admin/masterDataUi";
@@ -24,6 +25,7 @@ function errorText(err: unknown, fallback: string): string {
  *  sees the same list read-only. A code dropped by a new file is marked inactive, never deleted.
  *  Separate from each customer's own CTH dump (Master Data -> CTH Master), which is unchanged. */
 export function CustomsTariffPage({ readOnly = false }: { readOnly?: boolean }) {
+  const [tab, setTab] = useState("codes");
   const [summary, setSummary] = useState<TariffSummary | null>(null);
   const [search, setSearch] = useState("");
   const [query, setQuery] = useState("");
@@ -124,62 +126,14 @@ export function CustomsTariffPage({ readOnly = false }: { readOnly?: boolean }) 
         </div>
 
         {!readOnly && (
-          <Card className="p-5">
-            <div className="flex flex-wrap items-start justify-between gap-3">
-              <div>
-                <h2 className="text-base font-semibold text-slate-900 dark:text-slate-50">Replace the tariff</h2>
-                <p className="mt-1 max-w-3xl text-sm text-slate-500 dark:text-slate-400">
-                  Upload the whole list (Excel or CSV) with a <b>CTH</b> column; <b>Description</b>, <b>Rate</b>, <b>Unit</b> and <b>Preferential Rate</b> are read when present.
-                  You see what changes before anything is saved. Codes missing from the new file become inactive - never deleted.
-                </p>
-              </div>
-              <div className="flex gap-2">
-                <button type="button" className={OUTLINE_BTN} disabled={!summary?.active} onClick={() => void api.downloadTariff(false).catch((e) => setError(errorText(e, "Could not download.")))}>
-                  <DownloadIcon className="h-4 w-4" /> Download current
-                </button>
-                <Button size="sm" className="px-4 py-2" isLoading={busy === "preview"} onClick={() => fileRef.current?.click()}>
-                  <UploadIcon className="h-4 w-4" /> Upload new file
-                </Button>
-                <input ref={fileRef} type="file" accept=".xlsx,.xlsm,.csv" className="hidden" onChange={(e) => void choose(e.target.files?.[0])} />
-              </div>
-            </div>
-
-            {uploads.length > 0 && (
-              <details className="mt-4">
-                <summary className="cursor-pointer text-sm font-medium text-brand-700 dark:text-brand-300">Upload history ({uploads.length})</summary>
-                <div className="mt-2 overflow-x-auto">
-                  <table className="w-full text-left text-xs">
-                    <thead className="text-slate-500">
-                      <tr><th className="py-1.5 pr-4">When</th><th className="pr-4">File</th><th className="pr-4">By</th><th className="pr-4 text-right">Codes</th><th className="pr-4 text-right">Added</th><th className="pr-4 text-right">Changed</th><th className="pr-4 text-right">Inactive</th><th className="text-right">Skipped rows</th></tr>
-                    </thead>
-                    <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
-                      {uploads.map((u) => (
-                        <tr key={u.id} className="text-slate-700 dark:text-slate-300">
-                          <td className="py-1.5 pr-4">{u.uploaded_at ? formatDateTime(u.uploaded_at, { year: true }) : "—"}</td>
-                          <td className="pr-4">{u.file_name}</td>
-                          <td className="pr-4">{u.uploaded_by ?? "—"}</td>
-                          <td className="pr-4 text-right">{u.total_codes.toLocaleString()}</td>
-                          <td className="pr-4 text-right">{u.added}</td>
-                          <td className="pr-4 text-right">{u.changed}</td>
-                          <td className="pr-4 text-right">{u.deactivated}</td>
-                          <td className="text-right">{u.skipped_rows}</td>
-                        </tr>
-                      ))}
-                    </tbody>
-                  </table>
-                </div>
-              </details>
-            )}
-          </Card>
+          <Tabs value={tab} onChange={setTab} items={[
+            { key: "codes", label: "CTH codes" },
+            { key: "tools", label: "Try and check" },
+            { key: "upload", label: "Upload and history" },
+          ]} />
         )}
 
-        {!readOnly && summary && summary.active > 0 && (
-          <>
-            <TariffTryCard />
-            <DumpCheckCard />
-          </>
-        )}
-
+        {tab === "codes" && (
         <Card className="overflow-hidden">
           <div className="flex flex-col gap-3 px-6 py-4 lg:flex-row lg:items-center lg:justify-between">
             <div className="flex items-center gap-3">
@@ -265,6 +219,64 @@ export function CustomsTariffPage({ readOnly = false }: { readOnly?: boolean }) 
             </div>
           )}
         </Card>
+        )}
+
+        {!readOnly && tab === "tools" && summary && summary.active > 0 && (
+          <>
+            <TariffTryCard />
+            <DumpCheckCard />
+          </>
+        )}
+
+        {!readOnly && tab === "upload" && (
+          <Card className="p-5">
+            <div className="flex flex-wrap items-start justify-between gap-3">
+              <div>
+                <h2 className="text-base font-semibold text-slate-900 dark:text-slate-50">Replace the tariff</h2>
+                <p className="mt-1 max-w-3xl text-sm text-slate-500 dark:text-slate-400">
+                  Upload the whole list (Excel or CSV) with a <b>CTH</b> column; <b>Description</b>, <b>Rate</b>, <b>Unit</b> and <b>Preferential Rate</b> are read when present.
+                  You see what changes before anything is saved. Codes missing from the new file become inactive - never deleted.
+                </p>
+              </div>
+              <div className="flex gap-2">
+                <button type="button" className={OUTLINE_BTN} disabled={!summary?.active} onClick={() => void api.downloadTariff(false).catch((e) => setError(errorText(e, "Could not download.")))}>
+                  <DownloadIcon className="h-4 w-4" /> Download current
+                </button>
+                <Button size="sm" className="px-4 py-2" isLoading={busy === "preview"} onClick={() => fileRef.current?.click()}>
+                  <UploadIcon className="h-4 w-4" /> Upload new file
+                </Button>
+                <input ref={fileRef} type="file" accept=".xlsx,.xlsm,.csv" className="hidden" onChange={(e) => void choose(e.target.files?.[0])} />
+              </div>
+            </div>
+
+            {uploads.length > 0 && (
+              <details className="mt-4">
+                <summary className="cursor-pointer text-sm font-medium text-brand-700 dark:text-brand-300">Upload history ({uploads.length})</summary>
+                <div className="mt-2 overflow-x-auto">
+                  <table className="w-full text-left text-xs">
+                    <thead className="text-slate-500">
+                      <tr><th className="py-1.5 pr-4">When</th><th className="pr-4">File</th><th className="pr-4">By</th><th className="pr-4 text-right">Codes</th><th className="pr-4 text-right">Added</th><th className="pr-4 text-right">Changed</th><th className="pr-4 text-right">Inactive</th><th className="text-right">Skipped rows</th></tr>
+                    </thead>
+                    <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
+                      {uploads.map((u) => (
+                        <tr key={u.id} className="text-slate-700 dark:text-slate-300">
+                          <td className="py-1.5 pr-4">{u.uploaded_at ? formatDateTime(u.uploaded_at, { year: true }) : "—"}</td>
+                          <td className="pr-4">{u.file_name}</td>
+                          <td className="pr-4">{u.uploaded_by ?? "—"}</td>
+                          <td className="pr-4 text-right">{u.total_codes.toLocaleString()}</td>
+                          <td className="pr-4 text-right">{u.added}</td>
+                          <td className="pr-4 text-right">{u.changed}</td>
+                          <td className="pr-4 text-right">{u.deactivated}</td>
+                          <td className="text-right">{u.skipped_rows}</td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              </details>
+            )}
+          </Card>
+        )}
       </div>
 
       <Modal open={!!preview} onClose={() => { if (busy !== "apply") { setPreview(null); setFile(null); } }} title="Check before replacing the tariff" maxWidth="max-w-2xl">
