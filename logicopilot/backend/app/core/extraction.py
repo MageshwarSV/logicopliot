@@ -548,8 +548,35 @@ def kpc_printed_lines(doc_text: str) -> tuple[set[Decimal], set[tuple[Decimal, D
     return quantities, triples
 
 
+# What a page prints when the quantity column is in thousands. KPC is kilo-PIECES, so a
+# converted line is counted in pieces - and `PIECES_CODE` is what the row's unit becomes, which
+# is also what stops the conversion running twice: a row already converted no longer says KPC.
+#
+# KPC is deliberately NOT in a unit field's `fixed_options`: it is a reading of the page, not a
+# code the ERP accepts, and it never survives this function. A customer whose ERP wants its own
+# code (Flextronics asked for NOS on 15 Dec 2026) still gets it - the fixed-value skills run
+# later, and now have a piece count to put their code against instead of a thousands count.
+KPC_UNIT_CODES = frozenset({"KPC", "KPCS", "KPCE", "KPCT", "K PCS", "KPC.", "KILOPCS", "KILO PCS"})
+PIECES_CODE = "PCS"
+# The per-row unit, by the name templates give it. First one present on the row wins.
+UNIT_LABELS = ("product quantity type", "item_quantity_unit", "product_quantity_unit",
+               "quantity unit", "unit of measure", "uom")
+
+
+def _row_unit(row: dict, labels: tuple[str, ...]) -> tuple[str | None, str]:
+    """The row's printed unit: the key it is under (so it can be rewritten), and the value
+    upper-cased with spaces and dots kept, since 'K PCS' and 'KPC.' both appear."""
+    lower = {str(k).strip().casefold(): k for k in row}
+    for want in labels:
+        key = lower.get(want.casefold())
+        if key is not None:
+            return key, str(row.get(key) or "").strip().upper()
+    return None, ""
+
+
 def kilo_piece_rows(rows: list[dict], doc_text: str, qty: str = "item_quantity",
-                    price: str = "item_unit_price", amount: str = "product_amount") -> list[str]:
+                    price: str = "item_unit_price", amount: str = "product_amount",
+                    unit_labels: tuple[str, ...] = UNIT_LABELS) -> list[str]:
     """Put every line this document prints in KPC onto a per-PIECE footing, in place.
 
     quantity x 1000, unit price / 1000, amount untouched - which is the same amount, so the
@@ -567,14 +594,42 @@ def kilo_piece_rows(rows: list[dict], doc_text: str, qty: str = "item_quantity",
         into a confidently wrong one. Same reasoning as the pricing-unit rule.
 
     Where the page prints the price and amount beside the quantity, all three must match. The
-    quantity alone is accepted only when the layout did not give us the other two."""
+    quantity alone is accepted only when the layout did not give us the other two.
+
+    BEFORE any of that, the row's own unit is taken when the reader gave one: a row that says
+    KPC is converted on its own say-so, and its unit becomes PCS. That path needs no text at
+    all, which is the point - a SCANNED invoice has no text layer, so `doc_text` is empty and
+    everything below it is dead. MAA/AI/39219 read '30.000 KPC @ 0.510000 = 15.30' correctly
+    off the page image and still stored 30 @ 0.51 for exactly that reason."""
     quantities, triples = kpc_printed_lines(doc_text)
-    if not quantities:
-        return []
     notes: list[str] = []
     for i, row in enumerate(rows, start=1):
         q, p, a = _dec(row.get(qty)), _dec(row.get(price)), _dec(row.get(amount))
         if q is None or p is None or q <= 0:
+            continue
+        # The row's OWN unit, when the reader gave us one. This is the path that works on a
+        # scanned invoice, where there is no text layer to search and `doc_text` is empty -
+        # JOB-MAA/AI/39219 read '30.000 KPC @ 0.510000 = 15.30' perfectly off the page image
+        # and still stored 30 @ 0.51, because the rule below had nothing to read.
+        unit_key, printed = _row_unit(row, unit_labels)
+        if unit_key is not None and printed in KPC_UNIT_CODES:
+            # The same arithmetic check the text path makes: a line that does not already add
+            # up must not be "corrected" into a confidently wrong one. The unit is left saying
+            # KPC on purpose when that happens: a quantity a thousand times too small under a
+            # plausible unit is invisible, whereas KPC on the screen is not. It cannot reach
+            # the ERP either way - dropdown_snap puts it back on the field's own option list,
+            # and KPC is not on it.
+            if a is None or not _close(float(q * p), float(a)):
+                notes.append(f"line {i}: unit says {printed} but {_plain(q)} x {_plain(p)} is "
+                             f"not {row.get(amount)!r} - NOT converted, read this line")
+                continue
+            new_q, new_p = q * KPC_MULTIPLIER, p / KPC_MULTIPLIER
+            row[qty], row[price] = _plain(new_q), _plain(new_p)
+            row[unit_key] = PIECES_CODE
+            notes.append(f"line {i}: unit says {printed} - {_plain(q)} is {_plain(new_q)} "
+                         f"pieces, so {_plain(p)} each thousand is {row[price]} each")
+            continue
+        if not quantities:
             continue
         if triples:
             if a is None or (q, p, a) not in triples:
