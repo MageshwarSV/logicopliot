@@ -18,6 +18,8 @@ function el(tag, cls, ...kids) {
   return e;
 }
 const fail = (text) => { $("error").textContent = text || ""; $("error").hidden = !text; };
+// Stacky, the Cargora AI character, shows where the job stands. It moves only when that changes.
+const stacky = (mood, text) => { $("stacky").dataset.mood = mood; $("says").textContent = text; };
 const empty = (title, text) => $("job").replaceChildren(el("div", "card empty", el("b", "", title), el("span", "muted", text)));
 
 async function openFile(f, no, btn) {
@@ -59,6 +61,7 @@ function filesCard(j) {
 
 function show(j) {
   if (!j.linked) {
+    stacky("think", "I have no details for this job.");
     empty(j.erp_job_no, j.reason === "no_access" ? "This job is not in your Cargora job list."
       : "This job is not linked to Cargora. It may have been made by hand in the ERP.");
     $("job").append(approvalButton());
@@ -70,6 +73,8 @@ function show(j) {
     [j.bl_label || "BL / AWB", j.bl_no], ["Received", when(j.received_at)], ["Into the ERP", when(j.in_erp_at)],
     ["Checklist sent", when(j.checklist_sent_at)]]) if (v) facts.append(el("dt", "", k), el("dd", "", v));
   const n = j.to_check.length;
+  if (n) stacky("check", `Please check ${n} ${n === 1 ? "value" : "values"} on this job.`);
+  else stacky("done", "Nothing is waiting for a check.");
   const head = el("section", "card", el("div", "no", j.erp_job_no),
     el("span", `pill ${n ? "amber" : "green"}`, n ? `${n} to check` : "Nothing to check"), facts);
 
@@ -117,10 +122,10 @@ async function refresh(force) {
   $("who").textContent = signedIn ? `${s.user}${s.server === "sit" ? " · SIT (testing)" : ""}` : "";
   $("foot").textContent = signedIn ? `Saves learned today: ${s.today}${s.waiting ? ` · waiting to send: ${s.waiting}` : ""} · Version ${s.version}` : "";
   site = (s && s.site) || "";
-  if (!signedIn) { jobNo = ""; $("job").replaceChildren(); return; }
-  if (!s.cfg.enabled) { jobNo = ""; empty("Not ready", s.cfg.error || "Cargora AI is not switched on for your company."); return; }
+  if (!signedIn) { stacky("hi", "Hello! Sign in and I will help with your jobs."); jobNo = ""; $("job").replaceChildren(); return; }
+  if (!s.cfg.enabled) { stacky("think", "I am not ready yet."); jobNo = ""; empty("Not ready", s.cfg.error || "Cargora AI is not switched on for your company."); return; }
 
-  if (!inPage) { empty("Signed in", "Reload the Live IMPEX page once, open a job there and press Cargora Job Buddy."); return; }
+  if (!inPage) { stacky("hi", "Hello!"); empty("Signed in", "Reload the Live IMPEX page once, open a job there and press Cargora AI Job Buddy."); return; }
   const tab = await chrome.tabs.getCurrent();
   const id = tab ? tab.id : null;
   const key = `j:${id}`;
@@ -130,11 +135,13 @@ async function refresh(force) {
   tabId = id;
   jobNo = no;
   fail("");
-  if (!no) { empty("No job open", "Open a job in Live IMPEX and it shows here by itself."); return; }
+  if (!no) { stacky("hi", "Hello! Open a job and I will look at it."); empty("No job open", "Open a job in Live IMPEX and it shows here by itself."); return; }
+  stacky("think", "Reading this job…");
   empty(no, "Loading…");
   const r = await send({ type: "job", jobNo: no });
   if (mine !== turn) return;
   if (r && r.ok && r.job) { show(r.job); return; }
+  stacky("think", "I could not read this job.");
   jobNo = "";                                            // so the next look tries again
   $("job").replaceChildren();
   fail((r && r.error) || "Could not reach Cargora.");

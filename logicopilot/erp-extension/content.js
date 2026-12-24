@@ -89,12 +89,12 @@
     buddy.id = "cargora-buddy-btn";
     buddy.title = "Open Cargora AI Job Buddy";
     const logo = document.createElement("img");
-    logo.src = chrome.runtime.getURL("icons/icon128.png");
+    logo.src = chrome.runtime.getURL("icons/stacky.svg");
     logo.alt = "";
-    css(logo, { width: "18px", height: "18px", borderRadius: "5px", background: "#fff", verticalAlign: "middle", marginRight: "7px" });
-    buddy.append(logo, "Cargora Job Buddy");
-    css(buddy, { position: "fixed", right: "10px", bottom: "110px", zIndex: 2147483646, display: "block", cursor: "pointer",
-      background: "#09153a", color: "#fff", border: "0", borderRadius: "999px", padding: "8px 14px",
+    css(logo, { width: "26px", height: "22px", verticalAlign: "middle", marginRight: "7px" });
+    buddy.append(logo, "Cargora AI Job Buddy");
+    css(buddy, { position: "fixed", right: "88px", bottom: "48px", zIndex: 2147483646, display: "block", cursor: "pointer",
+      background: "#09153a", color: "#fff", border: "0", borderRadius: "999px", padding: "6px 14px 6px 10px",
       font: "700 12px/1 system-ui, sans-serif", boxShadow: "0 4px 12px rgba(9,21,58,.3)" });
     document.documentElement.appendChild(buddy);
 
@@ -152,7 +152,9 @@
     });
     const showLauncher = () => {
       buddy.style.display = panel ? "none" : "block";
-      buddy.style.bottom = openJob ? "78px" : "110px";      // above the ERP's Close button / its chat helper
+      // Job window: above the ERP's Close button. Elsewhere: left of the ERP's own helper (BoxyAI) and below its chat.
+      buddy.style.bottom = openJob ? "78px" : "48px";
+      buddy.style.right = openJob ? "10px" : "88px";
       // (an open panel has its own Checklist button)
       if (!openJob || panel || document.getElementById("cargora-approval")) { launcher.style.display = "none"; return; }
       launcher.textContent = sentJobs.has(openJob) ? `✓ Checklist sent · ${openJob}` : `✉ Checklist for approval · ${openJob}`;

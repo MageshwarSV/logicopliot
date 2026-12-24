@@ -34,3 +34,16 @@ label{display:block;margin:10px 0 3px;font-weight:600;font-size:12px}
 input,select{width:100%;padding:8px 9px;border:1px solid var(--line);border-radius:8px;font:inherit;background:#fff;color:var(--ink)}
 form .primary{margin-top:14px} .error{background:var(--rose-50);color:var(--rose-700);border-radius:9px;padding:9px 11px;margin:0}
 .empty{text-align:center;padding:28px 14px} .empty b{display:block;font-size:14px;margin-bottom:4px}
+#stacky { display: flex; align-items: center; gap: 10px; margin: 0 0 10px; }
+#stacky svg { width: 104px; height: 92px; flex: none; overflow: visible; }
+#stacky text { font: 700 82px system-ui, sans-serif; fill: #10255d; }
+#says { margin: 0; padding: 8px 12px; border-radius: 12px 12px 12px 2px; background: #e6edfd; color: #10255d; font-weight: 600; overflow-wrap: anywhere; }
+#stacky .m { display: none; }
+#stacky[data-mood="hi"] .hi, #stacky[data-mood="think"] .think, #stacky[data-mood="check"] .check, #stacky[data-mood="done"] .done { display: inline; }
+#stacky .arm { transform-box: fill-box; transform-origin: 0% 100%; }
+#stacky[data-mood="hi"] .arm { animation: wave .4s ease-in-out 6 alternate; }
+#stacky[data-mood="check"] .body { animation: hop .5s ease-in-out 1; }
+#stacky[data-mood="done"] .body { animation: hop .5s ease-in-out 2; }
+@keyframes wave { from { transform: rotate(8deg); } to { transform: rotate(-20deg); } }
+@keyframes hop { 50% { transform: translateY(-50px); } }
+@media (prefers-reduced-motion: reduce) { #stacky * { animation: none !important; } }
