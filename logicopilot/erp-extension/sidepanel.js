@@ -1,0 +1,151 @@
+// Cargora AI Job Buddy - the side panel. Shows the job open in the ERP tab in front of it and follows it
+// when another job or another tab is opened. Read only: it changes nothing in Cargora or the ERP.
+import { opensInTab, when } from "./lib/core.js";
+
+const $ = (id) => document.getElementById(id);
+const send = async (msg) => {
+  try { return await chrome.runtime.sendMessage(msg); } catch (e) { return { ok: false, error: String(e.message || e) }; }
+};
+let tabId = null, jobNo = "", site = "", turn = 0;
+
+// Every value is put in as text, never as HTML: names and file names come from customers' documents.
+function el(tag, cls, ...kids) {
+  const e = document.createElement(tag);
+  if (cls) e.className = cls;
+  for (const k of kids) if (k !== null && k !== undefined && k !== "") e.append(k);
+  return e;
+}
+const fail = (text) => { $("error").textContent = text || ""; $("error").hidden = !text; };
+const empty = (title, text) => $("job").replaceChildren(el("div", "card empty", el("b", "", title), el("span", "muted", text)));
+
+async function openFile(f, no, btn) {
+  btn.disabled = true;
+  fail("");
+  const r = await send({ type: "job-file", jobNo: no, key: f.key });
+  btn.disabled = false;
+  if (!r || !r.ok) { fail(`${f.name}: ${(r && r.error) || "could not open."}`); return; }
+  const bytes = Uint8Array.from(atob(r.data), (c) => c.charCodeAt(0));
+  const inTab = opensInTab(r.type);
+  const url = URL.createObjectURL(new Blob([bytes], { type: inTab ? r.type : "application/octet-stream" }));
+  if (inTab) { await chrome.tabs.create({ url }); return; }     // the tab needs the link for as long as it is open
+  const a = document.createElement("a");
+  a.href = url; a.download = f.name; a.click();
+  setTimeout(() => URL.revokeObjectURL(url), 60000);
+}
+
+const checkRow = (x) => el("li", "", el("b", "", x.where ? `${x.label} (${x.where})` : x.label),
+  el("span", "value", x.value), el("span", "why", x.why));
+
+function filesCard(j) {
+  const card = el("section", "card", el("h2", "", "Documents", el("span", "count", String(j.files.length))));
+  if (!j.files.length) card.append(el("p", "muted", "No files on this job."));
+  for (const [group, title] of [["documents", ""], ["erp", "From the ERP"], ["mail", "As they came in the mail"]]) {
+    const files = j.files.filter((f) => f.group === group);
+    if (!files.length) continue;
+    const list = el("ul");
+    for (const f of files) {
+      const b = el("button", "file", el("b", "", f.title || f.name), f.title && f.title !== f.name ? el("span", "why", f.name) : null);
+      b.type = "button";
+      b.onclick = () => openFile(f, j.erp_job_no, b);
+      list.append(el("li", "", b));
+    }
+    if (group === "mail") card.append(el("details", "", el("summary", "muted", `${title} (${files.length})`), list));
+    else card.append(title ? el("h3", "", title) : "", list);
+  }
+  return card;
+}
+
+function show(j) {
+  if (!j.linked) {
+    empty(j.erp_job_no, j.reason === "no_access" ? "This job is not in your Cargora job list."
+      : "This job is not linked to Cargora. It may have been made by hand in the ERP.");
+    $("job").append(approvalButton());
+    return;
+  }
+  const facts = el("dl");
+  for (const [k, v] of [["Customer", j.customer], ["Shipment Type", j.shipment_type], ["Branch", j.branch],
+    [j.invoices.length > 1 ? `Invoices (${j.invoices.length})` : "Invoice", j.invoices.join(", ")],
+    [j.bl_label || "BL / AWB", j.bl_no], ["Received", when(j.received_at)], ["Into the ERP", when(j.in_erp_at)],
+    ["Checklist sent", when(j.checklist_sent_at)]]) if (v) facts.append(el("dt", "", k), el("dd", "", v));
+  const n = j.to_check.length;
+  const head = el("section", "card", el("div", "no", j.erp_job_no),
+    el("span", `pill ${n ? "amber" : "green"}`, n ? `${n} to check` : "Nothing to check"), facts);
+
+  const work = el("section", "card", el("h2", "", "To check", n ? el("span", "count amber", String(n)) : null));
+  if (n) {
+    const list = el("ul");
+    j.to_check.forEach((x) => list.append(checkRow(x)));
+    work.append(el("p", "muted", "Cargora chose these values itself. Compare them with the documents."), list);
+  } else work.append(el("p", "muted", "No value is waiting for a check."));
+  if (j.filled.length) {
+    const list = el("ul");
+    j.filled.forEach((x) => list.append(checkRow(x)));
+    work.append(el("details", "", el("summary", "muted", `Also worked out by Cargora (${j.filled.length})`), list));
+  }
+
+  const web = el("button", "secondary", "Open in Cargora");
+  web.onclick = () => chrome.tabs.create({ url: `${site}/jobs/${encodeURIComponent(j.job_id)}` });
+  $("job").replaceChildren(head, work, filesCard(j), approvalButton(), web);
+}
+
+function approvalButton() {
+  const b = el("button", "primary", "Checklist for approval");
+  b.onclick = async () => {
+    fail("");
+    await chrome.tabs.sendMessage(tabId, { type: "open-approval" }, { frameId: 0 })
+      .catch(() => fail("Reload the Live IMPEX page, then try again."));
+  };
+  return b;
+}
+
+// Which job is in front: the active tab of this window, and the job number its page reported.
+async function refresh(force) {
+  const mine = ++turn;                                   // a slower, older answer never replaces a newer one
+  const s = await send({ type: "status" });
+  if (mine !== turn) return;
+  const signedIn = !!(s && s.user && s.cfg && s.cfg.signedIn);
+  $("signin").hidden = signedIn;
+  $("logout").hidden = !signedIn;
+  $("who").textContent = signedIn ? `${s.user}${s.server === "sit" ? " · SIT (testing)" : ""}` : "";
+  $("foot").textContent = signedIn ? `Saves learned today: ${s.today}${s.waiting ? ` · waiting to send: ${s.waiting}` : ""} · Version ${s.version}` : "";
+  site = (s && s.site) || "";
+  if (!signedIn) { jobNo = ""; $("job").replaceChildren(); return; }
+  if (!s.cfg.enabled) { jobNo = ""; empty("Not ready", s.cfg.error || "Cargora AI is not switched on for your company."); return; }
+
+  const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
+  const id = tab ? tab.id : null;
+  const key = `j:${id}`;
+  const no = (await chrome.storage.session.get(key))[key] || "";
+  if (mine !== turn) return;
+  if (!force && id === tabId && no && no === jobNo) return;
+  tabId = id;
+  jobNo = no;
+  fail("");
+  if (!no) { empty("No job open", "Open a job in Live IMPEX and it shows here by itself. Signed in just now? Reload the Live IMPEX page once."); return; }
+  empty(no, "Loading…");
+  const r = await send({ type: "job", jobNo: no });
+  if (mine !== turn) return;
+  if (r && r.ok && r.job) { show(r.job); return; }
+  jobNo = "";                                            // so the next look tries again
+  $("job").replaceChildren();
+  fail((r && r.error) || "Could not reach Cargora.");
+  const again = el("button", "secondary", "Try again");
+  again.onclick = () => refresh(true);
+  $("job").append(again);
+}
+
+$("signin").addEventListener("submit", async (e) => {
+  e.preventDefault();
+  fail("");
+  $("login").disabled = true;
+  const r = await send({ type: "login", server: $("server").value, email: $("email").value.trim(), password: $("password").value });
+  $("login").disabled = false;
+  $("password").value = "";
+  if (!r || !r.ok) { fail((r && r.error) || "Could not sign in."); return; }
+  await refresh(true);
+});
+$("logout").addEventListener("click", async () => { await send({ type: "logout" }); await refresh(true); });
+chrome.storage.session.onChanged.addListener((c) => { if (Object.keys(c).some((k) => k.startsWith("j:"))) refresh(); });
+chrome.storage.local.onChanged.addListener((c) => { if (c.token || c.count) refresh(); });
+chrome.tabs.onActivated.addListener(() => refresh());
+refresh(true);

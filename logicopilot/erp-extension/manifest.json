@@ -1,21 +1,46 @@
 {
   "manifest_version": 3,
-  "name": "Cargora for Live IMPEX",
-  "version": "1.2.0",
-  "description": "Cargora learns from the jobs you save in Live IMPEX, fills container tracking values into empty boxes when you click, and sends the checklist to the client for approval. Never saves, nothing on other websites.",
-  "icons": { "128": "icons/icon128.png" },
-  "action": { "default_title": "Cargora", "default_popup": "popup.html", "default_icon": { "128": "icons/icon128.png" } },
-  "background": { "service_worker": "background.js", "type": "module" },
-  "permissions": ["storage", "alarms", "scripting"],
+  "name": "Cargora AI",
+  "version": "1.3.0",
+  "description": "Cargora AI Job Buddy beside Live IMPEX: job details, values to check, documents. Learns when you save. Never saves by itself.",
+  "icons": {
+    "128": "icons/icon128.png"
+  },
+  "action": {
+    "default_title": "Cargora AI",
+    "default_icon": {
+      "128": "icons/icon128.png"
+    }
+  },
+  "background": {
+    "service_worker": "background.js",
+    "type": "module"
+  },
+  "permissions": [
+    "storage",
+    "alarms",
+    "scripting",
+    "sidePanel"
+  ],
   "host_permissions": [
     "https://*.liveimpex.pro/*",
     "https://cargora.axioralabs.ai/*",
     "https://cargorasit.axioralabs.ai/*"
   ],
-  "content_scripts": [{
-    "matches": ["https://*.liveimpex.pro/*"],
-    "js": ["content.js"],
-    "all_frames": true,
-    "run_at": "document_idle"
-  }]
+  "content_scripts": [
+    {
+      "matches": [
+        "https://*.liveimpex.pro/*"
+      ],
+      "js": [
+        "content.js"
+      ],
+      "all_frames": true,
+      "run_at": "document_idle"
+    }
+  ],
+  "minimum_chrome_version": "116",
+  "side_panel": {
+    "default_path": "sidepanel.html"
+  }
 }

@@ -24,6 +24,7 @@ import re
 import secrets
 from datetime import datetime, timedelta, timezone
 
+from sqlalchemy import func, or_
 from sqlalchemy.orm import Session
 
 from app.models.erp_extension import ErpObservation, ExtDevice, ExtSettings
@@ -186,12 +187,13 @@ def cargora_job_for(db: Session, tenant_id: str, erp_job_no: str):
     j = db.query(Job).filter(Job.tenant_id == tenant_id, Job.reference == erp_job_no).first()
     if j is not None:
         return j
-    since = now() - timedelta(days=120)
-    for j in db.query(Job).filter(Job.tenant_id == tenant_id, Job.erp_captured.isnot(None), Job.created_at >= since).all():
-        v = (j.erp_captured or {}).get("ERP_Job_No") if isinstance(j.erp_captured, dict) else None
-        if str((v.get("value") if isinstance(v, dict) else v) or "").strip().upper() == erp_job_no:
-            return j
-    return None
+    # The database picks the job: its number is inside erp_captured, a large column that must never be
+    # read for every job (that is what used up production's bandwidth on 20 Dec 2026).
+    no = Job.erp_captured["ERP_Job_No"]
+    return (db.query(Job).filter(Job.tenant_id == tenant_id, Job.created_at >= now() - timedelta(days=365),
+                                 or_(func.upper(func.trim(no["value"].as_string())) == erp_job_no,
+                                     func.upper(func.trim(no.as_string())) == erp_job_no))
+            .order_by(Job.created_at.desc()).first())
 
 
 def observe(db: Session, device: ExtDevice, *, event: str, erp_job_no: str | None, page: str, fields: dict) -> dict:

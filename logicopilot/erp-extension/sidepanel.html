@@ -1,0 +1,21 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8"><title>Cargora AI Job Buddy</title>
+<link rel="stylesheet" href="sidepanel.css"></head><body>
+<header><img src="icons/icon128.png" alt=""><div><b>Cargora AI Job Buddy</b><span id="who"></span></div>
+  <button id="logout" class="link" hidden>Sign out</button></header>
+<main>
+  <form id="signin" hidden>
+    <h1>Sign in</h1>
+    <label for="server">Cargora</label>
+    <select id="server"><option value="production">Production</option><option value="sit">SIT (testing)</option></select>
+    <label for="email">Email</label><input id="email" type="email" autocomplete="username" required>
+    <label for="password">Password</label><input id="password" type="password" autocomplete="current-password" required>
+    <button id="login" class="primary">Sign in</button>
+    <p class="muted">Use your Cargora login. Job Buddy shows the job you have open in Live IMPEX and learns when you press Save. It never saves anything in the ERP and does nothing on other websites.</p>
+  </form>
+  <p id="error" class="error" role="alert" hidden></p>
+  <div id="job" aria-live="polite"></div>
+</main>
+<footer id="foot"></footer>
+<script src="sidepanel.js" type="module"></script>
+</body></html>

@@ -6,6 +6,8 @@ user session):
   GET  /ext/config     what to watch on the ERP pages (Save buttons, job number) for this customer
   POST /ext/observe    a Save seen in the ERP: job number + the job form's fields
   POST /ext/logout     this device's token stops working
+  GET  /ext/job        side panel (Cargora AI Job Buddy): the Cargora job open in the ERP - app/core/erp_panel.py
+  GET  /ext/job/file   one file of that job
   GET  /ext/approval/preview   the job open in the ERP: client, To / CC, subject for the checklist mail
   POST /ext/approval/send      Send for approval: the checklist PDF (base64) to the client - app/core/checklist_approval.py
 
@@ -127,6 +129,26 @@ def _ext_user(db: Session, d: ExtDevice) -> User:
     return user
 
 
+@router.get("/job")
+def ext_job(erp_job_no: str = "", d: ExtDevice = Depends(_device), db: Session = Depends(get_db)) -> dict:
+    """The job open in the ERP, for the side panel: its details, when it went into the ERP, the values to
+    check and its files. linked = false when Cargora does not know it or this person may not see it."""
+    from app.core import erp_panel
+
+    no = ex.find_job_no(erp_job_no, {}, [])
+    if not no:
+        raise HTTPException(status_code=400, detail="No ERP job number on this screen.")
+    return erp_panel.view(db, d.tenant_id, _ext_user(db, d), no)
+
+
+@router.get("/job/file")
+def ext_job_file(erp_job_no: str = "", key: str = "", d: ExtDevice = Depends(_device), db: Session = Depends(get_db)):
+    """One file of that job, by the key GET /ext/job gave."""
+    from app.core import erp_panel
+
+    return erp_panel.file(db, d.tenant_id, _ext_user(db, d), ex.find_job_no(erp_job_no, {}, []), key)
+
+
 @router.get("/approval/preview")
 def ext_approval_preview(erp_job_no: str = "", d: ExtDevice = Depends(_device), db: Session = Depends(get_db)) -> dict:
     """What Send for approval would do for the job open in the ERP: its client, To (the saved contact),
@@ -137,7 +159,8 @@ def ext_approval_preview(erp_job_no: str = "", d: ExtDevice = Depends(_device), 
     if not no:
         raise HTTPException(status_code=400, detail="No ERP job number on this screen.")
     _ext_user(db, d)
-    return ca.preview(db, d.tenant_id, erp_job_no=no)
+    job = ex.cargora_job_for(db, d.tenant_id, no)       # found by the database, not by reading every job
+    return ca.preview(db, d.tenant_id, job_id=job.id if job else "", erp_job_no=no)
 
 
 @router.post("/approval/send")

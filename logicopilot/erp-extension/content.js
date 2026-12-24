@@ -1,8 +1,8 @@
-// Cargora for Live IMPEX - content script (every frame of the Live IMPEX site only).
+// Cargora AI - content script (every frame of the Live IMPEX site only).
 // Keeps this frame's latest job-form values ready (Live IMPEX reloads its frames right after Save),
-// and on a click on the ERP's own Save button tells the background at once. Never clicks Save. Changes
-// the page only for a small "Cargora" badge, and - when the operator clicks "Fill empty boxes" - the
-// container tracking values (IGM no. / date / line, inward date) typed into boxes that are empty.
+// and on a click on the ERP's own Save button tells the background at once. Never clicks Save and
+// never types into the ERP: it only adds a small badge, the "Job Buddy" button that opens the side panel,
+// and the "Checklist for approval" button with its box.
 (async () => {
   const cfg = await chrome.runtime.sendMessage({ type: "config" }).catch(() => null);
   if (!cfg || !cfg.enabled) return;
@@ -74,55 +74,6 @@
       opacity: "0.85", boxShadow: "0 2px 6px rgba(0,0,0,.2)" });
     document.documentElement.appendChild(badge);
 
-    // Container Tracking (T6): values found for the open job. Filled only when the operator clicks,
-    // only into empty boxes; Save stays the operator's.
-    const FIELD = { igm_no: "IGM no.", igm_date: "IGM date", line_no: "Line no.", inward_date: "Inward date" };
-    chrome.runtime.onMessage.addListener((msg) => {
-      if (msg.type !== "fill-offer" || !msg.items || !msg.items.length) return;
-      document.getElementById("cargora-fill")?.remove();
-      const box = document.createElement("div");
-      box.id = "cargora-fill";
-      Object.assign(box.style, { position: "fixed", right: "10px", bottom: "40px", zIndex: 2147483647, width: "280px",
-        background: "#fff", color: "#0f172a", font: "13px/1.4 system-ui, sans-serif", border: "1px solid #e2e8f0",
-        borderRadius: "12px", boxShadow: "0 10px 25px rgba(0,0,0,.15)", padding: "12px" });
-      const title = document.createElement("div");
-      title.textContent = `Cargora found for ${msg.jobNo}`;
-      Object.assign(title.style, { fontWeight: "600", marginBottom: "6px" });
-      box.appendChild(title);
-      for (const it of msg.items) {
-        const row = document.createElement("div");
-        row.textContent = `${FIELD[it.field] || it.field}: ${it.value}${(it.ids || []).length ? "" : "  (box not known)"}`;
-        box.appendChild(row);
-      }
-      const note = document.createElement("div");
-      Object.assign(note.style, { color: "#64748b", fontSize: "12px", margin: "6px 0 8px" });
-      note.textContent = "Fills empty boxes only. You press Save.";
-      box.appendChild(note);
-      const btn = (text, primary) => {
-        const b = document.createElement("button");
-        b.type = "button";
-        b.textContent = text;
-        Object.assign(b.style, { marginRight: "6px", padding: "6px 10px", borderRadius: "8px", cursor: "pointer", font: "600 12px system-ui, sans-serif",
-          border: primary ? "0" : "1px solid #e2e8f0", background: primary ? "#2563eb" : "#fff", color: primary ? "#fff" : "#334155" });
-        box.appendChild(b);
-        return b;
-      };
-      const fill = btn("Fill empty boxes", true);
-      const later = btn("Not now", false);
-      later.onclick = () => box.remove();
-      fill.onclick = async () => {
-        fill.disabled = true;
-        const r = await chrome.runtime.sendMessage({ type: "fill" }).catch(() => null);
-        note.textContent = !r || !r.ok ? ((r && r.error) || "Could not fill.")
-          : [r.filled && `${r.filled} filled - press Save`, r.same && `${r.same} already in the ERP`,
-             r.different && `${r.different} different in the ERP (not changed)`, r.missing && `${r.missing} box not on this screen`]
-            .filter(Boolean).join(" · ");
-        fill.remove();
-        later.textContent = "Close";
-      };
-      document.documentElement.appendChild(box);
-    });
-
     // Checklist for approval (X2): the job open in the ERP -> a "Checklist for approval" button. The panel
     // shows the client, To (the saved contact, or typed - then remembered for this client), CC and the
     // subject; the operator drops in the checklist PDF Live IMPEX printed and presses Send. Cargora sends it
@@ -138,13 +89,25 @@
       background: C.blue, color: "#fff", border: "0", borderRadius: "999px", padding: "8px 14px",
       font: "700 12px/1 system-ui, sans-serif", boxShadow: "0 4px 12px rgba(10,91,245,.35)" });
     document.documentElement.appendChild(launcher);
+    const buddy = document.createElement("button");
+    buddy.type = "button";
+    buddy.id = "cargora-buddy-btn";
+    buddy.textContent = "Job Buddy";
+    buddy.title = "Open Cargora AI Job Buddy for this job";
+    css(buddy, { position: "fixed", right: "10px", bottom: "78px", zIndex: 2147483646, display: "none", cursor: "pointer",
+      background: "#09153a", color: "#fff", border: "0", borderRadius: "999px", padding: "8px 14px",
+      font: "700 12px/1 system-ui, sans-serif", boxShadow: "0 4px 12px rgba(9,21,58,.3)" });
+    buddy.onclick = () => { chrome.runtime.sendMessage({ type: "open-panel" }).catch(() => {}); };
+    document.documentElement.appendChild(buddy);
     const showLauncher = () => {
+      buddy.style.display = openJob ? "block" : "none";
       if (!openJob || document.getElementById("cargora-approval")) { launcher.style.display = "none"; return; }
       launcher.textContent = sentJobs.has(openJob) ? `✓ Checklist sent · ${openJob}` : `✉ Checklist for approval · ${openJob}`;
       launcher.style.background = sentJobs.has(openJob) ? C.green : C.blue;
       launcher.style.display = "block";
     };
     chrome.runtime.onMessage.addListener((msg) => {
+      if (msg.type === "open-approval") { if (openJob && !document.getElementById("cargora-approval")) launcher.click(); return; }
       if (msg.type !== "job-open" || !msg.jobNo) return;
       if (msg.jobNo !== openJob) { openJob = msg.jobNo; document.getElementById("cargora-approval")?.remove(); }
       showLauncher();
