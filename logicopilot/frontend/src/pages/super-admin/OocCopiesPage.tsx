@@ -358,14 +358,14 @@ function CopiesTab({ mailbox, onError, onInfo, onChanged }: TabProps) {
     { header: "BE No / date", render: (r) => <div><p className="font-medium text-ink">{r.be_no || "-"}</p><p className="text-xs text-slate-500">{r.be_date}</p></div> },
     { header: "ERP job", render: (r) => <div className="text-xs"><p className="font-medium text-ink">{r.erp_job_no || "-"}</p><p className="text-slate-500">{[r.mode, r.port_code].filter(Boolean).join(" · ")}</p></div> },
     { header: "Quotation / branch", render: (r) => (
-      <div className="max-w-64 text-xs">
+      <div className="max-w-64 whitespace-normal break-words text-xs">
         <p className="text-ink">{r.quotation || "-"}</p>
         <p className="text-slate-500">{[r.quotation_branch, FROM_LABEL[r.quotation_from] ?? r.quotation_from].filter(Boolean).join(" · ")}</p>
         {r.party_name && <p className="text-slate-400">{r.party_name}</p>}
       </div>
     ) },
-    { header: "To", render: (r) => <span className="text-xs text-slate-600">{r.emails || "-"}</span> },
-    { header: "What happened", render: (r) => <div className="max-w-80 text-xs text-slate-600"><p>{r.reason}</p><p className="text-slate-400">{r.sent_at ? `Sent ${when(r.sent_at)}` : `Mail of ${when(r.received_at)}`}</p></div> },
+    { header: "To", render: (r) => <span className="block max-w-48 whitespace-normal break-words text-xs text-slate-600">{r.emails || "-"}</span> },
+    { header: "What happened", render: (r) => <div className="min-w-48 max-w-72 whitespace-normal break-words text-xs text-slate-600"><p>{r.reason}</p><p className="text-slate-400">{r.sent_at ? `Sent ${when(r.sent_at)}` : `Mail of ${when(r.received_at)}`}</p></div> },
     { header: "", render: (r) => (
       <div className="flex justify-end gap-1">
         {canTest(r) && (
