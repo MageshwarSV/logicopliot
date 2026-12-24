@@ -1061,6 +1061,19 @@ def _tab_key(url: str) -> str:
     return (url or "").split("?", 1)[0].split("#", 1)[0].rstrip("/").lower()
 
 
+
+def _same_page(a: str, b: str) -> bool:
+    """Two URLs that mean the same screen: the query string and a trailing slash differ run to
+    run (session ids, &rpp=...), the path does not. Empty on either side is never a match."""
+    from urllib.parse import urlsplit
+
+    if not a or not b:
+        return False
+    pa, pb = urlsplit(a), urlsplit(b)
+    return (pa.netloc.lower() == pb.netloc.lower()
+            and pa.path.rstrip("/").lower() == pb.path.rstrip("/").lower())
+
+
 def _find_tab(pages: list, want: int, target_url: str):
     """The tab a switch_tab step meant, best evidence first.
 
@@ -4893,6 +4906,22 @@ class RecorderSession:
                             break
                         page.wait_for_timeout(500)
                     if found is None:
+                        # "NOT skippable" above is right whenever the next screen really is in
+                        # another tab. There is one case where it is not: an OPTIONAL
+                        # switch_tab whose destination is the page we are ALREADY on. A branch
+                        # login's location dialog is that case - pressing its Submit is what
+                        # makes the ERP open the home page in a second tab, and a user with one
+                        # branch never sees the dialog and is simply put on the home page in
+                        # the tab it is in. Hyderabad failed here on every attempt from 23 Dec
+                        # 12:46. Carrying on is safe precisely because we check we are already
+                        # where the step wanted to go - the old objection (left on the wrong
+                        # tab) cannot happen.
+                        here = _same_page(page.url or "", want_url)
+                        if st.get("is_optional") and here:
+                            log.append(f"{i + 1}. switch_tab skipped — optional, and this tab "
+                                       f"is already {page.url}")
+                            i += 1
+                            continue
                         raise RuntimeError(
                             f"tab {want + 1} never appeared — the ERP did not open it")
                     page = found
