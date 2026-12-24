@@ -112,6 +112,9 @@ class ErpStep(BaseModel):
     # into "which field to fix" like an "Invalid Data Found" rejection. Empty = no check.
     must_see: str | None = None
     must_see_wait: float | None = None
+    # assert_text only: the element must hold EXACTLY the value, not merely contain it - a
+    # resubmit into ERP job 273 stops if the screen opened 1273.
+    exact: bool | None = None
 
     multi_mode: str | None = None  # "all_at_once" | "per_row"
     join_with: str | None = None  # all_at_once only; defaults to ", "
