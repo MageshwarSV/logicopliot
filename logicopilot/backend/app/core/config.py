@@ -184,6 +184,9 @@ class Settings(BaseSettings):
     # Support WhatsApp inbox (app/core/support_inbox.py): the one login (email) whose own WhatsApp is
     # linked and who alone sees the page. Empty = the feature is off for everybody.
     support_whatsapp_owner: str = ""
+    # The support manager (login email): every new ticket nobody was chosen for goes to this person, who
+    # passes it on. Empty = such a ticket stays with nobody, as before.
+    support_default_owner: str = ""
     # Container Tracking module (logicopilot/tracking): its OWN database - the `tracking` database on the
     # same server (never Cargora's). Empty = the module reports "not set up" and does nothing.
     tracking_database_url: str = ""

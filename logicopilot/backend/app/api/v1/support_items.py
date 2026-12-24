@@ -52,6 +52,7 @@ _people = require_role(SUPPORT, DEVELOPER, SUPER_ADMIN)
 
 MAX_FILE_BYTES = 15 * 1024 * 1024
 MAX_VOICE_BYTES = 25 * 1024 * 1024        # OpenAI's own limit per recording
+PHOTO_TYPES = ("image/jpeg", "image/png", "image/webp", "image/gif")
 MAX_QUESTIONS = 3                          # the AI asks at most this many, then drafts anyway
 MODULES = ("Mail intake", "Extraction", "Job screen", "ERP entry", "Checklist", "Billing", "Reports",
            "Skills", "Tracking", "Mobile app", "Login & users", "Customer setup", "Other")   # Customer setup: the Sales hand-over
@@ -129,6 +130,16 @@ def _check(value: str, allowed: tuple, what: str) -> str:
 def _assignable(db: Session) -> list[User]:
     return (db.query(User).filter(User.role.in_((SUPPORT, DEVELOPER, SUPER_ADMIN)), User.is_active.is_(True))
             .order_by(User.full_name).all())
+
+
+def default_owner_id(db: Session) -> str | None:
+    """Who a new ticket goes to when nobody was chosen (SUPPORT_DEFAULT_OWNER, the support manager)."""
+    email = (get_settings().support_default_owner or "").strip().lower()
+    if not email:
+        return None
+    u = (db.query(User).filter(func.lower(User.email) == email, User.is_active.is_(True),
+                               User.role.in_((SUPPORT, DEVELOPER, SUPER_ADMIN))).first())
+    return u.id if u else None
 
 
 def _assignee(db: Session, user_id: str | None) -> str | None:
@@ -254,7 +265,8 @@ def list_items(
     assigned: str | None = None, tenant_id: str | None = None, q: str | None = None, archived: bool = False,
     db: Session = Depends(get_db), user: User = Depends(_people),
 ) -> dict:
-    """Items, newest first, plus counts per status (for the tabs) and how many of mine are open.
+    """Items - the ones still to be done first, oldest on top, then the Fixed ones, last fixed on top -
+    plus counts per status (for the tabs) and how many of mine are open.
     assigned = "mine" (assigned to me OR raised by me - the My tickets tab) | "me" (assigned to me)
     | "none" | a user id. archived=true: only the Archived tickets (the Archived menu); otherwise
     they are left out - a Fixed ticket moves there after ARCHIVE_AFTER_DAYS or when Archive is pressed."""
@@ -289,7 +301,8 @@ def list_items(
     for s, n in base.with_entities(SupportItem.status, func.count(SupportItem.id)).group_by(SupportItem.status).all():
         counts[s] = n
     rows = base.filter(SupportItem.status == status) if status else base
-    items = rows.order_by(SupportItem.number.desc()).limit(1000).all()
+    items = rows.order_by(SupportItem.status == "fixed", SupportItem.fixed_at.desc(),
+                          SupportItem.created_at, SupportItem.number).limit(1000).all()
     users, tenants = _names(db, items)
     mine = (db.query(func.count(SupportItem.id))
             .filter(mine_cond, SupportItem.status != "fixed").scalar() or 0)
@@ -305,7 +318,7 @@ def options(db: Session = Depends(get_db), user: User = Depends(_people)) -> dic
         "customers": [{"id": t.id, "name": t.name} for t in db.query(Tenant).order_by(Tenant.name).all()],
         "modules": list(MODULES), "priorities": list(PRIORITIES), "kinds": list(KINDS),
         "statuses": [{"key": s, "label": STATUS_LABEL[s]} for s in STATUSES],
-        "me": user.id,
+        "me": user.id, "default_owner_id": default_owner_id(db),
     }
 
 
@@ -408,9 +421,10 @@ def create_item(payload: ItemIn, db: Session = Depends(get_db), user: User = Dep
     return _row(item, users, tenants)
 
 
-def new_item(db: Session, payload: ItemIn, user: User, source: str) -> SupportItem:
+def new_item(db: Session, payload: ItemIn, user: User, source: str, raised_by: str = "") -> SupportItem:
     """Make the ticket (the caller commits). The one way a ticket is raised by our side: the form, the
-    chat and the WhatsApp inbox (app/core/support_inbox.py)."""
+    chat and the WhatsApp inbox (app/core/support_inbox.py). raised_by = the name of someone without a
+    login here (the person who wrote on WhatsApp): the ticket is theirs, not `user`'s."""
     kind = _check(payload.kind, KINDS, "Type")
     priority = _check(payload.priority, PRIORITIES, "Priority")
     tenant_id = payload.tenant_id or None
@@ -426,13 +440,17 @@ def new_item(db: Session, payload: ItemIn, user: User, source: str) -> SupportIt
         details=payload.details.strip(), product=(payload.product or "Cargora").strip()[:100],
         module=(payload.module or "").strip()[:100], priority=priority, status="open",
         tenant_id=tenant_id, job_id=job.id if job else None, job_ref=(payload.job_ref or "").strip()[:255],
-        assigned_to_id=_assignee(db, payload.assigned_to_id), raised_by_id=user.id, raised_by_name=_name(user),
+        assigned_to_id=_assignee(db, payload.assigned_to_id) or default_owner_id(db),
+        raised_by_id=None if raised_by else user.id, raised_by_name=(raised_by or _name(user))[:255],
         due_date=payload.due_date, source=source,
         original_text=payload.original_text.strip(),
     )
     db.add(item)
     db.flush()
-    _note(db, item, user, "created", f"Raised by {source}")
+    if raised_by:
+        db.add(SupportItemNote(item_id=item.id, kind="created", text=f"Raised by {source}", user_name=item.raised_by_name))
+    else:
+        _note(db, item, user, "created", f"Raised by {source}")
     return item
 
 
@@ -614,7 +632,9 @@ def get_file(file_id: str, db: Session = Depends(get_db), user: User = Depends(_
     f = db.get(SupportItemFile, file_id)
     if f is None or not Path(f.path).is_file():
         raise HTTPException(status_code=404, detail="File not found")
-    return FileResponse(f.path, filename=f.file_name, media_type=f.content_type or "application/octet-stream")
+    # A photo opens in the page; anything else (an .svg or .html could run script) still downloads.
+    return FileResponse(f.path, filename=f.file_name, media_type=f.content_type or "application/octet-stream",
+                        content_disposition_type="inline" if f.content_type in PHOTO_TYPES else "attachment")
 
 
 # ------------------------------------------------------------------------------------ chat + voice

@@ -14,7 +14,7 @@ import { FilterBar, FilterField, FilterSelect } from "../../../components/ui/Fil
 import { Tabs } from "../../../components/ui/Tabs";
 import * as api from "../../../api/supportItems";
 import type { ItemList, ItemOptions, SupportItem } from "../../../api/supportItems";
-import { FromCustomerPill, KindPill, PriorityPill, StatusPill, errorText, when } from "./itemsUi";
+import { AgePill, FromCustomerPill, KindPill, PriorityPill, StatusPill, cameFrom, errorText, when } from "./itemsUi";
 
 type Scope = "mine" | "all";
 type StatusTab = "open" | "in_progress" | "fixed" | "all";
@@ -55,13 +55,25 @@ export function SupportItemsPage({ archived = false }: { archived?: boolean }) {
   const counts = data?.counts;
   const total = counts ? counts.open + counts.in_progress + counts.fixed : undefined;
 
+  const serial = new Map(rows.map((i, n) => [i.id, n + 1]));
+
   const columns: Column<SupportItem>[] = [
+    { header: "No.", render: (i) => <span className="text-slate-500">{serial.get(i.id)}</span> },
     { header: "ID", render: (i) => <span className="font-semibold text-brand-700">{i.key}</span>, className: "w-24" },
-    { header: "Type", render: (i) => <KindPill kind={i.kind} /> },
+    {
+      header: "Age",
+      render: (i) => <div className="flex flex-col items-start gap-1"><AgePill item={i} />
+        {tab === "all" && !archived && i.status !== "fixed" && <StatusPill status={i.status} />}</div>,
+    },
+    {
+      header: "Came in",
+      render: (i) => <><p className="text-slate-600">{when(i.created_at)}</p>
+        {i.fixed_at && <p className="text-xs text-emerald-700">Fixed {when(i.fixed_at)}</p>}</>,
+    },
     {
       header: "Title",
       render: (i) => (
-        <div className="min-w-[16rem]">
+        <div className="min-w-56 whitespace-normal">
           <p className="font-medium text-ink">
             {i.title}{i.from_customer && <span className="ml-2 align-middle"><FromCustomerPill /></span>}
           </p>
@@ -71,11 +83,15 @@ export function SupportItemsPage({ archived = false }: { archived?: boolean }) {
         </div>
       ),
     },
-    { header: "Priority", render: (i) => <PriorityPill priority={i.priority} /> },
-    { header: "Status", render: (i) => <StatusPill status={i.status} /> },
+    {
+      header: "Type / Priority",
+      render: (i) => <div className="flex flex-col items-start gap-1"><KindPill kind={i.kind} /><PriorityPill priority={i.priority} /></div>,
+    },
     { header: "Assigned to", render: (i) => i.assigned_to || <span className="text-slate-400">Nobody</span> },
-    { header: "Raised by", render: (i) => <span className="text-slate-600">{i.raised_by}</span> },
-    { header: "Updated", render: (i) => <span className="whitespace-nowrap text-slate-500">{when(i.updated_at)}</span> },
+    {
+      header: "Raised by",
+      render: (i) => <><p className="text-ink">{i.raised_by}</p><p className="text-xs text-slate-500">{cameFrom(i.source)}</p></>,
+    },
   ];
 
   return (

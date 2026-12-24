@@ -435,8 +435,9 @@ def _attach(db: Session, item_id: str, msgs: list[SupportWaMessage], who: str) -
     return n
 
 
-def apply_draft(db: Session, g: SupportWaGroup, rep: SupportWaReport, d: dict) -> None:
-    """Make the ticket (or the comment) a draft describes. The caller commits."""
+def apply_draft(db: Session, g: SupportWaGroup, rep: SupportWaReport, d: dict):
+    """Make the ticket (or the comment) a draft describes. The caller commits, then calls tell_assignee
+    with the ticket this returns (None for a comment)."""
     from app.api.v1.support_items import ItemIn, _key, _similar, new_item
     from app.models.support_item import SupportItem, SupportItemNote
 
@@ -454,19 +455,30 @@ def apply_draft(db: Session, g: SupportWaGroup, rep: SupportWaReport, d: dict) -
         _attach(db, target.id, msgs, who)
         target.updated_at = now()
         rep.result, rep.item_id = "comment", target.id
-        return
+        return None
     job, unsure = find_job(db, d.get("job_ref") or "", g.tenant_id)
     ref = job.reference if job else (d.get("job_ref") or "")
     alike = _similar(db, d["title"], "", ref)
     details = [head, d.get("details") or "", unsure,
                ("May be related: " + ", ".join(f"{s['key']} ({s['title']})" for s in alike)) if alike else ""]
-    # Raised the way the form's Save raises one, as the owner's own ticket, given to nobody.
+    # Raised the way the form's Save raises one, in the name of the person who wrote it.
     item = new_item(db, ItemIn(
         kind=d["kind"], title=d["title"], details="\n\n".join(x for x in details if x), module=d.get("module") or "",
-        priority=d["priority"], tenant_id=g.tenant_id, job_ref=ref, original_text=said), _owner(db), "whatsapp")
+        priority=d["priority"], tenant_id=g.tenant_id, job_ref=ref, original_text=said), _owner(db), "whatsapp",
+        raised_by=rep.sender_name or "Someone on WhatsApp")
     _attach(db, item.id, msgs, who)
     rep.result, rep.item_id = "ticket", item.id
     logger.info("support inbox: ticket %s made", _key(item.number))
+    return item
+
+
+def tell_assignee(item) -> None:
+    """Push to the phone of the person a new ticket went to. Only after the commit."""
+    from app.api.v1.support_items import _key, _notify
+
+    if item is not None and item.assigned_to_id:
+        _notify([item.assigned_to_id], f"{_key(item.number)} assigned to you",
+                f"{item.title} - from {item.raised_by_name} (WhatsApp)", item)
 
 
 def _report(db: Session, g: SupportWaGroup, msgs: list[SupportWaMessage], **kw) -> SupportWaReport:
@@ -483,6 +495,7 @@ def deal_with(db: Session, g: SupportWaGroup, msgs: list[SupportWaMessage]) -> N
     middle leaves them waiting and nothing is made twice."""
     from app.models.support_item import SupportItemNote
 
+    made = []
     if _is_team(channel(db), msgs[0]):
         items = {i.id: i for m in msgs for i in _items_of_message(db, g.id, m.quoted_wa_id)}
         rep = _report(db, g, msgs, result="team", reason="Written by our own team")
@@ -513,11 +526,13 @@ def deal_with(db: Session, g: SupportWaGroup, msgs: list[SupportWaMessage]) -> N
             if g.mode == "ask":
                 rep.result = "draft"
             else:
-                apply_draft(db, g, rep, d)
+                made.append(apply_draft(db, g, rep, d))
                 db.flush()
     for m in msgs:
         m.status = "done"
     db.commit()
+    for item in made:
+        tell_assignee(item)
 
 
 def due_batches(db: Session) -> list[tuple[SupportWaGroup, list[SupportWaMessage]]]:

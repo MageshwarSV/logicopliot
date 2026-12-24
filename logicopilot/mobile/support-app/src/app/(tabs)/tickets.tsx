@@ -6,7 +6,7 @@ import { useState } from "react";
 import { FlatList, Pressable, RefreshControl, Text, View } from "react-native";
 
 import { PRIORITY_LABEL, PRIORITY_TONE, STATUS_LABEL, STATUS_TONE, type TicketList, type TicketStatus } from "../../lib/types";
-import { Card, Chip, Empty, ErrorLine, Fab, T, agoIso, s, useColors } from "../../lib/ui";
+import { AgeChip, Card, Chip, Empty, ErrorLine, Fab, T, s, useColors, when } from "../../lib/ui";
 import { useLoad } from "../../lib/useLoad";
 
 type Scope = "mine" | "all";
@@ -60,24 +60,25 @@ export default function Tickets() {
           <Empty icon="ticket-outline" text={tab === "archived" ? "No archived tickets" : scope === "mine" ? "Nothing of yours here" : "No tickets here"}
             hint="Tap New ticket and say what is wrong or what you need - in English or Tamil." />
         ) : null}
-        renderItem={({ item: i }) => (
+        renderItem={({ item: i, index }) => (
           <Card tone={i.status === "fixed" ? undefined : i.priority === "blocker" || i.priority === "critical" ? "red" : undefined}
             onPress={() => router.push(`/ticket/${i.id}`)}>
             <View style={[s.row, { justifyContent: "space-between", marginBottom: 4 }]}>
               <Text style={{ color: c.sub, fontSize: T.caption, fontWeight: "700" }}>
-                {i.key} · {i.kind === "defect" ? "Defect" : "Requirement"}
+                {index + 1}. {i.key} · {i.kind === "defect" ? "Defect" : "Requirement"}
               </Text>
-              <Text style={{ color: c.sub, fontSize: T.caption }}>{agoIso(i.updated_at)}</Text>
+              <Text style={{ color: c.sub, fontSize: T.caption }}>{when(i.created_at)}</Text>
             </View>
             <Text style={{ color: c.text, fontSize: T.title, fontWeight: "700" }} numberOfLines={2}>{i.title}</Text>
             <View style={[s.row, { flexWrap: "wrap", marginTop: 12 }]}>
+              <AgeChip item={i} />
               <Chip label={STATUS_LABEL[i.status]} tone={STATUS_TONE[i.status]} />
               <Chip label={PRIORITY_LABEL[i.priority]} tone={PRIORITY_TONE[i.priority]} />
               <Chip icon="person" label={i.assigned_to || "Not assigned"} />
             </View>
-            {(i.customer || i.job_ref) ? (
-              <Text style={{ color: c.sub, fontSize: T.caption, marginTop: 8 }}>{[i.customer, i.job_ref].filter(Boolean).join(" · ")}</Text>
-            ) : null}
+            <Text style={{ color: c.sub, fontSize: T.caption, marginTop: 8 }}>
+              {[i.customer, i.job_ref, `Raised by ${i.raised_by}`, i.source === "whatsapp" && "WhatsApp", i.fixed_at && `Fixed ${when(i.fixed_at)}`].filter(Boolean).join(" · ")}
+            </Text>
           </Card>
         )}
       />

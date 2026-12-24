@@ -30,6 +30,27 @@ export function ArchivedPill() {
   return <Pill tone="slate">Archived</Pill>;
 }
 
+/** 3 h, 2 days - whole units, so "2 days" means two full days have passed. */
+export function spanText(from: string, to?: string | null): string {
+  const min = Math.max(0, Math.floor(((to ? new Date(to) : new Date()).getTime() - new Date(from).getTime()) / 60000));
+  if (min < 60) return `${min} min`;
+  if (min < 24 * 60) return `${Math.floor(min / 60)} h`;
+  const d = Math.floor(min / 1440);
+  return `${d} day${d === 1 ? "" : "s"}`;
+}
+
+/** How long a ticket has been waiting: orange after 1 day, red after 2 days. Fixed: how long it took. */
+export function AgePill({ item }: { item: { created_at: string; fixed_at: string | null; status: ItemStatus } }) {
+  if (item.status === "fixed") return item.fixed_at ? <Pill tone="emerald">Fixed in {spanText(item.created_at, item.fixed_at)}</Pill> : <>—</>;
+  const hours = (Date.now() - new Date(item.created_at).getTime()) / 3600000;
+  return <Pill tone={hours >= 48 ? "rose" : hours >= 24 ? "accent" : "slate"}>{spanText(item.created_at)}</Pill>;
+}
+
+export const cameFrom = (source: string) => (source === "whatsapp" ? "WhatsApp" : "Others");
+
+/** Files a browser can show as a picture. */
+export const isPhoto = (contentType: string) => ["image/jpeg", "image/png", "image/webp", "image/gif"].includes(contentType);
+
 export function when(iso: string | null): string {
   if (!iso) return "—";
   return new Date(iso).toLocaleString("en-IN", { day: "2-digit", month: "short", hour: "2-digit", minute: "2-digit" });

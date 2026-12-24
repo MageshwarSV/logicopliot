@@ -195,8 +195,9 @@ def make_ticket(report_id: str, db: Session = Depends(get_db), user: User = Depe
         d = inbox._plain(g, msgs)
     if d.get("action") == "ignore":
         d["action"] = "new"
-    inbox.apply_draft(db, g, r, d)
+    item = inbox.apply_draft(db, g, r, d)
     db.commit()
+    inbox.tell_assignee(item)
     return _rows(db, [r])[0]
 
 

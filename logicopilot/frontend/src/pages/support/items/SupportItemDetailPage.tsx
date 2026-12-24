@@ -12,8 +12,8 @@ import { Modal } from "../../../components/ui/Modal";
 import { SectionHeading } from "../../../components/ui/SectionHeading";
 import { Pill } from "../../../components/ui/StatusBadge";
 import * as api from "../../../api/supportItems";
-import type { ItemKind, ItemOptions, ItemPriority, ItemStatus, SupportItemDetail } from "../../../api/supportItems";
-import { ArchivedPill, FromCustomerPill, KindPill, PriorityPill, StatusPill, errorText, when } from "./itemsUi";
+import type { ItemFile, ItemKind, ItemOptions, ItemPriority, ItemStatus, SupportItemDetail } from "../../../api/supportItems";
+import { AgePill, ArchivedPill, FromCustomerPill, KindPill, PriorityPill, StatusPill, cameFrom, errorText, isPhoto, when } from "./itemsUi";
 
 const ORDER: ItemStatus[] = ["open", "in_progress", "fixed"];
 
@@ -28,6 +28,7 @@ export function SupportItemDetailPage() {
   const [back, setBack] = useState<ItemStatus | null>(null);
   const [reason, setReason] = useState("");
   const [editing, setEditing] = useState(false);
+  const [photo, setPhoto] = useState<ItemFile | null>(null);
   const [edit, setEdit] = useState({ kind: "defect" as ItemKind, title: "", details: "", priority: "medium" as ItemPriority, module: "", tenant_id: "", job_ref: "" });
 
   const load = useCallback(async () => {
@@ -62,6 +63,8 @@ export function SupportItemDetailPage() {
   }
 
   const comments = item.notes.filter((n) => n.kind === "comment");
+  const photos = item.files.filter((f) => isPhoto(f.content_type));
+  const others = item.files.filter((f) => !isPhoto(f.content_type));
   const history = item.notes.filter((n) => n.kind !== "comment");
 
   return (
@@ -76,6 +79,7 @@ export function SupportItemDetailPage() {
               <KindPill kind={item.kind} />
               <PriorityPill priority={item.priority} />
               <StatusPill status={item.status} />
+              <AgePill item={item} />
               {item.from_customer && <FromCustomerPill />}
               {item.archived && <ArchivedPill />}
               {item.module && <span className="text-sm text-slate-500">{item.module}</span>}
@@ -116,10 +120,20 @@ export function SupportItemDetailPage() {
             ) : (
               <>
                 <p className="whitespace-pre-wrap text-sm text-ink">{item.details || <span className="text-slate-400">No details.</span>}</p>
+                {photos.length > 0 && (
+                  <div className="flex flex-wrap gap-3">
+                    {photos.map((f) => (
+                      <button key={f.id} type="button" onClick={() => setPhoto(f)} title="See it larger"
+                        className="overflow-hidden rounded-xl border border-slate-200 bg-slate-50 hover:border-brand-400">
+                        <img src={api.fileUrl(f.id)} alt={f.file_name} loading="lazy" className="max-h-96 max-w-full object-contain" />
+                      </button>
+                    ))}
+                  </div>
+                )}
                 <dl className="grid grid-cols-2 gap-3 border-t border-slate-100 pt-4 text-sm sm:grid-cols-4">
                   <div><dt className="text-xs text-slate-500">Customer</dt><dd>{item.customer || "—"}</dd></div>
                   <div><dt className="text-xs text-slate-500">Job</dt><dd>{item.job_ref || "—"}</dd></div>
-                  <div><dt className="text-xs text-slate-500">Product</dt><dd>{item.product}</dd></div>
+                  <div><dt className="text-xs text-slate-500">Came from</dt><dd>{cameFrom(item.source)}</dd></div>
                   <div><dt className="text-xs text-slate-500">Fixed on</dt><dd>{when(item.fixed_at)}</dd></div>
                 </dl>
                 {item.job && item.job.erp_reason && (
@@ -193,20 +207,20 @@ export function SupportItemDetailPage() {
             ))}
             <Select label="Assigned to" value={item.assigned_to_id || ""} disabled={busy}
               onChange={(e) => run(() => api.updateItem(item.id, { assigned_to_id: e.target.value || null, clear: e.target.value ? [] : ["assigned_to_id"] }))}>
-              <option value="">Nobody yet</option>
+              {!(item.assigned_to_id && opts?.default_owner_id) && <option value="">Nobody yet</option>}
               {(opts?.people ?? []).map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}
             </Select>
           </Card>
 
           <Card className="space-y-3 p-5">
-            <SectionHeading icon={<Paperclip className="h-5 w-5" />} title={`Files (${item.files.length})`} />
-            {item.files.map((f) => (
+            <SectionHeading icon={<Paperclip className="h-5 w-5" />} title={`Files (${others.length})`} />
+            {others.map((f) => (
               <a key={f.id} href={api.fileUrl(f.id)} target="_blank" rel="noreferrer" className="block truncate text-sm font-medium text-brand-700 hover:underline">
                 {f.file_name} <span className="text-xs font-normal text-slate-500">· {f.user_name}</span>
               </a>
             ))}
             <label className="inline-flex cursor-pointer items-center gap-2 text-sm font-medium text-brand-700 hover:underline">
-              <Paperclip className="h-4 w-4" /> Attach a file
+              <Paperclip className="h-4 w-4" /> Attach a photo or file
               <input type="file" className="hidden" onChange={(e) => {
                 const f = e.target.files?.[0];
                 if (f) run(() => api.addItemFile(item.id, f));
@@ -234,6 +248,9 @@ export function SupportItemDetailPage() {
         </div>
       </div>
 
+      <Modal open={photo !== null} onClose={() => setPhoto(null)} title={photo?.file_name ?? ""} maxWidth="max-w-6xl">
+        {photo && <img src={api.fileUrl(photo.id)} alt={photo.file_name} className="mx-auto max-w-full" />}
+      </Modal>
       <Modal open={back !== null} onClose={() => setBack(null)} title={`Move back to ${back ? api.STATUS_LABEL[back] : ""}`}>
         <div className="space-y-4">
           <Textarea label="Why is it moving back?" rows={3} value={reason} onChange={(e) => setReason(e.target.value)}

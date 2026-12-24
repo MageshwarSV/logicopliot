@@ -263,8 +263,8 @@ export default function NewTicket() {
           {draft.customer ? <Text style={{ color: c.sub, marginTop: 6 }}>Customer: {draft.customer}</Text> : null}
           <Text style={label}>ASSIGN TO</Text>
           <View style={[s.row, { flexWrap: "wrap" }]}>
-            <Chip label="Nobody yet" tone="brand" active={!draft.assigned_to_id} onPress={() => set("assigned_to_id", null)} />
-            {(opts?.people ?? []).map((p) => (
+            <Chip label={opts?.people.find((p) => p.id === opts.default_owner_id)?.name ?? "Nobody yet"} tone="brand" active={!draft.assigned_to_id || draft.assigned_to_id === opts?.default_owner_id} onPress={() => set("assigned_to_id", null)} />
+            {(opts?.people ?? []).filter((p) => p.id !== opts?.default_owner_id).map((p) => (
               <Chip key={p.id} label={p.id === opts?.me ? `${p.name} (me)` : p.name} tone="brand"
                 active={draft.assigned_to_id === p.id} onPress={() => set("assigned_to_id", p.id)} />
             ))}

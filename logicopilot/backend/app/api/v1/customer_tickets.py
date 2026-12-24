@@ -277,7 +277,7 @@ def _make(db: Session, user: User, *, kind: str, title: str, details: str, prior
         details=details.strip(), product="Cargora",
         module=module.strip()[:100] if module in si.MODULES else "", priority=priority, status="open",
         tenant_id=tenant_id, job_id=job.id if job else None, job_ref=(job_ref or "").strip().upper()[:255],
-        raised_by_id=user.id, raised_by_name=si._name(user),
+        raised_by_id=user.id, raised_by_name=si._name(user), assigned_to_id=si.default_owner_id(db),
         source=source if source in ("chat", "form") else "chat",
         original_text=original_text.strip(), from_customer=True,
     )

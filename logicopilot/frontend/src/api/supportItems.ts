@@ -81,6 +81,8 @@ export interface ItemOptions {
   kinds: ItemKind[];
   statuses: { key: ItemStatus; label: string }[];
   me: string;
+  /** The support manager: gets a new ticket when nobody is chosen (null = it stays with nobody). */
+  default_owner_id: string | null;
 }
 
 export interface ItemInput {
