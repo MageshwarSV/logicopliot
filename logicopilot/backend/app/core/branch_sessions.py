@@ -353,9 +353,19 @@ def login_plan(script, bs) -> tuple[list[dict], dict, dict | None]:
     # text, no dropdown) has nothing to pick, and the step would fail the whole login. So it is
     # optional HERE - for the branch login only, never in the saved script - and _login checks
     # afterwards that the ERP really is on this branch.
-    for s in steps:
-        if (s.get("field_label") or "").strip().casefold() == bfield.strip().casefold():
-            s["is_optional"] = True
+    # ... and so is the button that CONFIRMS that dialog. The location box and its Submit are
+    # one thing: a user with several branches sees both, a user with one branch sees neither.
+    # Making only the box optional left the Submit waiting 20s for a button that is never drawn,
+    # and the whole login failed on it - Hyderabad, live, every attempt from 23 Dec 12:46
+    # ("step 6 click FAILED: ... never appeared after 20s (nor anything reading 'Submit')").
+    # Optional does not mean skipped: where the dialog IS there, the button is still clicked.
+    for i, s in enumerate(steps):
+        if (s.get("field_label") or "").strip().casefold() != bfield.strip().casefold():
+            continue
+        s["is_optional"] = True
+        nxt = steps[i + 1] if i + 1 < len(steps) else None
+        if nxt is not None and nxt.get("action") == "click" and not nxt.get("field_label"):
+            nxt["is_optional"] = True
     probe = None
     if ckpt is not None:
         probe = next((s for s in (script.steps or [])[ckpt + 1:] if s.get("selector")), None)
