@@ -91,6 +91,7 @@ import { SupportDashboardHub, SupportJobsHub, SupportRedirect, SupportReportsHub
 import { SupportItemsPage } from "../pages/support/items/SupportItemsPage";
 import { SupportItemNewPage } from "../pages/support/items/SupportItemNewPage";
 import { SupportItemDetailPage } from "../pages/support/items/SupportItemDetailPage";
+import { WhatsAppInboxPage } from "../pages/support/WhatsAppInboxPage";
 import { SupportTicketsDashboardPage } from "../pages/support/items/SupportTicketsDashboardPage";
 import { SaasFinanceCustomersPage } from "../pages/saas-finance/CustomersPage";
 import { SaasFinanceCustomerDetailPage } from "../pages/saas-finance/CustomerDetailPage";
@@ -945,6 +946,7 @@ export function AppRoutes() {
       <Route path="/case-studies/:name" element={<CaseStudyRedirect />} />
       {/* The live dashboard on an office TV: a screen link, no login, counts only. */}
       <Route path="/tv/:token" element={<TvPage />} />
+      <Route path="/support/whatsapp" element={<ProtectedRoute allowedRoles={["support"]}><WhatsAppInboxPage /></ProtectedRoute>} />
       <Route path="/support/items" element={<ProtectedRoute allowedRoles={["support", "developer"]}><SupportItemsPage /></ProtectedRoute>} />
       <Route path="/support/items/archived" element={<ProtectedRoute allowedRoles={["support", "developer"]}><SupportItemsPage archived /></ProtectedRoute>} />
       <Route path="/support/items/dashboard" element={<ProtectedRoute allowedRoles={["support", "developer"]}><SupportTicketsDashboardPage /></ProtectedRoute>} />

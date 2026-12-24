@@ -7,6 +7,7 @@ import { createClient } from 'redis'
 import { makeBackend } from './backend.js'
 import { checkConfig, loadConfig } from './config.js'
 import { keys } from './rules.js'
+import { INBOX_ID, InboxSession } from './inbox.js'
 import { Session } from './session.js'
 
 const LEASE_MS = 30_000
@@ -50,7 +51,7 @@ async function main() {
       if (sessions.has(t) || sessions.size >= cfg.maxSessions) continue
       const got = await redis.set(keys.lease(t), cfg.workerId, { NX: true, PX: LEASE_MS })
       if (got !== 'OK') continue
-      const s = new Session(t, { cfg, redis, backend, log })
+      const s = new (t === INBOX_ID ? InboxSession : Session)(t, { cfg, redis, backend, log })
       sessions.set(t, s)
       try {
         if (!(await s.start())) await drop(t, 'not allowed')
