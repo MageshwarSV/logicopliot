@@ -62,7 +62,9 @@ def source(cf) -> str:
 
 
 def parse_pick(spec: str) -> list[tuple[str, list[str]]]:
-    """"KGS=A; *=B, C" -> [("KGS", ["A"]), ("*", ["B", "C"])]."""
+    """"KGS=A; NOS|UNT=B, C; MTR=B*1.5" -> [("KGS", ["A"]), ("NOS|UNT", ["B", "C"]), ("MTR", ["B*1.5"])].
+    A rule may name several units with "|"; a box may carry a factor ("*1.5": 5WAY sends every
+    cable's SQC quantity as pieces x 1.5 m, 24 Dec 2026)."""
     out = []
     for part in (spec or "").split(";"):
         if "=" not in part:
@@ -74,23 +76,45 @@ def parse_pick(spec: str) -> list[tuple[str, list[str]]]:
     return out
 
 
+_FACTOR = re.compile(r"^(.+?)\s*\*\s*([0-9]+(?:\.[0-9]+)?)$")
+
+
+def _box(name: str) -> tuple[str, float | None]:
+    """"PL Item Quantity*1.5" -> ("PL Item Quantity", 1.5); a plain name -> (name, None)."""
+    m = _FACTOR.match(name.strip())
+    return (m.group(1).strip(), float(m.group(2))) if m else (name.strip(), None)
+
+
 def pick_labels(cf) -> list[str]:
     """Every line box a pick field may read (so its caller can load them)."""
-    return [n for _w, names in parse_pick(getattr(cf, "lookup_return_column", "") or "") for n in names]
+    return [_box(n)[0] for _w, names in parse_pick(getattr(cf, "lookup_return_column", "") or "") for n in names]
+
+
+def _times(value: str, factor: float) -> str:
+    """value x factor, at most 3 decimals, no trailing zeros ("800" x 1.5 -> "1200"); "" when the
+    value is not a number."""
+    try:
+        n = float(value.replace(",", ""))
+    except ValueError:
+        return ""
+    out = f"{round(n * factor, 3):.3f}".rstrip("0").rstrip(".")
+    return out or "0"
 
 
 def pick(cf, key: str, line: dict[str, str]) -> str:
-    """The chosen box's value: the rule whose unit equals key, else the "*" rule; within a rule
-    the first label holding a value. "" when nothing matches or every named box is empty."""
+    """The chosen box's value: the rule whose unit (one of "A|B") equals key, else the "*" rule;
+    within a rule the first box holding a value, times its factor if it has one. "" when nothing
+    matches or every named box is empty."""
     k = (key or "").strip().upper()
     rules = parse_pick(getattr(cf, "lookup_return_column", "") or "")
-    chosen = next((names for when, names in rules if when == k), None)
+    chosen = next((names for when, names in rules if k and k in [u.strip() for u in when.split("|")]), None)
     if chosen is None:
         chosen = next((names for when, names in rules if when == "*"), [])
     for name in chosen:
-        v = (line.get(name) or "").strip()
+        label, factor = _box(name)
+        v = (line.get(label) or "").strip()
         if v:
-            return v
+            return _times(v, factor) if factor is not None else v
     return ""
 
 
