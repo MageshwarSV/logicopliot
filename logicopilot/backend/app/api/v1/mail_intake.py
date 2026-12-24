@@ -74,6 +74,21 @@ def _rule_out(db: Session, r: MailIntakeRule, last: dict | None = None) -> Intak
     return out
 
 
+
+def start_moment(*, switching_on: bool, current, given, now=None):
+    """What "Start pulling from" becomes, or None to leave it as it is.
+
+    Switching a mailbox On with no starting moment means "every mail in it, however old" - a
+    shipment filed weeks ago comes back as a new job and the ERP refuses it one by one ("A job
+    already exists for the Importer ..."; 4S, 24 Dec 2026, mail of the 18th). Somebody
+    switching a mailbox on means from now, so that is what it gets. A moment already set, or
+    one given in the same breath, is never moved.
+    """
+    if not switching_on or current is not None or given:
+        return None
+    return now or datetime.now(timezone.utc)
+
+
 def _source_or_404(db: Session, source_id: str) -> MailIntakeSource:
     s = db.get(MailIntakeSource, source_id)
     if s is None:
@@ -239,6 +254,10 @@ def update_source(source_id: str, payload: IntakeSourceUpdate, db: Session = Dep
         s.ignore_list = data["ignore_list"]
     if "check_every_minutes" in data:
         s.check_every_minutes = data["check_every_minutes"] or None
+    moment = start_moment(switching_on=data.get("mode") == "on",
+                          current=s.start_from, given=data.get("start_from"))
+    if moment is not None:
+        s.start_from = moment
     if data.get("start_from") or data.get("clear_start"):
         # read from this moment (again): the next check finds the first mail from then on; each mail is
         # still handled once (the log), so nothing already copied is copied twice
@@ -381,6 +400,9 @@ def approve_forwarding(source_id: str, payload: dict | None = None, db: Session 
     by, forward = user.full_name or user.email, bool((payload or {}).get("forward_waiting", False))
     if s.mode == "watch":
         s.mode = "on"
+        moment = start_moment(switching_on=True, current=s.start_from, given=None)
+        if moment is not None:
+            s.start_from = moment
         db.commit()
     for r in rules:
         if rule_state(r) in ("new", "changed"):

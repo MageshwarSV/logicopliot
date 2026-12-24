@@ -719,7 +719,7 @@ export function MailIntakePage() {
                   <div className="grid gap-4 md:grid-cols-2">
                     <div>
                       <Input label="Start pulling from" type="datetime-local" value={startEdit} onChange={(e) => setStartEdit(e.target.value)} />
-                      <p className="mt-1 text-xs text-slate-500">{startEdit ? "Mail before this moment is never forwarded. A future time waits until then." : "Empty: from the moment the mailbox was added."}</p>
+                      <p className="mt-1 text-xs text-slate-500">{startEdit ? "Mail before this moment is never forwarded. A future time waits until then." : "Empty: every mail in the mailbox, however old. Switching the mailbox On fills this with that moment, so a shipment filed weeks ago is not sent again."}</p>
                     </div>
                     <div>
                       <Select label="Pulling interval" value={everyEdit} onChange={(e) => setEveryEdit(e.target.value)}>
