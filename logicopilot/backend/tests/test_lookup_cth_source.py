@@ -70,3 +70,17 @@ def test_lookup_cth_returns_exactly_the_same_code_as_before():
         assert lookup_cth(material, master, description=desc) == (
             lookup_cth_with_source(material, master, description=desc)[0]
         ), f"diverged for {material!r}/{desc!r}"
+
+
+def test_a_variant_suffix_hit_answers_the_same_every_time_with_the_shared_index():
+    """The job screen reuses one cached LookupAccel for every lookup. The stem match used to
+    take its answer out of that shared set with pop(), so the SECOND lookup of the same part
+    found nothing and the screen lost the CTH's source (2026-12-25). Reading must not change it."""
+    from app.core.material_master import LookupAccel
+
+    master = {"094624A.101": "73181500", "094624A.P01": ""}
+    accel = LookupAccel(master)
+    first = lookup_cth_with_source("094624A", master, accel=accel)
+    second = lookup_cth_with_source("094624A", master, accel=accel)
+    assert first == second == ("73181500", CTH_SOURCE_PART_CODE)
+    assert accel.stem_groups["094624A"] == {"73181500"}

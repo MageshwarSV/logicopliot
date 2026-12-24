@@ -37,10 +37,9 @@ from app.models.product_master import Product, ProductDutyTreatment
 
 
 class _CopyOnRead(dict):
-    """mm.lookup_cth_with_source takes its answer out of the variant-stem set with set.pop(), which
-    empties the shared LookupAccel's set - the next lookup for that stem then finds nothing. Handing
-    out a copy keeps a cached index answering the same way every time (the existing lookup is left
-    as it is; see the Product Master page)."""
+    """Hands out a copy of each variant-stem set, so nothing a lookup does can change the cached
+    index. mm.lookup_cth_with_source used to take its answer out with set.pop() (fixed 2026-12-25,
+    it now only reads); this stays as a guard."""
 
     def get(self, key, default=None):
         found = dict.get(self, key, default)

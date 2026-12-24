@@ -807,7 +807,9 @@ def lookup_cth_with_source(
         else:
             found = {v for k, v in master.items() if v and (_stem(k) or k) == stem}
         if len(found) == 1:
-            return found.pop(), source
+            # next(iter()), never pop(): with an accel this set is the SHARED, cached index -
+            # pop() emptied it, so every later lookup of this stem found nothing (2026-12-25).
+            return next(iter(found)), source
     desc_key = _norm(description)
     if desc_key:
         fuzzy = _fuzzy_description_match(
