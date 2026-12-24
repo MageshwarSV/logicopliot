@@ -2,7 +2,7 @@
 // Keeps this frame's latest job-form values ready (Live IMPEX reloads its frames right after Save),
 // and on a click on the ERP's own Save button tells the background at once. Never clicks Save and
 // never types into the ERP: it only adds the "Job Buddy" button with its panel on the right,
-// and the "Checklist for approval" button with its box.
+// and the box to send the checklist to the client (opened from the panel).
 (async () => {
   const cfg = await chrome.runtime.sendMessage({ type: "config" }).catch(() => null);
   if (!cfg || !cfg.enabled) return;
@@ -77,21 +77,13 @@
   }, true);
 
   if (window.top === window) {
-    // Checklist for approval (X2): the job open in the ERP -> a "Checklist for approval" button. The panel
+    // Checklist for approval (X2): opened by "Send checklist to client" in the panel. The box
     // shows the client, To (the saved contact, or typed - then remembered for this client), CC and the
     // subject; the operator drops in the checklist PDF Live IMPEX printed and presses Send. Cargora sends it
     // from the company's mailbox and marks the job "Checklist sent".
     const C = { blue: "#0a5bf5", ink: "#0b1b3f", sub: "#5b6b85", line: "#e3e9f3", green: "#16a34a", red: "#dc2626" };
     const css = (el, st) => Object.assign(el.style, st);
-    const sentJobs = new Set();
     let openJob = "";
-    const launcher = document.createElement("button");
-    launcher.type = "button";
-    launcher.id = "cargora-approval-btn";
-    css(launcher, { position: "fixed", right: "10px", bottom: "40px", zIndex: 2147483646, display: "none", cursor: "pointer",
-      background: C.blue, color: "#fff", border: "0", borderRadius: "999px", padding: "8px 14px",
-      font: "700 12px/1 system-ui, sans-serif", boxShadow: "0 4px 12px rgba(10,91,245,.35)" });
-    document.documentElement.appendChild(launcher);
     const buddy = document.createElement("button");
     buddy.type = "button";
     buddy.id = "cargora-buddy-btn";
@@ -156,15 +148,14 @@
         borderLeft: "1px solid #e2e8f0", zIndex: 2147483645, background: "#f8fafc", boxShadow: "-4px 0 16px rgba(9,21,58,.12)" });
       document.documentElement.appendChild(panel);
       keepRoom(true);
-      dock();
+      showBuddy();
     };
-    const closePanel = () => { panel?.remove(); panel = null; keepRoom(false); dock(); };
-    const dock = () => { launcher.style.right = panel ? `${PANEL + 10}px` : "10px"; showLauncher(); };
+    const closePanel = () => { panel?.remove(); panel = null; keepRoom(false); showBuddy(); };
     // Where it stands: above the ERP's Close button in a job window, elsewhere left of the ERP's own helper
     // (BoxyAI). Dragged somewhere else, it stays there: remembered apart for job windows and the other pages.
     let spots = {}, drag = null, dragged = false;
     const place = () => {
-      const at = spots[openJob ? "job" : "page"] || (openJob ? { right: 10, bottom: 78 } : { right: 88, bottom: 48 });
+      const at = spots[openJob ? "job" : "page"] || (openJob ? { right: 10, bottom: 40 } : { right: 88, bottom: 48 });
       const keep = (v, room) => `${Math.max(0, Math.min(v, room))}px`;
       buddy.style.right = keep(at.right, window.innerWidth - buddy.offsetWidth);
       buddy.style.bottom = keep(at.bottom, window.innerHeight - buddy.offsetHeight);
@@ -203,23 +194,15 @@
     chrome.runtime.onMessage.addListener((msg) => {
       if (msg.type === "close-panel") { closePanel(); chrome.storage.local.set({ panelOpen: false }).catch(() => {}); }
     });
-    const showLauncher = () => {
-      buddy.style.display = panel ? "none" : "block";
-      place();
-      // (an open panel has its own Checklist button)
-      if (!openJob || panel || document.getElementById("cargora-approval")) { launcher.style.display = "none"; return; }
-      launcher.textContent = sentJobs.has(openJob) ? `✓ Checklist sent · ${openJob}` : `✉ Checklist for approval · ${openJob}`;
-      launcher.style.background = sentJobs.has(openJob) ? C.green : C.blue;
-      launcher.style.display = "block";
-    };
+    const showBuddy = () => { buddy.style.display = panel ? "none" : "block"; place(); };
     chrome.runtime.onMessage.addListener((msg) => {
-      if (msg.type === "open-approval") { if (openJob && !document.getElementById("cargora-approval")) launcher.click(); return; }
+      if (msg.type === "open-approval") { if (openJob && !document.getElementById("cargora-approval")) openApproval(); return; }
       if (msg.type !== "job-open" || !msg.jobNo) return;
       if (msg.jobNo !== openJob) { openJob = msg.jobNo; document.getElementById("cargora-approval")?.remove(); }
       // Left open last time: open it again, but only in a window with a job in it - Live IMPEX opens each job
       // in a window of its own, and the job list needs no panel.
       chrome.storage.local.get("panelOpen").then((x) => { if (x.panelOpen) openPanel(); }).catch(() => {});
-      showLauncher();
+      showBuddy();
     });
 
     const el = (tag, text, st) => { const e = document.createElement(tag); if (text) e.textContent = text; if (st) css(e, st); return e; };
@@ -229,18 +212,17 @@
       return i; };
     const readPdf = (file) => new Promise((res, rej) => { const r = new FileReader(); r.onload = () => res(r.result); r.onerror = rej; r.readAsDataURL(file); });
 
-    launcher.onclick = async () => {
+    const openApproval = async () => {
       const jobNo = openJob;
-      launcher.style.display = "none";
       const box = el("div", "", { position: "fixed", right: "10px", bottom: "40px", zIndex: 2147483647, width: "340px",
         background: "#fff", color: C.ink, font: "13px/1.4 system-ui, sans-serif", border: `1px solid ${C.line}`,
         borderRadius: "14px", boxShadow: "0 12px 30px rgba(11,27,63,.2)", padding: "14px" });
       box.id = "cargora-approval";
       if (panel) box.style.right = `${PANEL + 10}px`;
       const head = el("div", "", { display: "flex", justifyContent: "space-between", alignItems: "center" });
-      head.appendChild(el("div", "Checklist for approval", { fontWeight: "800", fontSize: "14px" }));
+      head.appendChild(el("div", "Send checklist to client", { fontWeight: "800", fontSize: "14px" }));
       const close = el("button", "✕", { border: "0", background: "transparent", cursor: "pointer", fontSize: "14px", color: C.sub });
-      close.onclick = () => { box.remove(); showLauncher(); };
+      close.onclick = () => { box.remove(); };
       head.appendChild(close);
       box.appendChild(head);
       const body = el("div", "Loading…", { color: C.sub, marginTop: "6px" });
@@ -294,12 +276,11 @@
           send.disabled = false; send.textContent = "Send for approval";
           return;
         }
-        sentJobs.add(jobNo);
         body.textContent = "";
         body.appendChild(el("div", "✓ Sent for approval", { color: C.green, fontWeight: "800", fontSize: "15px", marginTop: "6px" }));
         body.appendChild(el("div", `To ${r.to.join(", ")}${r.cc.length ? ` · CC ${r.cc.join(", ")}` : ""}`, { color: C.sub, marginTop: "4px" }));
         body.appendChild(el("div", "Marked \"Checklist sent\" - it moves to Sent today on the phone.", { color: C.sub, fontSize: "12px", marginTop: "4px" }));
-        setTimeout(() => { box.remove(); showLauncher(); }, 6000);
+        setTimeout(() => box.remove(), 6000);
       };
     };
   }

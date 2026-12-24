@@ -8,6 +8,9 @@ const send = async (msg) => {
   try { return await chrome.runtime.sendMessage(msg); } catch (e) { return { ok: false, error: String(e.message || e) }; }
 };
 const inPage = window.top !== window;
+// Sending the checklist to the client from the ERP is switched off for now (Senthil, 25 Dec 2026): people
+// still mail it themselves. true brings the button and its box back.
+const CHECKLIST_MAIL = false;
 let tabId = null, jobNo = "", site = "", turn = 0;
 
 // Every value is put in as text, never as HTML: names and file names come from customers' documents.
@@ -19,7 +22,7 @@ function el(tag, cls, ...kids) {
 }
 const fail = (text) => { $("error").textContent = text || ""; $("error").hidden = !text; };
 // Stacky, the Cargora AI character, shows where the job stands. It moves only when that changes.
-const stacky = (mood, text) => { $("stacky").dataset.mood = mood; $("says").textContent = text; };
+const stacky = (mood, text) => { $("stacky").dataset.mood = mood; $("says").textContent = text; $("open").hidden = true; };
 const empty = (title, text) => $("job").replaceChildren(el("div", "card empty", el("b", "", title), el("span", "muted", text)));
 
 async function openFile(f, no, btn) {
@@ -59,18 +62,25 @@ function filesCard(j) {
   return card;
 }
 
+// Air shipments have air waybills (HAWB / MAWB), sea shipments bills of lading (HBL / MBL), whatever the
+// template calls its field.
+function billName(j) {
+  const mode = /\bair\b/i.test(j.shipment_type) ? "AWB" : /\bsea\b/i.test(j.shipment_type) ? "BL" : "";
+  const name = j.bl_label || "BL / AWB";
+  return mode && /^[HM]?(BL|AWB)$/.test(name) ? name.replace(/(BL|AWB)$/, mode) : name;
+}
 function show(j) {
   if (!j.linked) {
     stacky("think", "I have no details for this job.");
     empty(j.erp_job_no, j.reason === "no_access" ? "This job is not in your Cargora job list."
       : "This job is not linked to Cargora. It may have been made by hand in the ERP.");
-    $("job").append(approvalButton());
+    if (CHECKLIST_MAIL) $("job").append(approvalButton());
     return;
   }
   const facts = el("dl");
-  for (const [k, v] of [["Customer", j.customer], ["Shipment Type", j.shipment_type], ["Branch", j.branch],
+  for (const [k, v] of [[billName(j), j.bl_no],
     [j.invoices.length > 1 ? `Invoices (${j.invoices.length})` : "Invoice", j.invoices.join(", ")],
-    [j.bl_label || "BL / AWB", j.bl_no], ["Received", when(j.received_at)], ["Into the ERP", when(j.in_erp_at)],
+    ["Customer", j.customer], ["Shipment Type", j.shipment_type], ["Branch", j.branch], ["Received", when(j.received_at)], ["Into the ERP", when(j.in_erp_at)],
     ["Checklist sent", when(j.checklist_sent_at)]]) if (v) facts.append(el("dt", "", k), el("dd", "", v));
   const n = j.to_check.length;
   if (n) stacky("check", `Please check ${n} ${n === 1 ? "value" : "values"} on this job.`);
@@ -90,19 +100,19 @@ function show(j) {
     work.append(el("details", "", el("summary", "muted", `Also worked out by Cargora (${j.filled.length})`), list));
   }
 
-  const web = el("button", "secondary", "Open in Cargora");
-  web.onclick = async () => {                       // a one-time link, so Cargora does not ask for the login again
-    web.disabled = true;
+  $("open").hidden = false;
+  $("open").onclick = async () => {                 // a one-time link, so Cargora does not ask for the login again
+    $("open").disabled = true;
     const link = await chrome.runtime.sendMessage({ type: "open-link", jobNo: j.erp_job_no }).catch(() => null);
     const path = link && String(link.path || "").startsWith("/api/v1/auth/open-job?") ? link.path : `/jobs/${encodeURIComponent(j.job_id)}`;
     await chrome.tabs.create({ url: site + path });
-    web.disabled = false;
+    $("open").disabled = false;
   };
-  $("job").replaceChildren(head, work, filesCard(j), approvalButton(), web);
+  $("job").replaceChildren(head, work, filesCard(j), ...(CHECKLIST_MAIL ? [approvalButton()] : []));
 }
 
 function approvalButton() {
-  const b = el("button", "primary", "Checklist for approval");
+  const b = el("button", "primary", "Send checklist to client");
   b.onclick = async () => {
     fail("");
     await chrome.tabs.sendMessage(tabId, { type: "open-approval" }, { frameId: 0 })
