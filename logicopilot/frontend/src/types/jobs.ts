@@ -272,6 +272,18 @@ export interface VerificationRow {
   accepted: boolean;
 }
 
+/** The company at the top of a docket (Tenant.docket_letterhead). */
+export interface DocketLetterhead {
+  name?: string;
+  short_name?: string;
+  address_lines?: string[];
+  email?: string;
+  website?: string;
+  phone?: string;
+  /** data:image/...;base64,... */
+  logo?: string;
+}
+
 export interface JobDetail {
   id: string;
   tenant_id: string;
@@ -289,6 +301,8 @@ export interface JobDetail {
   /** The ERP job number this job can be resubmitted into ("273") - set only when the job is in the
    *  ERP and its entry script can update an existing ERP job. */
   erp_resubmit_job_no?: string | null;
+  /** The customer's own docket letterhead, or null = the docket's built-in one. */
+  docket_letterhead?: DocketLetterhead | null;
   stage?: string | null;
   outer_status?: string | null;
   /** Names of the mandatory documents still missing, in template order - set only when

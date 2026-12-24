@@ -1,4 +1,5 @@
 import { Fragment, useEffect, useMemo, useRef, useState } from "react";
+import { LetterheadBanner, letterheadShort } from "./DocketLetterhead";
 import { useNavigate, useParams, useSearchParams } from "react-router-dom";
 import { toPng } from "html-to-image";
 import * as jobsApi from "../../api/jobs";
@@ -941,7 +942,11 @@ export function EDocketPage() {
         className="edocket-page mx-auto max-w-3xl border-2 border-black p-4 font-sans text-sm"
         style={{ background: PAGE_BG }}
       >
-        {/* Letterhead: logo | title+badges | address */}
+        {/* Letterhead: the customer's own (Tenant.docket_letterhead), else the built-in one -
+            logo | title+badges | address */}
+        {job?.docket_letterhead ? (
+          <LetterheadBanner lh={job.docket_letterhead} title={docketTitle(docketMode)} />
+        ) : (
         <div
           className="mb-2 grid items-center gap-x-3 gap-y-1 border-b-2 border-black pb-2"
           style={{ gridTemplateColumns: "175px 1fr 210px", gridTemplateRows: "repeat(2, auto)" }}
@@ -974,6 +979,7 @@ export function EDocketPage() {
             <img src={CRISIL_LOGO} alt="CRISIL Verified" className="h-9 w-auto" />
           </div>
         </div>
+        )}
 
         {/* Transaction Mode / Priority Type */}
         <div className="mb-2 flex flex-wrap gap-2.5">
@@ -1299,7 +1305,8 @@ export function EDocketPage() {
                               >
                                 {scopes[i] === o ? "✓" : ""}
                               </span>
-                              {o}
+                              {o === "4S Scope" && letterheadShort(job?.docket_letterhead)
+                                ? `${letterheadShort(job?.docket_letterhead)} Scope` : o}
                             </button>
                           ))}
                         </span>

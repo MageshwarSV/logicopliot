@@ -103,4 +103,9 @@ class Tenant(Base, UUIDPrimaryKeyMixin, TimestampMixin):
     party_master_scope: Mapped[str] = mapped_column(String(10), nullable=False, default="tenant",
                                                     server_default="template")
 
+    # The company printed at the top of this tenant's job dockets: {"name", "short_name",
+    # "address_lines": [...], "email", "website", "phone", "logo": "data:image/...;base64,..."}.
+    # NULL = the docket's own built-in letterhead (4S's), exactly as before (5WAY, 24 Dec 2026).
+    docket_letterhead: Mapped[dict | None] = mapped_column(JSON, nullable=True)
+
     users: Mapped[list["User"]] = relationship(back_populates="tenant")

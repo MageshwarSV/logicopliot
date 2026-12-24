@@ -1304,3 +1304,44 @@ def delete_tenant(
         db.execute(text(f"DELETE FROM {tbl} WHERE tenant_id=:t"), params)
     db.delete(tenant)
     db.commit()
+
+
+
+class DocketLetterheadIn(BaseModel):
+    """The company at the top of the tenant's dockets. All empty / null clears it (the docket's
+    built-in letterhead again)."""
+    name: str = ""
+    short_name: str = ""
+    address_lines: list[str] = []
+    email: str = ""
+    website: str = ""
+    phone: str = ""
+    # data:image/png|jpeg|webp;base64,... - kept inline so the docket's own picture export and
+    # print need no second request.
+    logo: str = ""
+
+
+@router.put("/{tenant_id}/docket-letterhead")
+def set_docket_letterhead(
+    tenant_id: str,
+    payload: DocketLetterheadIn,
+    db: Session = Depends(get_db),
+    _: User = Depends(require_role(SUPER_ADMIN)),
+) -> dict:
+    """Set (or clear) the company printed at the top of this tenant's job dockets."""
+    tenant = db.get(Tenant, tenant_id)
+    if tenant is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Tenant not found")
+    data = payload.model_dump()
+    data["address_lines"] = [" ".join(x.split()) for x in data["address_lines"] if x and x.strip()][:6]
+    for k in ("name", "short_name", "email", "website", "phone"):
+        data[k] = " ".join((data[k] or "").split())[:255]
+    logo = (data["logo"] or "").strip()
+    if logo and not (logo.startswith("data:image/") and ";base64," in logo[:40]):
+        raise HTTPException(status_code=422, detail="The logo must be an image (data:image/...;base64,...).")
+    if len(logo) > 2_000_000:
+        raise HTTPException(status_code=422, detail="The logo is too large (max about 1.5 MB).")
+    data["logo"] = logo
+    tenant.docket_letterhead = data if (data["name"] or logo) else None
+    db.commit()
+    return {"tenant_id": tenant.id, "docket_letterhead": tenant.docket_letterhead}

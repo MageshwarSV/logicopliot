@@ -5218,6 +5218,8 @@ def _build_detail(db: Session, job: Job) -> JobDetailOut:
     return JobDetailOut(
         erp_resubmit_job_no=(_resubmit.erp_job_no(job) or None) if (job.erp_status or "") == "ok"
         and _resubmit.can_resubmit(db, job) else None,
+        docket_letterhead=getattr(db.get(Tenant, job.tenant_id), "docket_letterhead", None)
+        if group.docket_format else None,
         has_bond_profile=bond_documents.has_profile(
             db, job.tenant_id, bond_documents.consignee_from_values(fvs)),
         id=job.id,
