@@ -48,12 +48,19 @@ def edited_meta(job_id: str) -> dict | None:
     return {"saved_by": meta.get("saved_by"), "saved_at": meta.get("saved_at"), "file": f.name}
 
 
-def locked_reason(job) -> str | None:
+def locked_reason(job, db=None) -> str | None:
     """Why the Excel can no longer be changed: it is being entered into the ERP right now, or
-    the ERP already has it. Opening and downloading stay allowed."""
+    the ERP already has it - unless the job can be resubmitted into its ERP job (its script
+    updates an existing ERP job, app/core/erp_resubmit.py): then a corrected Excel still reaches
+    the ERP through Resubmit. Opening and downloading stay allowed."""
     if (job.gk2_status or "") in ("preparing_erp", "entering_erp"):
         return "The ERP entry is running now - the Excel can't be changed."
     if (job.erp_status or "") == "ok":
+        if db is not None:
+            from app.core.erp_resubmit import can_resubmit
+
+            if can_resubmit(db, job):
+                return None
         return "This job is already in the ERP - changing the Excel here would not reach it."
     return None
 

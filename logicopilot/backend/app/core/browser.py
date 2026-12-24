@@ -1553,17 +1553,24 @@ def _text_on_screen(page, text: str) -> bool:
 
 
 def _if_condition_met(page, step: dict, val: str, timeout_s: float | None = None) -> tuple[bool, str]:
-    """The test an `if_else` step makes. Two kinds (step["cond"]):
+    """The test an `if_else` step makes. Three kinds (step["cond"]):
 
       "text"    (default) - the step's value - a data field ([[label]]) or fixed text - is
                 on screen as the exact text of something;
-      "element" - the step's selector is on screen.
+      "element" - the step's selector is on screen;
+      "has_value" - the step's data field has a value on this job (nothing on screen is read).
 
     Polled for a few seconds (step["timeout"], default 5): the screen the test is about is
     often still drawing - a popup that has just been opened by the step before.
     Returns (met, a sentence for the log)."""
     import time as _t
 
+    if (step.get("cond") or "") == "has_value":
+        # A JOB value, not the screen: "this job already has an ERP job number" sends the run
+        # down the resubmit branch (open that ERP job and update it) instead of "+ New".
+        got = (val or "").strip()
+        name = step.get("field_label") or step.get("value") or "the value"
+        return (True, f"{name} has a value ({got!r})") if got else (False, f"{name} is empty")
     secs = float(timeout_s if timeout_s is not None else (step.get("timeout") or 5))
     deadline = _t.monotonic() + max(0.5, secs)
     if (step.get("cond") or "text") == "element":

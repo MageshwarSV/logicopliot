@@ -41,13 +41,6 @@ def actions_for(db, job) -> list:
             if (s.action_label or "").strip() and job.group_id in (s.action_template_ids or [])]
 
 
-def sends_excel(script) -> bool:
-    """An action with an upload step sends the job's ERP Excel again - into the ERP job the
-    entry already made (a resubmit), not a new one. Its button stays, to be pressed again after
-    the next correction, and its files show beside it."""
-    return any((s or {}).get("action") == "upload" for s in (script.steps or []))
-
-
 def _set_state(db, job, script_id: str, state: str, note: str = "") -> None:
     cap = dict(job.erp_captured or {})
     cap[state_key(script_id)] = {
@@ -164,25 +157,6 @@ def _run(job_id: str, script_id: str) -> None:
         dl_dir = Path(get_settings().uploads_dir) / "jobs" / "_erp_captured" / job.id
         dl_dir.mkdir(parents=True, exist_ok=True)
         steps = list(script.steps or [])
-        # A resubmit's upload step gets the same files the entry's does: the job's documents and
-        # its ERP Excel, built from the job as it stands now (or the operator's edited copy).
-        uploads = None
-        if sends_excel(script):
-            from app.api.v1.jobs import ExcelBuildFailed, entry_uploads
-
-            out_dir = dl_dir / "resubmit"
-            out_dir.mkdir(parents=True, exist_ok=True)
-            try:
-                uploads = entry_uploads(db, job, values, rows, out_dir)
-            except ExcelBuildFailed as exc:
-                _set_state(db, job, script_id, "failed", f"The ERP Excel could not be built: {exc}")
-                return
-            if "excel_import" not in uploads:
-                _set_state(db, job, script_id, "failed",
-                           "This job's template does not send an ERP Excel - nothing to resubmit.")
-                return
-            logger.info("job action %s on job %s: resubmitting %s into ERP job %s", script.action_label,
-                        job.reference, Path(uploads["excel_import"]).name, values.get("ERP_Job_No"))
         branch = branch_sessions.branch_for_job(db, script, values)
         if branch is not None and branch.get("missing"):
             _set_state(db, job, script_id, "failed", branch["missing"])
@@ -190,15 +164,14 @@ def _run(job_id: str, script_id: str) -> None:
         if branch is not None:
             result = branch_sessions.play_on_branch(branch, lambda sess: play_steps(
                 script.url, None, steps, values, headless=True, rows=rows, downloads_dir=dl_dir,
-                uploads=uploads, checkpoint_index=script.checkpoint_index, branch_session=sess, ai_scope="marked",
+                checkpoint_index=script.checkpoint_index, branch_session=sess, ai_scope="marked",
                 keep_end_screenshot=False))
         else:
             login = ({"username": script.login_username, "password": script.login_password}
                      if script.has_login else None)
             with script_slot(script.id, shared_login=False):
                 result = play_steps(script.url, login, steps, values, headless=True, rows=rows,
-                                    downloads_dir=dl_dir, uploads=uploads, ai_scope="marked",
-                                    keep_end_screenshot=False)
+                                    downloads_dir=dl_dir, ai_scope="marked", keep_end_screenshot=False)
         result = result or {}
         job = db.get(Job, job_id)
         db.refresh(job)
@@ -214,11 +187,7 @@ def _run(job_id: str, script_id: str) -> None:
                 kept.append(item.get("file") or k)
         job.erp_captured = cap
         db.commit()
-        if result.get("status") == "ok" and uploads is not None:
-            _set_state(db, job, script_id, "done",
-                       f"Resubmitted into ERP job {values.get('ERP_Job_No', '')}"
-                       + (". Saved: " + ", ".join(kept) if kept else ""))
-        elif result.get("status") == "ok" and kept:
+        if result.get("status") == "ok" and kept:
             _set_state(db, job, script_id, "done", "Saved: " + ", ".join(kept))
         elif result.get("status") == "ok":
             _set_state(db, job, script_id, "failed", "The run finished but brought back no file.")

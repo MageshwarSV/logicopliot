@@ -123,7 +123,9 @@ class ErpStep(BaseModel):
 
     # action "if_else": test the screen, run ONE of two recorded step sequences, then carry on.
     #   cond        "text" (default) - the value (field_label / value) is on screen as the
-    #               exact text of something, in any frame; "element" - `selector` is on screen.
+    #               exact text of something, in any frame; "element" - `selector` is on screen;
+    #               "has_value" - the data field (field_label) has a value on this job, e.g.
+    #               ERP_Job_No: already in the ERP -> the resubmit branch, else "+ New".
     #   match       "contains" - the text anywhere in any frame's visible text (an ERP panel
     #               whose heading is mixed with other markup); empty = exact text (default).
     #   timeout     seconds to keep looking before deciding "not there" (default 5).

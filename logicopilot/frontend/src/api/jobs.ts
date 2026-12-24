@@ -972,10 +972,6 @@ export interface ErpJobAction {
   at: string | null;
   /** Files this action has already put on the job ("ERP Checklist" → checklist/ERP_Checklist.pdf). */
   files: { label: string; file: string }[];
-  /** Sends the job's ERP Excel again into its existing ERP job: the button stays beside its files. */
-  resubmit?: boolean;
-  /** The ERP job number the entry picked out ("273"). */
-  erp_job_no?: string;
 }
 
 export async function getErpActions(jobId: string): Promise<ErpJobAction[]> {
@@ -1069,6 +1065,13 @@ export async function submitForGk2Approval(jobId: string): Promise<JobDetail> {
  *  the tenant's ready ERP script against the real ERP ("ERP Entry Process Started"), and
  *  lands on "AI - ERP Submitted" or "Failed" (see gk2_status). See gk2ApproveAndProceed in
  *  JobRunPage.tsx for the polling that watches it land. */
+/** Send a job already in the ERP again, into the SAME ERP job (its script's IF "ERP_Job_No has a
+ *  value" branch opens that job and updates it). Runs like an approval - poll the job. */
+export async function erpResubmit(jobId: string): Promise<JobDetail> {
+  const { data } = await apiClient.post<JobDetail>(`/jobs/${jobId}/erp-resubmit`);
+  return data;
+}
+
 export async function gk2Approve(jobId: string): Promise<JobDetail> {
   const { data } = await apiClient.post<JobDetail>(`/jobs/${jobId}/gk2/approve`);
   return data;

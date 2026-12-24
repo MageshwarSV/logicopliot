@@ -362,6 +362,9 @@ class VerificationDecision(BaseModel):
 
 
 class JobDetailOut(BaseModel):
+    # The ERP job number this job can be resubmitted into ("273"), or None: set only when the job
+    # is in the ERP and its entry script can update an existing ERP job (core/erp_resubmit.py).
+    erp_resubmit_job_no: str | None = None
     # Whether this job's customer has a bonded warehouse on file. The job screen shows its
     # Bond documents button only when they do - see core/bond_documents.has_profile.
     has_bond_profile: bool = False
