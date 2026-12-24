@@ -1348,6 +1348,7 @@ class HandoverIn(BaseModel):
 
 def _support_ticket(db: Session, lead: SalesLead, c: SalesCustomer, user: User) -> str | None:
     """A Requirements & Defects item on the Support dashboard: set up this customer. Never fails the hand-over."""
+    from app.api.v1.support_items import default_owner_id
     from app.models.support_item import SupportItem, SupportItemNote
     try:
         with db.begin_nested():
@@ -1363,7 +1364,7 @@ def _support_ticket(db: Session, lead: SalesLead, c: SalesCustomer, user: User) 
             item = SupportItem(number=(last.number if last else 0) + 1, kind="requirement", priority="high", status="open",
                                title=f"Set up new customer: {lead.company}"[:300], details="\n".join(lines),
                                module="Customer setup", raised_by_id=user.id, raised_by_name=_name(user), source="form",
-                               due_date=c.start_date)
+                               due_date=c.start_date, assigned_to_id=default_owner_id(db))
             db.add(item)
             db.flush()
             db.add(SupportItemNote(item_id=item.id, kind="created", text="Raised by the Sales hand-over",

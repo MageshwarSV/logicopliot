@@ -257,3 +257,28 @@ def test_dashboard_counts_what_is_open_with_whom_and_what_needs_attention(client
     assert len(d["trend"]) == 14 and d["trend"][-1]["raised"] == 3 and d["trend"][-1]["fixed"] == 1
     assert [x["key"] for x in d["attention"]] == [a["key"]]
     assert [x["key"] for x in d["recent_fixed"]] == [c["key"]] and d["oldest"][0]["age_days"] == 0
+
+
+def test_new_tickets_go_to_the_default_owner_and_a_photo_opens_in_the_page(client, db_session, pushes, monkeypatch):
+    """SUPPORT_DEFAULT_OWNER: a ticket nobody was chosen for goes to the support manager; a chosen person
+    stays. Still-to-do tickets come oldest first. A photo is served inline, other files download."""
+    from app.core.config import get_settings
+    boss = make_user(db_session, email="divya@axiora.ai", role="support", full_name="Divya")
+    other = make_user(db_session, email="ashraf@axiora.ai", role="support", full_name="Ashraf")
+    make_user(db_session, email="desk@axiora.ai", role="support", full_name="Desk")
+    monkeypatch.setattr(get_settings(), "support_default_owner", "Divya@axiora.ai")
+    _as(client, "desk@axiora.ai")
+    a = client.post(API, json={"title": "Nobody chosen"}).json()
+    b = client.post(API, json={"title": "Ashraf chosen", "assigned_to_id": other.id}).json()
+    c = client.post(API, json={"title": "Third one"}).json()
+    assert (a["assigned_to"], b["assigned_to"], a["raised_by"]) == ("Divya", "Ashraf", "Desk")
+    assert [p[0] for p in pushes] == [[boss.id], [other.id], [boss.id]]
+    assert client.get(f"{API}/options").json()["default_owner_id"] == boss.id
+    client.post(f"{API}/{a['id']}/status", json={"status": "fixed"})
+    assert [i["key"] for i in client.get(API).json()["items"]] == [b["key"], c["key"], a["key"]]
+    for name, ctype, how in (("s.png", "image/png", "inline"), ("s.svg", "image/svg+xml", "attachment")):
+        d = client.post(f"{API}/{b['id']}/files", files={"file": (name, b"x", ctype)}).json()
+        r = client.get(f"{API}/files/{next(f['id'] for f in d['files'] if f['file_name'] == name)}")
+        assert r.headers["content-disposition"].startswith(how)
+    monkeypatch.setattr(get_settings(), "support_default_owner", "gone@axiora.ai")
+    assert client.post(API, json={"title": "No such login"}).json()["assigned_to_id"] is None

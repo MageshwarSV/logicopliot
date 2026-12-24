@@ -128,6 +128,7 @@ export type TicketDetail = Ticket & {
 export type TicketList = { items: Ticket[]; counts: Record<TicketStatus, number>; mine_open: number; archived_count?: number };
 
 export type TicketOptions = {
+  default_owner_id?: string | null;   // gets a new ticket when nobody is chosen
   people: { id: string; name: string; role: string }[];
   customers: { id: string; name: string }[];
   modules: string[];

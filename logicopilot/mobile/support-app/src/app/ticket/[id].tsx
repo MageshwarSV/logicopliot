@@ -10,7 +10,7 @@ import {
   PRIORITY_LABEL, PRIORITY_TONE, STATUS_LABEL, STATUS_TONE,
   type TicketDetail, type TicketOptions, type TicketStatus,
 } from "../../lib/types";
-import { Button, Card, Chip, ErrorLine, Icon, Label, Section, T, Timeline, agoIso, s, useColors, when } from "../../lib/ui";
+import { AgeChip, Button, Card, Chip, ErrorLine, Icon, Label, Section, T, Timeline, agoIso, s, useColors, when } from "../../lib/ui";
 import { useLoad } from "../../lib/useLoad";
 
 const ORDER: TicketStatus[] = ["open", "in_progress", "fixed"];
@@ -68,13 +68,14 @@ export default function TicketScreen() {
             <Text style={{ color: c.sub, fontWeight: "700" }}>{t.key}</Text>
             <Chip label={t.kind === "defect" ? "Defect" : "Requirement"} tone={t.kind === "defect" ? "red" : "blue"} />
             <Chip label={PRIORITY_LABEL[t.priority]} tone={PRIORITY_TONE[t.priority]} />
+            <AgeChip item={t} />
             {t.from_customer ? <Chip label="From customer" icon="person" tone="amber" /> : null}
             {t.archived ? <Chip label="Archived" icon="archive-outline" /> : null}
             {t.module ? <Chip label={t.module} /> : null}
           </View>
           <Text style={[s.h1, { color: c.text }]}>{t.title}</Text>
           <Text style={{ color: c.sub, marginTop: 4, marginBottom: 12 }}>
-            Raised by {t.raised_by} · {when(t.created_at)}{t.customer ? ` · ${t.customer}` : ""}
+            Raised by {t.raised_by} · {when(t.created_at)} · {t.source === "whatsapp" ? "WhatsApp" : "Others"}{t.customer ? ` · ${t.customer}` : ""}{t.fixed_at ? ` · Fixed ${when(t.fixed_at)}` : ""}
           </Text>
 
           <Label text="Status" />
@@ -134,7 +135,7 @@ export default function TicketScreen() {
                       if (ok) setPicking(false);
                     }} />
                 ))}
-                {t.assigned_to_id && (
+                {t.assigned_to_id && !opts?.default_owner_id && (
                   <Chip label="Nobody" onPress={async () => {
                     const ok = await run("assign", () => api(`/support/items/${id}`, { method: "PATCH", body: { clear: ["assigned_to_id"] } }));
                     if (ok) setPicking(false);
@@ -169,7 +170,7 @@ export default function TicketScreen() {
             <View style={[s.row, { flexWrap: "wrap" }]}>
               {images.map((f) => (
                 <Pressable key={f.id} onPress={() => setBig(f.id)}>
-                  <Image source={authedSource(`/support/items/files/${f.id}`)} style={{ width: 84, height: 84, borderRadius: 10, backgroundColor: c.bg }} />
+                  <Image source={authedSource(`/support/items/files/${f.id}`)} style={{ width: 150, height: 150, borderRadius: 10, backgroundColor: c.bg }} />
                 </Pressable>
               ))}
             </View>

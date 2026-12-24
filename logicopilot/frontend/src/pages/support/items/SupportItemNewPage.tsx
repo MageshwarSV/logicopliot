@@ -212,9 +212,9 @@ export function SupportItemNewPage() {
               <option value="">—</option>
               {(opts?.modules ?? []).map((m) => <option key={m} value={m}>{m}</option>)}
             </Select>
-            <Select label="Assign to" value={draft.assigned_to_id} onChange={(e) => set("assigned_to_id", e.target.value)}>
-              <option value="">Nobody yet</option>
-              {(opts?.people ?? []).map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}
+            <Select label="Assign to" value={draft.assigned_to_id === opts?.default_owner_id ? "" : draft.assigned_to_id} onChange={(e) => set("assigned_to_id", e.target.value)}>
+              <option value="">{opts?.people.find((p) => p.id === opts.default_owner_id)?.name ?? "Nobody yet"}</option>
+              {(opts?.people ?? []).filter((p) => p.id !== opts?.default_owner_id).map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}
             </Select>
           </div>
           <div>

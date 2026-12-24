@@ -59,6 +59,22 @@ export function agoIso(iso: string | null | undefined): string {
   return ago(Math.max(0, Math.round((Date.now() - new Date(iso).getTime()) / 60000)));
 }
 
+/** 3 h, 2 days - whole units, so "2 days" means two full days have passed. */
+export function spanText(from: string, to?: string | null): string {
+  const min = Math.max(0, Math.floor(((to ? new Date(to) : new Date()).getTime() - new Date(from).getTime()) / 60000));
+  if (min < 60) return `${min} min`;
+  if (min < 24 * 60) return `${Math.floor(min / 60)} h`;
+  const d = Math.floor(min / 1440);
+  return `${d} day${d === 1 ? "" : "s"}`;
+}
+
+/** How long a ticket has been waiting: orange after 1 day, red after 2 days. Fixed: how long it took. */
+export function AgeChip({ item }: { item: { created_at: string; fixed_at: string | null; status: string } }) {
+  if (item.status === "fixed") return item.fixed_at ? <Chip label={`Fixed in ${spanText(item.created_at, item.fixed_at)}`} tone="green" /> : null;
+  const hours = (Date.now() - new Date(item.created_at).getTime()) / 3600000;
+  return <Chip icon="time-outline" label={spanText(item.created_at)} tone={hours >= 48 ? "red" : hours >= 24 ? "amber" : undefined} />;
+}
+
 export function Icon({ name, size = 20, color }: { name: IconName; size?: number; color?: string }) {
   const c = useColors();
   return <Ionicons name={name} size={size} color={color ?? c.sub} />;

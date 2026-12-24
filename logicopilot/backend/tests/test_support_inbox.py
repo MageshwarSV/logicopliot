@@ -151,7 +151,7 @@ def test_photo_then_text_is_one_ticket_with_the_photo(client, db_session, fake, 
     item = db_session.query(SupportItem).one()
     assert (item.source, item.status, item.assigned_to_id, item.tenant_id) == ("whatsapp", "open", None, t.id)
     assert item.job_ref == "MAA/AI/39200/26-27" and item.job_id
-    assert '"TERMS MISMATCH"' in item.details and "4S -Air" in item.details and "Reported by Neela" in item.details and item.raised_by_name == "Owner"
+    assert '"TERMS MISMATCH"' in item.details and "4S -Air" in item.details and "Reported by Neela" in item.details and item.raised_by_name == "Neela" and item.raised_by_id is None
     f = db_session.query(SupportItemFile).one()
     assert open(f.path, "rb").read() == b"jpegbytes"
     assert _run(db_session, monkeypatch) == [] and db_session.query(SupportItem).count() == 1     # not twice
