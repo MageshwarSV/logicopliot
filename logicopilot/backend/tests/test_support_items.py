@@ -232,31 +232,59 @@ def test_my_tickets_are_the_ones_assigned_to_me_or_raised_by_me(client, db_sessi
     assert len(client.get(API).json()["items"]) == 4                       # All
 
 
-def test_dashboard_counts_what_is_open_with_whom_and_what_needs_attention(client, db_session):
-    """2026-12-24: the Tickets dashboard - totals, by priority / module / customer, the team's load,
-    the trend, the oldest open and the urgent unassigned."""
+def test_dashboard_says_what_to_do_first_and_every_number_opens_the_same_tickets(client, db_session):
+    """2026-12-24: high priority first, then late (2 days), a customer's before ours, oldest on top;
+    My work / Team; two people with the same name stay apart; the list filters match the numbers."""
+    from datetime import datetime, timedelta, timezone
+
+    from app.models.support_item import SupportItem
+
     t = make_tenant(db_session, name="Dash Co")
     dev = make_user(db_session, role=DEVELOPER, email="dash-dev@x.com", full_name="Divya")
+    twin = make_user(db_session, role=SUPPORT, email="dash-twin@x.com", full_name="Divya")
     make_user(db_session, role=SUPPORT, email="dash-sup@x.com", full_name="Sam")
     _as(client, "dash-sup@x.com")
-    a = client.post(API, json={"title": "Urgent nobody", "priority": "high", "module": "Extraction", "tenant_id": t.id}).json()
-    b = client.post(API, json={"title": "Divya's", "priority": "medium", "module": "ERP entry",
-                               "assigned_to_id": dev.id}).json()
-    c = client.post(API, json={"title": "Done", "priority": "low", "assigned_to_id": dev.id}).json()
-    client.post(f"{API}/{b['id']}/status", json={"status": "in_progress"})
-    client.post(f"{API}/{c['id']}/status", json={"status": "fixed"})
+
+    def add(title, priority, hours, who=None, module="Extraction", customer=False):
+        k = client.post(API, json={"title": title, "priority": priority, "module": module, "tenant_id": t.id,
+                                   "assigned_to_id": who.id if who else None}).json()
+        row = db_session.get(SupportItem, k["id"])
+        row.created_at, row.from_customer = datetime.now(timezone.utc) - timedelta(hours=hours), customer
+        db_session.commit()
+        return k
+
+    new = add("New medium", "medium", 1, dev)
+    late = add("Late medium", "medium", 60, twin, module="")
+    high = add("New high", "high", 2, dev)
+    theirs = add("Customer high", "high", 1, twin, customer=True)
+    doing = add("Being done", "critical", 100, dev)
+    done = add("Done", "low", 5, dev)
+    client.post(f"{API}/{doing['id']}/status", json={"status": "in_progress"})
+    client.post(f"{API}/{done['id']}/status", json={"status": "fixed"})
+
     d = client.get(f"{API}/dashboard").json()
-    tot = d["totals"]
-    assert (tot["open"], tot["in_progress"], tot["fixed_7d"], tot["raised_7d"]) == (1, 1, 1, 3)
-    assert (tot["unassigned"], tot["urgent"], tot["fixed_30d"]) == (1, 1, 1) and tot["avg_fix_days"] is not None
-    assert {x["name"]: x["count"] for x in d["by_priority"]}["high"] == 1
-    assert {x["name"] for x in d["by_module"]} == {"Extraction", "ERP entry"}
-    assert {x["name"]: x["count"] for x in d["by_customer"]} == {"Dash Co": 1, "No customer": 1}
-    [p] = d["people"]
-    assert (p["name"], p["in_progress"], p["fixed_30d"]) == ("Divya", 1, 1)
-    assert len(d["trend"]) == 14 and d["trend"][-1]["raised"] == 3 and d["trend"][-1]["fixed"] == 1
-    assert [x["key"] for x in d["attention"]] == [a["key"]]
-    assert [x["key"] for x in d["recent_fixed"]] == [c["key"]] and d["oldest"][0]["age_days"] == 0
+    assert d["who"] == "all"                                     # Sam has nothing to do: the team
+    assert d["totals"] == {"open": 4, "in_progress": 1, "urgent": 3, "late": 2, "from_customer": 1, "raised_7d": 6, "fixed_7d": 1}
+    assert [x["key"] for x in d["do_first"]] == [theirs["key"], high["key"], late["key"], new["key"]]
+    assert [x["key"] for x in d["working"]] == [doing["key"]] and [x["key"] for x in d["recent_fixed"]] == [done["key"]]
+    assert {p["id"]: (p["open"], p["in_progress"], p["urgent"], p["late"], p["fixed_7d"]) for p in d["people"]} == {
+        dev.id: (2, 1, 2, 1, 1), twin.id: (2, 0, 1, 1, 0)}
+    assert d["by_module"] == [{"name": "Extraction", "count": 4, "late": 1}, {"name": "", "count": 1, "late": 1}]
+    assert len(d["trend"]) == 14 and d["trend"][-1]["fixed"] == 1
+
+    def listed(**params):
+        return {i["key"] for i in client.get(API, params=params).json()["items"]}
+    assert len(listed(status="live", priority="urgent")) == 3
+    assert listed(status="live", older_hours=d["late_hours"]) == {late["key"], doing["key"]}
+    assert listed(status="live", from_customer="true") == {theirs["key"]}
+    assert listed(status="live", module="none") == {late["key"]}
+    assert len(listed(status="live", assigned=dev.id)) == 3
+
+    _as(client, "dash-dev@x.com")
+    mine = client.get(f"{API}/dashboard").json()
+    assert mine["who"] == "me" and [x["key"] for x in mine["do_first"]] == [high["key"], new["key"]]
+    assert mine["totals"]["open"] == 2 and len(mine["people"]) == 2
+    assert client.get(f"{API}/dashboard", params={"who": "all"}).json()["totals"]["open"] == 4
 
 
 def test_new_tickets_go_to_the_default_owner_and_a_photo_opens_in_the_page(client, db_session, pushes, monkeypatch):
