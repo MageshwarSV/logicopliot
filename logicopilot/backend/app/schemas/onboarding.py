@@ -83,6 +83,7 @@ class MarkOut(BaseModel):
     date_picker: bool = False
     date_format: str | None = None
     field_order: int | None = None
+    copy_from_pdf_text: bool = False  # see FieldMark.copy_from_pdf_text
     # A closed list of choices, drawn as a dropdown on the job screen - see
     # FieldMark.fixed_options / dropdown_style (the same pair a custom field has).
     fixed_options: list[str] | None = None
@@ -402,6 +403,7 @@ class MarkEdit(BaseModel):
     date_picker: bool | None = None
     date_format: str | None = None
     field_order: int | None = None
+    copy_from_pdf_text: bool | None = None  # see FieldMark.copy_from_pdf_text
     # See FieldMark.fixed_options / dropdown_style. An empty list clears the choices.
     fixed_options: list[str] | None = None
     dropdown_style: str | None = None

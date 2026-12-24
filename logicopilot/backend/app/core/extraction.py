@@ -1863,6 +1863,99 @@ def _field_lines(fields: list[dict]) -> list[str]:
     return lines
 
 
+# ---------------------------------------------------------------- copy from the PDF text
+# FieldMark.copy_from_pdf_text (24 Dec 2026). Documents are read from their page pictures, and a
+# picture read can drop or swap a digit of a long number - "1182969060" came out as "118296060"
+# and "1182960960" on MAA/AI/39114, and its 21.12.2026 invoice dates as 12-Dec-2026. A typed PDF
+# carries the exact characters in its own text layer, so a field ticked "copy exactly from the
+# PDF text" is read once more, on its own, with the page pictures AND that text: the pictures
+# say WHICH value it is, the text gives its exact characters. Tested on 88 real invoices and
+# packing lists (production, 23 Dec): misread invoice numbers 83/151 right as read today,
+# 150/150 with the text; numbers already right stayed right (24/24).
+
+#: A page with fewer non-space characters than this is a scan with a stray line of text (a
+#: parcel ID, a page number) - it has no text layer worth copying from, and is left alone.
+MIN_TEXT_LAYER_CHARS = 150
+#: How much of the document's text goes with the pictures.
+EXACT_TEXT_MAX_CHARS = 15000
+
+COPY_FROM_PDF_TEXT = (
+    "\n\nPAGE TEXT. Below is the text this PDF itself carries (its own text layer). It is exact: "
+    "every number and date in it is printed character for character. Use the page images to see "
+    "WHICH value each field is, then copy that value's characters from this text, not from the "
+    "picture - the picture can blur or drop a digit, the text cannot. When a date is printed "
+    "with numbers only, it keeps the same day and month as in this text. A value the images "
+    "show that this text does not contain: read it from the images.\n"
+)
+
+
+def has_text_layer(text: str | None) -> bool:
+    """Does this document carry a real text layer (a typed PDF, not a scan)?"""
+    return len(re.sub(r"\s+", "", text or "")) >= MIN_TEXT_LAYER_CHARS
+
+
+def extract_exact_from_pdf_text(
+    image_paths: list[Path], fields: list[dict], page_text: str, model: str | None = None,
+    tenant_id: str | None = None,
+) -> dict[str, str | None]:
+    """Read `fields` from the page pictures together with the document's own text, copying
+    each value's characters from the text (see COPY_FROM_PDF_TEXT). Same contract as
+    extract_document_fields_from_images: label -> value or None, every label present, None
+    for all of them when the call fails - the caller then keeps what the ordinary read found.
+    Only for fields ticked copy_from_pdf_text, on a document with a text layer."""
+    settings = get_settings()
+    effective_model = model or settings.openai_model
+    labels = [f["label"] for f in fields]
+    if not settings.openai_api_key or not fields or not image_paths or not has_text_layer(page_text):
+        return {label: None for label in labels}
+    try:
+        content: list[dict] = [
+            {
+                "type": "text",
+                "text": (
+                    "Read this document's page image(s) and extract these fields. Different "
+                    "documents caption the same field differently — match by meaning and the "
+                    "listed caption variations. The word JSON must appear here: return a JSON "
+                    "object.\n"
+                    + ABSENT_MEANS_NULL
+                    + ONLY_THE_VALUE
+                    + SIDEWAYS_PAGES
+                    + LETTERS_ARE_NOT_DIGITS
+                    + DATE_DAY_FIRST_ISO
+                    + NUMBERS_IN_STANDARD_FORM
+                    + TWIN_BLOCKS_STAY_WHOLE
+                    + CHECKLIST_SUBSTITUTE_DOCUMENT
+                    + FIELD_INSTRUCTIONS_WIN
+                    + "\n\nFields:\n"
+                    + "\n".join(_field_lines(fields))
+                    + "\n\nReturn a JSON object keyed by exactly these field names: "
+                    + ", ".join(labels)
+                    + COPY_FROM_PDF_TEXT
+                    + "--- PAGE TEXT START ---\n"
+                    + (page_text or "")[:EXACT_TEXT_MAX_CHARS]
+                    + "\n--- PAGE TEXT END ---"
+                ),
+            }
+        ]
+        for path in image_paths[:MAX_VISION_PAGES]:
+            b64 = base64.b64encode(path.read_bytes()).decode()
+            content.append({"type": "image_url", "image_url": {"url": f"data:image/png;base64,{b64}"}})
+        resp = create_chat_completion_with_retry(
+            timeout=90,
+            tenant_id=tenant_id,
+            model=effective_model,
+            **reasoning_safe_chat_params(effective_model, temperature=0, max_tokens=300),
+            response_format={"type": "json_object"},
+            messages=[{"role": "user", "content": content}],
+        )
+        data = json.loads(resp.choices[0].message.content or "{}")
+        return {label: (None if data.get(label) in (None, "", "null") else str(data.get(label)))
+                for label in labels}
+    except Exception as exc:  # noqa: BLE001 - the ordinary read's value is kept
+        logger.warning("Copy-from-PDF-text read failed: %s", exc)
+        return {label: None for label in labels}
+
+
 def extract_document_fields_from_images(
     image_paths: list[Path], fields: list[dict], model: str | None = None,
     tenant_id: str | None = None,

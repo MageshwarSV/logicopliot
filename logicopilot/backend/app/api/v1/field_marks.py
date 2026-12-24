@@ -319,7 +319,8 @@ def edit_mark(
             )
     # The box, its colour and the cross-check flag are NOT NULL columns: a null sent for one of
     # them means "leave it", never "clear it".
-    for key in ("page_number", "x", "y", "width", "height", "color", "verify_with_other_document"):
+    for key in ("page_number", "x", "y", "width", "height", "color", "verify_with_other_document",
+                "copy_from_pdf_text"):
         if key in updates and updates[key] is None:
             updates.pop(key)
     if any(k in updates for k in ("x", "width")) and \

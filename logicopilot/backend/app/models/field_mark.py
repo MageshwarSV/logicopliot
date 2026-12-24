@@ -1,4 +1,4 @@
-from sqlalchemy import Boolean, Float, ForeignKey, Integer, JSON, String, Text
+from sqlalchemy import Boolean, Float, ForeignKey, Integer, JSON, String, Text, false as sa_false
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from app.db.base_class import Base
@@ -177,5 +177,13 @@ class FieldMark(Base, UUIDPrimaryKeyMixin, TimestampMixin):
     # or last, for a field that list never mentioned. Only meaningful relative to sibling
     # fields sharing the same heading - not a global ordering.
     field_order: Mapped[int | None] = mapped_column(Integer, nullable=True)
+
+    # "Copy exactly from the PDF text": on a typed PDF (one with a text layer, not a scan) this
+    # field is read once more, on its own, with the page pictures AND the PDF's own text, and
+    # its characters are copied from that text - a picture read can drop or swap a digit of a
+    # long invoice number (MAA/AI/39114, 23 Dec 2026). Single-value fields only; off = read as
+    # before. See extraction.extract_exact_from_pdf_text.
+    copy_from_pdf_text: Mapped[bool] = mapped_column(
+        Boolean, nullable=False, default=False, server_default=sa_false())
 
     document: Mapped["TemplateDocument"] = relationship(back_populates="marks")

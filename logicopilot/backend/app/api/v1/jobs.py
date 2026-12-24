@@ -75,6 +75,8 @@ from app.core.extraction import (
     extract_document_fields,
     field_spec,
     extract_document_fields_from_images,
+    extract_exact_from_pdf_text,
+    has_text_layer,
     extract_document_rows,
     extract_document_rows_from_images,
     is_party_field,
@@ -11881,6 +11883,9 @@ def run_extraction(
     _pf_fields_img = _pf.wrap("fields_img", extract_document_fields_from_images)
     _pf_rows = _pf.wrap("rows", extract_document_rows)
     _pf_rows_img = _pf.wrap("rows_img", extract_document_rows_from_images)
+    # Fields ticked "copy exactly from the PDF text" - read again with the pictures AND the
+    # PDF's own text (extraction.extract_exact_from_pdf_text). Planned with the rest.
+    _pf_exact = _pf.wrap("exact", extract_exact_from_pdf_text)
 
     # FOLD_AI_FIELDS (Option E): an AI computed field that reads ONE document - and that
     # document is ONE file on this job - is asked in that document's own extraction call
@@ -11911,6 +11916,13 @@ def run_extraction(
         if folded_by_tdoc:
             logger.info("job %s: %d AI computed field(s) asked inside their document's extraction",
                         job.reference, sum(len(v) for v in folded_by_tdoc.values()))
+
+    def _exact_specs_for(tdoc_in, fields_in: list[dict]) -> list[dict]:
+        """The specs (as sent in the ordinary read) of this document's single-value fields
+        ticked FieldMark.copy_from_pdf_text; [] when none are."""
+        ticked = {m.label_name for m in tdoc_in.marks
+                  if not m.is_multi_value and getattr(m, "copy_from_pdf_text", False)}
+        return [f for f in fields_in if f.get("label") in ticked] if ticked else []
 
     def _fold(tdoc_id: str, fields_in: list[dict]) -> list[dict]:
         extra = folded_by_tdoc.get(tdoc_id) or []
@@ -11944,6 +11956,10 @@ def run_extraction(
                 _pf.plan("fields", _text, _fields, tenant_id=job.tenant_id)
             else:
                 _pf.plan("fields_img", _imgs, _fields, model=_model, tenant_id=job.tenant_id)
+                _exact_specs = _exact_specs_for(_t, _fields)
+                if _force and _exact_specs and has_text_layer(_text):
+                    _pf.plan("exact", _imgs, _exact_specs, _text, model=_model,
+                             tenant_id=job.tenant_id)
             _aligned = [m for m in _multi if not m.standalone_multi_value]
             for _group in ([_aligned] if _aligned else []) + [[m] for m in _multi if m.standalone_multi_value]:
                 _specs = [field_spec(m, inline_format=False) for m in _group]
@@ -12078,6 +12094,23 @@ def run_extraction(
                     image_paths, fields, model=model_override, tenant_id=job.tenant_id)
             if any((retried.get(m.label_name) or "").strip() for m in single_marks):
                 extracted = retried
+
+        # "Copy exactly from the PDF text" (FieldMark.copy_from_pdf_text): on a typed PDF the
+        # ticked fields are read again, on their own, with the pictures AND the PDF's text, and
+        # their characters copied from the text - the picture read dropped digits of invoice
+        # numbers on MAA/AI/39114 (1182969060 read as 118296060). A scan has no text and is
+        # left as read; an empty answer keeps what the ordinary read found.
+        _exact_specs = _exact_specs_for(tdoc, fields)
+        if engine_forces_vision and _exact_specs and has_text_layer(ocr_text):
+            _exact = _pf_exact(image_paths, _exact_specs, ocr_text, model=model_override,
+                               tenant_id=job.tenant_id)
+            for _s in _exact_specs:
+                _v = str(_exact.get(_s["label"]) or "").strip()
+                if _v and _v != str(extracted.get(_s["label"]) or "").strip():
+                    logger.info("job doc %s (%s): %s copied from the PDF text: %r (picture read %r)",
+                                jd.id, tdoc.name, _s["label"], _v, extracted.get(_s["label"]))
+                if _v:
+                    extracted[_s["label"]] = _v
 
         for _c in folded_by_tdoc.get(tdoc.id) or []:
             folded_values[_c.id] = str(extracted.get(_c.label_name) or "").strip()
@@ -16177,6 +16210,14 @@ def recompute_mark(
             image_paths = [p for p in image_paths if p.exists()]
             extracted = extract_document_fields_from_images(
                 image_paths, [field_spec(mark)], model=model_override, tenant_id=job.tenant_id)
+            # Same "copy exactly from the PDF text" read as run_extraction does.
+            if (engine_forces_vision and getattr(mark, "copy_from_pdf_text", False)
+                    and not mark.is_multi_value and has_text_layer(ocr_text)):
+                exact = extract_exact_from_pdf_text(
+                    image_paths, [field_spec(mark)], ocr_text, model=model_override,
+                    tenant_id=job.tenant_id)
+                if str(exact.get(mark.label_name) or "").strip():
+                    extracted = {**extracted, mark.label_name: str(exact[mark.label_name]).strip()}
         val = settle_day_month(mark.label_name, extracted.get(mark.label_name),
                                received_day(job.created_at))
         raw_val = val
