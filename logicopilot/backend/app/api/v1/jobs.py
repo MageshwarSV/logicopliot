@@ -3751,6 +3751,9 @@ def _finalize_job_approval(db: Session, job: Job) -> None:
                 _tariff_auto(db, job)       # each line's tariff code into the CTH box - no AI
         except Exception:  # noqa: BLE001 - the CTH boxes stay as they are
             logger.exception("job %s: tariff codes not refreshed before the retry", job.reference)
+        from app.core import dump_columns as _dump_columns_retry
+
+        _dump_columns_retry.refill_tariff_lines(db, job, _product_line_keys(db, job))
         db.add(JobEvent(tenant_id=job.tenant_id, job_id=job.id, status=job.status, stage="ERP Submission",
                         note="Retried as Auto ERP sends it - the fields Auto ERP fills are filled again"))
     pending = [] if auto_retry else _unanswered_operator_fields(db, job)
@@ -13454,6 +13457,11 @@ def run_extraction(
 
     db.flush()
     _apply_customs_tariff(db, job, group)
+    # The tariff step can set a line's CTH (a code suggested where the dump had none - JOB-DE0EAD,
+    # 24 Dec 2026: 13 lines, SQC Unit left blank): the tariff unit and SQC quantity follow it.
+    from app.core import dump_columns as _dump_columns_tariff
+
+    _dump_columns_tariff.refill_tariff_lines(db, job, _product_line_keys(db, job))
 
     # Make sure every uploaded document's raw OCR is captured, including ones with no
     # marks of their own (a document can exist purely to be cross-checked against).

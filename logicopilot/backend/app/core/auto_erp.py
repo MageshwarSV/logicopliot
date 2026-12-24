@@ -475,6 +475,11 @@ def maybe_auto_submit(db: Session, job) -> bool:
     from app.core.customs_tariff_jobs import auto_apply as _tariff_auto
 
     tariff_notes = _tariff_auto(db, job)
+    # SQC unit / quantity boxes that follow the CTH (app/core/dump_columns.py) - after the codes.
+    from app.api.v1.jobs import _product_line_keys
+    from app.core import dump_columns as _dump_columns
+
+    _dump_columns.refill_tariff_lines(db, job, _product_line_keys(db, job))
     # The importer is filled now: the Combined Description takes ITS saved format before anything
     # is sent (jobs.rebuild_party_composites) - after the tariff step, because a format built from
     # the CTH Master reads each line's final CTH. A failure leaves the description as it was read.
