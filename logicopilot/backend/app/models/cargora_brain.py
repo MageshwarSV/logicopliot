@@ -1,0 +1,41 @@
+"""Cargora Brain (25 Dec 2026): how much a person still changes after Cargora.
+
+BrainJobCheck  one job whose final ERP workbook was compared with the workbook Cargora uploaded.
+               fields = {field: {"n": values in the final, "c": values that differ, "from": ..., "to": ...}}.
+BrainSetting   per customer: fields the ERP fills by itself (never counted as a person's change) and
+               whether the customer page may show the "after the ERP entry" numbers.
+Nothing in the job pipeline or the ERP robot reads these tables."""
+from __future__ import annotations
+
+from datetime import datetime
+
+from sqlalchemy import JSON, Boolean, DateTime, Integer, String
+from sqlalchemy.orm import Mapped, mapped_column
+
+from app.db.base_class import Base
+from app.models.mixins import TimestampMixin, UUIDPrimaryKeyMixin
+
+
+class BrainJobCheck(Base, UUIDPrimaryKeyMixin, TimestampMixin):
+    __tablename__ = "brain_job_checks"
+
+    tenant_id: Mapped[str] = mapped_column(String(36), nullable=False, index=True)
+    job_id: Mapped[str] = mapped_column(String(36), nullable=False, unique=True)
+    erp_job_no: Mapped[str] = mapped_column(String(100), nullable=False, default="")
+    stream: Mapped[str] = mapped_column(String(40), nullable=False, default="")
+    branch: Mapped[str] = mapped_column(String(20), nullable=False, default="")
+    importer: Mapped[str] = mapped_column(String(255), nullable=False, default="")
+    submitted_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True, index=True)
+    final_file: Mapped[str] = mapped_column(String(255), nullable=False, default="")
+    lines_added: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    lines_removed: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    fields: Mapped[dict] = mapped_column(JSON, nullable=False, default=dict)
+
+
+class BrainSetting(Base, UUIDPrimaryKeyMixin, TimestampMixin):
+    __tablename__ = "brain_settings"
+
+    tenant_id: Mapped[str] = mapped_column(String(36), nullable=False, unique=True)
+    erp_own: Mapped[dict] = mapped_column(JSON, nullable=False, default=dict)          # {field: true | false}
+    show_erp: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
+    changed_by: Mapped[str] = mapped_column(String(255), nullable=False, default="")

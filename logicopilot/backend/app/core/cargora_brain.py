@@ -1,0 +1,321 @@
+"""Cargora Brain: one set of facts, shown two ways (the team page and the customer page).
+
+1. Before the ERP (every job, live from the job's own values): what a person changed in Cargora. A typed
+   value is corrected_value; only a person's save writes it.
+2. After the ERP entry (only jobs whose final workbook was downloaded from the ERP): the workbook Cargora
+   uploaded against the ERP's own "Download Job Data". It shows WHAT differs, not WHO changed it, so the
+   fields the ERP fills by itself are marked per customer and left out.
+
+No AI and no ERP visit here: refresh() only reads workbooks already on the disk."""
+from __future__ import annotations
+
+import logging
+import re
+import statistics
+import threading
+from collections import defaultdict
+from datetime import date, datetime, time, timedelta
+from pathlib import Path
+from zoneinfo import ZoneInfo
+
+from sqlalchemy import and_, func, or_
+from sqlalchemy.orm import Session
+
+logger = logging.getLogger(__name__)
+
+IST = ZoneInfo("Asia/Kolkata")
+LINE_SHEETS = ("INVOICES", "ITEMS")
+# Thought to be the ERP's own (seen on 4S's Live IMPEX, 25 Dec 2026). The team page switches each one per customer.
+ERP_OWN_DEFAULT = frozenset((
+    "AIDC_ExemptionNotn", "AIDC_ExemptionNotnSrNo", "AIDC_LevyNotn", "AIDC_LevyNotnSrNo", "IGST_LevyNotn", "IGST_LevyNotnSrNo",
+    "IGST_CompCessNotn", "IGST_CompCessNotnSrNo", "item_material_code", "IsBondsCertificates", "MFG_PIN", "IGM No",
+    "IGM Date", "IsKachchaBE", "IsUnderSec46", "IsUnderSec48", "IsTranshipment", "IsGreenChannel", "IsFirstCheck",
+    "IsHSS", "Supplier City", "Currency_type", "Frt_Currency", "Misc_Charge_Currency", "Ins_Currency"))
+_busy = threading.Lock()
+
+
+# ------------------------------------------------------------------ comparing two workbooks (no database)
+
+def _text(v) -> str:
+    return str(v if v is not None else "").strip()
+
+
+def _empty(v: str) -> bool:
+    from app.core.erp_learning import _num
+
+    return v == "" or _num(v) == 0
+
+
+def differs(sent: str, final: str) -> bool:
+    """A real difference: not the same value written another way (12 = 12.00, ERP code against word)."""
+    from app.core.erp_learning import _same_text, maybe_format
+
+    a, b = _text(sent), _text(final)
+    if a == b or (_empty(a) and _empty(b)):
+        return False
+    if a and b and (_same_text(a, b) or maybe_format(a, b)):
+        return False
+    return re.sub(r"\W", "", a).lower() != re.sub(r"\W", "", b).lower()
+
+
+def pair_lines(sent: list[dict], final: list[dict]) -> tuple[list[tuple[dict, dict]], int, int]:
+    """Each final line with the uploaded line most like it. (pairs, lines added, lines removed)."""
+    from app.core.erp_learning import _same_text
+
+    def alike(x: dict, y: dict) -> int:
+        return sum(1 for k, v in y.items() if not k.startswith("#") and _text(v) and _same_text(_text(x.get(k)), _text(v)))
+
+    left, pairs, added = list(sent), [], 0
+    for y in final:
+        if not left:
+            added += 1
+            continue
+        i = max(range(len(left)), key=lambda n: alike(left[n], y))
+        pairs.append((left.pop(i), y))
+    return pairs, added, len(left)
+
+
+def compare(sent: dict, final: dict) -> dict:
+    """{"fields": {field: {n, c, from, to}}, "added": lines, "removed": lines} for two read_as_fields results."""
+    fields: dict[str, dict] = {}
+
+    def one(a: dict, b: dict) -> None:
+        for k in set(a) | set(b):
+            if k.startswith("#"):
+                continue
+            x, y = _text(a.get(k)), _text(b.get(k))
+            changed = differs(x, y)
+            if not y and not changed:
+                continue
+            f = fields.setdefault(k, {"n": 0, "c": 0})
+            f["n"] += 1
+            if changed:
+                if not f["c"]:
+                    f["from"], f["to"] = x[:80], y[:80]
+                f["c"] += 1
+
+    one(sent.get("job") or {}, final.get("job") or {})
+    added = removed = 0
+    for sheet in LINE_SHEETS:
+        pairs, more, fewer = pair_lines((sent.get("lines") or {}).get(sheet) or [],
+                                        (final.get("lines") or {}).get(sheet) or [])
+        added, removed = added + more, removed + fewer
+        for a, b in pairs:
+            one(a, b)
+    return {"fields": fields, "added": added, "removed": removed}
+
+
+# ------------------------------------------------------------------ reading the workbooks on the disk
+
+_FINAL = re.compile(r"^(.+)_(\d{8}-\d{6})(?:-w\d+)?\.xlsx$")
+
+
+def final_files(folder: Path) -> dict[str, Path]:
+    """ERP job number -> its newest downloaded workbook (MAA_AI_3911_26-27_20261203-232608.xlsx)."""
+    best: dict[str, tuple[str, Path]] = {}
+    for p in folder.glob("*/*.xlsx"):
+        m = _FINAL.match(p.name)
+        if m and (m[1] not in best or m[2] > best[m[1]][0]):
+            best[m[1]] = (m[2], p)
+    return {k.replace("_", "/"): v[1] for k, v in best.items()}
+
+
+def refresh(db: Session, limit: int = 400) -> dict:
+    """Compare the downloaded workbooks not compared yet. One bad workbook never stops the rest."""
+    from app.core.config import get_settings
+    from app.core.erp_final_pull import final_folder
+    from app.core.erp_learning_map import read_as_fields
+    from app.core.erp_rules import effective_config
+    from app.models.cargora_brain import BrainJobCheck
+    from app.models.erp_job_register import ErpJobRegister as R
+    from app.models.job import Job
+    from app.models.template_group import TemplateGroup
+
+    files = final_files(final_folder().parent)
+    done = {n for (n,) in db.query(BrainJobCheck.final_file)}
+    todo = {no: p for no, p in files.items() if p.name not in done}
+    rows = (db.query(R.erp_job_no, R.stream, R.branch, R.party_name, Job).join(Job, Job.id == R.cargora_job_id)
+            .filter(R.erp_job_no.in_(list(todo)), R.tenant_id == Job.tenant_id).all()) if todo else []
+    captured = Path(get_settings().uploads_dir) / "jobs" / "_erp_captured"
+    configs: dict = {}
+    out = {"files": len(files), "compared": 0, "no_upload": 0, "failed": 0,
+           "no_job": len(todo) - len({r[0] for r in rows})}
+    for no, stream, branch, party, job in rows[:limit]:
+        sent = [p for p in (captured / job.id).glob("*.xlsx") if not p.name.startswith("~")]
+        if not sent:
+            out["no_upload"] += 1
+            continue
+        try:
+            if job.group_id not in configs:
+                configs[job.group_id] = effective_config(db.get(TemplateGroup, job.group_id))
+            cfg = configs[job.group_id]
+            got = compare(read_as_fields(max(sent, key=lambda p: p.stat().st_mtime), cfg), read_as_fields(todo[no], cfg))
+        except Exception as exc:  # noqa: BLE001
+            out["failed"] += 1
+            logger.warning("cargora brain: %s not compared: %s", no, exc)
+            continue
+        row = db.query(BrainJobCheck).filter(BrainJobCheck.job_id == job.id).first() or BrainJobCheck(job_id=job.id)
+        row.tenant_id, row.erp_job_no, row.stream, row.branch = job.tenant_id, no, stream or "", branch or ""
+        row.importer, row.submitted_at = (party or "")[:255], job.erp_first_submitted_at or job.erp_submitted_at
+        row.final_file, row.fields = todo[no].name, got["fields"]
+        row.lines_added, row.lines_removed = got["added"], got["removed"]
+        db.add(row)
+        db.commit()
+        out["compared"] += 1
+    return out
+
+
+def start_refresh() -> bool:
+    """In the background; False when one is already running."""
+    if not _busy.acquire(blocking=False):
+        return False
+
+    def run() -> None:
+        from app.db.session import SessionLocal
+
+        db = SessionLocal()
+        try:
+            logger.info("cargora brain refresh: %s", refresh(db))
+        except Exception:  # noqa: BLE001
+            logger.exception("cargora brain refresh failed")
+        finally:
+            db.close()
+            _busy.release()
+
+    threading.Thread(target=run, daemon=True, name="cargora-brain").start()
+    return True
+
+
+def refreshing() -> bool:
+    return _busy.locked()
+
+
+# ------------------------------------------------------------------ settings
+
+def setting(db: Session, tenant_id: str):
+    from app.models.cargora_brain import BrainSetting
+
+    return (db.query(BrainSetting).filter(BrainSetting.tenant_id == tenant_id).first()
+            or BrainSetting(tenant_id=tenant_id, erp_own={}, show_erp=False))
+
+
+def is_erp_own(field: str, chosen: dict) -> bool:
+    return bool(chosen[field]) if field in chosen else field in ERP_OWN_DEFAULT
+
+
+# ------------------------------------------------------------------ the numbers
+
+def _pct(part: float, whole: float) -> float | None:
+    return round(100 * part / whole, 1) if whole else None
+
+
+def _median(values: list) -> float | None:
+    return round(statistics.median(values), 1) if values else None
+
+
+def _week(d: datetime) -> str:
+    d = d.astimezone(IST).date() if d.tzinfo else d.date()
+    return (d - timedelta(days=d.weekday())).isoformat()
+
+
+def bounds(date_from: date, date_to: date) -> tuple[datetime, datetime]:
+    return (datetime.combine(date_from, time.min, IST), datetime.combine(date_to + timedelta(days=1), time.min, IST))
+
+
+def before_erp(db: Session, tenant_id: str, date_from: date, date_to: date, stream: str = "", branch: str = "") -> dict:
+    """Jobs entered in the ERP in the period, and what a person changed in Cargora before that."""
+    from app.models.erp_job_register import ErpJobRegister as R
+    from app.models.job import Job, JobFieldValue as V
+    from app.models.template_group import TemplateGroup as G
+
+    lo, hi = bounds(date_from, date_to)
+    sent = func.coalesce(Job.erp_first_submitted_at, Job.erp_submitted_at)
+    q = (db.query(Job.id, G.mode, sent, Job.created_at, Job.erp_submitted_by_id).join(G, G.id == Job.group_id)
+         .filter(Job.tenant_id == tenant_id, Job.gk2_status == "submitted", Job.archived_at.is_(None),
+                 sent >= lo, sent < hi))
+    if stream:
+        q = q.filter(G.mode == stream)
+    if branch:
+        q = q.filter(Job.id.in_(db.query(R.cargora_job_id).filter(R.tenant_id == tenant_id, R.branch == branch,
+                                                                  R.cargora_job_id.isnot(None))))
+    jobs = q.all()
+    ids = q.with_entities(Job.id)
+    typed = and_(func.coalesce(V.corrected_value, "") != "", V.corrected_value != func.coalesce(V.extracted_value, ""))
+    filled = or_(func.coalesce(V.extracted_value, "") != "", func.coalesce(V.corrected_value, "") != "")
+    values = dict(db.query(V.job_id, func.count()).filter(V.job_id.in_(ids), filled).group_by(V.job_id).all())
+    per_job: dict[str, int] = defaultdict(int)
+    by_field: dict[str, list[int]] = defaultdict(lambda: [0, 0])
+    for job_id, field, n in (db.query(V.job_id, V.label_name, func.count()).filter(V.job_id.in_(ids), typed)
+                             .group_by(V.job_id, V.label_name)):
+        per_job[job_id] += n
+        by_field[field][0] += 1
+        by_field[field][1] += n
+
+    def total(rows: list) -> dict:
+        n, v = len(rows), sum(values.get(r[0], 0) for r in rows)
+        c = sum(per_job.get(r[0], 0) for r in rows)
+        clean = sum(1 for r in rows if not per_job.get(r[0]))
+        took = [(r[2] - r[3]).total_seconds() / 60 for r in rows if r[2] and r[3] and r[2] >= r[3]]
+        return {"jobs": n, "values": v, "changed": c, "accuracy": _pct(v - c, v), "clean_jobs": clean,
+                "clean_pct": _pct(clean, n), "by_itself": sum(1 for r in rows if r[4] is None),
+                "by_itself_pct": _pct(sum(1 for r in rows if r[4] is None), n), "minutes": _median(took)}
+
+    weeks, streams = defaultdict(list), defaultdict(list)
+    for r in jobs:
+        weeks[_week(r[2])].append(r)
+        streams[r[1] or "Other"].append(r)
+    return {"total": total(jobs),
+            "weeks": [{"week": w, **total(rows)} for w, rows in sorted(weeks.items())],
+            "streams": [{"stream": s, **total(rows)} for s, rows in sorted(streams.items(), key=lambda x: -len(x[1]))],
+            "fields": [{"field": f, "jobs": n, "values": v, "pct": _pct(n, len(jobs))}
+                       for f, (n, v) in sorted(by_field.items(), key=lambda x: (-x[1][0], x[0]))[:40]]}
+
+
+def after_erp(db: Session, tenant_id: str, date_from: date, date_to: date, stream: str = "", branch: str = "") -> dict:
+    """The compared jobs of the period. Fields marked as the ERP's own are listed but never counted."""
+    from app.models.cargora_brain import BrainJobCheck as C
+
+    lo, hi = bounds(date_from, date_to)
+    q = db.query(C).filter(C.tenant_id == tenant_id, C.submitted_at >= lo, C.submitted_at < hi)
+    if stream:
+        q = q.filter(C.stream == stream)
+    if branch:
+        q = q.filter(C.branch == branch)
+    chosen = setting(db, tenant_id).erp_own or {}
+    rows = q.all()
+    fields: dict[str, dict] = {}
+    jobs, by_branch = [], defaultdict(list)
+    for r in rows:
+        n = c = topics = 0
+        for name, f in (r.fields or {}).items():
+            own = is_erp_own(name, chosen)
+            if f.get("c"):
+                x = fields.setdefault(name, {"field": name, "jobs": 0, "values": 0, "erp_own": own,
+                                             "from": f.get("from", ""), "to": f.get("to", "")})
+                x["jobs"] += 1
+                x["values"] += f["c"]
+            if not own:
+                n, c, topics = n + f.get("n", 0), c + f.get("c", 0), topics + bool(f.get("c"))
+        item = {"job_id": r.job_id, "erp_job_no": r.erp_job_no, "importer": r.importer, "stream": r.stream,
+                "branch": r.branch, "values": n, "changed": c, "topics": topics, "lines_added": r.lines_added,
+                "lines_removed": r.lines_removed, "week": _week(r.submitted_at) if r.submitted_at else ""}
+        jobs.append(item)
+        by_branch[(r.branch, r.stream)].append(item)
+
+    def total(items: list[dict]) -> dict:
+        v, c = sum(i["values"] for i in items), sum(i["changed"] for i in items)
+        clean = sum(1 for i in items if not i["topics"])
+        return {"jobs": len(items), "values": v, "changed": c, "changed_pct": _pct(c, v),
+                "kept_pct": _pct(v - c, v), "topics": _median([i["topics"] for i in items]),
+                "clean_jobs": clean, "clean_pct": _pct(clean, len(items))}
+
+    weeks = defaultdict(list)
+    for i in jobs:
+        weeks[i["week"]].append(i)
+    for x in fields.values():
+        x["pct"] = _pct(x["jobs"], len(rows))
+    return {"total": total(jobs), "weeks": [{"week": w, **total(v)} for w, v in sorted(weeks.items())],
+            "groups": [{"branch": b, "stream": s, **total(v)}
+                       for (b, s), v in sorted(by_branch.items(), key=lambda x: -len(x[1]))],
+            "fields": sorted(fields.values(), key=lambda x: (x["erp_own"], -x["jobs"], x["field"])),
+            "jobs": sorted(jobs, key=lambda x: -x["topics"])[:200]}
