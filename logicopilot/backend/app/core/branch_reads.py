@@ -134,7 +134,7 @@ def live(bs: dict) -> dict:
     state, url = live_state(bs["id"])
     if state is None:
         raise NotNow(f"The {bs['branch']} branch login is not live now - read at the next turn")
-    return {"state": state, "url": url}
+    return {"state": state, "url": url, "name": bs.get("code") or bs["branch"]}
 
 
 def lost(bs: dict) -> None:

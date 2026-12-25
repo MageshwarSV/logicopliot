@@ -24,6 +24,8 @@ then this robot reads it). The report reads never fill or clear these fields - o
 from __future__ import annotations
 
 import logging
+import threading
+from concurrent.futures import ThreadPoolExecutor
 from datetime import date, datetime, timedelta, timezone
 
 from sqlalchemy.orm import Session
@@ -298,37 +300,66 @@ def run(db: Session, tenant_id: str, *, now: datetime | None = None, daytime: bo
     db.commit()
     today = _ist(now).date()
 
-    def on_done(row, result: dict) -> None:
-        got = (result or {}).get("show_me") or {}
-        err = (result or {}).get("error") or ""
-        if save_result(db, row, got, err):
-            out["found"] += 1
-        elif err or got.get("error"):
-            out["failed"] += 1
-        else:
-            out["not_yet"] += 1
-        db.commit()
+    lock = threading.Lock()                        # several branches write their counts and rows
 
-    for (branch, mode), items in groups.items():
+    def one_group(sess: Session, branch: str, mode: str, items: list) -> None:
+        def on_done(row, result: dict) -> None:
+            got = (result or {}).get("show_me") or {}
+            err = (result or {}).get("error") or ""
+            with lock:
+                if save_result(sess, row, got, err):
+                    out["found"] += 1
+                elif err or got.get("error"):
+                    out["failed"] += 1
+                else:
+                    out["not_yet"] += 1
+                sess.commit()
+
         try:
             if reader is None and logins is not None:
-                bs = logins[_code(items[0].erp_job_no)]
-                _read_on_branch(db, bs, mode, items, on_done, today)
+                _read_on_branch(sess, logins[_code(items[0].erp_job_no)], mode, items, on_done, today)
             else:
-                (reader or _read_from_erp)(db, branch, mode, items, on_done, today)
+                (reader or _read_from_erp)(sess, branch, mode, items, on_done, today)
         except NotNow as exc:                      # busy or not logged in: the jobs keep their place, no try used
             logger.info("quotation read %s %s: %s", branch, mode, exc)
-            db.rollback()
-            out["later"] = out.get("later", 0) + sum(1 for r in items if _aware(r.quotation_read_at) is None
-                                                     or _aware(r.quotation_read_at) < now)
+            with lock:
+                sess.rollback()
+                out["later"] = out.get("later", 0) + sum(1 for r in items if _aware(r.quotation_read_at) is None
+                                                         or _aware(r.quotation_read_at) < now)
         except Exception as exc:  # noqa: BLE001 - one branch never stops the others
             logger.warning("quotation read %s %s failed", branch, mode, exc_info=True)
-            db.rollback()
-            for r in items:
-                if r.quotation_read_at is None or _aware(r.quotation_read_at) < now:
-                    save_result(db, r, None, f"{type(exc).__name__}: {str(exc)[:300]}", now)
-                    out["failed"] += 1
-            db.commit()
+            with lock:
+                sess.rollback()
+                for r in items:
+                    if r.quotation_read_at is None or _aware(r.quotation_read_at) < now:
+                        save_result(sess, r, None, f"{type(exc).__name__}: {str(exc)[:300]}", now)
+                        out["failed"] += 1
+                sess.commit()
+
+    branches = list(dict.fromkeys(b for b, _m in groups))
+    if reader is None and logins is not None and len(branches) > 1:
+        # each branch on its own ERP login, at the same time (25 Dec 2026); within one login still one job at a
+        # time, because the ERP keeps one job list per login and two searches would mix their jobs
+        from app.models.erp_job_register import ErpJobRegister as R
+
+        ids = {k: [r.id for r in v] for k, v in groups.items()}
+        db.commit()
+
+        def one_branch(branch: str) -> None:
+            with Session(bind=db.get_bind()) as sess:
+                for (b, mode), rid in ids.items():
+                    if b == branch:
+                        with lock:
+                            got = {r.id: r for r in sess.query(R).filter(R.id.in_(rid)).all()}
+                        one_group(sess, b, mode, [got[i] for i in rid if i in got])
+
+        with ThreadPoolExecutor(max_workers=len(branches), thread_name_prefix="quotation") as pool:
+            for f in [pool.submit(one_branch, b) for b in branches]:
+                f.result()
+        db.expire_all()
+    else:
+        for (branch, mode), items in groups.items():
+            one_group(db, branch, mode, items)
     # the copies waiting on these jobs are matched again by the OOC check (ooc_copies.rematch_due) as soon
     # as it sees this run finished - it runs where the mailboxes are read and sent from
     return out
@@ -374,7 +405,7 @@ def _read_on_branch(db: Session, bs: dict, mode: str, rows: list, on_done, today
             state["errors"] = state["errors"] + 1 if (jr or {}).get("error") else 0
             on_done(by_no[item["job_no"]], jr)
 
-        rep = run_final_pull(db, next_job=next_job, mode=mode, show_me=quotation_step(live=True), on_job_done=job_done,
+        rep = run_final_pull(db, next_job=next_job, mode=mode, show_me=quotation_step(live=True, fast=True), on_job_done=job_done,
                              discover=False, accept_portal_prompt=False, end_other_session=False, branch_session=ses)
     finally:
         turn.release()
@@ -401,7 +432,7 @@ def _read_from_erp(db: Session, branch: str, mode: str, rows: list, on_done, tod
     # discover=False: a queue of known jobs (the default True is the one-job explorer - it refused the
     # queue on production, 16 Dec 2026); the spare login is Cargora's own, so its old session (a run cut
     # off by a restart) is ended, as the register and learning robots do
-    rep = run_final_pull(db, next_job=next_job, mode=mode, branch=branch, show_me=quotation_step(live=True),
+    rep = run_final_pull(db, next_job=next_job, mode=mode, branch=branch, show_me=quotation_step(live=True, fast=True),
                          on_job_done=lambda item, jr: on_done(by_no[item["job_no"]], jr),
                          discover=False, accept_portal_prompt=True, end_other_session=True)
     if rep.get("error") and not rep.get("jobs"):

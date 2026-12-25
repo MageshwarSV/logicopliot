@@ -28,6 +28,7 @@ CANCEL_TARGET = "lnkCancel"
 ALLOWED_TARGETS = {EDIT_TARGET, CANCEL_TARGET}
 ENTITY_TAB = "Entity"
 CUSTOMER_TYPE = "Customer"
+WAIT_S = 8                  # the longest a fast step waits for what it needs
 
 _NEVER = re.compile(r"save|update|delete|del\b|remove|insert|submit|approve|transmit|file|send|new", re.I)
 _BUTTON_FIELD = re.compile(r"(btn|button|cmd|lnk|imgbtn|ibtn)", re.I)
@@ -111,6 +112,25 @@ READ_QUOTATION_NO_JS = r"""
 """
 
 
+# The job number shown at the top of every job screen ("Job Number" box): is this window really that job?
+IS_JOB_JS = r"""
+j => [...document.querySelectorAll('input')].some(e => e.offsetParent !== null && (e.value || '').trim() === j)
+"""
+CAPTION_SHOWN_JS = r"""
+cap => [...document.querySelectorAll('a, input[type=button], input[type=submit], button')]
+         .some(e => e.offsetParent !== null && (e.value || e.innerText || '').trim() === cap)
+"""
+ROW_SHOWN_JS = r"""
+t => [...document.querySelectorAll('tr')].some(r => r.offsetParent !== null && r.cells.length > 2
+       && (r.cells[0].innerText || '').trim() === t)
+"""
+# Nothing on its way to or from the ERP: every document loaded, no ASP.NET partial update running.
+BUSY_JS = r"""
+() => { if (document.readyState !== 'complete') return true;
+  try { return Sys.WebForms.PageRequestManager.getInstance().get_isInAsyncPostBack(); } catch (e) { return false; } }
+"""
+
+
 def split_branch(text: str) -> tuple[str, str]:
     """The Address drop-down shows the branch with its serial number: "ORAGADAM (8)" -> ("ORAGADAM", "8");
     "CHENNAI NEW" -> ("CHENNAI NEW", "")."""
@@ -131,9 +151,13 @@ def _in_frames(job, js: str, arg=None):
     return None, None
 
 
-def quotation_step(*, live: bool = False, allowed: set[str] | None = None):
+def quotation_step(*, live: bool = False, allowed: set[str] | None = None, fast: bool = False):
     """The per-job step for run_final_pull(show_me=...). live=False (learn): no exception at all - the
-    clicks are only recorded and blocked. live=True: Edit and Cancel posts in `allowed` may pass."""
+    clicks are only recorded and blocked. live=True: Edit and Cancel posts in `allowed` may pass.
+    fast (25 Dec 2026): after each click wait for the exact thing the next step needs, not a fixed pause; when it
+    does not show in WAIT_S, the old fixed pause is used and the step goes on as before.
+    Always: the open screen must show the job number that was asked for, before AND after the read - else
+    nothing of it is kept (an OOC mail goes to the customer this quotation names)."""
     from app.core import erp_explorer as ex
 
     allow = set(allowed if allowed is not None else ALLOWED_TARGETS) if live else set()
@@ -165,8 +189,33 @@ def quotation_step(*, live: bool = False, allowed: set[str] | None = None):
                     return route.continue_()
             return route.fallback()                       # the job guard decides (and blocks any change)
 
+        def ready(shown, pause_ms: int) -> None:
+            """After a click: until shown() is true with nothing on its way, twice in a row."""
+            if not fast:
+                ex._settle(job, pause_ms)
+                return
+            hits = {"n": 0}
+
+            def check() -> bool:
+                ok = not _in_frames(job, BUSY_JS)[1] and bool(shown())
+                hits["n"] = hits["n"] + 1 if ok else 0
+                return hits["n"] >= 2
+            job.wait_for_timeout(300)                     # the click's own request has begun
+            if not ex.wait_until(job, check, WAIT_S):
+                out["waited_long"] = out.get("waited_long", 0) + 1
+                job.wait_for_timeout(pause_ms)
+
+        jno = report.get("_open_job_no") or ""
+
+        def is_job() -> bool:
+            return not jno or bool(_in_frames(job, IS_JOB_JS, jno)[1])
+
         job.route("**/*", gate)
         try:
+            if not is_job() and not ex.wait_until(job, is_job, WAIT_S):
+                out["error"] = f"the screen that opened does not show job {jno} - nothing read"
+                shot("0-other-job")
+                return out
             # 2b. General tab (open already): the job's quotation number - read only, no click
             _fr, qno = _in_frames(job, READ_QUOTATION_NO_JS)
             out["quotation_no"] = qno or ""
@@ -175,7 +224,7 @@ def quotation_step(*, live: bool = False, allowed: set[str] | None = None):
                 out["error"] = "Entity is not a safe tab"
                 return out
             ok = ex._click_label(job, ex.capture_page(job), ENTITY_TAB)
-            ex._settle(job, 2500)
+            ready(lambda: _in_frames(job, ROW_SHOWN_JS, CUSTOMER_TYPE)[1], 2500)
             out["steps"].append({"step": "entity tab", "ok": ok})
             shot("1-entity")
             if not ok:
@@ -185,7 +234,7 @@ def quotation_step(*, live: bool = False, allowed: set[str] | None = None):
             fr, ok = _in_frames(job, MARK_CUSTOMER_ROW_JS, CUSTOMER_TYPE)
             if fr is not None:
                 fr.locator("[data-cargora-row]").first.click()
-                ex._settle(job, 2000)
+                ready(lambda: _in_frames(job, CAPTION_SHOWN_JS, "Edit")[1], 2000)
             out["steps"].append({"step": "customer row", "ok": bool(ok)})
             if not ok:
                 out["error"] = "no Customer row on the Entity tab"
@@ -193,19 +242,29 @@ def quotation_step(*, live: bool = False, allowed: set[str] | None = None):
                 return out
             # 3c. Edit
             _fr, how = _in_frames(job, CLICK_CAPTION_JS, "Edit")
-            ex._settle(job, 2500)
+            last: dict = {}
+
+            def filled() -> bool:                         # edit mode, and the same name + address twice
+                got = _in_frames(job, READ_FORM_JS)[1] or {}
+                same = bool(got.get("name") and got.get("branch")) and got == last.get("form")
+                last["form"] = got
+                return same and bool(_in_frames(job, CAPTION_SHOWN_JS, "Cancel")[1])
+            ready(filled, 2500)
             out["steps"].append({"step": "edit", "ok": bool(how), "link": how or ""})
             shot("3-edit")
             # 4. read Name + Address
             _fr, form = _in_frames(job, READ_FORM_JS)
             form = form or {}
+            if not is_job():
+                out["error"] = f"the screen no longer shows job {jno} - nothing kept"
+                form = {}
             out["name"] = form.get("name") or ""
             out["branch_shown"] = form.get("branch") or ""
             out["branch"], out["branch_sno"] = split_branch(out["branch_shown"])
             out["steps"].append({"step": "read", "ok": bool(out["name"] and out["branch"]), **form})
             # 5. Cancel (the job's own Close and the logout follow in run_final_pull)
             _fr, how = _in_frames(job, CLICK_CAPTION_JS, "Cancel")
-            ex._settle(job, 2000)
+            ready(lambda: _in_frames(job, CAPTION_SHOWN_JS, "Edit")[1], 2000)
             out["steps"].append({"step": "cancel", "ok": bool(how), "link": how or ""})
             shot("4-cancel")
         finally:
@@ -216,6 +275,7 @@ def quotation_step(*, live: bool = False, allowed: set[str] | None = None):
         return out
 
     step.task = "erp_quotation_read"
+    step.fast = fast
     return step
 
 
