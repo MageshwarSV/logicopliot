@@ -110,8 +110,6 @@ export interface TemplateGroup {
   large_job_lane?: boolean;
   large_doc_count?: number;
   use_customs_tariff?: boolean;
-  /** Air Import: freight / misc charges only from a freight certificate, never the air waybill. */
-  charges_need_certificate?: boolean;
   /** Which paper docket the template's jobs print; null = none. */
   docket_format?: string | null;
   excel_mode?: string;

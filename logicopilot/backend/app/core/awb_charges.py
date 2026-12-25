@@ -6,8 +6,9 @@ file. With only an air waybill the four boxes stay empty: Freight Amount, its cu
 its currency.
 
 Why a rule here: a carrier's document is allowed to fill the Freight Certificate slot when nothing else does
-(see freight_source.py), which stays right for a bill of lading. Switched on per template
-(TemplateGroup.charges_need_certificate) and only for Air Import.
+(see freight_source.py), which stays right for a bill of lading. Set per template
+(TemplateGroup.charges_need_certificate, on for 4S's Air Import by migration awbcharges02; there is no screen
+switch, on purpose) and only for Air Import.
 
 What is an air waybill page: the IATA form's own printed box names. Measured on 4S's last 30 days (520 air
 documents): certificates carry 0-1 of them, waybills 7-10.
