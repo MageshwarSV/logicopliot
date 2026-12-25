@@ -19,8 +19,10 @@ import type { Tenant } from "../../types/tenant";
 import type { TemplateGroup } from "../../types/onboarding";
 import type { BranchLogin } from "../../api/erpBranchSessions";
 import { BranchLoginsCard } from "./BranchLoginsCard";
+import { SpareLoginCard, SpareLoginPill } from "./SpareLoginCard";
+import type { SpareLogin } from "../../api/erpSpareLogin";
 
-type PageTab = "scripts" | "branches" | "templates";
+type PageTab = "scripts" | "branches" | "spare" | "templates";
 type ScriptView = "ready" | "draft" | "all";
 
 export function ErpScriptsPage() {
@@ -34,11 +36,13 @@ export function ErpScriptsPage() {
   // The open tab is in the address, so Back from the recorder returns to the same tab.
   const [params, setParams] = useSearchParams();
   const asked = params.get("tab");
-  const tab: PageTab = asked === "branches" || asked === "templates" ? asked : "scripts";
+  const tab: PageTab = asked === "branches" || asked === "spare" || asked === "templates" ? asked : "scripts";
   const [picked, setPicked] = useState<ScriptView | null>(null);
   const [search, setSearch] = useState("");
   const [branches, setBranches] = useState<BranchLogin[]>([]);
   const onBranchRows = useCallback((rows: BranchLogin[]) => setBranches(rows), []);
+
+  const [spare, setSpare] = useState<SpareLogin | null>(null);
 
   const [modalOpen, setModalOpen] = useState(false);
   const [name, setName] = useState("");
@@ -256,7 +260,7 @@ export function ErpScriptsPage() {
     <AppShell
       title="ERP Script Management"
       subtitle="Record how each template's data is entered into the ERP."
-      actions={tab === "branches" ? undefined : <Button size="sm" onClick={() => setModalOpen(true)} disabled={!tenantId}>+ New ERP Script</Button>}
+      actions={tab === "branches" || tab === "spare" ? undefined : <Button size="sm" onClick={() => setModalOpen(true)} disabled={!tenantId}>+ New ERP Script</Button>}
     >
       {error && <div className="mb-6"><Alert>{error}</Alert></div>}
 
@@ -273,6 +277,7 @@ export function ErpScriptsPage() {
                 : branchesOff > 0 ? <Pill tone="amber">{branchesOff} off</Pill>
                 : branches.length > 0 ? <Pill tone="emerald">All on</Pill> : undefined,
             },
+            { key: "spare", label: "Spare login", badge: spare ? <SpareLoginPill login={spare} /> : undefined },
             {
               key: "templates",
               label: "Templates",
@@ -282,7 +287,7 @@ export function ErpScriptsPage() {
             },
           ]}
         />
-        <div className="w-64">
+        <div className={tab === "spare" ? "hidden" : "w-64"}>
           <Select label="Tenant" className="w-full" value={tenantId} onChange={(e) => { setTenantId(e.target.value); setPicked(null); setSearch(""); setBranches([]); }}>
             {tenants.length === 0 && <option value="">No tenants</option>}
             {tenants.map((t) => <option key={t.id} value={t.id}>{t.name}</option>)}
@@ -315,6 +320,10 @@ export function ErpScriptsPage() {
           "Check now" is not lost by looking at another tab. */}
       <div className={tab === "branches" ? "" : "hidden"}>
         {tenantId && <BranchLoginsCard key={tenantId} tenantId={tenantId} scripts={scripts} onRows={onBranchRows} />}
+      </div>
+
+      <div className={tab === "spare" ? "" : "hidden"}>
+        <SpareLoginCard onChange={setSpare} />
       </div>
 
       {tab === "templates" && (

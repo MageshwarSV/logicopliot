@@ -44,12 +44,13 @@ NOT_FOUND = "not in the list"                # the ERP's job list does not show 
 COMPARE_KEY = "learn:compare"                # L6: job ids handed out for download, waiting for the learn stage
 
 
-def _lane_config() -> list[dict]:
-    """Every lane WITH its login (never sent to a screen): our own spare user from .env, then the
+def _lane_config(db=None) -> list[dict]:
+    """Every lane WITH its login (never sent to a screen): our own spare user (spare_login; no db = .env), then the
     borrowed ones from ERP_LEARNING_LANES. A broken entry is left out with a warning."""
     from app.core.config import get_settings
+    from app.core.spare_login import spare_settings
 
-    st = get_settings()
+    st = spare_settings(db) if db is not None else get_settings()
     out = [{"id": DEFAULT_LANE, "kind": "own", "label": "Spare read-only ERP user",
             "branch": (st.liveimpex_explorer_branch or "").strip().upper(),
             "url": st.liveimpex_explorer_url, "user": st.liveimpex_explorer_user,
@@ -232,7 +233,7 @@ def active_lanes(db, now=None) -> list[dict]:
     allows borrowing, that are not a branch login, inside their hours."""
     from app.core.erp_learning import schedule
 
-    cfg = _lane_config()
+    cfg = _lane_config(db)
     use_borrowed = bool(schedule(db).get("borrowed_lanes")) if db is not None else False
     keepers = _keeper_users(db) if use_borrowed else set()
     return [ln for ln in cfg if ln["kind"] == "own"
@@ -251,7 +252,7 @@ def lanes(db=None, now=None) -> list[dict]:
     keepers = _keeper_users(db)
     here = runs("learning")                  # the logins are in the .env of the server that learns only
     out = []
-    for ln in _lane_config():
+    for ln in _lane_config(db):
         why = _blocked(ln, keepers)
         if not why and ln["kind"] == "borrowed":
             why = ("borrowing is off" if not use_borrowed else "" if lane_open(ln, now) else "outside its hours")

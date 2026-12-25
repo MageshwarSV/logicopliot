@@ -412,11 +412,11 @@ def read_reports_from_erp(date_from: date, date_to: date, *, folder: Path, headl
     """Log in with the spare user, read both reports (or only `kinds`), log out. {"pending": rows, "completed": rows, "report": {...}}."""
     from playwright.sync_api import sync_playwright
 
-    from app.core.config import get_settings
+    from app.core.spare_login import NOT_SET, spare_settings
 
-    st = get_settings()
+    st = spare_settings()
     if not (st.liveimpex_explorer_url and st.liveimpex_explorer_user and st.liveimpex_explorer_password):
-        raise RuntimeError("LIVEIMPEX_EXPLORER_URL / _USER / _PASSWORD are not all set in .env")
+        raise RuntimeError(NOT_SET)
     guard = ReportGuard()
     out: dict = {"report": {"login": "", "blocked": [], "steps": []}}
     with ex._run_lock(Path(st.uploads_dir) / "erp_screen_map"):     # never beside a learning run

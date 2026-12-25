@@ -237,11 +237,11 @@ def look_lists(screens=SCREENS, *, branch: str = "Chennai", end_other_session: b
     from playwright.sync_api import sync_playwright
 
     from app.core import erp_explorer as ex
-    from app.core.config import get_settings
+    from app.core.spare_login import NOT_SET, spare_settings
 
-    st = get_settings()
+    st = spare_settings()
     if not (st.liveimpex_explorer_url and st.liveimpex_explorer_user and st.liveimpex_explorer_password):
-        raise RuntimeError("LIVEIMPEX_EXPLORER_URL / _USER / _PASSWORD are not all set in .env")
+        raise RuntimeError(NOT_SET)
     stamp = datetime.now(timezone.utc).strftime("%Y%m%d-%H%M%S")
     folder = Path(st.uploads_dir) / "erp_learning" / "lists" / stamp
     folder.mkdir(parents=True, exist_ok=True)

@@ -39,6 +39,7 @@ from sqlalchemy.orm import Session
 
 from app.core import erp_screen_map as esm
 from app.core.config import get_settings
+from app.core.spare_login import NOT_SET, spare_settings
 from app.models.erp_screen_map import ErpMapElement, ErpMapLink, ErpMapRun, ErpMapScreen, ErpScreenMap
 
 logger = logging.getLogger(__name__)
@@ -1764,13 +1765,13 @@ def run_first_look(db: Session, smap: ErpScreenMap, *, url: str | None = None, u
                    started_by: str = "explorer (CLI)") -> dict:
     """Step 2a. Returns the run report (also written next to the screenshot). Never raises for an
     ERP problem: a failed visit is saved as a failed run with its reason."""
-    st = get_settings()
+    st = spare_settings(db)
     url = url or st.liveimpex_explorer_url
     user = user or st.liveimpex_explorer_user
     password = password or st.liveimpex_explorer_password
     branch = (branch if branch is not None else st.liveimpex_explorer_branch).strip()
     if not (url and user and password):
-        raise RuntimeError("LIVEIMPEX_EXPLORER_URL / _USER / _PASSWORD are not all set in .env")
+        raise RuntimeError(f"{NOT_SET} (not all set)")
 
     stamp = datetime.now(timezone.utc).strftime("%Y%m%d-%H%M%S")
     folder = Path(st.uploads_dir) / "erp_screen_map" / smap.id
