@@ -8,7 +8,7 @@ export interface Step {
 }
 export interface Onboarding {
   id: string; lead_id: string; company: string; erp: string; streams: string[]; tenant_id: string | null; nda_signed_on: string | null;
-  erp_url: string; erp_username: string; has_password: boolean; account_in_use: boolean; steps: Step[]; ready: number; total: number; checked_at: string | null;
+  erp_url: string; erp_username: string; has_password: boolean; account_in_use: boolean; read_only: boolean; live_customer: string | null; steps: Step[]; ready: number; total: number; checked_at: string | null;
 }
 export interface OnboardingList { rows: Onboarding[]; tenants: { id: string; name: string; live: boolean }[] }
 
@@ -21,7 +21,7 @@ export const start = (lead_id: string) => d(apiClient.post<Onboarding>(base, { l
 export const edit = (id: string, b: Partial<Pick<Onboarding, "erp" | "streams" | "tenant_id" | "nda_signed_on">>) => d(apiClient.patch<Onboarding>(`${base}/${id}`, b));
 export const saveLogin = (id: string, b: { url: string; username: string; password: string }) => d(apiClient.put<Onboarding>(`${base}/${id}/login`, b));
 export const removeLogin = (id: string) => d(apiClient.delete<Onboarding>(`${base}/${id}/login`));
-export const confirmStep = (id: string, key: string, done: boolean) => d(apiClient.put<Onboarding>(`${base}/${id}/confirm/${key}`, { done }));
+export const confirmStep = (id: string, key: string, done: boolean, signedOn?: string) => d(apiClient.put<Onboarding>(`${base}/${id}/confirm/${key}`, { done, signed_on: signedOn }));
 export interface Source { id: string; name: string; customer: string; jobs: number }
 export const setupChoices = (id: string) => d(apiClient.get<{ sources: Record<string, Source[]> }>(`${base}/${id}/setup`)).then((r) => r.sources);
 export const setUp = (id: string, b: { name: string; templates: Record<string, string> }) => d(apiClient.post<Onboarding>(`${base}/${id}/setup`, b));

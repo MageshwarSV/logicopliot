@@ -18,7 +18,7 @@ from fastapi import HTTPException
 from sqlalchemy import func
 from sqlalchemy.orm import Session
 
-from app.core.sales_onboarding import in_use
+from app.core.sales_onboarding import in_use, live_customer_named
 from app.models.custom_field import CustomField
 from app.models.job import Job
 from app.models.sales import SalesCustomer, SalesLead
@@ -114,6 +114,9 @@ def set_up(db: Session, row: SalesOnboarding, name: str, templates: dict[str, st
             raise HTTPException(status_code=400, detail="Give the account a name.")
         if db.query(Tenant.id).filter(func.lower(Tenant.name) == name.lower()).first():
             raise HTTPException(status_code=409, detail=f"There is already an account called {name}. Link it in Customer details.")
+        live = live_customer_named(db, name, row.company)
+        if live:
+            raise HTTPException(status_code=409, detail=f"{live} is already a live customer. A live customer cannot be created here.")
     want = missing_streams(db, row)
     if not row.streams:
         raise HTTPException(status_code=400, detail="Tick the shipment types first.")
@@ -134,8 +137,8 @@ def set_up(db: Session, row: SalesOnboarding, name: str, templates: dict[str, st
         if c is not None and not c.tenant_id:
             c.tenant_id = made.id
         db.commit()
-    elif picked and in_use(db, row.tenant_id):
-        raise HTTPException(status_code=409, detail="This account already runs jobs. Add templates to it in Super Admin, not here.")
+    elif in_use(db, row.tenant_id):
+        raise HTTPException(status_code=409, detail="This customer is live. Nothing can be changed from Onboarding.")
     tenant = db.get(Tenant, row.tenant_id)
     for stream, src in picked:
         _copy(db, src, tenant, stream, user)

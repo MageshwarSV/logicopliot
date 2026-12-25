@@ -115,10 +115,12 @@ def test_check_counts_only_this_customer(client, db_session):
 def test_nda_signed_button(client, db_session):
     o = _start(client, db_session)
     url = f"{URL}/{o['id']}"
-    o = client.put(f"{url}/confirm/nda", json={"done": True}).json()
-    assert o["nda_signed_on"] and _step(o, "nda")["status"] == "ready" and _step(o, "nda")["confirmed"]["by"] == "Owner"
-    client.patch(url, json={"nda_signed_on": "2026-12-20"})
-    assert client.put(f"{url}/confirm/nda", json={"done": True}).json()["nda_signed_on"] == "2026-12-20"      # a set date stays
+    assert client.put(f"{url}/confirm/nda", json={"done": True}).status_code == 400                        # the date is always asked
+    assert client.put(f"{url}/confirm/nda", json={"done": True, "signed_on": "2099-01-01"}).status_code == 400
+    assert client.patch(url, json={"nda_signed_on": "2099-01-01"}).status_code == 400
+    o = client.put(f"{url}/confirm/nda", json={"done": True, "signed_on": "2026-12-18"}).json()
+    assert o["nda_signed_on"] == "2026-12-18" and _step(o, "nda")["status"] == "ready" and _step(o, "nda")["confirmed"]["by"] == "Owner"
+    assert client.patch(url, json={"nda_signed_on": "2026-12-20"}).json()["nda_signed_on"] == "2026-12-20"      # and can be corrected
     client.put(f"{url}/login", json={"url": "https://erp.example", "username": "u", "password": "p"})
     assert client.put(f"{url}/confirm/nda", json={"done": False}).status_code == 400
     client.delete(f"{url}/login")
@@ -215,14 +217,19 @@ def test_a_copy_that_cannot_be_cleaned_is_removed(client, db_session, tmp_path, 
     assert len(list((tmp_path / "documents").iterdir())) == 1 and len(list((tmp_path / "excel_templates").iterdir())) == 1
 
 
-def test_a_working_customers_account(client, db_session):
-    """Senthil, 2026-12-25: picking 4S showed its ERP login and templates as missing."""
+def test_a_live_customer_is_read_only(client, db_session):
+    """Senthil, 2026-12-25: picking 4S showed its ERP login and templates as missing; then: a live customer
+    is for looking only - nothing may be created or changed from Onboarding."""
+    from datetime import datetime
+
     from app.models.erp_script import ErpScript
     from app.models.job import Job
+    from app.models.tenant import Tenant
 
     o = _start(client, db_session)
     url = f"{URL}/{o['id']}"
     t = make_tenant(db_session, "Working CHA")
+    t.created_at = datetime(2026, 1, 1)
     g = TemplateGroup(tenant_id=t.id, name="W - Air Import", mode="Air Import", status="approved")
     src = TemplateGroup(tenant_id=make_tenant(db_session, "Src").id, name="S", mode="Sea Import", status="approved")
     db_session.add_all([g, src])
@@ -231,13 +238,39 @@ def test_a_working_customers_account(client, db_session):
     db_session.add_all([ErpScript(tenant_id=t.id, name="S", url="https://e", status="ready", has_login=True, login_password="HIDDEN-pw", template_ids=[g.id]),
                         Job(tenant_id=t.id, group_id=g.id, reference="W-1", created_by_id=who.id)])
     db_session.commit()
+    client.patch(url, json={"streams": ["Sea Import"]})
     r = client.patch(url, json={"tenant_id": t.id})
     o = r.json()
-    assert o["streams"] == ["Air Import"] and _step(o, "templates")["status"] == "ready"
+    assert o["read_only"] and o["streams"] == ["Air Import"] and _step(o, "templates")["status"] == "ready"
     assert (_step(o, "erp_login")["status"], _step(o, "erp_login")["detail"]) == ("ready", "In use by the ERP robot")
+    assert "HIDDEN" not in r.text
     assert {x["name"]: x["live"] for x in client.get(URL).json()["tenants"]} == {"Src": False, "Working CHA": True}
-    assert o["account_in_use"] and "HIDDEN" not in r.text
-    client.patch(url, json={"streams": ["Air Import", "Sea Import"]})
-    assert client.post(f"{url}/setup", json={"templates": {"Sea Import": src.id}}).status_code == 409       # never into a working account
+    # every change is refused, whatever the page shows
+    for method, path, body in (("patch", "", {"streams": ["Sea Import"]}), ("patch", "", {"erp": "X"}), ("patch", "", {"nda_signed_on": "2026-12-01"}),
+                               ("patch", "", {"tenant_id": None, "erp": "X"}), ("put", "/login", {"url": "https://e", "username": "u", "password": "p"}),
+                               ("delete", "/login", None), ("post", "/setup", {"templates": {"Sea Import": src.id}}), ("post", "/setup", {}),
+                               ("put", "/confirm/nda", {"done": True, "signed_on": "2026-12-01"}), ("put", "/confirm/fixed_values", {"done": True})):
+        assert client.request(method, url + path, json=body).status_code == 409, (method, path, body)
     assert db_session.query(TemplateGroup).filter(TemplateGroup.tenant_id == t.id).count() == 1
-    assert _step(client.patch(url, json={"erp": ""}).json(), "quotations")["detail"] == "Pick the ERP first"
+    # back to the new customer: its own choices are as they were
+    o = client.patch(url, json={"tenant_id": None}).json()
+    assert not o["read_only"] and o["streams"] == ["Sea Import"]
+    # and the live customer cannot be created a second time under a longer name
+    for name in ("Working CHA Pvt. Ltd.", "WORKING  CHA", "Working CHA India Private Limited", "Working CHA Chennai"):
+        assert client.post(f"{url}/setup", json={"name": name, "templates": {"Sea Import": src.id}}).status_code == 409, name
+    assert db_session.query(Tenant).count() == 2
+
+
+def test_the_new_customers_own_account_stays_open(client, db_session, tmp_path, monkeypatch):
+    from app.models.job import Job
+
+    src, _doc = _source(db_session, tmp_path, monkeypatch)
+    url = f"{URL}/{_start(client, db_session)['id']}"
+    client.patch(url, json={"streams": ["Air Import"]})
+    o = client.post(f"{url}/setup", json={"name": "New CHA", "templates": {"Air Import": src.id}}).json()
+    g = db_session.query(TemplateGroup).filter(TemplateGroup.tenant_id == o["tenant_id"]).one()
+    db_session.add(Job(tenant_id=o["tenant_id"], group_id=g.id, reference="T-1"))
+    db_session.commit()
+    assert not client.post(f"{url}/check").json()["read_only"]
+    assert client.put(f"{url}/confirm/test", json={"done": True}).status_code == 200      # its test jobs do not lock its last step
+    assert client.post(f"{url}/setup", json={}).status_code == 409                        # but nothing is copied into it any more

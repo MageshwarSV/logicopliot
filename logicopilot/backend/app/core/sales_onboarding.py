@@ -6,6 +6,7 @@ the customer's ERP. Steps only a person can judge (CONFIRM) are ready once they 
 """
 from __future__ import annotations
 
+import re
 from datetime import datetime, timezone
 
 from sqlalchemy import func, or_
@@ -19,6 +20,7 @@ from app.models.erp_script import ErpScript
 from app.models.field_mark import FieldMark
 from app.models.job import Job
 from app.models.product_master import Product
+from app.models.sales import STREAMS
 from app.models.sales_onboarding import SalesOnboarding
 from app.models.template_document import TemplateDocument
 from app.models.template_group import TemplateGroup
@@ -29,7 +31,7 @@ READY, MISSING, CONFIRM, NOT_NEEDED = "ready", "missing", "confirm", "not_needed
 
 # key, title, what to do today when it is missing
 STEPS = (
-    ("nda", "NDA signed", "Press Signed once it is signed. Another date can be set in Customer details."),
+    ("nda", "NDA signed", "Press Signed and enter the date it was signed."),
     ("erp_login", "ERP login", "Ask for a user made only for Cargora - a staff login would log that person out."),
     ("account", "Cargora account", "Create it here, or link an existing one in Customer details."),
     ("templates", "Templates", "Copy one here. After its fixed values and boxes are checked on the customer's own samples, make it live in Super Admin."),
@@ -80,6 +82,43 @@ def in_use(db: Session, tenant_id: str | None) -> bool:
     return bool(tenant_id) and db.query(Job.id).filter(Job.tenant_id == tenant_id).first() is not None
 
 
+def read_only(db: Session, row: SalesOnboarding, tenant_id: str | None = None) -> bool:
+    """A live customer picked here is for looking only (Senthil, 2026-12-25: nothing may be changed from
+    Onboarding). Live = it runs jobs and its account is older than this onboarding; the account made for
+    this very customer stays open, or its own test jobs would lock the last steps."""
+    tid = tenant_id or row.tenant_id
+    t = db.get(Tenant, tid) if tid else None
+    return t is not None and in_use(db, t.id) and (row.created_at is None or t.created_at < row.created_at)
+
+
+def streams_of(db: Session, row: SalesOnboarding) -> list[str]:
+    """The shipment types to look at. For a live customer: what it runs, never saved on this onboarding."""
+    if not read_only(db, row):
+        return list(row.streams or [])
+    live = {m for (m,) in db.query(TemplateGroup.mode).filter(TemplateGroup.tenant_id == row.tenant_id, TemplateGroup.status == "approved")}
+    return [s for s in STREAMS if s in live]
+
+
+_COMPANY_WORDS = {"pvt", "private", "ltd", "limited", "llp", "india", "the", "co", "company", "inc", "and"}
+
+
+def _plain(name: str) -> list[str]:
+    return [w for w in re.sub(r"[^a-z0-9]+", " ", name.lower().replace(".", "")).split() if w not in _COMPANY_WORDS]
+
+
+def live_customer_named(db: Session, *names: str) -> str | None:
+    """The live account one of these names already belongs to ("4S Logistics Pvt. Ltd." = "4S Logistics"),
+    so that a working customer is never created a second time."""
+    wanted = [w for w in map(_plain, names) if w]
+    for t in db.query(Tenant).filter(Tenant.id.in_(db.query(Job.tenant_id).distinct())).order_by(Tenant.name):
+        have = _plain(t.name)
+        for w in wanted:
+            short, long = sorted((w, have), key=len)
+            if w == have or "".join(w) == "".join(have) or (len(short) > 1 and long[:len(short)] == short):
+                return t.name
+    return None
+
+
 def _own_login(db: Session, tenant_id: str | None) -> str:
     """The ERP login the account's robot already works with, in words ("" = none). Only says that it is there."""
     if not tenant_id:
@@ -95,6 +134,7 @@ def _own_login(db: Session, tenant_id: str | None) -> str:
 
 def check(db: Session, row: SalesOnboarding) -> list[dict]:
     out: list[dict] = []
+    streams = streams_of(db, row)
 
     def add(key: str, status: str, detail: str) -> None:
         out.append({"key": key, "status": status, "detail": detail})
@@ -102,6 +142,8 @@ def check(db: Session, row: SalesOnboarding) -> list[dict]:
     add("nda", READY if row.nda_signed_on else MISSING,
         f"Signed on {row.nda_signed_on.strftime('%d %b %Y')}" if row.nda_signed_on else "No date yet")
     has_login = bool(row.erp_url and row.erp_username and row.erp_password_encrypted)
+    if read_only(db, row):
+        has_login = False                           # a login saved here is the new customer's, not this account's
     own = "" if has_login else _own_login(db, row.tenant_id)
     add("erp_login", READY if has_login or own else MISSING, "Saved. Not tried in the ERP yet" if has_login else own or "Not saved yet")
 
@@ -116,14 +158,14 @@ def check(db: Session, row: SalesOnboarding) -> list[dict]:
         else f"{tenant.name} - a working customer, already running jobs" if in_use(db, tenant.id) else tenant.name)
 
     groups = db.query(TemplateGroup).filter(TemplateGroup.tenant_id == tenant.id).all()
-    wanted = [g for g in groups if g.mode in (row.streams or [])]
+    wanted = [g for g in groups if g.mode in streams]
     # once a shipment type is live, its unfinished copies do not count
     live = {g.mode for g in wanted if g.status == "approved"}
     wanted = [g for g in wanted if g.status == "approved" or g.mode not in live]
-    no_template = [s for s in row.streams or [] if s not in {g.mode for g in wanted}]
+    no_template = [s for s in streams if s not in {g.mode for g in wanted}]
     not_live = [g.name for g in wanted if g.status != "approved"]
     ids = [g.id for g in wanted]
-    if not row.streams:
+    if not streams:
         add("templates", MISSING, "Pick the shipment types first")
     elif no_template:
         add("templates", MISSING, "No template for " + ", ".join(no_template))
