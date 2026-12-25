@@ -7,20 +7,24 @@ item. The ERP password goes in and is stored encrypted; no endpoint ever returns
 from __future__ import annotations
 
 from datetime import date, datetime, timezone
+from zoneinfo import ZoneInfo
 
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel, Field
 from sqlalchemy.orm import Session
 
-from app.core import sales_onboarding as onb
+from app.core import sales_onboarding as onb, sales_onboarding_setup as setup
 from app.core.config import get_settings
 from app.core.deps import get_db, require_role
 from app.core.mail_crypto import encrypt_secret
+from app.models.job import Job
 from app.models.sales import STREAMS, SalesCustomer, SalesLead
 from app.models.sales_onboarding import SalesOnboarding
+from app.models.template_group import TemplateGroup
 from app.models.tenant import Tenant
 from app.models.user import SALES, SUPER_ADMIN, User
 
+IST = ZoneInfo("Asia/Kolkata")
 router = APIRouter(prefix="/sales/onboarding", tags=["sales onboarding"])
 _team = require_role(SALES, SUPER_ADMIN)
 
@@ -53,6 +57,7 @@ def _out(row: SalesOnboarding) -> dict:
     return {"id": row.id, "lead_id": row.lead_id, "company": row.company, "erp": row.erp, "streams": row.streams or [],
             "tenant_id": row.tenant_id, "nda_signed_on": row.nda_signed_on.isoformat() if row.nda_signed_on else None,
             "erp_url": row.erp_url, "erp_username": row.erp_username, "has_password": bool(row.erp_password_encrypted),
+            "account_in_use": any(s["key"] == "account" and "already running jobs" in s["detail"] for s in steps),
             "steps": steps, "ready": sum(s["status"] == onb.READY for s in needed), "total": len(needed),
             "checked_at": row.checked_at.isoformat() if row.checked_at else None}
 
@@ -74,6 +79,11 @@ class LoginIn(BaseModel):
     password: str = Field(default="", max_length=500)      # blank keeps the saved one
 
 
+class SetupIn(BaseModel):
+    name: str = Field(default="", max_length=200)          # the new account's name; ignored when one is linked
+    templates: dict[str, str] = {}                         # shipment type -> the template to copy
+
+
 class ConfirmIn(BaseModel):
     done: bool
 
@@ -86,8 +96,9 @@ def access(user: User = Depends(_team)) -> dict:
 @router.get("")
 def list_all(db: Session = Depends(get_db), _: User = Depends(_owner)) -> dict:
     rows = db.query(SalesOnboarding).order_by(SalesOnboarding.created_at.desc()).all()
+    live = {t for (t,) in db.query(Job.tenant_id).distinct()}          # already runs jobs (onb.in_use, for all at once)
     return {"rows": [_out(r) for r in rows],
-            "tenants": [{"id": t.id, "name": t.name} for t in db.query(Tenant).order_by(Tenant.name).all()]}
+            "tenants": [{"id": t.id, "name": t.name, "live": t.id in live} for t in db.query(Tenant).order_by(Tenant.name).all()]}
 
 
 @router.post("")
@@ -115,6 +126,8 @@ def edit(oid: str, payload: EditIn, db: Session = Depends(get_db), _: User = Dep
     if "nda_signed_on" in data:
         if data["nda_signed_on"] is None and row.erp_password_encrypted:
             raise HTTPException(status_code=400, detail="Remove the ERP login first: it is kept only under a signed NDA.")
+        if data["nda_signed_on"] is None:
+            row.confirmed = {k: v for k, v in (row.confirmed or {}).items() if k != "nda"}
         row.nda_signed_on = data["nda_signed_on"]
     if data.get("streams") is not None:
         if any(s not in STREAMS for s in data["streams"]):
@@ -127,8 +140,12 @@ def edit(oid: str, payload: EditIn, db: Session = Depends(get_db), _: User = Dep
         if tid and db.get(Tenant, tid) is None:
             raise HTTPException(status_code=404, detail="No such customer account")
         if tid != row.tenant_id:
-            row.confirmed = {}                      # confirmed for the other account, not for this one
+            # the rest was confirmed for the other account, not for this one
+            row.confirmed = {k: v for k, v in (row.confirmed or {}).items() if k == "nda"}
         row.tenant_id = tid
+        if tid and not row.streams:                 # nothing ticked yet: the types the account already has live
+            live = {m for (m,) in db.query(TemplateGroup.mode).filter(TemplateGroup.tenant_id == tid, TemplateGroup.status == "approved")}
+            row.streams = [s for s in STREAMS if s in live]
     onb.run(db, row)
     db.commit()
     return _out(row)
@@ -161,11 +178,34 @@ def remove_login(oid: str, db: Session = Depends(get_db), _: User = Depends(_own
     return _out(row)
 
 
+@router.get("/{oid}/setup")
+def setup_choices(oid: str, db: Session = Depends(get_db), _: User = Depends(_owner)) -> dict:
+    return {"sources": setup.sources(db, _row(db, oid))}
+
+
+@router.post("/{oid}/setup")
+def run_setup(oid: str, payload: SetupIn, db: Session = Depends(get_db), user: User = Depends(_owner)) -> dict:
+    """Create the Cargora account (when none is linked) and copy the templates, as drafts."""
+    row = _row(db, oid)
+    setup.set_up(db, row, payload.name, payload.templates, user)
+    row = _row(db, oid)
+    onb.run(db, row)
+    db.commit()
+    return _out(row)
+
+
 @router.put("/{oid}/confirm/{key}")
 def confirm(oid: str, key: str, payload: ConfirmIn, db: Session = Depends(get_db), user: User = Depends(_owner)) -> dict:
     row = _row(db, oid)
     if key not in onb.CONFIRM_STEPS:
         raise HTTPException(status_code=400, detail="This step is checked by the system.")
+    if key == "nda":
+        if payload.done:
+            row.nda_signed_on = row.nda_signed_on or datetime.now(IST).date()
+        elif row.erp_password_encrypted:
+            raise HTTPException(status_code=400, detail="Remove the ERP login first: it is kept only under a signed NDA.")
+        else:
+            row.nda_signed_on = None
     done = dict(row.confirmed or {})
     if payload.done:
         done[key] = {"at": datetime.now(timezone.utc).isoformat(), "by": user.full_name or user.email}

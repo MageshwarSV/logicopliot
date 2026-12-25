@@ -39,7 +39,7 @@ def test_only_the_owner(client, db_session, monkeypatch):
     make_user(db_session, role=SUPER_ADMIN, email="sa@example.com")
     calls = [("get", URL, None), ("post", URL, {"lead_id": o["lead_id"]}), ("patch", f"{URL}/{o['id']}", {}), ("post", f"{URL}/{o['id']}/check", None),
              ("put", f"{URL}/{o['id']}/login", {"url": "https://erp.example", "username": "u", "password": "p"}),
-             ("delete", f"{URL}/{o['id']}/login", None), ("put", f"{URL}/{o['id']}/confirm/test", {"done": True})]
+             ("delete", f"{URL}/{o['id']}/login", None), ("get", f"{URL}/{o['id']}/setup", None), ("post", f"{URL}/{o['id']}/setup", {"name": "X"}), ("put", f"{URL}/{o['id']}/confirm/test", {"done": True})]
     for who in ("visha@axiora-sales.com", "sa@example.com"):
         _as(client, who)
         assert client.get(f"{URL}/access").json() == {"allowed": False}
@@ -91,14 +91,14 @@ def test_check_counts_only_this_customer(client, db_session):
     db_session.add(Ref(custom_field_id=port.id, match_value_1="Chennai", resolved_value="INMAA4"))
     db_session.commit()
     o = client.patch(f"{URL}/{o['id']}", json={"tenant_id": mine.id, "streams": ["Air Import", "Sea Import"]}).json()
-    assert _step(o, "templates")["detail"] == "No live template for Sea Import"
+    assert _step(o, "templates")["detail"] == "No template for Sea Import"
     o = client.patch(f"{URL}/{o['id']}", json={"streams": ["Air Import"]}).json()
     assert _step(o, "templates")["status"] == "ready"
     assert _step(o, "parties")["status"] == "missing"
     assert _step(o, "products")["detail"] == "1 product"
     assert _step(o, "codes")["detail"] == "Empty: customs house codes in Air"
     assert _step(o, "robot")["detail"] == "No ready script for Air"
-    assert (_step(o, "fixed_values")["status"], _step(o, "fixed_values")["detail"]) == ("confirm", "1 fixed value in the templates")
+    assert (_step(o, "fixed_values")["status"], _step(o, "fixed_values")["detail"]) == ("confirm", "1 of 1 fixed values filled")
     o = client.put(f"{URL}/{o['id']}/confirm/fixed_values", json={"done": True}).json()
     assert _step(o, "fixed_values")["status"] == "ready"
     assert client.put(f"{URL}/{o['id']}/confirm/products", json={"done": True}).status_code == 400
@@ -110,3 +110,134 @@ def test_check_counts_only_this_customer(client, db_session):
     db_session.commit()
     o = client.patch(f"{URL}/{o['id']}", json={"tenant_id": mine.id, "streams": ["Air Export"]}).json()
     assert _step(o, "codes")["status"] == "not_needed"                         # export templates have no code lists
+
+
+def test_nda_signed_button(client, db_session):
+    o = _start(client, db_session)
+    url = f"{URL}/{o['id']}"
+    o = client.put(f"{url}/confirm/nda", json={"done": True}).json()
+    assert o["nda_signed_on"] and _step(o, "nda")["status"] == "ready" and _step(o, "nda")["confirmed"]["by"] == "Owner"
+    client.patch(url, json={"nda_signed_on": "2026-12-20"})
+    assert client.put(f"{url}/confirm/nda", json={"done": True}).json()["nda_signed_on"] == "2026-12-20"      # a set date stays
+    client.put(f"{url}/login", json={"url": "https://erp.example", "username": "u", "password": "p"})
+    assert client.put(f"{url}/confirm/nda", json={"done": False}).status_code == 400
+    client.delete(f"{url}/login")
+    o = client.put(f"{url}/confirm/nda", json={"done": False}).json()
+    assert o["nda_signed_on"] is None and _step(o, "nda")["status"] == "missing"
+
+
+def _source(db, tmp_path, monkeypatch):
+    """Another customer's live template with everything that must not travel."""
+    import openpyxl
+    from app.api.v1.template_documents import document_dir
+    from app.api.v1.template_groups import _excel_dir
+    from app.models.field_mark import FieldMark
+    from app.models.template_document import TemplateDocument
+
+    monkeypatch.setattr(get_settings(), "uploads_dir", str(tmp_path))
+    other = make_tenant(db, "Other CHA")
+    g = TemplateGroup(tenant_id=other.id, name="Other - Air Import", mode="Air Import", status="approved", entry_mode="excel",
+                      excel_config={"source": "template", "sheets": [{"sheet": "GENERAL", "header_row": 2, "columns": [{"column": "A", "header": "Importer", "field": "imp"}]}]})
+    db.add(g)
+    db.flush()
+    doc = TemplateDocument(tenant_id=other.id, group_id=g.id, name="Invoice", page_count=1)
+    db.add(doc)
+    db.flush()
+    document_dir(doc.id).mkdir(parents=True)
+    pdf = document_dir(doc.id) / "original.pdf"
+    pdf.write_text("SECRET PAPER")
+    doc.file_path = str(pdf)
+    db.add_all([FieldMark(tenant_id=other.id, document_id=doc.id, label_name="imp", x=0, y=0, width=1, height=1, example_value="SECRET IMPORTER", extraction_prompt="read it"),
+                CustomField(tenant_id=other.id, group_id=g.id, label_name="Branch", kind="hardcoded", hardcoded_value="SECRET 8", example_value="SECRET 9")])
+    wb = openpyxl.Workbook()
+    ws = wb.active
+    ws.title = "GENERAL"
+    for r in (["Title"], ["Importer"], ["SECRET LTD"]):
+        ws.append(r)
+    ws = wb.create_sheet("E-SANCHIT")
+    for r in (["Doc_IRN"], ["SECRET IRN"]):
+        ws.append(r)
+    _excel_dir(g.id).mkdir(parents=True)
+    wb.save(_excel_dir(g.id) / "template.xlsx")
+    db.commit()
+    return g, doc
+
+
+def test_create_account_and_copy_leaves_nothing_of_the_other_customer(client, db_session, tmp_path, monkeypatch):
+    import openpyxl
+    from app.api.v1.template_documents import document_dir
+    from app.api.v1.template_groups import _excel_dir
+    from app.models.tenant import Tenant
+
+    src, src_doc = _source(db_session, tmp_path, monkeypatch)
+    o = _start(client, db_session)
+    url = f"{URL}/{o['id']}"
+    assert client.post(f"{url}/setup", json={"name": "New CHA"}).status_code == 400                     # no shipment type yet
+    client.patch(url, json={"streams": ["Air Import"]})
+    assert client.post(f"{url}/setup", json={"name": "New CHA"}).status_code == 400                     # no template picked
+    assert client.post(f"{url}/setup", json={"name": "other cha", "templates": {"Air Import": src.id}}).status_code == 409
+    assert db_session.query(Tenant).count() == 1                                                        # refusals make nothing
+    assert client.get(f"{url}/setup").json()["sources"]["Air Import"][0]["id"] == src.id
+    r = client.post(f"{url}/setup", json={"name": " New  CHA ", "templates": {"Air Import": src.id}})
+    assert r.status_code == 200, r.text
+    o = r.json()
+    db_session.expire_all()
+    t = db_session.query(Tenant).filter(Tenant.name == "New CHA").one()
+    g = db_session.query(TemplateGroup).filter(TemplateGroup.tenant_id == t.id).one()
+    assert (o["tenant_id"], g.name, g.status) == (t.id, "New CHA - Air Import", "draft")
+    assert _step(o, "templates")["detail"] == "Copied, not live yet: New CHA - Air Import"
+    assert _step(o, "fixed_values")["detail"] == "0 of 1 fixed values filled"
+    doc = g.documents[0]
+    assert (doc.file_path, doc.page_count, document_dir(doc.id).exists()) == (None, 0, False)
+    assert (doc.marks[0].example_value, doc.marks[0].extraction_prompt) == (None, "read it")
+    cf = db_session.query(CustomField).filter(CustomField.group_id == g.id).one()
+    assert (cf.hardcoded_value, cf.example_value) == (None, None)
+    cells = lambda gid: [[c for c in row if c] for ws in openpyxl.load_workbook(_excel_dir(gid) / "template.xlsx") for row in ws.iter_rows(values_only=True)]
+    assert cells(g.id) == [["Title"], ["Importer"], ["Doc_IRN"]]
+    # the other customer's own template is untouched
+    assert ["SECRET LTD"] in cells(src.id) and document_dir(src_doc.id).exists()
+    s = db_session.get(TemplateGroup, src.id)
+    assert (s.status, s.documents[0].marks[0].example_value) == ("approved", "SECRET IMPORTER")
+    # pressed again: nothing is made twice
+    assert client.post(f"{url}/setup", json={"name": "New CHA"}).status_code == 200
+    assert db_session.query(TemplateGroup).filter(TemplateGroup.tenant_id == t.id).count() == 1
+
+
+def test_a_copy_that_cannot_be_cleaned_is_removed(client, db_session, tmp_path, monkeypatch):
+    from app.core import sales_onboarding_setup as setup
+
+    src, _doc = _source(db_session, tmp_path, monkeypatch)
+    o = _start(client, db_session)
+    client.patch(f"{URL}/{o['id']}", json={"streams": ["Air Import"]})
+    monkeypatch.setattr(setup, "_clean_workbook", lambda g: 1 / 0)
+    assert client.post(f"{URL}/{o['id']}/setup", json={"name": "New CHA", "templates": {"Air Import": src.id}}).status_code == 500
+    assert db_session.query(TemplateGroup).count() == 1
+    assert len(list((tmp_path / "documents").iterdir())) == 1 and len(list((tmp_path / "excel_templates").iterdir())) == 1
+
+
+def test_a_working_customers_account(client, db_session):
+    """Senthil, 2026-12-25: picking 4S showed its ERP login and templates as missing."""
+    from app.models.erp_script import ErpScript
+    from app.models.job import Job
+
+    o = _start(client, db_session)
+    url = f"{URL}/{o['id']}"
+    t = make_tenant(db_session, "Working CHA")
+    g = TemplateGroup(tenant_id=t.id, name="W - Air Import", mode="Air Import", status="approved")
+    src = TemplateGroup(tenant_id=make_tenant(db_session, "Src").id, name="S", mode="Sea Import", status="approved")
+    db_session.add_all([g, src])
+    db_session.flush()
+    who = make_user(db_session, role=TENANT_ADMIN, tenant=t, email="w@example.com")
+    db_session.add_all([ErpScript(tenant_id=t.id, name="S", url="https://e", status="ready", has_login=True, login_password="HIDDEN-pw", template_ids=[g.id]),
+                        Job(tenant_id=t.id, group_id=g.id, reference="W-1", created_by_id=who.id)])
+    db_session.commit()
+    r = client.patch(url, json={"tenant_id": t.id})
+    o = r.json()
+    assert o["streams"] == ["Air Import"] and _step(o, "templates")["status"] == "ready"
+    assert (_step(o, "erp_login")["status"], _step(o, "erp_login")["detail"]) == ("ready", "In use by the ERP robot")
+    assert {x["name"]: x["live"] for x in client.get(URL).json()["tenants"]} == {"Src": False, "Working CHA": True}
+    assert o["account_in_use"] and "HIDDEN" not in r.text
+    client.patch(url, json={"streams": ["Air Import", "Sea Import"]})
+    assert client.post(f"{url}/setup", json={"templates": {"Sea Import": src.id}}).status_code == 409       # never into a working account
+    assert db_session.query(TemplateGroup).filter(TemplateGroup.tenant_id == t.id).count() == 1
+    assert _step(client.patch(url, json={"erp": ""}).json(), "quotations")["detail"] == "Pick the ERP first"
