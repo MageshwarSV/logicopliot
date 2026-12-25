@@ -574,6 +574,34 @@ def _row_unit(row: dict, labels: tuple[str, ...]) -> tuple[str | None, str]:
     return None, ""
 
 
+def _kpc_step(q, p, a) -> str | None:
+    """How much of the KPC conversion this row still needs, settled by the amount PRINTED
+    beside it on the page.
+
+    'whole' - the row holds the page's own three numbers (150 KPC @ 0.300000 = 45.00): the
+    quantity goes up a thousandfold and the price comes down one.
+
+    'quantity' - the reader already priced per PIECE and left the quantity in thousands
+    (150 @ 0.0003 against a printed 45.00, which multiplies out to 0.045 and reconciles with
+    nothing). The Unit Price field's OWN prompt is what produces this: it tells the reader to
+    divide a price quoted for a BLOCK of units ('100PC', '1000 PCS', 'per 100') down to a
+    single unit - and KPC is such a block, so the reader applies it on some runs and not on
+    others. JOB-95A457 read the same page twice and got 0.300000 one time and 0.0003 the
+    next, which is exactly the 'some lines convert and some do not' that was reported. Only
+    the quantity moves here; the price is already right.
+
+    None - neither reading multiplies out to the printed amount, so the line is left exactly
+    as it was. A line that is wrong for some other reason must never be 'corrected' into a
+    confidently wrong one."""
+    if q is None or p is None or a is None:
+        return None
+    if _close(float(q * p), float(a)):
+        return "whole"
+    if _close(float(q * KPC_MULTIPLIER * p), float(a)):
+        return "quantity"
+    return None
+
+
 def kilo_piece_rows(rows: list[dict], doc_text: str, qty: str = "item_quantity",
                     price: str = "item_unit_price", amount: str = "product_amount",
                     unit_labels: tuple[str, ...] = UNIT_LABELS) -> list[str]:
@@ -619,30 +647,51 @@ def kilo_piece_rows(rows: list[dict], doc_text: str, qty: str = "item_quantity",
             # plausible unit is invisible, whereas KPC on the screen is not. It cannot reach
             # the ERP either way - dropdown_snap puts it back on the field's own option list,
             # and KPC is not on it.
-            if a is None or not _close(float(q * p), float(a)):
+            step = _kpc_step(q, p, a)
+            if step is None:
                 notes.append(f"line {i}: unit says {printed} but {_plain(q)} x {_plain(p)} is "
                              f"not {row.get(amount)!r} - NOT converted, read this line")
                 continue
-            new_q, new_p = q * KPC_MULTIPLIER, p / KPC_MULTIPLIER
+            new_q = q * KPC_MULTIPLIER
+            new_p = p / KPC_MULTIPLIER if step == "whole" else p
             row[qty], row[price] = _plain(new_q), _plain(new_p)
             row[unit_key] = PIECES_CODE
-            notes.append(f"line {i}: unit says {printed} - {_plain(q)} is {_plain(new_q)} "
-                         f"pieces, so {_plain(p)} each thousand is {row[price]} each")
+            if step == "whole":
+                notes.append(f"line {i}: unit says {printed} - {_plain(q)} is {_plain(new_q)} "
+                             f"pieces, so {_plain(p)} each thousand is {row[price]} each")
+            else:
+                notes.append(f"line {i}: unit says {printed} and the price was already read "
+                             f"per piece ({_plain(p)}), so only the quantity moves - "
+                             f"{_plain(q)} is {_plain(new_q)} pieces")
             continue
         if not quantities:
             continue
         if triples:
-            if a is None or (q, p, a) not in triples:
+            if a is None:
+                continue
+            if (q, p, a) in triples:
+                step = "whole"
+            elif (q, p * KPC_MULTIPLIER, a) in triples:
+                # The page prints this row's own price, and the reader handed back a
+                # thousandth of it - the same half-done reading described in _kpc_step.
+                step = "quantity"
+            else:
                 continue
         else:
             if q not in quantities:
                 continue
-            if a is None or not _close(float(q * p), float(a)):
+            step = _kpc_step(q, p, a)
+            if step is None:
                 continue
-        new_q, new_p = q * KPC_MULTIPLIER, p / KPC_MULTIPLIER
+        new_q = q * KPC_MULTIPLIER
+        new_p = p / KPC_MULTIPLIER if step == "whole" else p
         row[qty], row[price] = _plain(new_q), _plain(new_p)
-        notes.append(f"line {i}: {_plain(q)} KPC is {_plain(new_q)} pieces, "
-                     f"so {_plain(p)} each thousand is {row[price]} each")
+        if step == "whole":
+            notes.append(f"line {i}: {_plain(q)} KPC is {_plain(new_q)} pieces, "
+                         f"so {_plain(p)} each thousand is {row[price]} each")
+        else:
+            notes.append(f"line {i}: {_plain(q)} KPC is {_plain(new_q)} pieces; the price was "
+                         f"already read per piece ({_plain(p)}), so only the quantity moves")
     return notes
 
 

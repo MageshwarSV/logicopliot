@@ -97,3 +97,56 @@ def test_the_unit_wins_over_the_text_and_the_row_is_converted_once():
     rows = [row("30.0", "0.51", "15.30", "KPC")]
     assert len(kilo_piece_rows(rows, text)) == 1
     assert rows[0]["item_quantity"] == "30000"
+
+
+# JOB-95A457 read the SAME page twice and got two different prices for it. The page prints
+# '150.000 KPC / 0.300000 / 45.00'; one run returned 0.300000 and the next returned 0.0003 -
+# the Unit Price field's own prompt tells the reader to divide a price quoted for a BLOCK of
+# units down to one unit, and KPC is such a block. The quantity stayed at 150 either way, so
+# the half-done row multiplied out to 0.045 against a printed 45.00, the arithmetic guard
+# refused it, and the line was left a thousandfold too small. That is the reported
+# "some lines convert and some do not".
+def test_a_price_already_read_per_piece_still_converts_the_quantity():
+    rows = [{"item_quantity": "150", "item_unit_price": "0.0003",
+             "product_amount": "45.00", "product quantity type": "KPC"}]
+    notes = kilo_piece_rows(rows, "")
+    assert rows[0]["item_quantity"] == "150000"
+    assert rows[0]["item_unit_price"] == "0.0003"      # already right - must NOT be divided
+    assert rows[0]["product_amount"] == "45.00"
+    assert "only the quantity moves" in notes[0]
+
+
+def test_the_whole_conversion_still_happens_when_the_price_is_as_printed():
+    rows = [{"item_quantity": "150", "item_unit_price": "0.300000",
+             "product_amount": "45.00", "product quantity type": "KPC"}]
+    kilo_piece_rows(rows, "")
+    assert rows[0]["item_quantity"] == "150000"
+    assert rows[0]["item_unit_price"] == "0.0003"
+
+
+def test_the_half_done_row_is_found_from_the_page_text_too():
+    # no unit on the row at all - only the page says KPC
+    text = "ITEM A\n150.000 KPC\n0.300000\n45.00\n"
+    rows = [{"item_quantity": "150", "item_unit_price": "0.0003", "product_amount": "45.00"}]
+    notes = kilo_piece_rows(rows, text)
+    assert rows[0]["item_quantity"] == "150000"
+    assert rows[0]["item_unit_price"] == "0.0003"
+    assert "only the quantity moves" in notes[0]
+
+
+def test_a_line_that_fits_neither_reading_is_still_refused():
+    rows = [{"item_quantity": "150", "item_unit_price": "7.77",
+             "product_amount": "45.00", "product quantity type": "KPC"}]
+    notes = kilo_piece_rows(rows, "")
+    assert rows[0]["item_quantity"] == "150"           # untouched
+    assert rows[0]["item_unit_price"] == "7.77"
+    assert "NOT converted" in notes[0]
+
+
+def test_running_twice_does_not_convert_twice():
+    rows = [{"item_quantity": "150", "item_unit_price": "0.0003",
+             "product_amount": "45.00", "product quantity type": "KPC"}]
+    kilo_piece_rows(rows, "")
+    first = dict(rows[0])
+    kilo_piece_rows(rows, "")
+    assert rows[0] == first
