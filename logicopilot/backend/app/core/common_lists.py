@@ -196,8 +196,9 @@ class Incoming:
 def from_templates(db: Session, spec: ListSpec) -> Incoming:
     """The built-in list plus what the approved templates carry.
 
-    A code only ONE customer's templates carry, when other customers' templates hold this list too,
-    may be that customer's own rule: it is left out and named, for a person to decide."""
+    A port or customs house row says which code a NAME gets. One that only ONE customer's templates
+    carry, when other customers' hold this list too, may be that customer's own rule: it is left out
+    and named, for a person to decide. A dropdown only lists codes that exist, so those all go in."""
     out = Incoming()
     for row in _built_in(spec):
         out.rows.setdefault(_key(spec, row), {**row, "source": BUILT_IN})
@@ -215,7 +216,7 @@ def from_templates(db: Session, spec: ListSpec) -> Incoming:
                 # The built-in list may know the code without a name.
                 if not out.rows[k]["name"] and row["name"]:
                     out.rows[k]["name"] = row["name"]
-            elif len(tenants) > 1 and len(who[k]) == 1:
+            elif spec.kind != "options" and len(tenants) > 1 and len(who[k]) == 1:
                 if k not in left_out:
                     left_out.add(k)
                     out.skipped.append({"value": _show(row), "reason": f"only {s.tenant} has it ({s.template})"})

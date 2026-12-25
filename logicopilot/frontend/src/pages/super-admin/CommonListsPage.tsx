@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import axios from "axios";
+import { Download, Search, Upload } from "lucide-react";
 import { AppShell } from "../../components/AppShell";
 import { Card } from "../../components/ui/Card";
 import { Button } from "../../components/ui/Button";
@@ -7,7 +8,7 @@ import { Alert, InfoNote } from "../../components/ui/Alert";
 import { Modal } from "../../components/ui/Modal";
 import { Tabs } from "../../components/ui/Tabs";
 import { Pagination } from "../../components/ui/Pagination";
-import { DownloadIcon, SearchIcon, UploadIcon } from "../../components/ui/icons";
+import { DataTable } from "../../components/ui/DataTable";
 import { FIELD_CLASS, OUTLINE_BTN } from "../../components/tenant-admin/masterDataUi";
 import { formatDateTime } from "../../utils/dateTime";
 import * as api from "../../api/commonLists";
@@ -88,10 +89,10 @@ export function CommonListsPage() {
                 <button key={l.key} type="button" aria-current={l.key === key ? "true" : undefined}
                   onClick={() => { setKey(l.key); setTab("codes"); setError(null); setNotice(null); }}
                   className={`flex items-center justify-between gap-2 rounded-lg px-3 py-2 text-left text-sm ${l.key === key
-                    ? "bg-brand-50 font-semibold text-brand-700 dark:bg-brand-500/10 dark:text-brand-300"
-                    : "text-slate-700 hover:bg-slate-50 dark:text-slate-300 dark:hover:bg-slate-800"}`}>
+                    ? "bg-brand-50 font-semibold text-brand-700"
+                    : "text-slate-700 hover:bg-slate-50"}`}>
                   <span>{l.title}</span>
-                  <span className="text-xs font-normal text-slate-500 dark:text-slate-400">{l.active ? l.active.toLocaleString() : "Empty"}</span>
+                  <span className="text-xs font-normal text-slate-500">{l.active ? l.active.toLocaleString() : "Empty"}</span>
                 </button>
               ))}
             </nav>
@@ -101,16 +102,16 @@ export function CommonListsPage() {
             <div className="flex min-w-0 flex-col gap-4">
               <div className="flex flex-wrap items-center justify-between gap-3">
                 <div>
-                  <h2 className="text-lg font-semibold text-slate-900 dark:text-slate-50">{list.title}</h2>
-                  {list.about && <p className="text-sm text-slate-500 dark:text-slate-400">{list.about}</p>}
+                  <h2 className="text-lg font-semibold text-slate-900">{list.title}</h2>
+                  {list.about && <p className="text-sm text-slate-500">{list.about}</p>}
                 </div>
                 <div className="flex flex-wrap gap-2">
                   <button type="button" className={OUTLINE_BTN} disabled={!list.active}
                     onClick={() => void api.downloadList(key).catch((e) => fail(e, "Could not download."))}>
-                    <DownloadIcon className="h-4 w-4" /> Download
+                    <Download className="h-4 w-4" /> Download
                   </button>
                   <button type="button" className={OUTLINE_BTN} disabled={!!busy} onClick={() => fileRef.current?.click()}>
-                    <UploadIcon className="h-4 w-4" /> {busy === "file" ? "Reading…" : "Upload file"}
+                    <Upload className="h-4 w-4" /> {busy === "file" ? "Reading…" : "Upload file"}
                   </button>
                   <Button size="sm" className="px-4 py-2" isLoading={busy === "templates"} disabled={!!busy} onClick={() => void show(null)}>
                     {list.in_templates ? "Fill from templates" : "Fill built-in list"}
@@ -136,16 +137,16 @@ export function CommonListsPage() {
 
       <Modal open={!!pending} onClose={() => { if (busy !== "save") setPending(null); }} title={`Check before saving: ${list?.title ?? ""}`} maxWidth="max-w-2xl">
         {p && (
-          <div className="flex flex-col gap-4 text-sm text-slate-700 dark:text-slate-300">
+          <div className="flex flex-col gap-4 text-sm text-slate-700">
             <p>
               {pending?.file ? <><b>{pending.file.name}</b> replaces the list. A code missing from it becomes inactive, never deleted.</>
                 : "New codes are added. Nothing is removed, and no template is changed."}
             </p>
             <dl className="grid grid-cols-2 gap-2 sm:grid-cols-4">
               {([["New", p.added], ["Changed", p.changed], ["Back to active", p.reactivated], ["Become inactive", p.deactivated]] as const).map(([label, n]) => (
-                <div key={label} className="rounded-lg border border-slate-200 px-3 py-2 dark:border-slate-700">
-                  <dt className="text-xs text-slate-500 dark:text-slate-400">{label}</dt>
-                  <dd className="text-lg font-semibold text-slate-900 dark:text-slate-50">{n.toLocaleString()}</dd>
+                <div key={label} className="rounded-lg border border-slate-200 px-3 py-2">
+                  <dt className="text-xs text-slate-500">{label}</dt>
+                  <dd className="text-lg font-semibold text-slate-900">{n.toLocaleString()}</dd>
                 </div>
               ))}
             </dl>
@@ -174,10 +175,7 @@ export function CommonListsPage() {
 }
 
 type PartProps = { list: CommonList; onError: (err: unknown, fallback: string) => void };
-const TH = "px-4 py-3 font-semibold";
-const TD = "px-4 py-2.5 align-top";
-const HEAD = "bg-slate-50 text-slate-600 dark:bg-slate-800/50 dark:text-slate-300";
-const BODY = "divide-y divide-slate-100 text-slate-700 dark:divide-slate-800 dark:text-slate-300";
+const WRAP = "whitespace-normal align-top";
 
 function Codes({ list, onError }: PartProps) {
   const [search, setSearch] = useState("");
@@ -203,36 +201,26 @@ function Codes({ list, onError }: PartProps) {
     <Card className="overflow-hidden">
       <div className="flex flex-wrap items-center justify-between gap-3 px-4 py-3">
         <div className="relative">
-          <SearchIcon className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400" />
+          <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400" />
           <input type="search" value={search} onChange={(e) => setSearch(e.target.value)} aria-label={`Search ${list.title}`}
             placeholder="Code or name…" className={`${FIELD_CLASS} w-72 pl-9`} />
         </div>
         {list.inactive > 0 && (
-          <label className="flex items-center gap-2 text-sm text-slate-600 dark:text-slate-300">
+          <label className="flex items-center gap-2 text-sm text-slate-600">
             <input type="checkbox" checked={inactive} onChange={(e) => { setInactive(e.target.checked); setPage(1); }} />
             Show inactive ({list.inactive.toLocaleString()})
           </label>
         )}
       </div>
       <div className="overflow-x-auto">
-        <table className="w-full text-left text-sm">
-          <thead className={HEAD}>
-            <tr>{list.headers.map((h) => <th key={h} className={TH}>{h}</th>)}<th className={TH}>Came from</th></tr>
-          </thead>
-          <tbody className={BODY}>
-            {(!data || data.rows.length === 0) && (
-              <tr><td colSpan={shown.length + 1} className="py-12 text-center text-slate-500">
-                {!data ? "Loading…" : query ? "No code matches this search." : "This list is empty. Fill it from the templates or upload a file."}
-              </td></tr>
-            )}
-            {data?.rows.map((r) => (
-              <tr key={r.id} className={r.is_active ? "" : "opacity-60"}>
-                {shown.map((c) => <td key={c} className={`${TD} ${c === "code" ? "font-semibold" : ""}`}>{r[c] || "—"}</td>)}
-                <td className={`${TD} text-slate-500 dark:text-slate-400`}>{r.source}{r.is_active ? "" : " (inactive)"}</td>
-              </tr>
-            ))}
-          </tbody>
-        </table>
+        {!data ? <p className="py-12 text-center text-sm text-slate-500">Loading…</p> : (
+          <DataTable<CommonRow> rows={data.rows} keyFor={(r) => r.id}
+            emptyMessage={query ? "No code matches this search." : "This list is empty. Fill it from the templates or upload a file."}
+            columns={[
+              ...shown.map((c, i) => ({ header: list.headers[i], className: `${WRAP} ${c === "code" ? "font-semibold" : ""}`, render: (r: CommonRow) => r[c] || "—" })),
+              { header: "Came from", className: WRAP, render: (r: CommonRow) => `${r.source}${r.is_active ? "" : " (inactive)"}` },
+            ]} />
+        )}
       </div>
       {data && data.total > PAGE_SIZE && (
         <div className="px-4 pb-4"><Pagination page={page} pageSize={PAGE_SIZE} total={data.total} onPageChange={setPage} noun="codes" showEnds /></div>
@@ -251,25 +239,19 @@ function Compare({ list, onError }: PartProps) {
 
   if (!list.active) return <Card className="p-6 text-sm text-slate-500">Fill this list first, then compare.</Card>;
   return (
-    <Card className="overflow-x-auto">
-      <table className="w-full text-left text-sm">
-        <thead className={HEAD}>
-          <tr>{["Template", "Field", "Same", "Only in template", "Only in common list", "Name differs"].map((h) => <th key={h} className={TH}>{h}</th>)}</tr>
-        </thead>
-        <tbody className={BODY}>
-          {!rows?.length && <tr><td colSpan={6} className="py-12 text-center text-slate-500">{rows ? "No approved template carries this list." : "Comparing…"}</td></tr>}
-          {rows?.map((r, i) => (
-            <tr key={i}>
-              <td className={TD}><span className="font-medium text-slate-900 dark:text-slate-50">{r.template}</span><br /><span className="text-xs text-slate-500 dark:text-slate-400">{r.tenant}</span></td>
-              <td className={TD}>{r.field}</td>
-              <td className={TD}>{r.same.toLocaleString()} of {r.rows.toLocaleString()}</td>
-              <td className={TD}><Examples n={r.only_template} items={r.examples_only_template} warn /></td>
-              <td className={TD}><Examples n={r.only_common} items={r.examples_only_common} /></td>
-              <td className={TD}><Examples n={r.name_differs} items={r.examples_name_differs} /></td>
-            </tr>
-          ))}
-        </tbody>
-      </table>
+    <Card className="overflow-hidden">
+      {!rows ? <p className="py-12 text-center text-sm text-slate-500">Comparing…</p> : (
+        <DataTable<TemplateCompare & { id: string }> rows={rows.map((r, i) => ({ ...r, id: String(i) }))} keyFor={(r) => r.id}
+          emptyMessage="No approved template carries this list."
+          columns={[
+            { header: "Template", className: WRAP, render: (r) => <><span className="font-medium text-slate-900">{r.template}</span><br /><span className="text-xs text-slate-500">{r.tenant}</span></> },
+            { header: "Field", className: WRAP, render: (r) => r.field },
+            { header: "Same", className: WRAP, render: (r) => `${r.same.toLocaleString()} of ${r.rows.toLocaleString()}` },
+            { header: "Only in template", className: WRAP, render: (r) => <Examples n={r.only_template} items={r.examples_only_template} warn /> },
+            { header: "Only in common list", className: WRAP, render: (r) => <Examples n={r.only_common} items={r.examples_only_common} /> },
+            { header: "Name differs", className: WRAP, render: (r) => <Examples n={r.name_differs} items={r.examples_name_differs} /> },
+          ]} />
+      )}
     </Card>
   );
 }
@@ -278,7 +260,7 @@ function Examples({ n, items, warn = false }: { n: number; items: string[]; warn
   if (!n) return <span className="text-slate-500">0</span>;
   return (
     <details className="max-w-xs">
-      <summary className={`cursor-pointer font-medium ${warn ? "text-amber-700 dark:text-amber-300" : ""}`}>{n.toLocaleString()}</summary>
+      <summary className={`cursor-pointer font-medium ${warn ? "text-amber-700" : ""}`}>{n.toLocaleString()}</summary>
       <ul className="mt-1 space-y-0.5 text-xs">{items.map((t, i) => <li key={i}>{t}</li>)}{n > items.length && <li>and {(n - items.length).toLocaleString()} more</li>}</ul>
     </details>
   );
@@ -292,19 +274,19 @@ function History({ list, onError }: PartProps) {
     return () => { live = false; };
   }, [list.key, onError]);
   return (
-    <Card className="overflow-x-auto">
-      <table className="w-full text-left text-sm">
-        <thead className={HEAD}><tr>{["When", "From", "By", "Added", "Changed", "Inactive", "Left out"].map((h) => <th key={h} className={TH}>{h}</th>)}</tr></thead>
-        <tbody className={BODY}>
-          {!rows?.length && <tr><td colSpan={7} className="py-12 text-center text-slate-500">{rows ? "Nothing saved yet." : "Loading…"}</td></tr>}
-          {rows?.map((c) => (
-            <tr key={c.id}>
-              <td className={TD}>{c.at ? formatDateTime(c.at, { year: true }) : "—"}</td><td className={TD}>{c.source}</td><td className={TD}>{c.by ?? "—"}</td>
-              {[c.added, c.changed, c.deactivated, c.skipped].map((n, i) => <td key={i} className={TD}>{n.toLocaleString()}</td>)}
-            </tr>
-          ))}
-        </tbody>
-      </table>
+    <Card className="overflow-hidden">
+      {!rows ? <p className="py-12 text-center text-sm text-slate-500">Loading…</p> : (
+        <DataTable<ListChange> rows={rows} keyFor={(c) => c.id} emptyMessage="Nothing saved yet."
+          columns={[
+            { header: "When", render: (c) => (c.at ? formatDateTime(c.at, { year: true }) : "—") },
+            { header: "From", className: WRAP, render: (c) => c.source },
+            { header: "By", render: (c) => c.by ?? "—" },
+            { header: "Added", render: (c) => c.added.toLocaleString() },
+            { header: "Changed", render: (c) => c.changed.toLocaleString() },
+            { header: "Inactive", render: (c) => c.deactivated.toLocaleString() },
+            { header: "Left out", render: (c) => c.skipped.toLocaleString() },
+          ]} />
+      )}
     </Card>
   );
 }
