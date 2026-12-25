@@ -122,9 +122,23 @@ def test_retry_only_on_failed_jobs(client, db_session):
     db_session.commit()
     r = client.post(f"/api/v1/jobs/{failed.id}/gk2/approve")
     assert r.status_code == 403
-    # extraction retry on a job already extracted: refused (would replace the operator's work)
+
+
+def test_support_re_runs_extraction_like_an_operator(client, db_session, monkeypatch):
+    """Since 2026-12-25 Support may re-run the extraction of a job already read, as its operator
+    may - with a history line naming who did it. (The run itself is stubbed: no AI in tests.)"""
+    from app.api.v1 import jobs as jobs_api
+    from app.models.job_event import JobEvent
+
+    failed, _ = _world(db_session)
+    _support(client, db_session)
+    ran = []
+    monkeypatch.setattr(jobs_api, "_begin_extraction", lambda db, job, **kw: (ran.append((job.id, kw)), db.commit()))
     r = client.post(f"/api/v1/jobs/{failed.id}/extract")
-    assert r.status_code == 403 and "already been read" in r.json()["detail"]
+    assert r.status_code == 200, r.text
+    assert ran and ran[0][0] == failed.id and ran[0][1]["is_rerun"] is True
+    notes = [e.note for e in db_session.query(JobEvent).filter(JobEvent.job_id == failed.id)]
+    assert any("Extraction re-run by Production Support" in (n or "") for n in notes)
 
 
 def test_operator_cannot_open_support(client, db_session):

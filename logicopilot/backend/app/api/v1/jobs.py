@@ -14000,23 +14000,19 @@ def extract_job(
     # run_extraction's own docstring. Read before _begin_extraction flips status to
     # "extracting" below.
     is_rerun = job.status != "draft"
-    # Production Support retries an extraction that never finished (a crash puts the job back
-    # on "draft") - never a re-read of a job already extracted, which would replace the
-    # operator's reviewed values.
+    # Production Support may extract / re-run extraction exactly as the job's operator may
+    # (Senthil, 2026-12-25: "support should do all an operator does") - a whole job or one
+    # document, first run or re-run. Each press is written in the job's history with its name.
     if user.role == SUPPORT:
-        if job.status != "draft" or job_document_id is not None:
-            raise HTTPException(
-                status_code=status.HTTP_403_FORBIDDEN,
-                detail="Support can retry only an extraction that did not finish. This job "
-                       "has already been read - re-reading it would replace the operator's work.",
-            )
         from app.models.support_activity import SupportActivity
 
+        what = "Extraction retried" if not is_rerun else (
+            "One document re-read" if job_document_id is not None else "Extraction re-run")
         db.add(JobEvent(tenant_id=job.tenant_id, job_id=job.id, status=job.status,
                         stage="Data Validation",
-                        note=f"Extraction retried by Production Support - {user.full_name or user.email}"))
+                        note=f"{what} by Production Support - {user.full_name or user.email}"))
         db.add(SupportActivity(kind="retry_extraction", tenant_id=job.tenant_id, job_id=job.id, user_id=user.id,
-                               text=f"{job.reference} - extraction retried"))
+                               text=f"{job.reference} - {what.lower()}"))
     _begin_extraction(db, job, only_job_document_id=job_document_id, is_rerun=is_rerun)
     db.refresh(job)
     return _build_detail(db, job)
