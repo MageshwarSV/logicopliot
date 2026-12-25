@@ -180,3 +180,15 @@ def test_advice_says_what_usually_happens_to_a_column():
     assert b.advice(rows(*[("A", "B")] * 6))["advice"] == "same_value"
     assert b.advice(rows(("A", "B"), ("A", "B")))["advice"] == "changed"         # too few to call it a default
     assert b.advice([])["advice"] == "changed"
+
+
+def test_the_period_before_is_the_whole_month_or_as_many_days(db):
+    d = date
+    assert b.period_before(d(2026, 12, 1), d(2026, 12, 26)) == (d(2026, 11, 1), d(2026, 11, 30))
+    assert b.period_before(d(2027, 1, 1), d(2027, 1, 31)) == (d(2026, 12, 1), d(2026, 12, 31))
+    assert b.period_before(d(2026, 12, 21), d(2026, 12, 26)) == (d(2026, 12, 15), d(2026, 12, 20))
+    db.add(BrainJobCheck(tenant_id="t", job_id="1", erp_job_no="MAA/AI/1", stream="Air Import", branch="MAA", submitted_at=WHEN,
+                         fields={"SHIPMENT|Marks": {"n": 4, "c": 1, "changes": [["", "", "M"]]}}))
+    db.flush()
+    assert b.before(db, "t", d(2027, 1, 1), d(2027, 1, 5)) == {"from": "2026-12-01", "to": "2026-12-31", "jobs": 1, "kept_pct": 75.0}
+    assert b.before(db, "t", d(2027, 1, 1), d(2027, 1, 5), "Sea Import")["jobs"] == 0

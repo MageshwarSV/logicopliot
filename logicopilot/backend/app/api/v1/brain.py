@@ -1,7 +1,7 @@
 """Production Support > Cargora Brain (25 Dec 2026). Support and Super Admin only; reads, and one setting.
 
   GET  /support/brain/team      everything: what is changed, by field, branch, shipment type, job
-  GET  /support/brain/customer  the page to show a customer: how much was modified, no field names
+  GET  /support/brain/customer  the page to show a customer: how much stayed correct, no field names
   GET  /support/brain/job       one job's changed fields
   PUT  /support/brain/settings  one field as the ERP's own / a person's
   POST /support/brain/refresh   compare the ERP workbooks already downloaded (no ERP visit)"""
@@ -55,7 +55,8 @@ def team(tenant_id: str, date_from: date, date_to: date, stream: str = "", branc
     branches = sorted(b for (b,) in db.query(BrainJobCheck.branch).filter(BrainJobCheck.tenant_id == tenant_id).distinct() if b)
     return {"customer": tenant.name, "branches": branches,
             "refreshing": brain.refreshing(), "volume": brain.volume(db, tenant_id, date_from, date_to, stream, branch, importer),
-            "after": brain.after_erp(db, tenant_id, date_from, date_to, stream, branch, importer)}
+            "after": brain.after_erp(db, tenant_id, date_from, date_to, stream, branch, importer),
+            "before": brain.before(db, tenant_id, date_from, date_to, stream, branch, importer)}
 
 
 @router.get("/customer")
@@ -64,9 +65,10 @@ def customer(tenant_id: str, date_from: date, date_to: date, stream: str = "", i
     tenant = _tenant(db, tenant_id)
     _check(date_from, date_to)
     after = brain.after_erp(db, tenant_id, date_from, date_to, stream, "", importer)
-    jobs = [{k: j[k] for k in ("erp_job_no", "importer", "stream", "values", "changed", "changed_pct")} for j in after["jobs"]]
+    jobs = [{k: j[k] for k in ("erp_job_no", "importer", "stream", "values", "changed", "kept_pct")} for j in after["jobs"]]
     return {"customer": tenant.name, "volume": brain.volume(db, tenant_id, date_from, date_to, stream, "", importer),
-            "after": {**{k: after[k] for k in ("total", "weeks", "streams")}, "jobs": jobs}}
+            "after": {**{k: after[k] for k in ("total", "weeks", "streams")}, "jobs": jobs},
+            "before": brain.before(db, tenant_id, date_from, date_to, stream, "", importer)}
 
 
 @router.get("/job")
