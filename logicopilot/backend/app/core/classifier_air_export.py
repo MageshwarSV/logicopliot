@@ -22,7 +22,8 @@ from pathlib import Path
 
 from app.core.classifier_common import AIServiceUnavailable, headed_packing_list_only
 from app.core.config import get_settings
-from app.core.doc_sets import PAGE_INVOICE_NUMBER_QUESTION
+from app.core import page_counter
+from app.core.doc_sets import GROUPABLE_DOC_TYPES, PAGE_INVOICE_NUMBER_QUESTION
 from app.core.scanned_invoice_numbers import remember as remember_number
 from app.core.page_turn import TURN_QUESTION, image_for_ai, record as record_turn
 from app.core.extraction_engines import DOCUMENT_TEXT, reads_page_images
@@ -785,13 +786,14 @@ def classify_page_image(filename: str, page_no: int, image_path: Path, candidate
         )
     instruction += (
         'Return JSON: {"key": "..." or null, "confidence": 0.00, '
-        '"evidence": "what on the page tells you this", "turn": 0}. Use null for key if none '
-        "of the types fit this page."
+        '"evidence": "what on the page tells you this", "turn": 0, "page_counter": ""}. '
+        "Use null for key if none of the types fit this page."
         # The same answer also says which way up the page is - see app/core/page_turn.py -
         # and what invoice number the page prints, which is what splits a pack of invoices
         # without a second call per page (app/core/doc_sets.py).
         + TURN_QUESTION
         + PAGE_INVOICE_NUMBER_QUESTION
+        + page_counter.COUNTER_QUESTION
     )
     try:
         from openai import APIError
@@ -817,6 +819,10 @@ def classify_page_image(filename: str, page_no: int, image_path: Path, candidate
         # Kept beside the page picture whatever the page turns out to be; the page is
         # turned only when a free pixel check agrees (page_turn.record).
         record_turn(image_path, data.get("turn"), pre_turn, lines)
+        # Kept beside the picture for EVERY page, placed or not: a page nothing could
+        # classify is exactly the page its document's own counter can rescue.
+        counter = str(data.get("page_counter") or "").strip()[:20]
+        page_counter.remember(image_path, counter)
         valid = {c["key"] for c in candidates}
         key = data.get("key")
         ev = str(data.get("evidence") or "").strip()
@@ -845,7 +851,7 @@ def classify_page_image(filename: str, page_no: int, image_path: Path, candidate
         number = str(data.get("invoice_number") or "").strip()[:40]
         remember_number(image_path, number)
         return {"key": key, "confidence": confidence, "evidence": ev[:300],
-                "invoice_number": number}
+                "invoice_number": number, "page_counter": counter}
     except APIError as exc:
         raise AIServiceUnavailable(str(exc)) from exc
     except Exception as exc:  # noqa: BLE001
@@ -979,6 +985,22 @@ def classify_pages_from_images(filename: str, page_images: list[tuple[int, Path]
                 entries.append((key, "keyword signature on this page's own text", "signature"))
                 by_text += 1
         keys_by_page[n] = entries
+
+    # One document's pages in ONE slot, when the pages themselves prove they are one document:
+    # the "Pages 2 of 4" they print, read off the picture by the call above at no extra cost
+    # (app/core/page_counter.py). A packing list that repeats its invoice's header block reads
+    # as an invoice page by page, and one flipped page in the middle then also tears the
+    # document apart, because the runs built below are runs of CONSECUTIVE pages.
+    groupable = {c["key"] for c in candidates
+                 if (c.get("doc_type") or "") in GROUPABLE_DOC_TYPES}
+    if groupable:
+        counters = {n: page_counter.parse(page_counter.recall(path_by_page[n])) for n in order}
+        numbers = {n: ((results.get(n) or {}).get("invoice_number") or "") for n in order}
+        keys_by_page, moved = page_counter.repair(
+            order, keys_by_page, counters, numbers, groupable)
+        for page_no_moved, was, now in moved:
+            logger.info("classify %s page %s: %s -> %s, by the page counter printed on it",
+                        filename, page_no_moved, was or "unplaced", now)
 
     out: list[dict] = []
     for key in dict.fromkeys(k for n in order for k, _, _ in keys_by_page[n]):
