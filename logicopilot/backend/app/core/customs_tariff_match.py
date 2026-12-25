@@ -17,6 +17,8 @@ For each line (document CTH, part code, description):
      The answer is checked against the list; one outside it is never used.          how="ai"
   4. The AI failed or answered outside the list -> the subheading's residual "Other" code
      (ending 90 / 99 / 00), so Auto ERP always has an allowed code.             how="fallback"
+     A line the guess of step 3 cannot place is asked again with the shipment's parties, and then
+     once more with the tariff's own 4-digit headings to choose from: no goods line stays empty.
   5. Nothing to go on (no code, no part, no words) -> "".
 
 One AI call per step for a whole batch of lines (40 at a time), not one per line.
@@ -38,6 +40,7 @@ from app.models.customs_tariff import CthTariffSuggestion, CustomsTariff
 logger = logging.getLogger(__name__)
 
 BATCH = 40
+MAX_ROOM = 8000            # most answer tokens asked for (the call itself adds the model's thinking room)
 MAX_CHOICES = 150          # codes shown for one line; a 4-digit heading rarely has more
 _CONFIDENCE = ("high", "medium", "low")
 
@@ -111,16 +114,26 @@ def _ask(system: str, user: str, tenant_id: str | None, n_lines: int) -> dict[in
     settings = get_settings()
     if not settings.openai_api_key:
         return {}
-    try:
-        resp = create_chat_completion_with_retry(
-            timeout=90, tenant_id=tenant_id, model=settings.openai_model, temperature=0,
-            max_tokens=60 + 40 * n_lines, response_format={"type": "json_object"},
-            messages=[{"role": "system", "content": system}, {"role": "user", "content": user}],
-        )
-        data = json.loads(resp.choices[0].message.content or "{}")
-    except Exception as exc:  # noqa: BLE001 - an AI failure falls back, never breaks the job
-        logger.warning("customs tariff AI call failed: %s", exc)
-        return {}
+    # The model thinks before it writes, out of the same budget: with too little room the answer comes back
+    # empty (JOB-C50833, 25 Dec 2026: 3 lines had no CTH). Only what is used is billed; cut off = asked once
+    # more with four times the room.
+    data: dict = {}
+    for room in (700 + 120 * n_lines, 4 * (700 + 120 * n_lines)):
+        try:
+            resp = create_chat_completion_with_retry(
+                timeout=90, tenant_id=tenant_id, model=settings.openai_model, temperature=0,
+                max_tokens=min(room, MAX_ROOM), response_format={"type": "json_object"},
+                messages=[{"role": "system", "content": system}, {"role": "user", "content": user}],
+            )
+            choice = resp.choices[0]
+            if getattr(choice, "finish_reason", "") == "length":
+                logger.warning("customs tariff AI answer was cut off (%s lines, room %s)", n_lines, room)
+                continue
+            data = json.loads(choice.message.content or "{}")
+            break
+        except Exception as exc:  # noqa: BLE001 - an AI failure falls back, never breaks the job
+            logger.warning("customs tariff AI call failed: %s", exc)
+            return {}
     out: dict[int, dict] = {}
     for item in data.get("lines") or []:
         try:
@@ -164,6 +177,11 @@ _PICK_SYSTEM = (
 _RETRY_NOTE = ("A first try gave no usable code for these lines. Each one is a real imported "
                "product: give your best 8-digit Indian tariff item for EVERY line, from its words, "
                "its part code and the shipment it came in.")
+
+
+_HEADING_NOTE = ("Two tries gave no usable code for these lines. Every line MUST get a code: when the product is "
+                 "unclear, take the heading its words, its part code and the shipment make most likely. The "
+                 "first 4 digits must be one of these headings: ")
 
 
 def _guess(lines: list[Line], tenant_id: str | None, note: str = "") -> dict[int, str]:
@@ -267,14 +285,21 @@ def suggest_many(db: Session, lines: list[Line], tenant_id: str | None,
         if missed:
             # One more try, for the missed lines only, with the shipment's parties as context.
             note = _RETRY_NOTE + (f" Shipment: {context.strip()}." if (context or "").strip() else "")
-            again = _guess(missed, tenant_id, note=note)
-            for i, ln in enumerate(missed, start=1):
-                g = again.get(i, "")
-                _prefix, found = candidates_for(codes, g)
-                if found:
-                    shortlist[ln.key], hints[ln.key] = found, g
-                else:
-                    out[ln.key].note = "The AI could not place this line in the tariff (two tries)."
+            headings = _HEADING_NOTE + " ".join(sorted({c[:4] for c in codes})) + "."
+            for again_note in (note, headings + note[len(_RETRY_NOTE):]):
+                again, left = _guess(missed, tenant_id, note=again_note), []
+                for i, ln in enumerate(missed, start=1):
+                    g = again.get(i, "")
+                    _prefix, found = candidates_for(codes, g)
+                    if found:
+                        shortlist[ln.key], hints[ln.key] = found, g
+                    else:
+                        left.append(ln)
+                missed = left
+                if not missed:
+                    break
+            for ln in missed:
+                out[ln.key].note = "The AI could not place this line in the tariff (three tries)."
 
     # Step b: pick one code from each line's list.
     picking = [ln for ln in todo if ln.key in shortlist]

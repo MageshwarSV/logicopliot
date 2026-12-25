@@ -128,7 +128,42 @@ def test_a_line_the_first_guess_cannot_place_gets_one_more_try_with_the_shipment
     assert len(calls) == 3 and m._RETRY_NOTE in calls[1]
 
 
-def test_two_failed_tries_leave_the_line_empty_with_a_note(tariff, monkeypatch):
+def test_three_failed_tries_leave_the_line_empty_with_a_note(tariff, monkeypatch):
     monkeypatch.setattr(m, "_ask", lambda *a: {})
     out = m.suggest_many(tariff, [m.Line("a", "", "3TJ00427AAAA", "MPP_FS-M2_5-L4-PH_")], None)
-    assert out["a"].cth == "" and "two tries" in out["a"].note
+    assert out["a"].cth == "" and "three tries" in out["a"].note
+
+
+def test_the_third_try_chooses_from_the_tariffs_own_headings(tariff, monkeypatch):
+    calls = []
+
+    def ai(system, user, tenant_id, n_lines):
+        calls.append(user)
+        if system == m._GUESS_SYSTEM:
+            return {1: {"n": 1, "cth": "85170000" if "3923 3926" in user or "3923 8473 8517" in user else "99990000"}}
+        return {1: {"n": 1, "cth": "85177990", "confidence": "low"}}
+
+    monkeypatch.setattr(m, "_ask", ai)
+    out = m.suggest_many(tariff, [m.Line("a", "", "202981", "2J33 ,D20500MM")], None, context="Supplier: X-MAG")
+    assert (out["a"].cth, out["a"].how) == ("85177990", "ai")
+    assert len(calls) == 4 and "Shipment: Supplier: X-MAG" in calls[2]
+
+
+def test_a_cut_off_answer_is_asked_again_with_more_room(monkeypatch):
+    """JOB-C50833, 25 Dec 2026: the model used all its room thinking and answered nothing."""
+    from types import SimpleNamespace as NS
+
+    from app.core import config, llm
+
+    rooms = []
+
+    def call(**k):
+        rooms.append(k["max_tokens"])
+        cut = len(rooms) == 1
+        text = "" if cut else '{"lines": [{"n": 1, "cth": "85051110"}]}'
+        return NS(choices=[NS(finish_reason="length" if cut else "stop", message=NS(content=text))])
+
+    monkeypatch.setattr(config, "get_settings", lambda: NS(openai_api_key="x", openai_model="gpt-6-luna"))
+    monkeypatch.setattr(llm, "create_chat_completion_with_retry", call)
+    assert m._ask("s", "u", None, 3) == {1: {"n": 1, "cth": "85051110"}}
+    assert rooms[0] >= 1000 and rooms[1] == 4 * rooms[0]

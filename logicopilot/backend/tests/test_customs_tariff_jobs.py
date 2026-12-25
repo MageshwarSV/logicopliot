@@ -169,7 +169,7 @@ def test_auto_apply_fills_the_answer_box_and_notes(db_session, fake_ai):
     assert all(_fv(db_session, job, "CTH", r).corrected_value is None for r in (1, 2, 3))
     assert _fv(db_session, job, "CTH", 2).value_source == "tariff_ai"
     text = " | ".join(notes)
-    assert "AI's nearest tariff code on lines 2, 3" in text and "check in the ERP" in text
+    assert "AI's nearest tariff code on lines 2, 3" in text and "please double check" in text
     assert "Dump CTH not in the Indian Customs Tariff, not used, on line 2" in text
 
 
@@ -200,3 +200,18 @@ def test_erp_columns_never_carry_na_or_codes_outside_the_tariff(db_session, fake
     _v, r, notes = complete_for_erp(db_session, job, cfg, {}, rows)
     assert r["CTH"] == ["85177990", "", ""]
     assert any("removed - not in the Indian Customs Tariff" in n for n in notes)
+
+
+def test_a_retry_asks_the_ai_again_only_for_lines_without_a_code(db_session, monkeypatch):
+    t, g, job, dump, cth = _setup(db_session)
+    monkeypatch.setattr(m, "_ask", lambda *a: {})        # AI down: line 3 has nothing to place it by
+    tj.apply_to_job(db_session, job, g)
+    db_session.commit()
+    before = {r: (_fv(db_session, job, "CTH", r).value, _fv(db_session, job, "CTH", r).value_source) for r in (1, 2)}
+    assert _fv(db_session, job, "CTH", 3).value == ""
+    monkeypatch.setattr(m, "_ask", FakeAI())             # back again
+    tj.fill_empty(db_session, job)
+    db_session.commit()
+    third = _fv(db_session, job, "CTH", 3)
+    assert (third.value, third.value_source) == ("39232100", "tariff_ai")
+    assert {r: (_fv(db_session, job, "CTH", r).value, _fv(db_session, job, "CTH", r).value_source) for r in (1, 2)} == before
