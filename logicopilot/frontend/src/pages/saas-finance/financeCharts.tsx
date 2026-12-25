@@ -10,7 +10,7 @@ export const SERIES = ["var(--fv-s1)", "var(--fv-s2)", "var(--fv-s3)", "var(--fv
 export function FinanceVizStyles() {
   return (
     <style>{`
-      .fin-viz { --fv-s1:#257de0; --fv-s2:#f47230; --fv-s3:#00b894; --fv-s4:#f2a600; --fv-cmp:#9aa3af; --fv-grid:#e5e7eb; --fv-surface:#ffffff; }
+      .fin-viz { --fv-s1:#257de0; --fv-s2:#f47230; --fv-s3:#00b894; --fv-s4:#f2a600; --fv-cmp:#9aa3af; --fv-trend:#0f172a; --fv-grid:#e5e7eb; --fv-surface:#ffffff; }
     `}</style>
   );
 }
@@ -39,12 +39,25 @@ export function Legend({ items }: { items: { label: string; color: string; dashe
   );
 }
 
+/** A straight trend line (least squares) through the values, and how much it moves each step.
+ *  null = no value there, left out of the fit. The line runs from the first to the last value and
+ *  never goes under zero. Under three values there is no trend to show. */
+export function linearTrend(values: (number | null)[]): { line: (number | null)[]; slope: number } | null {
+  const pts = values.flatMap((v, i) => (v == null ? [] : [{ i, v }]));
+  if (pts.length < 3) return null;
+  const mx = pts.reduce((s, p) => s + p.i, 0) / pts.length;
+  const my = pts.reduce((s, p) => s + p.v, 0) / pts.length;
+  const slope = pts.reduce((s, p) => s + (p.i - mx) * (p.v - my), 0) / pts.reduce((s, p) => s + (p.i - mx) ** 2, 0);
+  const first = pts[0].i, last = pts[pts.length - 1].i;
+  return { line: values.map((_, i) => (i < first || i > last ? null : Math.max(0, my + slope * (i - mx)))), slope };
+}
+
 /** Stacked (or single) bars per category with an optional comparison line in the SAME unit
- *  (e.g. last year's revenue) - one axis only. */
+ *  (e.g. last year's revenue) and an optional trend line (see linearTrend) - one axis only. */
 export function StackedBars({
-  labels, series, compare, compareLabel = "Last year", height = 260, format, tooltipTitle, emptyText = "No data yet.",
+  labels, series, compare, compareLabel = "Last year", trend, height = 260, format, tooltipTitle, emptyText = "No data yet.",
 }: {
-  labels: string[]; series: BarSeries[]; compare?: (number | null)[]; compareLabel?: string; height?: number;
+  labels: string[]; series: BarSeries[]; compare?: (number | null)[]; compareLabel?: string; trend?: (number | null)[]; height?: number;
   format: (v: number) => string; tooltipTitle?: (i: number) => string; emptyText?: string;
 }) {
   const wrap = useRef<HTMLDivElement | null>(null);
@@ -55,7 +68,7 @@ export function StackedBars({
   const plotH = height - pad.top - pad.bottom;
   const totals = labels.map((_, i) => series.reduce((s, ser) => s + (ser.values[i] ?? 0), 0));
   const hasAny = totals.some((t) => t > 0) || (compare ?? []).some((c) => (c ?? 0) > 0);
-  const max = niceMax(Math.max(0, ...totals, ...(compare ?? []).map((c) => c ?? 0)));
+  const max = niceMax(Math.max(0, ...totals, ...(compare ?? []).map((c) => c ?? 0), ...(trend ?? []).map((t) => t ?? 0)));
   const step = plotW / Math.max(1, labels.length);
   const barW = Math.max(4, Math.min(42, step * 0.62));
   const y = (v: number) => pad.top + plotH - (v / max) * plotH;
@@ -67,6 +80,8 @@ export function StackedBars({
   const cmpPath = compare
     ? compare.map((c, i) => (c == null ? null : `${pad.left + step * i + step / 2},${y(c)}`)).filter(Boolean).join(" L ")
     : "";
+
+  const trendPath = (trend ?? []).map((t, i) => (t == null ? null : `${pad.left + step * i + step / 2},${y(t)}`)).filter(Boolean).join(" L ");
 
   return (
     <div ref={wrap} className="relative">
@@ -115,6 +130,7 @@ export function StackedBars({
           <circle key={`c${i}`} cx={pad.left + step * i + step / 2} cy={y(c)} r={hover === i ? 4.5 : 3}
             fill="var(--fv-cmp)" stroke="var(--fv-surface)" strokeWidth={2} pointerEvents="none" />
         ))}
+        {trendPath && <path d={`M ${trendPath}`} fill="none" stroke="var(--fv-trend)" strokeWidth={2} strokeDasharray="6 4" strokeLinecap="round" pointerEvents="none" />}
         {hover !== null && (
           <line x1={pad.left + step * hover + step / 2} x2={pad.left + step * hover + step / 2} y1={pad.top} y2={pad.top + plotH}
             stroke="var(--fv-cmp)" strokeWidth={1} opacity={0.4} pointerEvents="none" />
@@ -137,6 +153,9 @@ export function StackedBars({
           )}
           {compare && compare[hover] != null && (
             <p className="flex justify-between gap-3 text-slate-500"><span>{compareLabel}</span><span className="tabular-nums">{format(compare[hover] as number)}</span></p>
+          )}
+          {trend && trend[hover] != null && (
+            <p className="flex justify-between gap-3 text-slate-500"><span>Trend</span><span className="tabular-nums">{format(trend[hover] as number)}</span></p>
           )}
         </div>
       )}
