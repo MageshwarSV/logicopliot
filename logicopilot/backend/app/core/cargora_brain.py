@@ -15,6 +15,7 @@ import statistics
 import threading
 from collections import defaultdict
 from datetime import date, datetime, time, timedelta
+from functools import lru_cache
 from pathlib import Path
 from zoneinfo import ZoneInfo
 
@@ -63,20 +64,34 @@ def differs(sent: str, final: str) -> bool:
 
 
 def pair_lines(sent: list[dict], final: list[dict]) -> tuple[list[tuple[dict, dict]], int, int]:
-    """Each final line with the uploaded line most like it. (pairs, lines added, lines removed)."""
+    """Each final line with the uploaded line most like it, the surest pairs first: a line split in two in the ERP never
+    takes another line's place. (pairs in the final's order, lines added, lines removed)."""
     from app.core.erp_learning import _same_text
 
-    def alike(x: dict, y: dict) -> int:
-        return sum(1 for k, v in y.items() if not k.startswith("#") and _text(v) and _same_text(_text(x.get(k)), _text(v)))
+    same = lru_cache(maxsize=None)(_same_text)
+    words = lru_cache(maxsize=None)(lambda t: frozenset(re.findall(r"[a-z0-9]+", t.lower())))
 
-    left, pairs, added = list(sent), [], 0
-    for y in final:
-        if not left:
-            added += 1
-            continue
-        i = max(range(len(left)), key=lambda n: alike(left[n], y))
-        pairs.append((left.pop(i), y))
-    return pairs, added, len(left)
+    def alike(x: dict, y: dict) -> float:
+        n = 0.0
+        for k, v in y.items():
+            a, b = _text(x.get(k)), _text(v)
+            if k.startswith("#") or not a or not b:
+                continue
+            if same(a, b):
+                n += 1
+            elif len(a) > 15 and len(b) > 15:              # a description written a little differently
+                n += len(words(a) & words(b)) / max(len(words(a) | words(b)), 1)
+        return n
+
+    near = 10 ** 6 if len(sent) * len(final) <= 40_000 else 25      # very long lists: only lines close by
+    scores = sorted((-alike(x, y), abs(i - j), j, i) for j, y in enumerate(final) for i, x in enumerate(sent) if abs(i - j) <= near)
+    of: dict[int, int] = {}
+    used: set[int] = set()
+    for _, _, j, i in scores:
+        if j not in of and i not in used:
+            of[j] = i
+            used.add(i)
+    return [(sent[of[j]], y) for j, y in enumerate(final) if j in of], len(final) - len(of), len(sent) - len(used)
 
 
 def compare(sent: dict, final: dict, fmap: list[dict]) -> dict:
@@ -297,6 +312,17 @@ def volume(db: Session, tenant_id: str, date_from: date, date_to: date, stream: 
             "streams": [{"stream": s, **total(rows)} for s, rows in sorted(streams.items(), key=lambda x: -len(x[1]))]}
 
 
+def _job_item(r, chosen: dict) -> dict:
+    """One compared job in short: how many values, how many differ. Excluded columns are not counted."""
+    n = c = topics = 0
+    for name, f in (r.fields or {}).items():
+        if not is_excluded(name, f.get("field", ""), chosen):
+            n, c, topics = n + f.get("n", 0), c + f.get("c", 0), topics + bool(f.get("c"))
+    return {"job_id": r.job_id, "erp_job_no": r.erp_job_no, "importer": r.importer, "stream": r.stream, "branch": r.branch,
+            "values": n, "changed": c, "changed_pct": _pct(c, n), "topics": topics, "lines_added": r.lines_added,
+            "lines_removed": r.lines_removed, "week": _week(r.submitted_at) if r.submitted_at else ""}
+
+
 def after_erp(db: Session, tenant_id: str, date_from: date, date_to: date, stream: str = "", branch: str = "",
               importer: str = "") -> dict:
     """The compared jobs of the period. Excluded columns are listed but never counted."""
@@ -315,20 +341,14 @@ def after_erp(db: Session, tenant_id: str, date_from: date, date_to: date, strea
     fields: dict[str, dict] = {}
     jobs, by_branch, by_stream = [], defaultdict(list), defaultdict(list)
     for r in rows:
-        n = c = topics = 0
         for name, f in (r.fields or {}).items():
-            out = is_excluded(name, f.get("field", ""), chosen)
             if f.get("c"):
                 first = (f.get("changes") or [["", "", ""]])[0]
-                x = fields.setdefault(name, {**_name(name), "jobs": 0, "values": 0, "excluded": out,
-                                             "from": first[1], "to": first[2]})
+                x = fields.setdefault(name, {**_name(name), "jobs": 0, "values": 0, "from": first[1], "to": first[2],
+                                             "excluded": is_excluded(name, f.get("field", ""), chosen)})
                 x["jobs"] += 1
                 x["values"] += f["c"]
-            if not out:
-                n, c, topics = n + f.get("n", 0), c + f.get("c", 0), topics + bool(f.get("c"))
-        item = {"job_id": r.job_id, "erp_job_no": r.erp_job_no, "importer": r.importer, "stream": r.stream,
-                "branch": r.branch, "values": n, "changed": c, "changed_pct": _pct(c, n), "topics": topics, "lines_added": r.lines_added,
-                "lines_removed": r.lines_removed, "week": _week(r.submitted_at) if r.submitted_at else ""}
+        item = _job_item(r, chosen)
         jobs.append(item)
         by_branch[(r.branch, r.stream)].append(item)
         by_stream[r.stream].append(item)
@@ -353,8 +373,8 @@ def after_erp(db: Session, tenant_id: str, date_from: date, date_to: date, strea
             "jobs": sorted(jobs, key=lambda x: (-(x["changed_pct"] or 0), x["erp_job_no"]))[:1000]}
 
 
-def job_changes(db: Session, tenant_id: str, job_id: str) -> list[dict] | None:
-    """One job, column by column: {sheet, column, lines, before, after, excluded}. Lines with the same change are one
+def job_changes(db: Session, tenant_id: str, job_id: str) -> dict | None:
+    """{job: the job in short, changes: column by column}: {sheet, column, lines, before, after, excluded}. Lines with the same change are one
     row. Excluded columns come last."""
     from app.models.cargora_brain import BrainJobCheck as C
 
@@ -370,4 +390,4 @@ def job_changes(db: Session, tenant_id: str, job_id: str) -> list[dict] | None:
             same.setdefault((before, after), []).append(line)
         out += [{**_name(key), "lines": [x for x in lines if x], "before": before, "after": after,
                  "excluded": is_excluded(key, f.get("field", ""), chosen)} for (before, after), lines in same.items()]
-    return sorted(out, key=lambda x: (x["excluded"], x["sheet"]))
+    return {"job": _job_item(row, chosen), "changes": sorted(out, key=lambda x: (x["excluded"], x["sheet"]))}

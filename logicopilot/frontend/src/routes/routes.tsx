@@ -93,6 +93,7 @@ import { SupportItemsPage } from "../pages/support/items/SupportItemsPage";
 import { SupportItemNewPage } from "../pages/support/items/SupportItemNewPage";
 import { SupportItemDetailPage } from "../pages/support/items/SupportItemDetailPage";
 import { BrainCustomerPage } from "../pages/support/BrainCustomerPage";
+import { BrainJobPage } from "../pages/support/BrainJobPage";
 import { BrainTeamPage } from "../pages/support/BrainTeamPage";
 import { WhatsAppInboxPage } from "../pages/support/WhatsAppInboxPage";
 import { SupportTicketsDashboardPage } from "../pages/support/items/SupportTicketsDashboardPage";
@@ -965,6 +966,7 @@ export function AppRoutes() {
       <Route path="/support/items/:itemId" element={<ProtectedRoute allowedRoles={["support", "developer"]}><SupportItemDetailPage /></ProtectedRoute>} />
       <Route path="/support/coverage" element={<ProtectedRoute allowedRoles={["support"]}><SupportRedirect to="/support/reports" tab="growth" /></ProtectedRoute>} />
       <Route path="/support/brain" element={<ProtectedRoute allowedRoles={["support"]}><BrainTeamPage /></ProtectedRoute>} />
+      <Route path="/support/brain/job/:tenantId/:jobId" element={<ProtectedRoute allowedRoles={["support"]}><BrainJobPage /></ProtectedRoute>} />
       <Route path="/support/brain/customer" element={<ProtectedRoute allowedRoles={["support"]}><BrainCustomerPage /></ProtectedRoute>} />
       <Route path="/support/reports" element={<ProtectedRoute allowedRoles={["support"]}><SupportReportsHub /></ProtectedRoute>} />
       <Route path="/tenant-admin/coverage" element={<ProtectedRoute allowedRoles={["tenant_admin", "manager"]}><TenantCoveragePage /></ProtectedRoute>} />

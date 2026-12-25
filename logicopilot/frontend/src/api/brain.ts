@@ -40,7 +40,7 @@ export async function getTeam(params: BrainQuery): Promise<BrainTeam> {
 export async function getCustomer(params: BrainQuery): Promise<BrainCustomer> {
   return (await apiClient.get<BrainCustomer>("/support/brain/customer", { params })).data;
 }
-export async function getJob(tenant_id: string, job_id: string): Promise<BrainJobChange[]> {
+export async function getJob(tenant_id: string, job_id: string): Promise<{ job: BrainAfterJob; changes: BrainJobChange[] }> {
   return (await apiClient.get("/support/brain/job", { params: { tenant_id, job_id } })).data;
 }
 export async function saveSetting(body: { tenant_id: string; field?: string; erp_own?: boolean; show_erp?: boolean }): Promise<void> {

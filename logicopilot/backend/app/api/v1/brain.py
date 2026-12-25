@@ -74,8 +74,8 @@ def customer(tenant_id: str, date_from: date, date_to: date, stream: str = "", i
 
 
 @router.get("/job")
-def job(tenant_id: str, job_id: str, db: Session = Depends(get_db), _: User = Depends(_desk)) -> list[dict]:
-    """The team page: one job's changed fields, Cargora's value and the ERP's."""
+def job(tenant_id: str, job_id: str, db: Session = Depends(get_db), _: User = Depends(_desk)) -> dict:
+    """The job page: one job's changed fields, Cargora's value and the ERP's."""
     out = brain.job_changes(db, tenant_id, job_id)
     if out is None:
         raise HTTPException(status_code=404, detail="This job is not compared yet")
