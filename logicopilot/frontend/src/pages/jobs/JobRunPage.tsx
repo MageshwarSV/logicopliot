@@ -770,6 +770,28 @@ function tabFromStage(job: JobDetail, isGk2: boolean): TabKey {
 
 /** "90s" -> "1m 30s", so the OCR progress bar's ETA reads like a duration a person would say,
  *  not a raw second count. */
+/** Product lines whose CTH came from the AI, for the people who check the entry (4S, 25 Dec 2026).
+ *  Goes away line by line once somebody changes the code. */
+function AiCthNote({ job }: { job: JobDetail }) {
+  const lines = new Map<string, string>();
+  const invoices = new Set((job.field_values ?? []).filter((f) => f.row_index != null).map((f) => f.set_index ?? 1));
+  for (const f of job.field_values ?? []) {
+    if (f.row_index == null || (f.value_source !== "tariff_ai" && f.value_source !== "tariff_fallback")) continue;
+    if ((f.corrected_value ?? "").trim() || !(f.extracted_value ?? "").trim()) continue;
+    const where = invoices.size > 1 ? `invoice ${f.set_index ?? 1} product ${f.row_index}` : `product ${f.row_index}`;
+    lines.set(where, (f.extracted_value ?? "").trim());
+  }
+  if (lines.size === 0) return null;
+  const shown = [...lines].slice(0, 8).map(([where, cth]) => `${where} (${cth})`).join(", ");
+  return (
+    <div className="mb-4 rounded-lg border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-900 dark:border-amber-500/30 dark:bg-amber-500/10 dark:text-amber-200">
+      <span className="font-medium">CTH filled by AI. Please double check.</span>{" "}
+      It was not found in the CTH dump for {shown}
+      {lines.size > 8 ? ` and ${lines.size - 8} more` : ""}.
+    </div>
+  );
+}
+
 function formatEtaSeconds(seconds: number): string {
   if (seconds < 60) return `${seconds}s`;
   const minutes = Math.floor(seconds / 60);
@@ -2994,6 +3016,7 @@ export function JobRunPage() {
       {/* The Auto ERP Submission checklist (AutoErpChecklist.tsx) is not shown on the job screen
           - removed on the user's request 2026-12-02. The note is still kept on the job
           (jobs.auto_erp_note) and the job's history; put the component back here to show it. */}
+      <AiCthNote job={job} />
       {/* What came with the mail/upload but could not be read - a password-protected zip, a
           damaged one, a file type that is not read - so nothing is missed without a trace. */}
       {job.attachment_notes?.large_zip && job.status === "draft" && (
@@ -6423,7 +6446,7 @@ function ExtractedField({
         && (fv.value_source === "tariff_ai" || fv.value_source === "tariff_doc" || fv.value_source === "tariff_fallback") && (
         <p className="mt-1 text-[11px] font-medium text-amber-700 dark:text-amber-400">
           {fv.value_source === "tariff_ai"
-            ? "AI suggestion from the Indian Customs Tariff — not from the dump."
+            ? "CTH not found in the dump. AI filled it from the Indian Customs Tariff. Please double check."
             : fv.value_source === "tariff_doc"
               ? "Document CTH, found in the Indian Customs Tariff — not from the dump."
               : "Fallback: the subheading's \"Other\" code from the Indian Customs Tariff — not from the dump. Check it."}
@@ -7062,7 +7085,7 @@ function DualSourcePicker({
         {tariffOn && !(primary.corrected_value ?? "").trim() && primary.value_source && (
           <p className="-mt-0.5 pl-[1.65rem] text-[11px] font-medium text-amber-700 dark:text-amber-400">
             {primary.value_source === "tariff_ai"
-              ? "AI suggestion from the Indian Customs Tariff — not from the dump. Tick to confirm."
+              ? "CTH not found in the dump. AI filled it from the Indian Customs Tariff. Please double check, then tick."
               : primary.value_source === "tariff_doc"
                 ? "Document CTH, found in the Indian Customs Tariff — not from the dump. Tick to confirm."
                 : "Fallback: the subheading's \"Other\" code from the tariff — check it, then tick."}

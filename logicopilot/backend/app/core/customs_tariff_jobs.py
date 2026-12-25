@@ -63,7 +63,15 @@ def apply_to_job(db: Session, job, group) -> dict:
         return {}
 
 
-def _apply(db: Session, job, group) -> dict:
+def fill_empty(db: Session, job) -> dict:
+    """Before a failed Auto ERP job is sent again: the lines still without a CTH are asked of the AI once more
+    (it was down, or gave nothing, the first time). Lines that have a code are not touched. Does not commit."""
+    from app.models.template_group import TemplateGroup
+
+    return _apply(db, job, db.get(TemplateGroup, job.group_id), only_empty=True)
+
+
+def _apply(db: Session, job, group, only_empty: bool = False) -> dict:
     from app.core.customs_tariff_match import Line, suggest_many
     from app.models.job import JobFieldValue
 
@@ -92,6 +100,10 @@ def _apply(db: Session, job, group) -> dict:
         if fv.custom_field_id in doc_ids and val and not doc_cth.get(k):
             doc_cth[k] = val
 
+    has_code = set()
+    if only_empty:
+        has_code = {(fv.set_index or 1, fv.row_index) for fv in rows
+                    if fv.custom_field_id in field_ids and clean_cth(fv.value or "") in codes}
     need: dict[tuple, Line] = {}
     targets: list = []
     stats = {"kept": 0, "rejected": 0, "suggested": 0}
@@ -101,6 +113,8 @@ def _apply(db: Session, job, group) -> dict:
         if fv.custom_field_id not in field_ids:
             continue
         k = (fv.set_index or 1, fv.row_index)
+        if k in has_code:
+            continue
         val = (fv.extracted_value or "").strip()
         fv.value_source, fv.source_note = None, None
         if val:
@@ -296,7 +310,7 @@ def auto_apply(db: Session, job) -> list[str]:
     if seen["tariff_fallback"]:
         picked.append(f"the subheading's 'Other' code on {_where(seen['tariff_fallback'])}")
     if picked:
-        notes.append("CTH from the Indian Customs Tariff: " + "; ".join(picked) + " - check in the ERP")
+        notes.append("CTH from the Indian Customs Tariff: " + "; ".join(picked) + " - please double check")
     if seen["rejected"]:
         notes.append(f"Dump CTH not in the Indian Customs Tariff, not used, on {_where(seen['rejected'])}")
     if seen["none"]:
