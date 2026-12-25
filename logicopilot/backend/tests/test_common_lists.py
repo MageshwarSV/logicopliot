@@ -83,6 +83,13 @@ def test_built_in_and_template_units_join(db_session):
     assert (c["same"], c["only_template"], c["name_differs"]) == (2, 0, 1)      # Pound Sterling / British Pound
 
 
+def test_a_dropdown_code_only_one_customer_has_goes_in(db_session):
+    _template(db_session, "A Sea", "Sea Import", options={"BETypeCode": ["H:H - Home", "I:I - In-Bond"]})
+    _template(db_session, "B Sea", "Sea Import", options={"BETypeCode": ["H:H - Home"]})
+    inc = cl.from_templates(db_session, cl.spec_of("be_type"))
+    assert set(inc.rows) == {("h",), ("i",)} and not inc.skipped
+
+
 def test_loading_ports_come_from_the_excel_setup(db_session):
     options = [{"label": "Chennai", "code": "INMAA1", "aliases": ["Madras"]}]
     excel = {"sheets": [{"sheet": "GENERAL", "scope": "job", "header_row": 1, "columns": [
