@@ -1,7 +1,8 @@
 /** SaaS Finance dashboard (2026-12-11): Cargora AI's page-processing revenue only - page usage,
  *  net of GST; the platform fee and other services are left out. One month at a time: the total
  *  as the heading with the month's jobs, pages and average pages a job, a bar a day - tabs switch the
- *  bars between revenue, jobs and pages a day - and each day's jobs, pages and amount. The investor view moved to Business Performance
+ *  bars between revenue, jobs and pages a day, each with its trend line (today is left out of it: the
+ *  day is not over) - and each day's jobs, pages and amount. The investor view moved to Business Performance
  *  (BusinessPerformancePage.tsx).
  *  Data: GET /finance/analytics/daily (app/core/finance_analytics.py `daily`) - each customer's
  *  page-usage charge for the month spread over the days by that customer's billable pages; a job
@@ -17,7 +18,7 @@ import { DataTable } from "../../components/ui/DataTable";
 import { BriefcaseIcon, CalendarIcon, DocumentIcon, LayersIcon } from "../../components/ui/icons";
 import * as financeApi from "../../api/saasFinance";
 import type { FinDaily } from "../../api/saasFinance";
-import { ChartCard, FinanceVizStyles, SERIES, StackedBars } from "./financeCharts";
+import { ChartCard, FinanceVizStyles, Legend, linearTrend, SERIES, StackedBars } from "./financeCharts";
 import { currentMonthStr, formatInr, monthLabel, shiftMonth } from "./financeFormat";
 
 const DAY = new Intl.DateTimeFormat("en-GB", { weekday: "short", day: "2-digit", month: "short", year: "numeric" });
@@ -65,6 +66,7 @@ export function SaasFinanceDashboardPage() {
   const best = Math.max(0, ...days.map((d) => d.revenue));
   const earliest = shown?.earliest_month ?? month;
   const current = shown?.current_month ?? currentMonthStr();
+  const trend = shown ? linearTrend(shown.days.map((d) => (d.date === TODAY ? null : VIEWS[view].value(d)))) : null;
   const soFar = shown?.partial ? " so far" : "";
 
   return (
@@ -100,9 +102,18 @@ export function SaasFinanceDashboardPage() {
               { key: "jobs", label: VIEWS.jobs.tab, icon: <BriefcaseIcon className="h-4 w-4" /> },
               { key: "pages", label: VIEWS.pages.tab, icon: <LayersIcon className="h-4 w-4" /> },
             ]} />
+          {trend && total.pages > 0 && (
+            <div className="mb-2 flex justify-end">
+              <Legend items={[
+                { label: VIEWS[view].label, color: VIEWS[view].color },
+                { label: trendLabel(trend.slope, VIEWS[view].format), color: "var(--fv-trend)", dashed: true },
+              ]} />
+            </div>
+          )}
           {shown ? (
             <StackedBars key={view} labels={shown.days.map((d) => String(d.day))}
               series={[{ key: view, label: VIEWS[view].label, color: VIEWS[view].color, values: shown.days.map((d) => VIEWS[view].value(d)) }]}
+              trend={trend?.line}
               format={VIEWS[view].format}
               tooltipTitle={(i) => {
                 const d = shown.days[i];
@@ -145,6 +156,12 @@ export function SaasFinanceDashboardPage() {
       </div>
     </AppShell>
   );
+}
+
+/** "Trend: up ₹150 a day" - the line's own slope, in the open tab's unit. */
+function trendLabel(slope: number, format: (v: number) => string): string {
+  const step = format(Math.abs(slope));
+  return step === format(0) ? "Trend: steady" : `Trend: ${slope > 0 ? "up" : "down"} ${step} a day`;
 }
 
 const isWeekend = (iso: string) => { const w = new Date(`${iso}T12:00:00`).getDay(); return w === 0 || w === 6; };
