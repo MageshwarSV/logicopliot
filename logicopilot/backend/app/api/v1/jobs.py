@@ -12398,6 +12398,10 @@ def run_extraction(
             ([row_aligned_marks] if row_aligned_marks else [])
             + [[m] for m in all_multi_marks if m.standalone_multi_value]
         )
+        # Set by the KPC rule below when it puts this document's rows on a per-piece footing,
+        # and read by the totals block after this loop: the document's own printed total is in
+        # the same unit its rows were, so it has to follow them. See reconcile_total.
+        _kpc_doc = False
         for multi_marks in mark_groups:
             row_specs = [_spec(m, inline_format=False) for m in multi_marks]
             row_labels = [f["label"] for f in row_specs]
@@ -12881,7 +12885,9 @@ def run_extraction(
             # nothing downstream can tell them apart - only the printed unit can, and it is
             # on the page we just read. AFTER reconcile, which is what settles whether
             # '10.000' is ten or ten thousand in the first place.
-            for _note in kilo_piece_rows(rows, ocr_text):
+            _kpc_notes = kilo_piece_rows(rows, ocr_text)
+            _kpc_doc = _kpc_doc or bool(_kpc_notes)
+            for _note in _kpc_notes:
                 logger.warning("job %s, %s: KPC - %s", job.reference, tdoc.name, _note)
             for i, row in enumerate(rows, start=1):
                 for mark in multi_marks:
@@ -12945,7 +12951,8 @@ def run_extraction(
                            if any(k in _lab for k in ("product", "invoice", "total")) else None)
             else:
                 continue
-            _std = reconcile_total(f.extracted_value, _target)
+            _std = reconcile_total(f.extracted_value, _target,
+                                   kilo_pieces=_kpc_doc and "quantity" in _lab)
             if _std is not None and _std != f.extracted_value.strip():
                 logger.warning("job %s, %s: %s %r -> %s (standard form%s)", job.reference,
                                tdoc.name, f.label_name, f.extracted_value, _std,
