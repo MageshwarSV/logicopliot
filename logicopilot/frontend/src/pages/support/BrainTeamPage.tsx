@@ -1,70 +1,21 @@
 /** Production Support - Cargora Brain for our own team: what is different in the ERP from what Cargora entered. */
-import { Fragment, useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import { Link } from "react-router-dom";
 import { Brain, CheckCheck, FileCheck2, PencilLine, RefreshCw } from "lucide-react";
 import * as brainApi from "../../api/brain";
-import type { BrainAfterJob, BrainJobChange, BrainTeam } from "../../api/brain";
+import type { BrainTeam } from "../../api/brain";
 import { Alert, InfoNote } from "../../components/ui/Alert";
 import { Button } from "../../components/ui/Button";
 import { FilterField, FilterSelect } from "../../components/ui/FilterBar";
 import { Toggle } from "../../components/ui/Toggle";
-import { BrainFilters, WeekBars, count, pct, useBrainFilters } from "./brainUi";
+import { BrainFilters, ExcludeButton, WeekBars, count, pct, useBrainFilters } from "./brainUi";
 import { EmptyRow, Pager, SectionCard, StatTile, SupportFrame, T, usePaged } from "./supportUi";
 
 const ROW = "border-b border-slate-100";
 
-const EMPTY = <span className="text-slate-500">empty</span>;
-
-type Exclude = (key: string, on: boolean) => void;
-
-/** Out of the percentage, or back in. */
-function ExcludeButton({ on, name, onClick }: { on: boolean; name: string; onClick: () => void }) {
-  return <Button variant="secondary" size="sm" onClick={onClick} aria-label={`${on ? "Include" : "Exclude"} ${name}`}>{on ? "Include" : "Exclude"}</Button>;
-}
-
-/** Where in the Excel, and the value before and after. */
-function ChangeTable({ rows, exclude }: { rows: BrainJobChange[]; exclude: Exclude }) {
-  return (
-    <table className="w-full table-fixed text-sm">
-      <thead className="text-left text-xs text-slate-500"><tr><th className="w-[14%] py-1.5 pr-4">Sheet</th><th className="w-[22%] py-1.5 pr-4">Column</th><th className="w-[12%] py-1.5 pr-4">Invoice / item</th><th className="py-1.5 pr-4">Before (Cargora)</th><th className="py-1.5 pr-4">After (ERP)</th><th className="w-24 py-1.5"><span className="sr-only">Exclude</span></th></tr></thead>
-      <tbody>
-        {rows.map((x) => (
-          <tr key={`${x.key} ${x.before} ${x.after}`} className="border-t border-slate-200 align-top"><td className="break-words py-1.5 pr-4">{x.sheet}</td><td className="break-words py-1.5 pr-4 font-medium">{x.column}</td>
-            <td className="py-1.5 pr-4" title={x.lines.join(", ")}>{x.lines.length > 3 ? `${x.lines.length} lines` : x.lines.join(", ")}</td>
-            <td className="break-words py-1.5 pr-4">{x.before || EMPTY}</td><td className="break-words py-1.5 pr-4">{x.after || EMPTY}</td>
-            <td className="py-1.5 text-right"><ExcludeButton on={x.excluded} name={`${x.sheet} ${x.column}`} onClick={() => exclude(x.key, !x.excluded)} /></td></tr>
-        ))}
-      </tbody>
-    </table>
-  );
-}
-
-/** One job's modified fields: what Cargora entered, what the ERP has now. */
-function JobChanges({ tenant, job, exclude }: { tenant: string; job: BrainAfterJob; exclude: Exclude }) {
-  const [rows, setRows] = useState<BrainJobChange[] | null>(null);
-  const [failed, setFailed] = useState(false);
-  useEffect(() => { brainApi.getJob(tenant, job.job_id).then(setRows).catch(() => setFailed(true)); }, [tenant, job]);
-  if (failed) return <Alert>Could not load this job.</Alert>;
-  if (!rows) return <p className="text-sm text-slate-500">Loading…</p>;
-  return (
-    <div className="space-y-3">
-      <Link to={`/jobs/${job.job_id}`} className={T.link}>Open the job</Link>
-      <ChangeTable rows={rows.filter((x) => !x.excluded)} exclude={exclude} />
-      {rows.some((x) => x.excluded) && (
-        <details className="pt-2">
-          <summary className="cursor-pointer text-sm font-semibold text-slate-700">Excluded, not in the % ({rows.filter((x) => x.excluded).length})</summary>
-          <div className="pt-2"><ChangeTable rows={rows.filter((x) => x.excluded)} exclude={exclude} /></div>
-        </details>
-      )}
-      {(job.lines_added > 0 || job.lines_removed > 0) && <p className="text-xs text-slate-600">Lines added in the ERP: {job.lines_added}, removed: {job.lines_removed}. Not in the count above.</p>}
-    </div>
-  );
-}
-
 export function BrainTeamPage() {
   const f = useBrainFilters();
   const [branch, setBranch] = useState("");
-  const [open, setOpen] = useState("");
   const [sheet, setSheet] = useState("");
   const [data, setData] = useState<BrainTeam | null>(null);
   const [error, setError] = useState("");
@@ -79,6 +30,11 @@ export function BrainTeamPage() {
   }, [tenant, from, to, stream, branch, importer]);
   useEffect(() => { setData(null); load(); }, [load]);
   useEffect(() => { setBranch(""); }, [tenant]);
+  // Excluded in a job's own tab: the numbers here follow when this tab is looked at again.
+  useEffect(() => {
+    window.addEventListener("focus", load);
+    return () => window.removeEventListener("focus", load);
+  }, [load]);
   useEffect(() => {
     if (!data?.refreshing) return;
     const t = setTimeout(load, 5000);
@@ -89,7 +45,7 @@ export function BrainTeamPage() {
     try { await brainApi.saveSetting({ tenant_id: tenant, ...change }); await load(); }
     catch { setError("Not saved. Please try again."); }
   };
-  const exclude: Exclude = (key, on) => { save({ field: key, erp_own: on }); };
+  const exclude = (key: string, on: boolean) => { save({ field: key, erp_own: on }); };
   const compare = async () => {
     try { await brainApi.refreshBrain(); await load(); } catch { setError("Could not start. Please try again."); }
   };
@@ -133,20 +89,16 @@ export function BrainTeamPage() {
           <StatTile tone="violet" icon={<PencilLine className="h-5 w-5" />} label="Fields changed in a usual job" value={a?.topics ?? "-"} />
           <StatTile tone="green" icon={<CheckCheck className="h-5 w-5" />} label="Jobs with no difference" value={count(a?.clean_jobs)} />
         </div>
-        <SectionCard padded={false} title="Job by job" extra={<span className="text-xs text-slate-500">Press a job to see what was modified</span>}>
+        <SectionCard padded={false} title="Job by job" extra={<span className="text-xs text-slate-500">Press a job: its changes open in a new tab</span>}>
           <div className={T.wrap}><table className={T.table}>
             <thead className={T.thead}><tr><th className={T.thSno}>S.No</th><th className={T.th}>Job</th><th className={T.th}>Importer / exporter</th><th className={T.th}>Shipment type</th><th className={T.thRight}>Total fields</th><th className={T.thRight}>Modified</th><th className={T.thRight}>Modified %</th></tr></thead>
             <tbody>
               {!jobs.shown.length && <EmptyRow cols={7} loading={!data && !error} text="No compared job here. Its final Excel is not downloaded yet." />}
               {jobs.shown.map((j, i) => (
-                <Fragment key={j.job_id}>
-                  <tr className={ROW}><td className={T.tdSno}>{(jobs.page - 1) * jobs.size + i + 1}</td>
-                    <td className={`${T.td} whitespace-nowrap`}><button type="button" className={T.link} aria-expanded={open === j.job_id}
-                      onClick={() => setOpen(open === j.job_id ? "" : j.job_id)}>{j.erp_job_no}</button></td>
-                    <td className={T.td}>{j.importer}</td><td className={T.td}>{j.stream}</td><td className={T.tdRight}>{j.values}</td>
-                    <td className={T.tdRight}>{j.changed}</td><td className={`${T.tdRight} font-semibold`}>{pct(j.changed_pct)}</td></tr>
-                  {open === j.job_id && <tr className={ROW}><td colSpan={7} className="bg-slate-50 px-6 py-4"><JobChanges tenant={tenant} job={j} exclude={exclude} /></td></tr>}
-                </Fragment>
+                <tr key={j.job_id} className={ROW}><td className={T.tdSno}>{(jobs.page - 1) * jobs.size + i + 1}</td>
+                  <td className={`${T.td} whitespace-nowrap`}><Link to={`/support/brain/job/${tenant}/${j.job_id}`} target="_blank" rel="noopener" title="Opens the job's changes in a new tab" className={T.link}>{j.erp_job_no}</Link></td>
+                  <td className={T.td}>{j.importer}</td><td className={T.td}>{j.stream}</td><td className={T.tdRight}>{j.values}</td>
+                  <td className={T.tdRight}>{j.changed}</td><td className={`${T.tdRight} font-semibold`}>{pct(j.changed_pct)}</td></tr>
               ))}
             </tbody></table></div>
           <Pager {...jobs} />

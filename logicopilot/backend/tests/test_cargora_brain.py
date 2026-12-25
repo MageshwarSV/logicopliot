@@ -53,6 +53,18 @@ def test_compare_by_sheet_and_column_and_pairs_moved_lines():
     assert (got["added"], got["removed"]) == (1, 0)
 
 
+def test_a_line_split_in_two_takes_no_other_lines_place():
+    def item(n, desc, qty, price, cth, origin):
+        return {"#n": n, "desc": desc, "qty": qty, "price": price, "cth": cth, "origin": origin}
+    sent = [item("1", "(AAA-1) blue widget with a long name", "100", "1.5", "11111111", "CN"),
+            item("2", "(BBB-2) small round gadget", "7", "20.5", "22222222", "PH")]
+    final = [item("1/1", "(AAA-1) WIDGET-blue widget with a long name", "40", "1.500000", "11111111", "PH"),
+             item("1/2", "(AAA-1) WIDGET-blue widget with a long name", "60", "1.500000", "11111111", "CN"),
+             item("2/1", "(BBB-2) GADGET-small round gadget", "7", "20.500000", "22222222", "PH")]
+    pairs, added, removed = b.pair_lines(sent, final)
+    assert [(x["#n"], y["#n"]) for x, y in pairs] == [("1", "1/2"), ("2", "2/1")] and (added, removed) == (1, 0)
+
+
 def test_newest_download_of_a_job(tmp_path):
     d = tmp_path / "202612"
     d.mkdir()
@@ -135,7 +147,7 @@ def test_customer_page_shows_erp_numbers_only_when_switched_on(db, monkeypatch):
 
 def test_one_importer_and_one_job(db):
     a, c = add_job(db, "A"), add_job(db, "C")
-    for j, no, party in ((a, "MAA/AI/1", "NOKIA"), (c, "MAA/AI/2", "CISCO")):
+    for j, no, party in ((a, "MAA/AI/1", "ACME"), (c, "MAA/AI/2", "BETA")):
         db.add(ErpJobRegister(tenant_id="t", erp_job_no=no, party_name=party, branch="MAA", cargora_job_id=j.id))
         db.add(BrainJobCheck(tenant_id="t", job_id=j.id, erp_job_no=no, importer=party, stream="Air Import", branch="MAA",
                              submitted_at=WHEN, fields={
@@ -145,11 +157,13 @@ def test_one_importer_and_one_job(db):
                                  "SHIPMENT|IGM_No": {"n": 1, "c": 1, "field": "IGM No", "changes": [["", "", "1"]]}}))
     db.flush()
     days = date(2026, 12, 1), date(2026, 12, 31)
-    v = b.volume(db, "t", *days, "Air Import", "", "NOKIA")
-    assert v["total"]["jobs"] == 1 and v["importers"] == [{"name": "CISCO", "jobs": 1}, {"name": "NOKIA", "jobs": 1}]
-    jobs = b.after_erp(db, "t", *days, "Air Import", "", "NOKIA")["jobs"]
+    v = b.volume(db, "t", *days, "Air Import", "", "ACME")
+    assert v["total"]["jobs"] == 1 and v["importers"] == [{"name": "ACME", "jobs": 1}, {"name": "BETA", "jobs": 1}]
+    jobs = b.after_erp(db, "t", *days, "Air Import", "", "ACME")["jobs"]
     assert [(j["erp_job_no"], j["values"], j["changed"], j["changed_pct"]) for j in jobs] == [("MAA/AI/1", 26, 6, 23.1)]
-    assert [(f["sheet"], f["column"], f["lines"], f["before"], f["after"], f["excluded"]) for f in b.job_changes(db, "t", a.id)] == [
+    one = b.job_changes(db, "t", a.id)
+    assert one["job"] == jobs[0]
+    assert [(f["sheet"], f["column"], f["lines"], f["before"], f["after"], f["excluded"]) for f in one["changes"]] == [
         ("ITEMS", "QTY", ["1/1", "1/2"], "5", "6", False), ("ITEMS", "QTY", ["1/3"], "1", "2", False),
         ("ITEMS", "Basic_Notn", ["1/1"], "", "057/2017", False), ("SHIPMENT", "Marks", [], "", "M", False),
         ("SHIPMENT", "IGM_No", [], "", "1", True)]

@@ -1,6 +1,7 @@
 /** Shared by the two Cargora Brain pages: the filter row (customer, period, shipment type) and the weekly bars. */
 import { useEffect, useState, type ReactNode } from "react";
 import * as brainApi from "../../api/brain";
+import { Button } from "../../components/ui/Button";
 import { FilterField, FilterSelect } from "../../components/ui/FilterBar";
 import { PeriodPicker, rangeFor, type Period } from "./supportUi";
 
@@ -76,4 +77,11 @@ export function WeekBars({ weeks }: { weeks: { week: string; jobs: number; value
       ))}
     </div>
   );
+}
+
+export const EMPTY = <span className="text-slate-500">empty</span>;
+
+/** Out of the percentage, or back in. */
+export function ExcludeButton({ on, name, onClick }: { on: boolean; name: string; onClick: () => void }) {
+  return <Button variant="secondary" size="sm" onClick={onClick} aria-label={`${on ? "Include" : "Exclude"} ${name}`}>{on ? "Include" : "Exclude"}</Button>;
 }
