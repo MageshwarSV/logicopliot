@@ -673,11 +673,31 @@ def reconcile_row_numbers(rows: list[dict], qty: str = "item_quantity",
     return notes
 
 
-def reconcile_total(raw, target: float | None) -> str | None:
+def reconcile_total(raw, target: float | None, kilo_pieces: bool = False) -> str | None:
     """The standard-form reading of one total (a total quantity, an invoice value) - the only
     one, or the one equal to `target` (the lines' own sum) when it can be read two ways. None
-    = leave the value as it is (not a plain number, or nothing settles it)."""
+    = leave the value as it is (not a plain number, or nothing settles it).
+
+    `kilo_pieces` says this document's QUANTITY column was just put on a per-piece footing by
+    `kilo_piece_rows`. Its printed total is in the same KPC unit as the rows were, so it has
+    to follow them or it contradicts its own lines by a factor of a thousand. The real job
+    that showed this prints '7,275.000 KPC': the comma makes that a one-way reading (7275.000),
+    so nothing here was ambiguous and the total sat at 7275 beside 34 rows adding to 7,275,000.
+    The thousand-fold reading is only ever TAKEN when the lines' own sum picks it out, never on
+    the strength of the unit alone - so a document whose rows are themselves wrong cannot drag
+    its total along with them. Quantity only: KPC leaves the amount alone (quantity x 1000,
+    price / 1000), so an invoice VALUE must never be passed through here with this set."""
     readings = number_readings(raw)
+    if kilo_pieces:
+        seen = list(readings)
+        for r in readings:
+            try:
+                scaled = _plain(Decimal(r) * KPC_MULTIPLIER)
+            except (InvalidOperation, ValueError, TypeError):
+                continue
+            if scaled not in seen:
+                seen.append(scaled)
+        readings = seen
     if len(readings) == 1:
         return readings[0]
     if target is not None:
