@@ -61,10 +61,11 @@ Period pickers default to **Today** (also 7 days / this month). Times are shown 
 ### Cargora Brain (2 menus, 25 Dec 2026)
 One set of facts, two pages (`core/cargora_brain.py`, `api/v1/brain.py`).
 - **Cargora Brain - Team** (`/support/brain`): what people still change, by field, branch, shipment type and job.
-  *Before the ERP entry* is live for every job (typed values on the job screen). *After the ERP entry* compares the
-  workbook Cargora uploaded with the final workbook downloaded from the ERP; only downloaded jobs are in it.
-- **Cargora Brain - Customer** (`/support/brain/customer`): the page to show a customer. No field names and no job
-  numbers. The after-ERP numbers appear only when the team switches them on for that customer (off by default).
+  Accuracy is measured one way: the Excel Cargora uploaded against the final Excel downloaded from the ERP. Changes on
+  Cargora's job screen are not a measure (most jobs go straight into the ERP and are corrected there). Only downloaded
+  jobs are in it.
+- **Cargora Brain - Customer** (`/support/brain/customer`): the page to show a customer. No field names.
+  The accuracy appears only when the team switches them on for that customer (off by default).
 - The comparison shows what changed, not who changed it. Fields the ERP fills by itself are marked on the team page,
   per customer, and are then not counted.
 - **Compare new files** reads workbooks already on the server; it never opens the ERP.

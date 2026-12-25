@@ -10,21 +10,27 @@ export function useBrainFilters() {
   const [customers, setCustomers] = useState<{ id: string; name: string }[]>([]);
   const [tenant, setTenant] = useState("");
   const [period, setPeriod] = useState<Period>("month");
-  const [stream, setStream] = useState("");
+  const [stream, setStreamOnly] = useState("");
+  const [importer, setImporter] = useState("");
+  const setStream = (v: string) => { setStreamOnly(v); setImporter(""); };
+  const setCustomer = (v: string) => { setTenant(v); setImporter(""); };
   const [failed, setFailed] = useState(false);
   useEffect(() => {
     brainApi.getCustomers().then((c) => { setCustomers(c); setTenant((t) => t || c[0]?.id || ""); }).catch(() => setFailed(true));
   }, []);
   const [from, to] = rangeFor(period);
-  return { customers, tenant, setTenant, period, setPeriod, stream, setStream, from, to, failed };
+  return { customers, tenant, setCustomer, period, setPeriod, stream, setStream, importer, setImporter, from, to, failed };
 }
 
-export function BrainFilters({ f, children }: { f: ReturnType<typeof useBrainFilters>; children?: ReactNode }) {
+export function BrainFilters({ f, importers, children }: {
+  f: ReturnType<typeof useBrainFilters>; importers: { name: string; jobs: number }[]; children?: ReactNode;
+}) {
+  const known = !f.importer || importers.some((i) => i.name === f.importer);
   return (
     <div className="flex flex-wrap items-end gap-3">
       <PeriodPicker value={f.period} onChange={f.setPeriod} />
       <FilterField label="Customer" width="w-56">
-        <FilterSelect value={f.tenant} onChange={(e) => f.setTenant(e.target.value)}>
+        <FilterSelect value={f.tenant} onChange={(e) => f.setCustomer(e.target.value)}>
           {f.customers.map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}
         </FilterSelect>
       </FilterField>
@@ -32,6 +38,13 @@ export function BrainFilters({ f, children }: { f: ReturnType<typeof useBrainFil
         <FilterSelect value={f.stream} onChange={(e) => f.setStream(e.target.value)}>
           <option value="">All types</option>
           {STREAMS.map((s) => <option key={s} value={s}>{s}</option>)}
+        </FilterSelect>
+      </FilterField>
+      <FilterField label="Importer / exporter" width="w-72">
+        <FilterSelect value={f.importer} onChange={(e) => f.setImporter(e.target.value)}>
+          <option value="">All</option>
+          {!known && <option value={f.importer}>{f.importer}</option>}
+          {importers.map((i) => <option key={i.name} value={i.name}>{i.name} ({i.jobs})</option>)}
         </FilterSelect>
       </FilterField>
       {children}

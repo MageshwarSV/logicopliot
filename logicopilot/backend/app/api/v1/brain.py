@@ -1,8 +1,9 @@
 """Production Support > Cargora Brain (25 Dec 2026). Support and Super Admin only; reads, and two settings.
 
   GET  /support/brain/team      everything: what is changed, by field, branch, shipment type, job
-  GET  /support/brain/customer  the page to show a customer: no field names, no job numbers, and the numbers
-                                from after the ERP entry only once the team has switched them on
+  GET  /support/brain/customer  the page to show a customer: no field names, and the accuracy
+                                only once the team has switched them on
+  GET  /support/brain/job       one job's changed fields
   PUT  /support/brain/settings  one field as the ERP's own / a person's, or the customer page switch
   POST /support/brain/refresh   compare the ERP workbooks already downloaded (no ERP visit)"""
 from __future__ import annotations
@@ -48,27 +49,36 @@ def customers(db: Session = Depends(get_db), _: User = Depends(_desk)) -> list[d
 
 
 @router.get("/team")
-def team(tenant_id: str, date_from: date, date_to: date, stream: str = "", branch: str = "",
+def team(tenant_id: str, date_from: date, date_to: date, stream: str = "", branch: str = "", importer: str = "",
          db: Session = Depends(get_db), _: User = Depends(_desk)) -> dict:
     tenant = _tenant(db, tenant_id)
     _check(date_from, date_to)
     branches = sorted(b for (b,) in db.query(BrainJobCheck.branch).filter(BrainJobCheck.tenant_id == tenant_id).distinct() if b)
     return {"customer": tenant.name, "show_erp": bool(brain.setting(db, tenant_id).show_erp), "branches": branches,
-            "refreshing": brain.refreshing(), "before": brain.before_erp(db, tenant_id, date_from, date_to, stream, branch),
-            "after": brain.after_erp(db, tenant_id, date_from, date_to, stream, branch)}
+            "refreshing": brain.refreshing(), "volume": brain.volume(db, tenant_id, date_from, date_to, stream, branch, importer),
+            "after": brain.after_erp(db, tenant_id, date_from, date_to, stream, branch, importer)}
 
 
 @router.get("/customer")
-def customer(tenant_id: str, date_from: date, date_to: date, stream: str = "",
+def customer(tenant_id: str, date_from: date, date_to: date, stream: str = "", importer: str = "",
              db: Session = Depends(get_db), _: User = Depends(_desk)) -> dict:
     tenant = _tenant(db, tenant_id)
     _check(date_from, date_to)
-    before = brain.before_erp(db, tenant_id, date_from, date_to, stream)
-    before.pop("fields")
-    out = {"customer": tenant.name, "before": before, "after": None}
+    out = {"customer": tenant.name, "volume": brain.volume(db, tenant_id, date_from, date_to, stream, "", importer), "after": None}
     if brain.setting(db, tenant_id).show_erp:
-        after = brain.after_erp(db, tenant_id, date_from, date_to, stream)
-        out["after"] = {"total": after["total"], "weeks": after["weeks"]}
+        after = brain.after_erp(db, tenant_id, date_from, date_to, stream, "", importer)
+        out["after"] = {k: after[k] for k in ("total", "weeks", "streams")}
+        out["after"]["jobs"] = [{k: j[k] for k in ("erp_job_no", "importer", "stream", "values", "changed", "changed_pct")}
+                                for j in after["jobs"]]
+    return out
+
+
+@router.get("/job")
+def job(tenant_id: str, job_id: str, db: Session = Depends(get_db), _: User = Depends(_desk)) -> list[dict]:
+    """The team page: one job's changed fields, Cargora's value and the ERP's."""
+    out = brain.job_changes(db, tenant_id, job_id)
+    if out is None:
+        raise HTTPException(status_code=404, detail="This job is not compared yet")
     return out
 
 
