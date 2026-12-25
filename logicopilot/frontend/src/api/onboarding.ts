@@ -634,7 +634,7 @@ export async function readExcelTemplateHeaders(
 export async function setProcessingSettings(
   groupId: string,
   body: {
-    auto_extract?: boolean; large_zip_hold?: boolean; large_zip_mb?: number; large_job_lane?: boolean; large_doc_count?: number; use_customs_tariff?: boolean; charges_need_certificate?: boolean;
+    auto_extract?: boolean; large_zip_hold?: boolean; large_zip_mb?: number; large_job_lane?: boolean; large_doc_count?: number; use_customs_tariff?: boolean;
     excel_mode?: string; excel_ignore_patterns?: string[]; docket_format?: string;
   },
 ): Promise<TemplateGroup> {
