@@ -11,7 +11,7 @@ from zoneinfo import ZoneInfo
 
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel, Field
-from sqlalchemy.orm import Session
+from sqlalchemy.orm import Session, object_session
 
 from app.core import sales_onboarding as onb, sales_onboarding_setup as setup
 from app.core.config import get_settings
@@ -24,6 +24,7 @@ from app.models.template_group import TemplateGroup
 from app.models.tenant import Tenant
 from app.models.user import SALES, SUPER_ADMIN, User
 
+LIVE = "This customer is live. Nothing can be changed from Onboarding."
 IST = ZoneInfo("Asia/Kolkata")
 router = APIRouter(prefix="/sales/onboarding", tags=["sales onboarding"])
 _team = require_role(SALES, SUPER_ADMIN)
@@ -47,17 +48,27 @@ def _row(db: Session, oid: str) -> SalesOnboarding:
     return row
 
 
+def _open_row(db: Session, oid: str) -> SalesOnboarding:
+    """The row for a change - refused while a live customer is picked (look only)."""
+    row = _row(db, oid)
+    if onb.read_only(db, row):
+        raise HTTPException(status_code=409, detail=LIVE)
+    return row
+
+
 def _out(row: SalesOnboarding) -> dict:
+    db = object_session(row)
     steps = []
     for s in row.steps or []:
         title, todo = onb.TITLES.get(s["key"], (s["key"], ""))
         steps.append({**s, "title": title, "todo": todo, "can_confirm": s["key"] in onb.CONFIRM_STEPS,
                       "confirmed": (row.confirmed or {}).get(s["key"])})
     needed = [s for s in steps if s["status"] != onb.NOT_NEEDED]
-    return {"id": row.id, "lead_id": row.lead_id, "company": row.company, "erp": row.erp, "streams": row.streams or [],
+    return {"id": row.id, "lead_id": row.lead_id, "company": row.company, "erp": row.erp, "streams": onb.streams_of(db, row),
             "tenant_id": row.tenant_id, "nda_signed_on": row.nda_signed_on.isoformat() if row.nda_signed_on else None,
             "erp_url": row.erp_url, "erp_username": row.erp_username, "has_password": bool(row.erp_password_encrypted),
-            "account_in_use": any(s["key"] == "account" and "already running jobs" in s["detail"] for s in steps),
+            "account_in_use": onb.in_use(db, row.tenant_id), "read_only": onb.read_only(db, row),
+            "live_customer": None if row.tenant_id else onb.live_customer_named(db, row.company),
             "steps": steps, "ready": sum(s["status"] == onb.READY for s in needed), "total": len(needed),
             "checked_at": row.checked_at.isoformat() if row.checked_at else None}
 
@@ -86,6 +97,12 @@ class SetupIn(BaseModel):
 
 class ConfirmIn(BaseModel):
     done: bool
+    signed_on: date | None = None          # the NDA only: the day it was signed, asked every time
+
+
+def _not_future(d: date | None) -> None:
+    if d is not None and d > datetime.now(IST).date():
+        raise HTTPException(status_code=400, detail="The NDA date cannot be after today.")
 
 
 @router.get("/access")
@@ -123,7 +140,10 @@ def start(payload: StartIn, db: Session = Depends(get_db), user: User = Depends(
 def edit(oid: str, payload: EditIn, db: Session = Depends(get_db), _: User = Depends(_owner)) -> dict:
     row = _row(db, oid)
     data = payload.model_dump(exclude_unset=True)
+    if set(data) - {"tenant_id"} and (onb.read_only(db, row) or onb.read_only(db, row, data.get("tenant_id"))):
+        raise HTTPException(status_code=409, detail=LIVE)
     if "nda_signed_on" in data:
+        _not_future(data["nda_signed_on"])
         if data["nda_signed_on"] is None and row.erp_password_encrypted:
             raise HTTPException(status_code=400, detail="Remove the ERP login first: it is kept only under a signed NDA.")
         if data["nda_signed_on"] is None:
@@ -143,7 +163,7 @@ def edit(oid: str, payload: EditIn, db: Session = Depends(get_db), _: User = Dep
             # the rest was confirmed for the other account, not for this one
             row.confirmed = {k: v for k, v in (row.confirmed or {}).items() if k == "nda"}
         row.tenant_id = tid
-        if tid and not row.streams:                 # nothing ticked yet: the types the account already has live
+        if tid and not row.streams and not onb.read_only(db, row):      # nothing ticked yet: the types the account already has live
             live = {m for (m,) in db.query(TemplateGroup.mode).filter(TemplateGroup.tenant_id == tid, TemplateGroup.status == "approved")}
             row.streams = [s for s in STREAMS if s in live]
     onb.run(db, row)
@@ -153,7 +173,7 @@ def edit(oid: str, payload: EditIn, db: Session = Depends(get_db), _: User = Dep
 
 @router.put("/{oid}/login")
 def save_login(oid: str, payload: LoginIn, db: Session = Depends(get_db), _: User = Depends(_owner)) -> dict:
-    row = _row(db, oid)
+    row = _open_row(db, oid)
     if row.nda_signed_on is None:
         raise HTTPException(status_code=400, detail="Enter the NDA date first.")
     url = payload.url.strip()
@@ -171,7 +191,7 @@ def save_login(oid: str, payload: LoginIn, db: Session = Depends(get_db), _: Use
 
 @router.delete("/{oid}/login")
 def remove_login(oid: str, db: Session = Depends(get_db), _: User = Depends(_owner)) -> dict:
-    row = _row(db, oid)
+    row = _open_row(db, oid)
     row.erp_username, row.erp_password_encrypted = "", None
     onb.run(db, row)
     db.commit()
@@ -186,7 +206,7 @@ def setup_choices(oid: str, db: Session = Depends(get_db), _: User = Depends(_ow
 @router.post("/{oid}/setup")
 def run_setup(oid: str, payload: SetupIn, db: Session = Depends(get_db), user: User = Depends(_owner)) -> dict:
     """Create the Cargora account (when none is linked) and copy the templates, as drafts."""
-    row = _row(db, oid)
+    row = _open_row(db, oid)
     setup.set_up(db, row, payload.name, payload.templates, user)
     row = _row(db, oid)
     onb.run(db, row)
@@ -196,12 +216,15 @@ def run_setup(oid: str, payload: SetupIn, db: Session = Depends(get_db), user: U
 
 @router.put("/{oid}/confirm/{key}")
 def confirm(oid: str, key: str, payload: ConfirmIn, db: Session = Depends(get_db), user: User = Depends(_owner)) -> dict:
-    row = _row(db, oid)
+    row = _open_row(db, oid)
     if key not in onb.CONFIRM_STEPS:
         raise HTTPException(status_code=400, detail="This step is checked by the system.")
     if key == "nda":
         if payload.done:
-            row.nda_signed_on = row.nda_signed_on or datetime.now(IST).date()
+            if payload.signed_on is None:
+                raise HTTPException(status_code=400, detail="Enter the date the NDA was signed.")
+            _not_future(payload.signed_on)
+            row.nda_signed_on = payload.signed_on
         elif row.erp_password_encrypted:
             raise HTTPException(status_code=400, detail="Remove the ERP login first: it is kept only under a signed NDA.")
         else:

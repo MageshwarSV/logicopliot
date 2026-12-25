@@ -25,6 +25,7 @@ export function OnboardingPage() {
   const [picking, setPicking] = useState(false);
   const [login, setLogin] = useState(false);
   const [setup, setSetup] = useState(false);
+  const [signing, setSigning] = useState(false);
   const [busy, setBusy] = useState(false);
   const [msg, setMsg] = useState<string | null>(null);
   const row = data?.rows.find((r) => r.id === openId) ?? data?.rows[0] ?? null;
@@ -54,23 +55,26 @@ export function OnboardingPage() {
           <div className="grid items-start gap-5 lg:grid-cols-3">
             <Section title="Customer details" icon={<Rocket />}>
               <div key={row.id} className="space-y-4">
+                <fieldset disabled={row.read_only} className="min-w-0 space-y-4 disabled:opacity-60">
                 <NdaDate key={`nda-${row.nda_signed_on}`} saved={row.nda_signed_on ?? ""} onSave={(v) => void act(() => O.edit(row.id, { nda_signed_on: v || null }))} />
                 <ErpChoice row={row} onSave={(erp) => void act(() => O.edit(row.id, { erp }))} />
                 <StreamPicker value={row.streams} onChange={(streams) => void act(() => O.edit(row.id, { streams }))} />
+                </fieldset>
                 <Select label="Cargora account" value={row.tenant_id ?? ""} disabled={busy} onChange={(e) => void act(() => O.edit(row.id, { tenant_id: e.target.value || null }))}>
                   <option value="">Not linked yet</option>
                   {data.tenants.map((t) => <option key={t.id} value={t.id}>{t.name}{t.live ? " (already live)" : ""}</option>)}
                 </Select>
-                {!row.tenant_id && <p className="text-sm text-slate-500">New customer: leave this and press Create account in the list.</p>}
-                {row.account_in_use && <p className="text-sm text-amber-700">This account is already running jobs. The list shows what that account has. For a new customer pick "Not linked yet".</p>}
-                <div className="space-y-2 border-t border-slate-100 pt-4">
+                {!row.tenant_id && !row.live_customer && <p className="text-sm text-slate-500">New customer: leave this and press Create account in the list.</p>}
+                {row.read_only && <p className="text-sm font-medium text-amber-700">Live customer: for viewing only. Nothing can be changed from here. For a new customer pick "Not linked yet".</p>}
+                {row.live_customer && <p className="text-sm font-medium text-amber-700">{row.live_customer} is already a live customer. A live customer cannot be created here.</p>}
+                {!row.read_only && <div className="space-y-2 border-t border-slate-100 pt-4">
                   <p className="text-sm font-medium text-slate-700">ERP login</p>
                   <p className="break-all text-sm text-slate-500">{row.has_password ? <>{row.erp_username}<br />{row.erp_url}</> : row.nda_signed_on ? "Not saved yet." : "Enter the NDA date first."}</p>
                   <div className="flex gap-2">
                     <Button size="sm" variant="secondary" disabled={!row.nda_signed_on || busy} onClick={() => setLogin(true)}><KeyRound className="h-4 w-4" />{row.has_password ? "Change login" : "Add login"}</Button>
                     {row.has_password && <Button size="sm" variant="ghost" disabled={busy} onClick={() => { if (window.confirm(`Remove the saved ERP login of ${row.company}?`)) void act(() => O.removeLogin(row.id)); }}>Remove</Button>}
                   </div>
-                </div>
+                </div>}
               </div>
             </Section>
             <Section className="lg:col-span-2" icon={<ListChecks />} title={`${row.ready} of ${row.total} ready`}
@@ -92,11 +96,11 @@ export function OnboardingPage() {
                       </div>
                       <div className="flex shrink-0 flex-col items-end gap-2">
                         <Pill tone={st.tone}>{st.label}</Pill>
-                        {s.key === "nda" ? (
-                          <Button size="sm" variant="secondary" disabled={busy} onClick={() => void act(() => O.confirmStep(row.id, "nda", s.status !== "ready"))}>{s.status === "ready" ? "Undo" : "Signed"}</Button>
+                        {!row.read_only && (s.key === "nda" ? (
+                          <Button size="sm" variant="secondary" disabled={busy} onClick={() => { if (s.status === "ready") void act(() => O.confirmStep(row.id, "nda", false)); else setSigning(true); }}>{s.status === "ready" ? "Undo" : "Signed"}</Button>
                         ) : s.can_confirm && s.status !== "missing" && (
-                          <Button size="sm" variant="secondary" disabled={busy} onClick={() => void act(() => O.confirmStep(row.id, s.key, !s.confirmed))}>{s.confirmed ? "Undo" : "Confirm"}</Button>)}
-                        {((s.key === "account" && !row.tenant_id) || (s.key === "templates" && row.tenant_id && !row.account_in_use && s.detail.startsWith("No template"))) && (
+                          <Button size="sm" variant="secondary" disabled={busy} onClick={() => void act(() => O.confirmStep(row.id, s.key, !s.confirmed))}>{s.confirmed ? "Undo" : "Confirm"}</Button>))}
+                        {((s.key === "account" && !row.tenant_id && !row.live_customer) || (s.key === "templates" && row.tenant_id && !row.account_in_use && s.detail.startsWith("No template"))) && (
                           <Button size="sm" disabled={busy} onClick={() => setSetup(true)}>{s.key === "account" ? "Create account" : "Copy template"}</Button>)}
                       </div>
                     </li>
@@ -108,6 +112,7 @@ export function OnboardingPage() {
         </>
       )}
       {picking && <LeadPickerModal title="Which customer are we setting up?" onClose={() => setPicking(false)} onPick={(l) => { setPicking(false); void act(() => O.start(l.id)); }} />}
+      {signing && row && <SignedModal row={row} onClose={() => setSigning(false)} onDone={(r) => { put(r); setSigning(false); }} />}
       {setup && row && <SetupModal row={row} onClose={() => setSetup(false)} onDone={(r, name) => {
         put(r); setSetup(false);
         if (r.tenant_id && name) setData((was) => was && { ...was, tenants: was.tenants.some((t) => t.id === r.tenant_id) ? was.tenants : [...was.tenants, { id: r.tenant_id!, name, live: false }] });
@@ -118,11 +123,36 @@ export function OnboardingPage() {
 }
 
 /** Saves with its own button: a date typed by hand passes through half-typed years. */
+const todayIst = () => new Date().toLocaleDateString("en-CA", { timeZone: "Asia/Kolkata" });
+
+/** Asks the day the NDA was signed: the button is often pressed days later, so nothing is filled in. */
+function SignedModal({ row, onClose, onDone }: { row: O.Onboarding; onClose: () => void; onDone: (r: O.Onboarding) => void }) {
+  const [on, setOn] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const save = async (e: FormEvent) => {
+    e.preventDefault(); setBusy(true); setError(null);
+    try { onDone(await O.confirmStep(row.id, "nda", true, on)); } catch (x) { setError(apiError(x, "Could not save.")); setBusy(false); }
+  };
+  return (
+    <Modal open onClose={onClose} dismissible={!busy} title={`NDA signed - ${row.company}`} maxWidth="max-w-md">
+      <form onSubmit={(e) => void save(e)} className="space-y-4">
+        <Input label="Which date was it signed?" type="date" required min="2024-01-01" max={todayIst()} value={on} onChange={(e) => setOn(e.target.value)} />
+        <ErrorText msg={error} />
+        <div className="flex justify-end gap-2 border-t border-slate-100 pt-4">
+          <Button type="button" variant="secondary" disabled={busy} onClick={onClose}>Cancel</Button>
+          <Button type="submit" isLoading={busy} disabled={!on}>Save as signed</Button>
+        </div>
+      </form>
+    </Modal>
+  );
+}
+
 function NdaDate({ saved, onSave }: { saved: string; onSave: (v: string) => void }) {
   const [v, setV] = useState(saved);
   return (
     <div className="space-y-2">
-      <Input label="NDA signed on" type="date" min="2024-01-01" value={v} onChange={(e) => setV(e.target.value)} />
+      <Input label="NDA signed on" type="date" min="2024-01-01" max={todayIst()} value={v} onChange={(e) => setV(e.target.value)} />
       {v !== saved && <Button size="sm" variant="secondary" onClick={() => onSave(v)}>Save date</Button>}
     </div>
   );
