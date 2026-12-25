@@ -1,10 +1,10 @@
 """Cargora Brain: one set of facts, shown two ways (the team page and the customer page).
 
-1. Before the ERP (every job, live from the job's own values): what a person changed in Cargora. A typed
-   value is corrected_value; only a person's save writes it.
-2. After the ERP entry (only jobs whose final workbook was downloaded from the ERP): the workbook Cargora
-   uploaded against the ERP's own "Download Job Data". It shows WHAT differs, not WHO changed it, so the
-   fields the ERP fills by itself are marked per customer and left out.
+Accuracy is measured ONE way (Senthil, 25 Dec 2026): the Excel Cargora uploaded against the ERP's own
+"Download Job Data" after the BE number. What is typed on Cargora's job screen is not a measure: most jobs go
+straight into the ERP, so people correct them there. Only jobs whose final Excel was downloaded are measured.
+It shows WHAT differs, not WHO changed it, so the fields the ERP fills by itself are marked per customer and
+left out. volume() only counts jobs and time.
 
 No AI and no ERP visit here: refresh() only reads workbooks already on the disk."""
 from __future__ import annotations
@@ -18,7 +18,7 @@ from datetime import date, datetime, time, timedelta
 from pathlib import Path
 from zoneinfo import ZoneInfo
 
-from sqlalchemy import and_, func, or_
+from sqlalchemy import func
 from sqlalchemy.orm import Session
 
 logger = logging.getLogger(__name__)
@@ -222,56 +222,45 @@ def bounds(date_from: date, date_to: date) -> tuple[datetime, datetime]:
     return (datetime.combine(date_from, time.min, IST), datetime.combine(date_to + timedelta(days=1), time.min, IST))
 
 
-def before_erp(db: Session, tenant_id: str, date_from: date, date_to: date, stream: str = "", branch: str = "") -> dict:
-    """Jobs entered in the ERP in the period, and what a person changed in Cargora before that."""
+def volume(db: Session, tenant_id: str, date_from: date, date_to: date, stream: str = "", branch: str = "",
+           importer: str = "") -> dict:
+    """Jobs entered in the ERP in the period: how many, how many Cargora entered on its own, how long they took.
+    Says nothing about accuracy: a job entered on its own is never corrected in Cargora, only in the ERP."""
     from app.models.erp_job_register import ErpJobRegister as R
-    from app.models.job import Job, JobFieldValue as V
+    from app.models.job import Job
     from app.models.template_group import TemplateGroup as G
 
     lo, hi = bounds(date_from, date_to)
     sent = func.coalesce(Job.erp_first_submitted_at, Job.erp_submitted_at)
-    q = (db.query(Job.id, G.mode, sent, Job.created_at, Job.erp_submitted_by_id).join(G, G.id == Job.group_id)
+    q = (db.query(G.mode, sent, Job.created_at, Job.erp_submitted_by_id).join(G, G.id == Job.group_id)
          .filter(Job.tenant_id == tenant_id, Job.gk2_status == "submitted", Job.archived_at.is_(None),
                  sent >= lo, sent < hi))
     if stream:
         q = q.filter(G.mode == stream)
+    listed = db.query(R.cargora_job_id).filter(R.tenant_id == tenant_id, R.cargora_job_id.isnot(None))
     if branch:
-        q = q.filter(Job.id.in_(db.query(R.cargora_job_id).filter(R.tenant_id == tenant_id, R.branch == branch,
-                                                                  R.cargora_job_id.isnot(None))))
-    jobs = q.all()
-    ids = q.with_entities(Job.id)
-    typed = and_(func.coalesce(V.corrected_value, "") != "", V.corrected_value != func.coalesce(V.extracted_value, ""))
-    filled = or_(func.coalesce(V.extracted_value, "") != "", func.coalesce(V.corrected_value, "") != "")
-    values = dict(db.query(V.job_id, func.count()).filter(V.job_id.in_(ids), filled).group_by(V.job_id).all())
-    per_job: dict[str, int] = defaultdict(int)
-    by_field: dict[str, list[int]] = defaultdict(lambda: [0, 0])
-    for job_id, field, n in (db.query(V.job_id, V.label_name, func.count()).filter(V.job_id.in_(ids), typed)
-                             .group_by(V.job_id, V.label_name)):
-        per_job[job_id] += n
-        by_field[field][0] += 1
-        by_field[field][1] += n
+        q = q.filter(Job.id.in_(listed.filter(R.branch == branch)))
+    # the importer list for the drop-down: the period's jobs, whichever importer is chosen now
+    importers = (db.query(R.party_name, func.count(R.cargora_job_id.distinct()))
+                 .filter(R.tenant_id == tenant_id, R.party_name != "", R.cargora_job_id.in_(q.with_entities(Job.id)))
+                 .group_by(R.party_name).order_by(R.party_name).all())
+    if importer:
+        q = q.filter(Job.id.in_(listed.filter(R.party_name == importer)))
 
     def total(rows: list) -> dict:
-        n, v = len(rows), sum(values.get(r[0], 0) for r in rows)
-        c = sum(per_job.get(r[0], 0) for r in rows)
-        clean = sum(1 for r in rows if not per_job.get(r[0]))
-        took = [(r[2] - r[3]).total_seconds() / 60 for r in rows if r[2] and r[3] and r[2] >= r[3]]
-        return {"jobs": n, "values": v, "changed": c, "accuracy": _pct(v - c, v), "clean_jobs": clean,
-                "clean_pct": _pct(clean, n), "by_itself": sum(1 for r in rows if r[4] is None),
-                "by_itself_pct": _pct(sum(1 for r in rows if r[4] is None), n), "minutes": _median(took)}
+        n, alone = len(rows), sum(1 for r in rows if r[3] is None)
+        took = [(r[1] - r[2]).total_seconds() / 60 for r in rows if r[1] and r[2] and r[1] >= r[2]]
+        return {"jobs": n, "by_itself": alone, "by_itself_pct": _pct(alone, n), "minutes": _median(took)}
 
-    weeks, streams = defaultdict(list), defaultdict(list)
+    jobs, streams = q.all(), defaultdict(list)
     for r in jobs:
-        weeks[_week(r[2])].append(r)
-        streams[r[1] or "Other"].append(r)
-    return {"total": total(jobs),
-            "weeks": [{"week": w, **total(rows)} for w, rows in sorted(weeks.items())],
-            "streams": [{"stream": s, **total(rows)} for s, rows in sorted(streams.items(), key=lambda x: -len(x[1]))],
-            "fields": [{"field": f, "jobs": n, "values": v, "pct": _pct(n, len(jobs))}
-                       for f, (n, v) in sorted(by_field.items(), key=lambda x: (-x[1][0], x[0]))[:40]]}
+        streams[r[0] or "Other"].append(r)
+    return {"total": total(jobs), "importers": [{"name": n, "jobs": c} for n, c in importers],
+            "streams": [{"stream": s, **total(rows)} for s, rows in sorted(streams.items(), key=lambda x: -len(x[1]))]}
 
 
-def after_erp(db: Session, tenant_id: str, date_from: date, date_to: date, stream: str = "", branch: str = "") -> dict:
+def after_erp(db: Session, tenant_id: str, date_from: date, date_to: date, stream: str = "", branch: str = "",
+              importer: str = "") -> dict:
     """The compared jobs of the period. Fields marked as the ERP's own are listed but never counted."""
     from app.models.cargora_brain import BrainJobCheck as C
 
@@ -281,10 +270,12 @@ def after_erp(db: Session, tenant_id: str, date_from: date, date_to: date, strea
         q = q.filter(C.stream == stream)
     if branch:
         q = q.filter(C.branch == branch)
+    if importer:
+        q = q.filter(C.importer == importer)
     chosen = setting(db, tenant_id).erp_own or {}
     rows = q.all()
     fields: dict[str, dict] = {}
-    jobs, by_branch = [], defaultdict(list)
+    jobs, by_branch, by_stream = [], defaultdict(list), defaultdict(list)
     for r in rows:
         n = c = topics = 0
         for name, f in (r.fields or {}).items():
@@ -297,10 +288,11 @@ def after_erp(db: Session, tenant_id: str, date_from: date, date_to: date, strea
             if not own:
                 n, c, topics = n + f.get("n", 0), c + f.get("c", 0), topics + bool(f.get("c"))
         item = {"job_id": r.job_id, "erp_job_no": r.erp_job_no, "importer": r.importer, "stream": r.stream,
-                "branch": r.branch, "values": n, "changed": c, "topics": topics, "lines_added": r.lines_added,
+                "branch": r.branch, "values": n, "changed": c, "changed_pct": _pct(c, n), "topics": topics, "lines_added": r.lines_added,
                 "lines_removed": r.lines_removed, "week": _week(r.submitted_at) if r.submitted_at else ""}
         jobs.append(item)
         by_branch[(r.branch, r.stream)].append(item)
+        by_stream[r.stream].append(item)
 
     def total(items: list[dict]) -> dict:
         v, c = sum(i["values"] for i in items), sum(i["changed"] for i in items)
@@ -315,7 +307,21 @@ def after_erp(db: Session, tenant_id: str, date_from: date, date_to: date, strea
     for x in fields.values():
         x["pct"] = _pct(x["jobs"], len(rows))
     return {"total": total(jobs), "weeks": [{"week": w, **total(v)} for w, v in sorted(weeks.items())],
+            "streams": [{"stream": k, **total(v)} for k, v in sorted(by_stream.items(), key=lambda x: -len(x[1]))],
             "groups": [{"branch": b, "stream": s, **total(v)}
                        for (b, s), v in sorted(by_branch.items(), key=lambda x: -len(x[1]))],
             "fields": sorted(fields.values(), key=lambda x: (x["erp_own"], -x["jobs"], x["field"])),
-            "jobs": sorted(jobs, key=lambda x: -x["topics"])[:200]}
+            "jobs": sorted(jobs, key=lambda x: (-(x["changed_pct"] or 0), x["erp_job_no"]))[:1000]}
+
+
+def job_changes(db: Session, tenant_id: str, job_id: str) -> list[dict] | None:
+    """One job: every field that differs, what Cargora entered and what the ERP has (the first such line)."""
+    from app.models.cargora_brain import BrainJobCheck as C
+
+    row = db.query(C).filter(C.tenant_id == tenant_id, C.job_id == job_id).first()
+    if row is None:
+        return None
+    chosen = setting(db, tenant_id).erp_own or {}
+    return sorted(({"field": k, "values": f["c"], "of": f["n"], "from": f.get("from", ""), "to": f.get("to", ""),
+                    "erp_own": is_erp_own(k, chosen)} for k, f in (row.fields or {}).items() if f.get("c")),
+                  key=lambda x: (x["erp_own"], x["field"]))

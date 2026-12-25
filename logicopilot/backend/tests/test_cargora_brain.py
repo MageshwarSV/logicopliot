@@ -70,22 +70,19 @@ def add_job(db, n, *, typed=0, person=False, mode="Air Import", when=WHEN, **kw)
     return j
 
 
-def test_before_the_erp(db):
+def test_volume_counts_jobs_and_time_never_accuracy(db):
     add_job(db, "A")
     add_job(db, "B", typed=1, person=True)
     add_job(db, "C", mode="Sea Import")
     add_job(db, "failed", gk2_status="failed")
     add_job(db, "old", when=WHEN - timedelta(days=60))
     add_job(db, "set aside", archived_at=WHEN)
-    got = b.before_erp(db, "t", date(2026, 12, 1), date(2026, 12, 31))
-    t = got["total"]
-    assert (t["jobs"], t["values"], t["changed"], t["accuracy"]) == (3, 12, 1, 91.7)
-    assert (t["clean_jobs"], t["by_itself"], t["minutes"]) == (2, 2, 10)
-    assert got["fields"] == [{"field": "F0", "jobs": 1, "values": 1, "pct": 33.3}]
+    days = date(2026, 12, 1), date(2026, 12, 31)
+    got = b.volume(db, "t", *days)
+    assert got["total"] == {"jobs": 3, "by_itself": 2, "by_itself_pct": 66.7, "minutes": 10}
     assert [s["stream"] for s in got["streams"]] == ["Air Import", "Sea Import"]
-    assert got["weeks"][0]["week"] == "2026-12-14"
-    assert b.before_erp(db, "t", date(2026, 12, 1), date(2026, 12, 31), "Sea Import")["total"]["jobs"] == 1
-    assert b.before_erp(db, "other", date(2026, 12, 1), date(2026, 12, 31))["total"]["jobs"] == 0
+    assert b.volume(db, "t", *days, "Sea Import")["total"]["jobs"] == 1
+    assert b.volume(db, "other", *days)["total"]["jobs"] == 0
 
 
 def test_after_the_erp_leaves_out_the_erps_own_fields(db):
@@ -111,11 +108,29 @@ def test_customer_page_shows_erp_numbers_only_when_switched_on(db, monkeypatch):
 
     monkeypatch.setattr(api, "_tenant", lambda _db, _id: SimpleNamespace(name="ACME"))
     add_job(db, "B", typed=1)
-    ask = lambda: api.customer("t", date(2026, 12, 1), date(2026, 12, 31), "", db, None)       # noqa: E731
+    ask = lambda: api.customer("t", date(2026, 12, 1), date(2026, 12, 31), "", "", db, None)       # noqa: E731
     out = ask()
-    assert out["after"] is None and "fields" not in out["before"]
+    assert "importers" in out["volume"] and out["after"] is None and set(out) == {"customer", "volume", "after"}
     me = SimpleNamespace(full_name="Person", email="")
     api.save_setting(api.SettingIn(tenant_id="t", show_erp=True), db, me)
-    assert set(ask()["after"]) == {"total", "weeks"}
+    assert set(ask()["after"]) == {"total", "weeks", "streams", "jobs"}
     assert api.save_setting(api.SettingIn(tenant_id="t", field="marks", erp_own=True), db, me) == {
         "erp_own": {"marks": True}, "show_erp": True}
+
+
+def test_one_importer_and_one_job(db):
+    a, c = add_job(db, "A"), add_job(db, "C")
+    for j, no, party in ((a, "MAA/AI/1", "NOKIA"), (c, "MAA/AI/2", "CISCO")):
+        db.add(ErpJobRegister(tenant_id="t", erp_job_no=no, party_name=party, branch="MAA", cargora_job_id=j.id))
+        db.add(BrainJobCheck(tenant_id="t", job_id=j.id, erp_job_no=no, importer=party, stream="Air Import", branch="MAA",
+                             submitted_at=WHEN, fields={"marks": {"n": 5, "c": 1, "from": "", "to": "M"}, "qty": {"n": 20, "c": 4},
+                                                        "same": {"n": 0, "c": 0}, "IGM No": {"n": 1, "c": 1}}))
+    db.flush()
+    days = date(2026, 12, 1), date(2026, 12, 31)
+    v = b.volume(db, "t", *days, "Air Import", "", "NOKIA")
+    assert v["total"]["jobs"] == 1 and v["importers"] == [{"name": "CISCO", "jobs": 1}, {"name": "NOKIA", "jobs": 1}]
+    jobs = b.after_erp(db, "t", *days, "Air Import", "", "NOKIA")["jobs"]
+    assert [(j["erp_job_no"], j["values"], j["changed"], j["changed_pct"]) for j in jobs] == [("MAA/AI/1", 25, 5, 20.0)]
+    assert [(f["field"], f["values"], f["of"], f["erp_own"]) for f in b.job_changes(db, "t", a.id)] == [
+        ("marks", 1, 5, False), ("qty", 4, 20, False), ("IGM No", 1, 1, True)]
+    assert b.job_changes(db, "other", a.id) is None
