@@ -19,6 +19,7 @@ from sqlalchemy import func
 from sqlalchemy.orm import Session
 
 from app.core.sales_onboarding import in_use, live_customer_named
+from app.core.sales_onboarding_load import put_branches
 from app.models.custom_field import CustomField
 from app.models.job import Job
 from app.models.sales import SalesCustomer, SalesLead
@@ -142,3 +143,6 @@ def set_up(db: Session, row: SalesOnboarding, name: str, templates: dict[str, st
     tenant = db.get(Tenant, row.tenant_id)
     for stream, src in picked:
         _copy(db, src, tenant, stream, user)
+    # the copy still offers the other customer's branches: this customer's own instead, or none yet
+    put_branches(db, row, row.erp_branches or [])
+    db.commit()

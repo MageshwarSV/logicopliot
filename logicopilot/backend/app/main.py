@@ -500,6 +500,23 @@ def create_app() -> FastAPI:
             logging.getLogger(__name__).exception("could not start the ERP learning scheduler")
 
     @app.on_event("startup")
+    def _start_onboarding_erp() -> None:
+        """Sales > Onboarding: reads a new customer's branch list from its own ERP when the page asks
+        (app/core/sales_onboarding_erp.py). ERP process only (it has Chromium), singleton."""
+        from app.core.config import get_settings as _gs
+        from app.core.process_role import runs
+        from app.core.worker_lock import am_i_the_singleton_worker
+
+        if not _gs().sales_onboarding_owner or not runs("learning") or not am_i_the_singleton_worker():
+            return
+        try:
+            from app.core.sales_onboarding_erp import start
+
+            start()
+        except Exception:  # noqa: BLE001 - must never stop the app starting
+            logging.getLogger(__name__).exception("could not start the onboarding ERP reader")
+
+    @app.on_event("startup")
     def _start_tracking_intake() -> None:
         """Container Tracking intake (app/integrations/tracking_host.py): jobs, ERP register rows and
         extension saves of customers with tracking on -> the tracking module, every 10 min. Worker

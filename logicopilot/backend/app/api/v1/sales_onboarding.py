@@ -9,15 +9,16 @@ from __future__ import annotations
 from datetime import date, datetime, timezone
 from zoneinfo import ZoneInfo
 
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, File, HTTPException, UploadFile
 from pydantic import BaseModel, Field
 from sqlalchemy.orm import Session, object_session
 
-from app.core import sales_onboarding as onb, sales_onboarding_setup as setup
+from app.core import sales_onboarding as onb, sales_onboarding_erp as erp, sales_onboarding_load as load, sales_onboarding_setup as setup
 from app.core.config import get_settings
 from app.core.deps import get_db, require_role
 from app.core.mail_crypto import encrypt_secret
 from app.models.job import Job
+from app.models.product_master import ProductImport
 from app.models.sales import STREAMS, SalesCustomer, SalesLead
 from app.models.sales_onboarding import SalesOnboarding
 from app.models.template_group import TemplateGroup
@@ -69,6 +70,7 @@ def _out(row: SalesOnboarding) -> dict:
             "erp_url": row.erp_url, "erp_username": row.erp_username, "has_password": bool(row.erp_password_encrypted),
             "account_in_use": onb.in_use(db, row.tenant_id), "read_only": onb.read_only(db, row),
             "live_customer": None if row.tenant_id else onb.live_customer_named(db, row.company),
+            "erp_branches": row.erp_branches or [], "branch_read": erp.status_of(row),
             "steps": steps, "ready": sum(s["status"] == onb.READY for s in needed), "total": len(needed),
             "checked_at": row.checked_at.isoformat() if row.checked_at else None}
 
@@ -182,6 +184,7 @@ def save_login(oid: str, payload: LoginIn, db: Session = Depends(get_db), _: Use
     if not payload.password and not row.erp_password_encrypted:
         raise HTTPException(status_code=400, detail="Enter the password.")
     row.erp_url, row.erp_username = url, payload.username.strip()
+    row.branch_read = {}                                   # a read with the old login says nothing about this one
     if payload.password:
         row.erp_password_encrypted = encrypt_secret(payload.password)
     onb.run(db, row)
@@ -192,10 +195,129 @@ def save_login(oid: str, payload: LoginIn, db: Session = Depends(get_db), _: Use
 @router.delete("/{oid}/login")
 def remove_login(oid: str, db: Session = Depends(get_db), _: User = Depends(_owner)) -> dict:
     row = _open_row(db, oid)
-    row.erp_username, row.erp_password_encrypted = "", None
+    row.erp_username, row.erp_password_encrypted, row.branch_read = "", None, {}
     onb.run(db, row)
     db.commit()
     return _out(row)
+
+
+@router.get("/{oid}")
+def one(oid: str, db: Session = Depends(get_db), _: User = Depends(_owner)) -> dict:
+    return _out(_row(db, oid))
+
+
+# ---------------------------------------------------------------- stage 1: what a first ERP entry needs
+
+MAX_FILE = 25 * 1024 * 1024
+
+
+class BranchesIn(BaseModel):
+    branches: list[str] = Field(max_length=200)
+
+
+def _load_row(db: Session, oid: str) -> SalesOnboarding:
+    """The row for loading the customer's data: open, under a signed NDA, with an account to load into."""
+    row = _open_row(db, oid)
+    if row.nda_signed_on is None:
+        raise HTTPException(status_code=400, detail="Enter the NDA date first.")
+    if row.tenant_id is None:
+        raise HTTPException(status_code=409, detail="Create the Cargora account first.")
+    return row
+
+
+def _read(file: UploadFile) -> bytes:
+    data = file.file.read(MAX_FILE + 1)
+    if len(data) > MAX_FILE:
+        raise HTTPException(status_code=413, detail="That file is too big (25 MB at most).")
+    return data
+
+
+def _done(db: Session, row: SalesOnboarding, result: dict) -> dict:
+    db.flush()
+    onb.run(db, row)
+    db.commit()
+    return {"onboarding": _out(row), "result": result}
+
+
+@router.post("/{oid}/branches/read")
+def read_branches(oid: str, db: Session = Depends(get_db), _: User = Depends(_owner)) -> dict:
+    """Ask the ERP server to read the branch list with this customer's own login (read only)."""
+    row = _open_row(db, oid)
+    if row.nda_signed_on is None or not (row.erp_url and row.erp_username and row.erp_password_encrypted):
+        raise HTTPException(status_code=400, detail="Save the ERP login first.")
+    if erp.status_of(row).get("status") not in erp.BUSY:
+        erp.request(row)
+        db.commit()
+    return _out(row)
+
+
+@router.put("/{oid}/branches")
+def type_branches(oid: str, payload: BranchesIn, db: Session = Depends(get_db), _: User = Depends(_owner)) -> dict:
+    row = _open_row(db, oid)
+    load.put_branches(db, row, erp.clean(payload.branches))
+    row.branch_read = {}
+    db.flush()
+    onb.run(db, row)
+    db.commit()
+    return _out(row)
+
+
+@router.post("/{oid}/parties")
+def upload_parties(oid: str, file: UploadFile = File(...), db: Session = Depends(get_db), _: User = Depends(_owner)) -> dict:
+    row = _load_row(db, oid)
+    return _done(db, row, load.load_parties(db, row, _read(file), file.filename or ""))
+
+
+@router.post("/{oid}/job-report")
+def upload_job_report(oid: str, file: UploadFile = File(...), db: Session = Depends(get_db), _: User = Depends(_owner)) -> dict:
+    row = _load_row(db, oid)
+    return _done(db, row, load.load_job_report(db, row, _read(file), file.filename or ""))
+
+
+@router.post("/{oid}/codes")
+def fill_codes(oid: str, db: Session = Depends(get_db), _: User = Depends(_owner)) -> dict:
+    row = _load_row(db, oid)
+    return _done(db, row, load.fill_codes(db, row))
+
+
+def _import_of(db: Session, row: SalesOnboarding, iid: str) -> ProductImport:
+    imp = db.get(ProductImport, iid)
+    if imp is None or imp.tenant_id != row.tenant_id:
+        raise HTTPException(status_code=404, detail="No such upload")
+    return imp
+
+
+def _import_out(imp: ProductImport) -> dict:
+    from app.core import product_import as pi
+
+    names = dict(pi.FIELDS)
+    return {"id": imp.id, "file_name": imp.file_name, "status": imp.status, "counts": imp.counts or {}, "error": imp.error,
+            "columns": [{"field": names.get(k, k), "heading": h} for k, h in (imp.mapping or {}).items()]}
+
+
+@router.post("/{oid}/products")
+def upload_products(oid: str, file: UploadFile = File(...), db: Session = Depends(get_db), user: User = Depends(_owner)) -> dict:
+    """The Item Report: kept, its columns recognised, and counted. Nothing is loaded until /apply."""
+    from app.api.v1.product_master import PreviewIn, new_upload, run_preview
+
+    row = _load_row(db, oid)
+    imp = new_upload(db, row.tenant_id, file, user.full_name or user.email)
+    run_preview(db, imp, PreviewIn(mapping=imp.mapping or {}))
+    return _import_out(imp)
+
+
+@router.get("/{oid}/products/{iid}")
+def product_upload(oid: str, iid: str, db: Session = Depends(get_db), _: User = Depends(_owner)) -> dict:
+    return _import_out(_import_of(db, _row(db, oid), iid))
+
+
+@router.post("/{oid}/products/{iid}/apply")
+def apply_products(oid: str, iid: str, db: Session = Depends(get_db), user: User = Depends(_owner)) -> dict:
+    from app.api.v1.product_master import run_apply
+
+    imp = _import_of(db, _load_row(db, oid), iid)
+    run_apply(db, imp, user.full_name or user.email)
+    return _import_out(imp)
 
 
 @router.get("/{oid}/setup")

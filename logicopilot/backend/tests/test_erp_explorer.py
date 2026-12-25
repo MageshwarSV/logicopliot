@@ -641,3 +641,13 @@ def test_job_post_verdict(url, body, allowed):
 ])
 def test_tab_allowed(label, ok):
     assert ex.tab_allowed(label) is ok
+
+
+def test_onboarding_reads_the_branch_list(fake_erp, tmp_path, monkeypatch):
+    """Sales > Onboarding's reader (app/core/sales_onboarding_erp.py) on the same fake ERP."""
+    from app.core import sales_onboarding_erp as onb
+    from app.core.config import get_settings
+
+    monkeypatch.setattr(get_settings(), "uploads_dir", str(tmp_path))
+    monkeypatch.setattr(get_settings(), "erp_explorer_ai", False)
+    assert onb.read_branches(f"{fake_erp}/Login", "branch", "pw") == ["Bangalore", "Chennai"]
