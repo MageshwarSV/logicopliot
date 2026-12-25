@@ -99,14 +99,28 @@ def priority(row, waiting: set[str]) -> int | None:
     return 1 if (row.report or "") == "pending" else 2
 
 
+def _code(job_no: str) -> str:
+    return (job_no.split("/")[0] if "/" in job_no else "").strip().upper()
+
+
+def branch_logins(db: Session, tenant_id: str) -> dict[str, dict] | None:
+    """Reads on the branch logins (branch_reads.py): job number code -> login. None = the spare login reads."""
+    from app.core import branch_reads as br
+
+    return br.by_code(db, tenant_id) if br.reads_with(db) == br.BRANCH else None
+
+
 def queue(db: Session, tenant_id: str, now: datetime | None = None, *, daytime: bool | None = None,
           limit: int | None = None) -> list:
     """The jobs to read now, most urgent first. Daytime: only priorities 0-1, DAY_BATCH; night: NIGHT_BATCH."""
     now = now or _now()
     day = is_daytime(now) if daytime is None else daytime
     waiting = waiting_jobs(db, tenant_id)
+    logins = branch_logins(db, tenant_id)
     out = []
     for r in _needs(db, tenant_id, now).all():
+        if logins is not None and _code(r.erp_job_no) not in logins:
+            continue                                         # no branch login lists it: never takes a place
         p = priority(r, waiting)
         if p is None or (day and p > 1):
             continue
@@ -265,13 +279,17 @@ def run(db: Session, tenant_id: str, *, now: datetime | None = None, daytime: bo
     from app.core.erp_learning import schedule
     from app.integrations.erp_quotation_read import job_mode
 
+    from app.core.branch_reads import NotNow
+
     now = now or _now()
     sch = schedule(db)
+    forgive_login_failures(db, tenant_id)
+    logins = branch_logins(db, tenant_id)
     rows = queue(db, tenant_id, now, daytime=daytime)
     groups: dict[tuple[str, str], list] = {}
     out = {"jobs": len(rows), "found": 0, "not_yet": 0, "failed": 0, "no_branch_login": 0}
     for r in rows:
-        br = login_branch(r.erp_job_no, sch)
+        br = logins[_code(r.erp_job_no)]["branch"] if logins is not None else login_branch(r.erp_job_no, sch)
         if not br:
             save_result(db, r, None, f"no Live IMPEX branch known for {r.erp_job_no.split('/')[0]}", now)
             out["no_branch_login"] += 1
@@ -293,7 +311,16 @@ def run(db: Session, tenant_id: str, *, now: datetime | None = None, daytime: bo
 
     for (branch, mode), items in groups.items():
         try:
-            (reader or _read_from_erp)(db, branch, mode, items, on_done, today)
+            if reader is None and logins is not None:
+                bs = logins[_code(items[0].erp_job_no)]
+                _read_on_branch(db, bs, mode, items, on_done, today)
+            else:
+                (reader or _read_from_erp)(db, branch, mode, items, on_done, today)
+        except NotNow as exc:                      # busy or not logged in: the jobs keep their place, no try used
+            logger.info("quotation read %s %s: %s", branch, mode, exc)
+            db.rollback()
+            out["later"] = out.get("later", 0) + sum(1 for r in items if _aware(r.quotation_read_at) is None
+                                                     or _aware(r.quotation_read_at) < now)
         except Exception as exc:  # noqa: BLE001 - one branch never stops the others
             logger.warning("quotation read %s %s failed", branch, mode, exc_info=True)
             db.rollback()
@@ -305,6 +332,56 @@ def run(db: Session, tenant_id: str, *, now: datetime | None = None, daytime: bo
     # the copies waiting on these jobs are matched again by the OOC check (ooc_copies.rematch_due) as soon
     # as it sees this run finished - it runs where the mailboxes are read and sent from
     return out
+
+
+def forgive_login_failures(db: Session, tenant_id: str) -> int:
+    """A try that failed only because the robot could not log in says nothing about the job: it does not count."""
+    from app.models.erp_job_register import ErpJobRegister as R
+
+    n = db.query(R).filter(R.tenant_id == tenant_id, R.quotation_error.like("%Login failed%")).update(
+        {R.quotation_tries: 0, R.quotation_next_at: None, R.quotation_error: ""}, synchronize_session=False)
+    db.commit()
+    return n
+
+
+def _read_on_branch(db: Session, bs: dict, mode: str, rows: list, on_done, today: date, *, turn=None) -> None:
+    """One group on its branch login (branch_reads.py): no login, no logout, one job at a time, and an ERP entry
+    that has come goes first. Jobs not reached stay in the queue."""
+    from app.core import branch_reads as br
+    from app.core.erp_final_pull import run_final_pull
+    from app.integrations.erp_quotation_read import quotation_step
+
+    todo = list(rows)
+    by_no = {r.erp_job_no: r for r in todo}
+    turn = turn or br.Turn(bs, alone=True)             # the ERP has one job list per login: nobody else searches it
+    state = {"first": True, "errors": 0}
+    if not turn.take():
+        raise turn.busy()
+    try:
+        ses = br.live(bs)
+
+        def next_job():
+            if not todo or state["errors"] >= 2:       # two in a row: the session, not the jobs
+                return None
+            if not state["first"] and not turn.again():
+                return None
+            state["first"] = False
+            r = todo.pop(0)
+            age = (today - r.job_date).days if r.job_date else 30
+            return {"job_no": r.erp_job_no, "age_days": max(age, 0)}
+
+        def job_done(item: dict, jr: dict) -> None:
+            state["errors"] = state["errors"] + 1 if (jr or {}).get("error") else 0
+            on_done(by_no[item["job_no"]], jr)
+
+        rep = run_final_pull(db, next_job=next_job, mode=mode, show_me=quotation_step(live=True), on_job_done=job_done,
+                             discover=False, accept_portal_prompt=False, end_other_session=False, branch_session=ses)
+    finally:
+        turn.release()
+    if "SESSION_LOST" in (rep.get("error") or "") or state["errors"] >= 2:
+        br.lost(bs)
+    if rep.get("error") and not rep.get("jobs"):
+        raise br.NotNow(rep["error"])
 
 
 def _read_from_erp(db: Session, branch: str, mode: str, rows: list, on_done, today: date) -> None:

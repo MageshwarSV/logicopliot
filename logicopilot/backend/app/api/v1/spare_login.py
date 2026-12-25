@@ -1,5 +1,6 @@
 """SaaS Admin > ERP Script Management > Spare login - see app/core/spare_login.py."""
 from datetime import datetime, timezone
+from typing import Literal
 from urllib.parse import urlparse
 
 from fastapi import APIRouter, Depends, HTTPException
@@ -15,6 +16,10 @@ from app.models.erp_script import ErpScript
 from app.models.user import SUPER_ADMIN, User
 
 router = APIRouter(prefix="/erp-spare-login", tags=["erp spare login"])
+
+
+class ReadsWithIn(BaseModel):
+    reads_with: Literal["branch", "spare"]
 
 
 class SpareLoginIn(BaseModel):
@@ -54,9 +59,18 @@ def save(payload: SpareLoginIn, db: Session = Depends(get_db), user: User = Depe
         raise HTTPException(400, "Enter the password.")
     if payload.password:
         row.erp_spare_login_password_encrypted = encrypt_secret(payload.password)
-    row.erp_spare_login = {"url": url, "user": name, "branch": payload.branch.strip(), "by": user.full_name or user.email,
+    row.erp_spare_login = {"reads_with": now["reads_with"], "url": url, "user": name, "branch": payload.branch.strip(), "by": user.full_name or user.email,
                            "at": datetime.now(timezone.utc).isoformat()}
     spare_login.request_check(row)
+    db.commit()
+    return spare_login.view(row)
+
+
+@router.put("/reads-with")
+def reads_with(payload: ReadsWithIn, db: Session = Depends(get_db), _: User = Depends(require_role(SUPER_ADMIN))) -> dict:
+    """Which login the daily reads use - see app/core/branch_reads.py."""
+    row = get_system_settings(db)
+    row.erp_spare_login = {**(row.erp_spare_login or {}), "reads_with": payload.reads_with}
     db.commit()
     return spare_login.view(row)
 
