@@ -187,6 +187,8 @@ class Settings(BaseSettings):
     # The support manager (login email): every new ticket nobody was chosen for goes to this person, who
     # passes it on. Empty = such a ticket stays with nobody, as before.
     support_default_owner: str = ""
+    # Sales > Onboarding (app/api/v1/sales_onboarding.py): the one login (email) that sees it. Empty = off for everybody.
+    sales_onboarding_owner: str = ""
     # Container Tracking module (logicopilot/tracking): its OWN database - the `tracking` database on the
     # same server (never Cargora's). Empty = the module reports "not set up" and does nothing.
     tracking_database_url: str = ""

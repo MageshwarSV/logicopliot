@@ -3,7 +3,7 @@
  * (app/api/v1/sales.py); the menu only hides what a level cannot use. */
 import { type FormEvent, useEffect, useState } from "react";
 import { NavLink, Navigate, Route, Routes, useLocation, useNavigate } from "react-router-dom";
-import { Bell, CalendarDays, Filter, LayoutDashboard, Megaphone, MessagesSquare, Presentation, Search, Server, Shield, Trophy, Upload, Users } from "lucide-react";
+import { Bell, CalendarDays, Filter, LayoutDashboard, Megaphone, MessagesSquare, Presentation, Rocket, Search, Server, Shield, Trophy, Upload, Users } from "lucide-react";
 import { useAuth } from "../../auth/useAuth";
 import { AppShell } from "../../components/AppShell";
 import { sideHead, sideLink } from "../../components/sideNav";
@@ -19,6 +19,8 @@ import { CalendarPage } from "./CalendarPage";
 import { CustomersPage, TeamPage } from "./CustomersPage";
 import { ImportPage, NotificationsPage } from "./ImportPage";
 import { ErpsPage } from "./ErpsPage";
+import { OnboardingPage } from "./OnboardingPage";
+import { getAccess } from "../../api/salesOnboarding";
 import * as Pwa from "./salesPwa";
 
 const PAGES: { to: string; label: string; title?: string; Icon: typeof LayoutDashboard; sub: string }[] = [
@@ -42,6 +44,9 @@ const MORE: typeof PAGES = [
   { to: "/sales/team", label: "Team", Icon: Shield, sub: "Who is Admin, Sales Manager or Sales Executive" },
 ];
 
+/** Shown only to the login the server allows (GET /sales/onboarding/access). */
+const ONBOARDING: (typeof PAGES)[number] = { to: "/sales/onboarding", label: "Onboarding", Icon: Rocket, sub: "Set up a new customer: what is ready and what is missing." };
+
 const TODAY = new Intl.DateTimeFormat("en-GB", { timeZone: "Asia/Kolkata", weekday: "short", day: "numeric", month: "short" });
 
 export function SalesPortal() {
@@ -61,7 +66,9 @@ function Shell() {
   const { pathname } = useLocation();
   const nav = useNavigate();
   const [q, setQ] = useState("");
-  const all = [...PAGES, ...WORK, ...MORE];
+  const [onboarding, setOnboarding] = useState<boolean | null>(null);
+  useEffect(() => { getAccess().then(setOnboarding).catch(() => setOnboarding(false)); }, []);
+  const all = [...PAGES, ...(onboarding ? [ONBOARDING] : []), ...WORK, ...MORE];
   const page = pathname.startsWith("/sales/lead/")
     ? { label: "Lead", sub: "Details, activities, demos, follow-ups and commercials" }
     : all.find((p) => p.to === (pathname.replace(/\/$/, "") || "/sales")) ?? PAGES[0];
@@ -75,6 +82,7 @@ function Shell() {
   const menu = (
     <div className="space-y-1">
       {PAGES.map(link)}
+      {onboarding && link(ONBOARDING)}
       <p className={sideHead}>Look up</p>
       {WORK.map(link)}
       <p className={sideHead}>Setup</p>
@@ -111,6 +119,7 @@ function Shell() {
         <Route path="customers" element={<CustomersPage />} />
         <Route path="reports" element={<Navigate to="/sales" replace />} />
         <Route path="team" element={<TeamPage />} />
+        {onboarding !== false && <Route path="onboarding" element={onboarding ? <OnboardingPage /> : null} />}
         <Route path="erps" element={<ErpsPage />} />
         <Route path="import" element={<ImportPage />} />
         <Route path="alerts" element={<NotificationsPage />} />

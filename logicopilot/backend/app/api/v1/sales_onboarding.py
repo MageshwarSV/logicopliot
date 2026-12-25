@@ -1,0 +1,185 @@
+"""Sales > Onboarding - setting up a new customer (app/core/sales_onboarding.py).
+
+For ONE login only: settings.sales_onboarding_owner (roles come later). Everybody else, the Super Admin
+included, gets "Not found" from every endpoint except /access, which only says whether to show the menu
+item. The ERP password goes in and is stored encrypted; no endpoint ever returns it.
+"""
+from __future__ import annotations
+
+from datetime import date, datetime, timezone
+
+from fastapi import APIRouter, Depends, HTTPException
+from pydantic import BaseModel, Field
+from sqlalchemy.orm import Session
+
+from app.core import sales_onboarding as onb
+from app.core.config import get_settings
+from app.core.deps import get_db, require_role
+from app.core.mail_crypto import encrypt_secret
+from app.models.sales import STREAMS, SalesCustomer, SalesLead
+from app.models.sales_onboarding import SalesOnboarding
+from app.models.tenant import Tenant
+from app.models.user import SALES, SUPER_ADMIN, User
+
+router = APIRouter(prefix="/sales/onboarding", tags=["sales onboarding"])
+_team = require_role(SALES, SUPER_ADMIN)
+
+
+def is_owner(user: User) -> bool:
+    owner = (get_settings().sales_onboarding_owner or "").strip().lower()
+    return bool(owner) and (user.email or "").strip().lower() == owner
+
+
+def _owner(user: User = Depends(_team)) -> User:
+    if not is_owner(user):
+        raise HTTPException(status_code=404, detail="Not found")
+    return user
+
+
+def _row(db: Session, oid: str) -> SalesOnboarding:
+    row = db.get(SalesOnboarding, oid)
+    if row is None:
+        raise HTTPException(status_code=404, detail="No such onboarding")
+    return row
+
+
+def _out(row: SalesOnboarding) -> dict:
+    steps = []
+    for s in row.steps or []:
+        title, todo = onb.TITLES.get(s["key"], (s["key"], ""))
+        steps.append({**s, "title": title, "todo": todo, "can_confirm": s["key"] in onb.CONFIRM_STEPS,
+                      "confirmed": (row.confirmed or {}).get(s["key"])})
+    needed = [s for s in steps if s["status"] != onb.NOT_NEEDED]
+    return {"id": row.id, "lead_id": row.lead_id, "company": row.company, "erp": row.erp, "streams": row.streams or [],
+            "tenant_id": row.tenant_id, "nda_signed_on": row.nda_signed_on.isoformat() if row.nda_signed_on else None,
+            "erp_url": row.erp_url, "erp_username": row.erp_username, "has_password": bool(row.erp_password_encrypted),
+            "steps": steps, "ready": sum(s["status"] == onb.READY for s in needed), "total": len(needed),
+            "checked_at": row.checked_at.isoformat() if row.checked_at else None}
+
+
+class StartIn(BaseModel):
+    lead_id: str
+
+
+class EditIn(BaseModel):
+    erp: str | None = Field(default=None, max_length=100)
+    streams: list[str] | None = None
+    tenant_id: str | None = None
+    nda_signed_on: date | None = None
+
+
+class LoginIn(BaseModel):
+    url: str = Field(min_length=8, max_length=1000)
+    username: str = Field(min_length=1, max_length=255)
+    password: str = Field(default="", max_length=500)      # blank keeps the saved one
+
+
+class ConfirmIn(BaseModel):
+    done: bool
+
+
+@router.get("/access")
+def access(user: User = Depends(_team)) -> dict:
+    return {"allowed": is_owner(user)}
+
+
+@router.get("")
+def list_all(db: Session = Depends(get_db), _: User = Depends(_owner)) -> dict:
+    rows = db.query(SalesOnboarding).order_by(SalesOnboarding.created_at.desc()).all()
+    return {"rows": [_out(r) for r in rows],
+            "tenants": [{"id": t.id, "name": t.name} for t in db.query(Tenant).order_by(Tenant.name).all()]}
+
+
+@router.post("")
+def start(payload: StartIn, db: Session = Depends(get_db), user: User = Depends(_owner)) -> dict:
+    lead = db.get(SalesLead, payload.lead_id)
+    if lead is None:
+        raise HTTPException(status_code=404, detail="No such lead")
+    if db.query(SalesOnboarding.id).filter(SalesOnboarding.lead_id == lead.id).first():
+        raise HTTPException(status_code=409, detail=f"{lead.company} is already on this page.")
+    c = db.query(SalesCustomer).filter(SalesCustomer.lead_id == lead.id).first()
+    streams = (c.streams if c else None) or []
+    row = SalesOnboarding(lead_id=lead.id, company=lead.company, erp=(c.erp if c else "") or lead.erp or "",
+                          streams=[s for s in streams if s in STREAMS], tenant_id=c.tenant_id if c else None,
+                          confirmed={}, steps=[], created_by_name=user.full_name or user.email)
+    db.add(row)
+    onb.run(db, row)
+    db.commit()
+    return _out(row)
+
+
+@router.patch("/{oid}")
+def edit(oid: str, payload: EditIn, db: Session = Depends(get_db), _: User = Depends(_owner)) -> dict:
+    row = _row(db, oid)
+    data = payload.model_dump(exclude_unset=True)
+    if "nda_signed_on" in data:
+        if data["nda_signed_on"] is None and row.erp_password_encrypted:
+            raise HTTPException(status_code=400, detail="Remove the ERP login first: it is kept only under a signed NDA.")
+        row.nda_signed_on = data["nda_signed_on"]
+    if data.get("streams") is not None:
+        if any(s not in STREAMS for s in data["streams"]):
+            raise HTTPException(status_code=400, detail="Unknown shipment type.")
+        row.streams = data["streams"]
+    if data.get("erp") is not None:
+        row.erp = data["erp"].strip()
+    if "tenant_id" in data:
+        tid = data["tenant_id"] or None
+        if tid and db.get(Tenant, tid) is None:
+            raise HTTPException(status_code=404, detail="No such customer account")
+        if tid != row.tenant_id:
+            row.confirmed = {}                      # confirmed for the other account, not for this one
+        row.tenant_id = tid
+    onb.run(db, row)
+    db.commit()
+    return _out(row)
+
+
+@router.put("/{oid}/login")
+def save_login(oid: str, payload: LoginIn, db: Session = Depends(get_db), _: User = Depends(_owner)) -> dict:
+    row = _row(db, oid)
+    if row.nda_signed_on is None:
+        raise HTTPException(status_code=400, detail="Enter the NDA date first.")
+    url = payload.url.strip()
+    if not url.lower().startswith("https://"):
+        raise HTTPException(status_code=400, detail="The ERP address must start with https://")
+    if not payload.password and not row.erp_password_encrypted:
+        raise HTTPException(status_code=400, detail="Enter the password.")
+    row.erp_url, row.erp_username = url, payload.username.strip()
+    if payload.password:
+        row.erp_password_encrypted = encrypt_secret(payload.password)
+    onb.run(db, row)
+    db.commit()
+    return _out(row)
+
+
+@router.delete("/{oid}/login")
+def remove_login(oid: str, db: Session = Depends(get_db), _: User = Depends(_owner)) -> dict:
+    row = _row(db, oid)
+    row.erp_username, row.erp_password_encrypted = "", None
+    onb.run(db, row)
+    db.commit()
+    return _out(row)
+
+
+@router.put("/{oid}/confirm/{key}")
+def confirm(oid: str, key: str, payload: ConfirmIn, db: Session = Depends(get_db), user: User = Depends(_owner)) -> dict:
+    row = _row(db, oid)
+    if key not in onb.CONFIRM_STEPS:
+        raise HTTPException(status_code=400, detail="This step is checked by the system.")
+    done = dict(row.confirmed or {})
+    if payload.done:
+        done[key] = {"at": datetime.now(timezone.utc).isoformat(), "by": user.full_name or user.email}
+    else:
+        done.pop(key, None)
+    row.confirmed = done
+    onb.run(db, row)
+    db.commit()
+    return _out(row)
+
+
+@router.post("/{oid}/check")
+def run_check(oid: str, db: Session = Depends(get_db), _: User = Depends(_owner)) -> dict:
+    row = _row(db, oid)
+    onb.run(db, row)
+    db.commit()
+    return _out(row)

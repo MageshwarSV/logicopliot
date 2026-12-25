@@ -1,0 +1,25 @@
+/** Sales > Onboarding (backend app/api/v1/sales_onboarding.py) - one login only for now. */
+import { apiClient } from "./client";
+
+export type StepStatus = "ready" | "missing" | "confirm" | "not_needed";
+export interface Step {
+  key: string; title: string; todo: string; status: StepStatus; detail: string; can_confirm: boolean;
+  confirmed: { at: string; by: string } | null;
+}
+export interface Onboarding {
+  id: string; lead_id: string; company: string; erp: string; streams: string[]; tenant_id: string | null; nda_signed_on: string | null;
+  erp_url: string; erp_username: string; has_password: boolean; steps: Step[]; ready: number; total: number; checked_at: string | null;
+}
+export interface OnboardingList { rows: Onboarding[]; tenants: { id: string; name: string }[] }
+
+const base = "/sales/onboarding";
+const d = <T,>(p: Promise<{ data: T }>) => p.then((r) => r.data);
+
+export const getAccess = () => d(apiClient.get<{ allowed: boolean }>(`${base}/access`)).then((r) => r.allowed);
+export const list = () => d(apiClient.get<OnboardingList>(base));
+export const start = (lead_id: string) => d(apiClient.post<Onboarding>(base, { lead_id }));
+export const edit = (id: string, b: Partial<Pick<Onboarding, "erp" | "streams" | "tenant_id" | "nda_signed_on">>) => d(apiClient.patch<Onboarding>(`${base}/${id}`, b));
+export const saveLogin = (id: string, b: { url: string; username: string; password: string }) => d(apiClient.put<Onboarding>(`${base}/${id}/login`, b));
+export const removeLogin = (id: string) => d(apiClient.delete<Onboarding>(`${base}/${id}/login`));
+export const confirmStep = (id: string, key: string, done: boolean) => d(apiClient.put<Onboarding>(`${base}/${id}/confirm/${key}`, { done }));
+export const check = (id: string) => d(apiClient.post<Onboarding>(`${base}/${id}/check`));
