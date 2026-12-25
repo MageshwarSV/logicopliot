@@ -2,6 +2,7 @@
 import { useEffect, useState, type ReactNode } from "react";
 import * as brainApi from "../../api/brain";
 import { Button } from "../../components/ui/Button";
+import { SearchSelect } from "../../components/ui/SearchSelect";
 import { FilterField, FilterSelect } from "../../components/ui/FilterBar";
 import { PeriodPicker, rangeFor, type Period } from "./supportUi";
 
@@ -26,7 +27,6 @@ export function useBrainFilters() {
 export function BrainFilters({ f, importers, children }: {
   f: ReturnType<typeof useBrainFilters>; importers: { name: string; jobs: number }[]; children?: ReactNode;
 }) {
-  const known = !f.importer || importers.some((i) => i.name === f.importer);
   return (
     <div className="flex flex-wrap items-end gap-3">
       <PeriodPicker value={f.period} onChange={f.setPeriod} />
@@ -41,13 +41,10 @@ export function BrainFilters({ f, importers, children }: {
           {STREAMS.map((s) => <option key={s} value={s}>{s}</option>)}
         </FilterSelect>
       </FilterField>
-      <FilterField label="Importer / exporter" width="w-72">
-        <FilterSelect value={f.importer} onChange={(e) => f.setImporter(e.target.value)}>
-          <option value="">All</option>
-          {!known && <option value={f.importer}>{f.importer}</option>}
-          {importers.map((i) => <option key={i.name} value={i.name}>{i.name} ({i.jobs})</option>)}
-        </FilterSelect>
-      </FilterField>
+      <div className="w-80 max-w-full">
+        <SearchSelect label="Importer / exporter" value={f.importer} onChange={f.setImporter} placeholder="All - type to search" emptyText="No importer with this name"
+          options={importers.map((i) => ({ value: i.name, label: i.name, hint: `${i.jobs} job${i.jobs === 1 ? "" : "s"}` }))} />
+      </div>
       {children}
     </div>
   );

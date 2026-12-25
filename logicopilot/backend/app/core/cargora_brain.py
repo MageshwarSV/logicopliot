@@ -13,7 +13,7 @@ import logging
 import re
 import statistics
 import threading
-from collections import defaultdict
+from collections import Counter, defaultdict
 from datetime import date, datetime, time, timedelta
 from functools import lru_cache
 from pathlib import Path
@@ -323,6 +323,25 @@ def _job_item(r, chosen: dict) -> dict:
             "lines_removed": r.lines_removed, "week": _week(r.submitted_at) if r.submitted_at else ""}
 
 
+def advice(changes: list) -> dict:
+    """What usually happens to a column, from its [line, before, after] changes, for the Suggestions tab:
+    same_filled / filled (Cargora left it empty), cleared, same_value (corrected to one value), changed."""
+    n = len(changes)
+    if not n:
+        return {"advice": "changed", "common": "", "common_pct": None}
+    value, times = Counter(after for _, _, after in changes).most_common(1)[0]
+    filled = sum(1 for _, before, _a in changes if not before)
+    cleared = sum(1 for _, _b, after in changes if not after)
+    same = bool(value) and n >= 5 and times / n >= 0.7
+    if filled / n >= 0.7:
+        kind = "same_filled" if same else "filled"
+    elif cleared / n >= 0.5:
+        kind = "cleared"
+    else:
+        kind = "same_value" if same else "changed"
+    return {"advice": kind, "common": value, "common_pct": _pct(times, n)}
+
+
 def after_erp(db: Session, tenant_id: str, date_from: date, date_to: date, stream: str = "", branch: str = "",
               importer: str = "") -> dict:
     """The compared jobs of the period. Excluded columns are listed but never counted."""
@@ -340,6 +359,7 @@ def after_erp(db: Session, tenant_id: str, date_from: date, date_to: date, strea
     rows = q.all()
     fields: dict[str, dict] = {}
     jobs, by_branch, by_stream = [], defaultdict(list), defaultdict(list)
+    seen: dict[str, list] = defaultdict(list)
     for r in rows:
         for name, f in (r.fields or {}).items():
             if f.get("c"):
@@ -348,6 +368,7 @@ def after_erp(db: Session, tenant_id: str, date_from: date, date_to: date, strea
                                              "excluded": is_excluded(name, f.get("field", ""), chosen)})
                 x["jobs"] += 1
                 x["values"] += f["c"]
+                seen[name] += f.get("changes") or []
         item = _job_item(r, chosen)
         jobs.append(item)
         by_branch[(r.branch, r.stream)].append(item)
@@ -365,6 +386,7 @@ def after_erp(db: Session, tenant_id: str, date_from: date, date_to: date, strea
         weeks[i["week"]].append(i)
     for x in fields.values():
         x["pct"] = _pct(x["jobs"], len(rows))
+        x.update(advice(seen[x["key"]]))
     return {"total": total(jobs), "weeks": [{"week": w, **total(v)} for w, v in sorted(weeks.items())],
             "streams": [{"stream": k, **total(v)} for k, v in sorted(by_stream.items(), key=lambda x: -len(x[1]))],
             "groups": [{"branch": b, "stream": s, **total(v)}

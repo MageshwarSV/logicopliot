@@ -9,13 +9,15 @@ export interface BrainAfter {
 }
 export interface BrainAfterField {
   key: string; sheet: string; column: string; jobs: number; values: number; pct: number | null; excluded: boolean; from: string; to: string;
+  /** What usually happens to it, and the value it most often ends with. */
+  advice: "same_filled" | "filled" | "cleared" | "same_value" | "changed"; common: string; common_pct: number | null;
 }
 export interface BrainAfterJob {
   job_id: string; erp_job_no: string; importer: string; stream: string; branch: string; values: number; changed: number;
   changed_pct: number | null; topics: number; lines_added: number; lines_removed: number;
 }
 export interface BrainTeam {
-  customer: string; show_erp: boolean; branches: string[]; refreshing: boolean;
+  customer: string; branches: string[]; refreshing: boolean;
   volume: BrainVolumes;
   after: {
     total: BrainAfter; weeks: (BrainAfter & { week: string })[]; groups: (BrainAfter & { branch: string; stream: string })[];
@@ -26,7 +28,7 @@ export interface BrainCustomer {
   customer: string;
   volume: BrainVolumes;
   after: { total: BrainAfter; weeks: (BrainAfter & { week: string })[]; streams: (BrainAfter & { stream: string })[];
-    jobs: Pick<BrainAfterJob, "erp_job_no" | "importer" | "stream" | "values" | "changed" | "changed_pct">[] } | null;
+    jobs: Pick<BrainAfterJob, "erp_job_no" | "importer" | "stream" | "values" | "changed" | "changed_pct">[] };
 }
 export interface BrainQuery { tenant_id: string; date_from: string; date_to: string; stream?: string; branch?: string; importer?: string }
 export interface BrainJobChange { key: string; sheet: string; column: string; lines: string[]; before: string; after: string; excluded: boolean }
@@ -43,7 +45,7 @@ export async function getCustomer(params: BrainQuery): Promise<BrainCustomer> {
 export async function getJob(tenant_id: string, job_id: string): Promise<{ job: BrainAfterJob; changes: BrainJobChange[] }> {
   return (await apiClient.get("/support/brain/job", { params: { tenant_id, job_id } })).data;
 }
-export async function saveSetting(body: { tenant_id: string; field?: string; erp_own?: boolean; show_erp?: boolean }): Promise<void> {
+export async function saveSetting(body: { tenant_id: string; field: string; erp_own: boolean }): Promise<void> {
   await apiClient.put("/support/brain/settings", body);
 }
 export async function refreshBrain(): Promise<{ started: boolean }> {

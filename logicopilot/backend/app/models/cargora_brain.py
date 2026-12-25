@@ -38,5 +38,5 @@ class BrainSetting(Base, UUIDPrimaryKeyMixin, TimestampMixin):
 
     tenant_id: Mapped[str] = mapped_column(String(36), nullable=False, unique=True)
     erp_own: Mapped[dict] = mapped_column(JSON, nullable=False, default=dict)          # {"SHEET|Column" or "SHEET|*": excluded?}
-    show_erp: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
+    show_erp: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)     # not used since 26 Dec 2026
     changed_by: Mapped[str] = mapped_column(String(255), nullable=False, default="")

@@ -1,10 +1,9 @@
-"""Production Support > Cargora Brain (25 Dec 2026). Support and Super Admin only; reads, and two settings.
+"""Production Support > Cargora Brain (25 Dec 2026). Support and Super Admin only; reads, and one setting.
 
   GET  /support/brain/team      everything: what is changed, by field, branch, shipment type, job
-  GET  /support/brain/customer  the page to show a customer: no field names, and the accuracy
-                                only once the team has switched them on
+  GET  /support/brain/customer  the page to show a customer: how much was modified, no field names
   GET  /support/brain/job       one job's changed fields
-  PUT  /support/brain/settings  one field as the ERP's own / a person's, or the customer page switch
+  PUT  /support/brain/settings  one field as the ERP's own / a person's
   POST /support/brain/refresh   compare the ERP workbooks already downloaded (no ERP visit)"""
 from __future__ import annotations
 
@@ -54,7 +53,7 @@ def team(tenant_id: str, date_from: date, date_to: date, stream: str = "", branc
     tenant = _tenant(db, tenant_id)
     _check(date_from, date_to)
     branches = sorted(b for (b,) in db.query(BrainJobCheck.branch).filter(BrainJobCheck.tenant_id == tenant_id).distinct() if b)
-    return {"customer": tenant.name, "show_erp": bool(brain.setting(db, tenant_id).show_erp), "branches": branches,
+    return {"customer": tenant.name, "branches": branches,
             "refreshing": brain.refreshing(), "volume": brain.volume(db, tenant_id, date_from, date_to, stream, branch, importer),
             "after": brain.after_erp(db, tenant_id, date_from, date_to, stream, branch, importer)}
 
@@ -64,13 +63,10 @@ def customer(tenant_id: str, date_from: date, date_to: date, stream: str = "", i
              db: Session = Depends(get_db), _: User = Depends(_desk)) -> dict:
     tenant = _tenant(db, tenant_id)
     _check(date_from, date_to)
-    out = {"customer": tenant.name, "volume": brain.volume(db, tenant_id, date_from, date_to, stream, "", importer), "after": None}
-    if brain.setting(db, tenant_id).show_erp:
-        after = brain.after_erp(db, tenant_id, date_from, date_to, stream, "", importer)
-        out["after"] = {k: after[k] for k in ("total", "weeks", "streams")}
-        out["after"]["jobs"] = [{k: j[k] for k in ("erp_job_no", "importer", "stream", "values", "changed", "changed_pct")}
-                                for j in after["jobs"]]
-    return out
+    after = brain.after_erp(db, tenant_id, date_from, date_to, stream, "", importer)
+    jobs = [{k: j[k] for k in ("erp_job_no", "importer", "stream", "values", "changed", "changed_pct")} for j in after["jobs"]]
+    return {"customer": tenant.name, "volume": brain.volume(db, tenant_id, date_from, date_to, stream, "", importer),
+            "after": {**{k: after[k] for k in ("total", "weeks", "streams")}, "jobs": jobs}}
 
 
 @router.get("/job")
@@ -84,23 +80,19 @@ def job(tenant_id: str, job_id: str, db: Session = Depends(get_db), _: User = De
 
 class SettingIn(BaseModel):
     tenant_id: str
-    field: str | None = None
-    erp_own: bool | None = None
-    show_erp: bool | None = None
+    field: str
+    erp_own: bool
 
 
 @router.put("/settings")
 def save_setting(payload: SettingIn, db: Session = Depends(get_db), user: User = Depends(_desk)) -> dict:
     _tenant(db, payload.tenant_id)
     row = brain.setting(db, payload.tenant_id)
-    if payload.field and payload.erp_own is not None:
-        row.erp_own = {**(row.erp_own or {}), payload.field[:255]: payload.erp_own}
-    if payload.show_erp is not None:
-        row.show_erp = payload.show_erp
+    row.erp_own = {**(row.erp_own or {}), payload.field[:255]: payload.erp_own}
     row.changed_by = (user.full_name or user.email or "")[:255]
     db.add(row)
     db.commit()
-    return {"erp_own": row.erp_own, "show_erp": row.show_erp}
+    return {"erp_own": row.erp_own}
 
 
 @router.post("/refresh")
