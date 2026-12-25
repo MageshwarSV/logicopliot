@@ -14,8 +14,10 @@ export interface BrainAfterField {
 }
 export interface BrainAfterJob {
   job_id: string; erp_job_no: string; importer: string; stream: string; branch: string; values: number; changed: number;
-  changed_pct: number | null; topics: number; lines_added: number; lines_removed: number;
+  changed_pct: number | null; kept_pct: number | null; topics: number; lines_added: number; lines_removed: number;
 }
+/** The same share in the period before (last month, or as many days before). */
+export interface BrainBefore { from: string; to: string; jobs: number; kept_pct: number | null }
 export interface BrainTeam {
   customer: string; branches: string[]; refreshing: boolean;
   volume: BrainVolumes;
@@ -23,12 +25,14 @@ export interface BrainTeam {
     total: BrainAfter; weeks: (BrainAfter & { week: string })[]; groups: (BrainAfter & { branch: string; stream: string })[];
     fields: BrainAfterField[]; jobs: BrainAfterJob[];
   };
+  before: BrainBefore;
 }
 export interface BrainCustomer {
   customer: string;
   volume: BrainVolumes;
   after: { total: BrainAfter; weeks: (BrainAfter & { week: string })[]; streams: (BrainAfter & { stream: string })[];
-    jobs: Pick<BrainAfterJob, "erp_job_no" | "importer" | "stream" | "values" | "changed" | "changed_pct">[] };
+    jobs: Pick<BrainAfterJob, "erp_job_no" | "importer" | "stream" | "values" | "changed" | "kept_pct">[] };
+  before: BrainBefore;
 }
 export interface BrainQuery { tenant_id: string; date_from: string; date_to: string; stream?: string; branch?: string; importer?: string }
 export interface BrainJobChange { key: string; sheet: string; column: string; lines: string[]; before: string; after: string; excluded: boolean }

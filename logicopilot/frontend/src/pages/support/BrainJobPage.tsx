@@ -1,7 +1,7 @@
 /** Production Support - Cargora Brain, one job in its own tab: every change by Excel sheet and column, before and after. */
 import { useCallback, useEffect, useState } from "react";
 import { Link, useParams } from "react-router-dom";
-import { Brain, FileCheck2, PencilLine } from "lucide-react";
+import { Brain, CheckCheck, FileCheck2, PencilLine } from "lucide-react";
 import * as brainApi from "../../api/brain";
 import type { BrainAfterJob, BrainJobChange } from "../../api/brain";
 import { Alert } from "../../components/ui/Alert";
@@ -42,7 +42,7 @@ export function BrainJobPage() {
         <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
           <StatTile tone="slate" icon={<FileCheck2 className="h-5 w-5" />} label="Total fields" value={count(job?.values)} />
           <StatTile tone="amber" icon={<PencilLine className="h-5 w-5" />} label="Modified" value={count(job?.changed)} />
-          <StatTile tone="violet" icon={<PencilLine className="h-5 w-5" />} label="Modified %" value={pct(job?.changed_pct)} sub="Without the excluded columns" />
+          <StatTile tone="green" icon={<CheckCheck className="h-5 w-5" />} label="Correct" value={pct(job?.kept_pct)} sub="Without the excluded columns" />
         </div>
         <div className="flex flex-wrap items-end gap-3">
           <FilterField label="Sheet" width="w-56">

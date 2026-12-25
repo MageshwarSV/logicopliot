@@ -22,12 +22,14 @@ interface SearchSelectProps {
   allowFree?: boolean;
   emptyText?: string;
   disabled?: boolean;
+  /** The small label and height of a FilterField, to stand in a filter row. */
+  compact?: boolean;
 }
 
 /** A labelled box you type into to search a long list, then pick one (light mode only, styled like
  *  Input). Matches every word typed, in the label, hint or group. Arrow keys + Enter pick; Escape closes. */
 export function SearchSelect({
-  label, value, options, onChange, placeholder, onQuery, allowFree = false, emptyText = "Nothing found", disabled,
+  label, value, options, onChange, placeholder, onQuery, allowFree = false, emptyText = "Nothing found", disabled, compact = false,
 }: SearchSelectProps) {
   const id = useId();
   const box = useRef<HTMLDivElement>(null);
@@ -71,7 +73,7 @@ export function SearchSelect({
   let lastGroup: string | undefined;
   return (
     <div className="flex flex-col gap-1.5" ref={box}>
-      <label htmlFor={id} className="text-sm font-medium text-slate-700">{label}</label>
+      <label htmlFor={id} className={compact ? "text-xs font-medium text-slate-600" : "text-sm font-medium text-slate-700"}>{label}</label>
       <div className="relative w-full">
         <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400" />
         <input
@@ -80,7 +82,7 @@ export function SearchSelect({
           aria-expanded={open}
           autoComplete="off"
           disabled={disabled}
-          className="w-full rounded-lg border border-slate-200 bg-white py-2.5 pl-9 pr-16 text-sm text-slate-900 placeholder:text-slate-400 outline-none transition-shadow focus:border-brand-500 focus:ring-2 focus:ring-brand-500/30 disabled:bg-slate-50"
+          className={`${compact ? "py-2" : "py-2.5"} w-full rounded-lg border border-slate-200 bg-white pl-9 pr-16 text-sm text-slate-900 placeholder:text-slate-400 outline-none transition-shadow focus:border-brand-500 focus:ring-2 focus:ring-brand-500/30 disabled:bg-slate-50`}
           placeholder={open && (chosen?.label || value) ? (chosen?.label ?? value) : placeholder}
           value={shown}
           onFocus={() => { setQ(""); setOpen(true); onQuery?.(""); }}

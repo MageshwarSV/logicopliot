@@ -319,7 +319,7 @@ def _job_item(r, chosen: dict) -> dict:
         if not is_excluded(name, f.get("field", ""), chosen):
             n, c, topics = n + f.get("n", 0), c + f.get("c", 0), topics + bool(f.get("c"))
     return {"job_id": r.job_id, "erp_job_no": r.erp_job_no, "importer": r.importer, "stream": r.stream, "branch": r.branch,
-            "values": n, "changed": c, "changed_pct": _pct(c, n), "topics": topics, "lines_added": r.lines_added,
+            "values": n, "changed": c, "changed_pct": _pct(c, n), "kept_pct": _pct(n - c, n), "topics": topics, "lines_added": r.lines_added,
             "lines_removed": r.lines_removed, "week": _week(r.submitted_at) if r.submitted_at else ""}
 
 
@@ -342,21 +342,47 @@ def advice(changes: list) -> dict:
     return {"advice": kind, "common": value, "common_pct": _pct(times, n)}
 
 
-def after_erp(db: Session, tenant_id: str, date_from: date, date_to: date, stream: str = "", branch: str = "",
-              importer: str = "") -> dict:
-    """The compared jobs of the period. Excluded columns are listed but never counted."""
+def _compared(db: Session, tenant_id: str, date_from: date, date_to: date, stream: str, branch: str, importer: str) -> list:
     from app.models.cargora_brain import BrainJobCheck as C
 
     lo, hi = bounds(date_from, date_to)
     q = db.query(C).filter(C.tenant_id == tenant_id, C.submitted_at >= lo, C.submitted_at < hi)
-    if stream:
-        q = q.filter(C.stream == stream)
-    if branch:
-        q = q.filter(C.branch == branch)
-    if importer:
-        q = q.filter(C.importer == importer)
+    for column, value in ((C.stream, stream), (C.branch, branch), (C.importer, importer)):
+        if value:
+            q = q.filter(column == value)
+    return q.all()
+
+
+def _total(items: list[dict]) -> dict:
+    v, c = sum(i["values"] for i in items), sum(i["changed"] for i in items)
+    clean = sum(1 for i in items if not i["topics"])
+    return {"jobs": len(items), "values": v, "changed": c, "changed_pct": _pct(c, v),
+            "kept_pct": _pct(v - c, v), "topics": _median([i["topics"] for i in items]),
+            "clean_jobs": clean, "clean_pct": _pct(clean, len(items))}
+
+
+def period_before(date_from: date, date_to: date) -> tuple[date, date]:
+    """What a period is compared with: a month (or a month so far) with the whole month before, else as many days before."""
+    end = date_from - timedelta(days=1)
+    if date_from.day == 1 and (date_from.year, date_from.month) == (date_to.year, date_to.month):
+        return end.replace(day=1), end
+    return end - (date_to - date_from), end
+
+
+def before(db: Session, tenant_id: str, date_from: date, date_to: date, stream: str = "", branch: str = "",
+           importer: str = "") -> dict:
+    """The same share for the period before, with the same filters: are we moving forward?"""
+    lo, hi = period_before(date_from, date_to)
     chosen = setting(db, tenant_id).erp_own or {}
-    rows = q.all()
+    got = _total([_job_item(r, chosen) for r in _compared(db, tenant_id, lo, hi, stream, branch, importer)])
+    return {"from": lo.isoformat(), "to": hi.isoformat(), "jobs": got["jobs"], "kept_pct": got["kept_pct"]}
+
+
+def after_erp(db: Session, tenant_id: str, date_from: date, date_to: date, stream: str = "", branch: str = "",
+              importer: str = "") -> dict:
+    """The compared jobs of the period. Excluded columns are listed but never counted."""
+    chosen = setting(db, tenant_id).erp_own or {}
+    rows = _compared(db, tenant_id, date_from, date_to, stream, branch, importer)
     fields: dict[str, dict] = {}
     jobs, by_branch, by_stream = [], defaultdict(list), defaultdict(list)
     seen: dict[str, list] = defaultdict(list)
@@ -374,22 +400,15 @@ def after_erp(db: Session, tenant_id: str, date_from: date, date_to: date, strea
         by_branch[(r.branch, r.stream)].append(item)
         by_stream[r.stream].append(item)
 
-    def total(items: list[dict]) -> dict:
-        v, c = sum(i["values"] for i in items), sum(i["changed"] for i in items)
-        clean = sum(1 for i in items if not i["topics"])
-        return {"jobs": len(items), "values": v, "changed": c, "changed_pct": _pct(c, v),
-                "kept_pct": _pct(v - c, v), "topics": _median([i["topics"] for i in items]),
-                "clean_jobs": clean, "clean_pct": _pct(clean, len(items))}
-
     weeks = defaultdict(list)
     for i in jobs:
         weeks[i["week"]].append(i)
     for x in fields.values():
         x["pct"] = _pct(x["jobs"], len(rows))
         x.update(advice(seen[x["key"]]))
-    return {"total": total(jobs), "weeks": [{"week": w, **total(v)} for w, v in sorted(weeks.items())],
-            "streams": [{"stream": k, **total(v)} for k, v in sorted(by_stream.items(), key=lambda x: -len(x[1]))],
-            "groups": [{"branch": b, "stream": s, **total(v)}
+    return {"total": _total(jobs), "weeks": [{"week": w, **_total(v)} for w, v in sorted(weeks.items())],
+            "streams": [{"stream": k, **_total(v)} for k, v in sorted(by_stream.items(), key=lambda x: -len(x[1]))],
+            "groups": [{"branch": b, "stream": s, **_total(v)}
                        for (b, s), v in sorted(by_branch.items(), key=lambda x: -len(x[1]))],
             "fields": sorted(fields.values(), key=lambda x: (x["excluded"], -x["jobs"], x["key"])),
             "jobs": sorted(jobs, key=lambda x: (-(x["changed_pct"] or 0), x["erp_job_no"]))[:1000]}
