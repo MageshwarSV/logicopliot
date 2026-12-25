@@ -7,7 +7,8 @@ website runs several workers) looks for:
     disk nearly full) - support_health.components();
   - a stuck queue (queue_status warnings);
   - new failed jobs since the last check;
-  - extractions running past the SLA.
+  - extractions running past the SLA;
+  - an OOC copy that did not go to its customer, or an OOC mailbox that cannot be read.
 
 Each alert is written to the support activity log (kind "alert", shown on the support screen)
 and emailed to the addresses saved on Application Health, through the SMTP_* settings in
@@ -18,6 +19,7 @@ support app get a push notification too (app/core/support_app.send_push).
 from __future__ import annotations
 
 import fcntl
+import hashlib
 import logging
 import os
 import smtplib
@@ -34,6 +36,16 @@ logger = logging.getLogger(__name__)
 CHECK_EVERY = 300
 REPEAT_AFTER = timedelta(minutes=60)
 LOCK_KEY = "support:alerts:lock"
+
+# OOC copies (25 Dec 2026): a customer without an email address is told once a day, a copy once.
+OOC_WINDOW = timedelta(days=3)          # older copies are left alone
+OOC_WAIT = timedelta(hours=4)           # time for the ERP job list and the quotation read to catch up
+OOC_SILENT = timedelta(minutes=30)      # a mailbox not checked for this long
+OOC_LIST = 12                           # names in one alert; the rest come with the next check
+OOC_WHY = {"no_job": "no ERP job with this BE yet", "no_pdf": "the mail has no PDF",
+           "no_quotation": "its quotation is not read from the ERP yet",
+           "would_send": "ready, but waits for a person to press Send"}
+REPEAT_BY_KIND = {"ooc_email:": timedelta(days=1), "ooc_copy:": OOC_WINDOW + timedelta(days=1)}
 
 DEFAULT_SLA = {"email_to_ai": 2, "extraction": 4, "queue_wait": 3, "erp": 5}
 
@@ -121,7 +133,8 @@ def send_email(to: list[str], subject: str, body: str) -> None:
 def _recent(db: Session, key: str) -> bool:
     from app.models.support_activity import SupportActivity
 
-    since = datetime.now(timezone.utc) - REPEAT_AFTER
+    after = next((v for k, v in REPEAT_BY_KIND.items() if key.startswith(k)), REPEAT_AFTER)
+    since = datetime.now(timezone.utc) - after
     return db.query(SupportActivity).filter(SupportActivity.alert_key == key,
                                             SupportActivity.created_at >= since).first() is not None
 
@@ -148,6 +161,11 @@ def find_alerts(db: Session, since: datetime) -> list[tuple[str, str]]:
         out.append((key[:120], f"{len(new_failed)} new failed job(s): {refs}"))
     out += _printing_alerts(db, since)
     out += _whatsapp_alerts(db, since)
+    try:
+        out += _ooc_alerts(db)
+    except Exception:  # noqa: BLE001 - the other alerts still go out
+        db.rollback()
+        logger.exception("OOC alert check failed")
     # Self-healing level 1: stuck jobs the watchdog could not fix by itself need a person.
     from app.models.support_activity import SupportActivity
 
@@ -217,6 +235,76 @@ def _whatsapp_alerts(db: Session, since: datetime) -> list[tuple[str, str]]:
     return out
 
 
+def _told(db: Session, prefix: str, now: datetime) -> str:
+    """The texts of this kind of alert already raised within its repeat time."""
+    from app.models.support_activity import SupportActivity
+
+    return "\n".join(t for (t,) in db.query(SupportActivity.text).filter(
+        SupportActivity.kind == "alert", SupportActivity.alert_key.like(prefix + "%"),
+        SupportActivity.created_at >= now - REPEAT_BY_KIND[prefix]))
+
+
+def _ooc_key(prefix: str, mailbox_id: str, names: list[str]) -> str:
+    return prefix + hashlib.sha1("|".join([mailbox_id, *sorted(names)]).encode()).hexdigest()[:24]
+
+
+def _ooc_alerts(db: Session, now: datetime | None = None) -> list[tuple[str, str]]:
+    """OOC copies that did not reach the customer, for mailboxes that are On: only copies the mailbox should
+    send by itself (received since its "Live from") in the last OOC_WINDOW. Reads only; sends nothing."""
+    from app.models.ooc_copies import OocCopy, OocMailbox
+    from app.models.tenant import Tenant
+
+    now = now or datetime.now(timezone.utc)
+    aware = lambda d: d.replace(tzinfo=timezone.utc) if d is not None and d.tzinfo is None else d  # noqa: E731
+    out: list[tuple[str, str]] = []
+    for mb in db.query(OocMailbox).filter(OocMailbox.mode == "on").all():
+        tenant = db.get(Tenant, mb.tenant_id)
+        who = tenant.name if tenant else "customer"
+        name = mb.name or mb.email
+        last = aware(mb.last_check_at)
+        silent = max(OOC_SILENT, timedelta(minutes=3 * max(1, mb.check_every_minutes or 1)))
+        if (mb.last_error or "").strip():
+            out.append((f"ooc_box:{mb.id}", f"OOC mailbox '{name}' ({who}) cannot be read, so no OOC copy goes out: "
+                                            f"{mb.last_error.strip()[:200]}"))
+        elif last is not None and now - last > silent:
+            out.append((f"ooc_box:{mb.id}", f"OOC mailbox '{name}' ({who}) was not checked for "
+                                            f"{int((now - last).total_seconds() // 60)} min, so no OOC copy goes out."))
+        live = aware(mb.live_from)
+        if live is None:
+            continue
+        rows = (db.query(OocCopy).filter(OocCopy.mailbox_id == mb.id, OocCopy.received_at >= max(live, now - OOC_WINDOW),
+                                         OocCopy.status.in_(("no_email", "error", "two_jobs", "no_pdf", "no_job",
+                                                             "no_quotation", "would_send")))
+                .order_by(OocCopy.received_at).all())
+        # One alert for all customers without an address and one for the other copies, each naming only
+        # what was not told yet - so nobody gets twenty alerts, and nothing is told again every hour.
+        no_email: dict[str, list[str]] = {}
+        held: dict[str, str] = {}
+        for c in rows:
+            be = c.be_no or "-"
+            if c.status == "no_email":
+                name_ = (c.quotation or "Customer not known") + (f" ({c.quotation_branch})" if c.quotation_branch else "")
+                bes = no_email.setdefault(name_, [])
+                if be not in bes:
+                    bes.append(be)
+            elif c.status not in ("no_job", "no_quotation", "would_send") or now - aware(c.received_at) >= OOC_WAIT:
+                job = f", ERP job {c.erp_job_no}" if c.erp_job_no else ""
+                held[f"BE {be}{job}:"] = OOC_WHY.get(c.status) or (c.reason or "").strip()[:160] or c.status
+        told = _told(db, "ooc_email:", now)
+        new = [(n, b) for n, b in no_email.items() if f"- {n}:" not in told][:OOC_LIST]
+        if new:
+            out.append((_ooc_key("ooc_email:", mb.id, [n for n, _ in new]),
+                        f"OOC copies not sent ({who}): no active email address for {len(new)} customer(s). Add it on "
+                        "OOC Copy Forwarding.\n" + "\n".join(
+                            f"- {n}: BE {', '.join(b[:4])}{' and more' if len(b) > 4 else ''}" for n, b in new)))
+        told = _told(db, "ooc_copy:", now)
+        late = [(k, w) for k, w in held.items() if f"- {k}" not in told][:OOC_LIST]
+        if late:
+            out.append((_ooc_key("ooc_copy:", mb.id, [k for k, _ in late]),
+                        f"{len(late)} OOC copies not sent ({who}):\n" + "\n".join(f"- {k} {w}" for k, w in late)))
+    return out
+
+
 def check_once(db: Session, since: datetime) -> list[str]:
     """Raise and email what is new. Returns the alert texts raised."""
     from app.models.support_activity import SupportActivity
@@ -255,6 +343,7 @@ def _push(db: Session, raised: list[tuple[str, str]]) -> None:
                 data["job_id"] = job.id
         title = ("Job failed" if key.startswith("failed:") else "Job delayed" if key.startswith("slow:")
                  else "Print agent offline" if key.startswith("print_agent:") else "Print failed" if key.startswith("print_failed:")
+                 else "OOC mailbox not read" if key.startswith("ooc_box:") else "OOC copy not sent" if key.startswith("ooc_")
                  else "Queue stuck" if key.startswith("queue:") else "Cargora is DOWN" if key.startswith("down:")
                  else "Cargora alert")
         try:
