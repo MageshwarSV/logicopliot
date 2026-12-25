@@ -638,6 +638,10 @@ def run_final_pull(db: Session, *, job_no: str = "", jobs: list[dict] | None = N
     stamp = datetime.now(timezone.utc).strftime("%Y%m%d-%H%M%S")
     folder = Path(st.uploads_dir) / "erp_learning" / "pull" / stamp
     folder.mkdir(parents=True, exist_ok=True)
+    if branch_session is not None and branch_session.get("name"):
+        stamp = f"{stamp}-{_safe(branch_session['name'])}"     # several branches may read in the same second
+        folder = Path(st.uploads_dir) / "erp_learning" / "pull" / stamp
+        folder.mkdir(parents=True, exist_ok=True)
     if session is not None:
         stamp = f"{stamp}-w{session.get('window', 2)}"
         folder = Path(st.uploads_dir) / "erp_learning" / "pull" / stamp
@@ -730,10 +734,13 @@ def run_final_pull(db: Session, *, job_no: str = "", jobs: list[dict] | None = N
                 job = None
                 # L1 (2026-12-04): the batch download waits for exact things, not fixed pauses or
                 # "page is quiet"; discover / show me keep their slower, careful waits.
-                fast = item.get("age_days") is not None and show_me is None and not discover
+                # (the quotation read says so itself: show_me.fast, 25 Dec 2026).
+                fast = (item.get("age_days") is not None and not discover
+                        and (show_me is None or getattr(show_me, "fast", False)))
                 t0 = time.time()
                 timing: dict = {}
                 jr["timing"] = timing
+                report["_open_job_no"] = jno           # a show_me step checks the open screen is this job
 
                 def _mark(step: str, since=[t0]) -> None:  # noqa: B006 - a running clock for this job
                     now = time.time()
@@ -948,7 +955,7 @@ def run_final_pull(db: Session, *, job_no: str = "", jobs: list[dict] | None = N
                     browser.close()
                 except Exception:  # noqa: BLE001
                     pass
-    for k in ("_guard", "_job_guard", "_signing_out", "_in_popup", "_closing", "_portal_ok"):
+    for k in ("_guard", "_job_guard", "_open_job_no", "_signing_out", "_in_popup", "_closing", "_portal_ok"):
         report.pop(k, None)
     for jr in results:
         if (jr.get("download") or {}).get("saved") and not jr["error"] and "final" not in jr:

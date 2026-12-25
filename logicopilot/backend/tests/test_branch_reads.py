@@ -1,4 +1,5 @@
 """Reads on the branch logins (app/core/branch_reads.py) - without Live IMPEX: the ERP visit is replaced."""
+import threading
 from contextlib import contextmanager
 from datetime import date, datetime, timedelta, timezone
 from types import SimpleNamespace
@@ -118,6 +119,28 @@ def test_quotation_reads_on_the_saved_session_and_stops_after_two_errors(monkeyp
     assert len(done) == 2 and lost == ["b1"]
     assert seen["branch_session"]["url"].endswith("Home.aspx")
     assert seen["accept_portal_prompt"] is False and seen["end_other_session"] is False
+
+
+def test_branches_read_at_the_same_time_each_on_its_own_login(db_session, monkeypatch):
+    t = world(db_session, ("Chennai", True), ("Bangalore", True))
+    for no in ("MAA/AI/00001/26-27", "MAA/SI/00002/26-27", "BLR/AI/00003/26-27"):
+        job(db_session, t, no)
+    both, seen = threading.Barrier(2, timeout=10), []
+
+    def read(_db, bs, mode, rows, on_done, _today):
+        if mode == "Air":
+            both.wait()                                   # passes only when both branches are in here at once
+        seen.append((bs["branch"], mode))
+        if bs["branch"] == "Bangalore":
+            raise br.NotNow("busy")                       # one branch never stops the other
+        for r in rows:
+            on_done(r, {"show_me": {"name": "NOKIA " + r.erp_job_no, "branch": "ORAGADAM"}})
+    monkeypatch.setattr(oq, "_read_on_branch", read)
+    out = oq.run(db_session, t.id, now=NOW)
+    assert (out["found"], out["later"], out["failed"]) == (2, 1, 0)
+    assert [m for b, m in seen if b == "Chennai"] == ["Air", "Sea"]     # one login: one list after the other
+    got = {r.erp_job_no: r.quotation for r in db_session.query(ErpJobRegister).all()}
+    assert got["MAA/SI/00002/26-27"] == "NOKIA MAA/SI/00002/26-27" and got["BLR/AI/00003/26-27"] == ""
 
 
 class _Page:
