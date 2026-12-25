@@ -86,6 +86,8 @@ class TemplateGroup(Base, UUIDPrimaryKeyMixin, TimestampMixin):
     # template only take codes from the global tariff - dump codes outside it are not used, an
     # empty line gets the AI's nearest tariff code for the operator to confirm. Off by default.
     use_customs_tariff: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False, server_default="false")
+    # Air Import: freight / misc charges only from a freight certificate, never the air waybill (app/core/awb_charges.py).
+    charges_need_certificate: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False, server_default="false")
     # Which paper docket this template's jobs print (E-Docket page, Print pages, auto print):
     # sea_import | sea_export | air_import | air_export, or None = no docket (the default,
     # 2026-11-30). Set by a Super Admin on Document Processing.

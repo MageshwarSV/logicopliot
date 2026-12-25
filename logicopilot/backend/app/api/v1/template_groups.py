@@ -455,6 +455,7 @@ class ProcessingSettingsPayload(BaseModel):
     large_job_lane: bool | None = None
     large_doc_count: int | None = None
     use_customs_tariff: bool | None = None
+    charges_need_certificate: bool | None = None      # Air Import only (app/core/awb_charges.py)
     excel_mode: str | None = None                     # "legacy" | "sheet"
     excel_ignore_patterns: list[str] | None = None
     # "none" clears it; else one of DOCKET_FORMATS.
@@ -508,6 +509,8 @@ def set_group_processing_settings(
             if not is_loaded(db):
                 raise HTTPException(status_code=422, detail="Upload the Indian Customs Tariff first (Platform Configuration).")
         group.use_customs_tariff = payload.use_customs_tariff
+    if payload.charges_need_certificate is not None:
+        group.charges_need_certificate = payload.charges_need_certificate
     if payload.docket_format is not None:
         if payload.docket_format not in ("none", *DOCKET_FORMATS):
             raise HTTPException(status_code=422, detail="Unknown docket.")

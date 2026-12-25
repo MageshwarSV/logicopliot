@@ -632,6 +632,11 @@ function ProcessingSection({ group, act }: { group: LiveGroup; act: Act }) {
             "This template is LIVE. From the next extraction, its CTH fields only take Indian Customs Tariff codes: dump codes outside the tariff are not used, and empty lines get an AI suggestion the operator must tick.\n\nTurn it on?")) return;
           void save({ use_customs_tariff: v }, `Indian Customs Tariff ${v ? "on" : "off"} for this template.`);
         }} />
+      {(group.mode ?? "").replace(/_/g, " ").trim().toLowerCase() === "air import" && (
+        <Toggle checked={Boolean(group.charges_need_certificate)} label="Freight and misc charges only from a freight certificate"
+          help="Never taken from the air waybill. Without a certificate the amounts and their currencies stay empty. Applies to jobs extracted after it is switched on."
+          onChange={(v) => save({ charges_need_certificate: v }, `Charges only from a certificate ${v ? "on" : "off"}.`)} />
+      )}
       <label className="flex flex-col gap-1">
         <span className="text-xs font-semibold text-slate-600 dark:text-slate-300">Excel attachments</span>
         <select className={INPUT} value={group.excel_mode ?? "legacy"} onChange={(e) => save({ excel_mode: e.target.value }, "Excel mode saved.")}>

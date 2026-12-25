@@ -8805,6 +8805,30 @@ def _renumber_page_caches(jd: JobDocument, page_number: int, placed: bool) -> No
     }
 
 
+def _drop_lines_without_a_document(db: Session, job: Job, set_index: int) -> None:
+    """Product lines of this invoice set that no document reads any more: every value goes, the
+    fixed (hardcoded) ones too. JOB-A19CE0 (25 Dec 2026): a wrong invoice was deleted, its nine
+    fixed duty values stayed, and the ERP still got a first product with a blank CTH. A line
+    another document (the packing list) still reads is left alone. Does not commit."""
+    from app.models.custom_field import CustomField
+
+    rows = (db.query(JobFieldValue)
+            .filter(JobFieldValue.job_id == job.id, JobFieldValue.row_index.isnot(None),
+                    func.coalesce(JobFieldValue.set_index, 1) == set_index).all())
+    group = db.get(TemplateGroup, job.group_id)
+    # A table of its own (containers) is not the invoice's product lines.
+    marks = _standalone_mark_labels(group) if group is not None else set()
+    fields = db.query(CustomField).filter(CustomField.group_id == job.group_id).all()
+    own_table = marks | {cf.label_name for cf in fields
+                         if cf.multi_value_from_document or cf.lookup_key_label in marks}
+    rows = [fv for fv in rows if fv.label_name not in own_table]
+    read = {fv.row_index for fv in rows if fv.job_document_id}
+    for fv in rows:
+        if fv.row_index not in read:
+            db.delete(fv)
+    db.flush()
+
+
 def _drop_document_values(db: Session, job: Job, jd: JobDocument) -> None:
     """A whole file is leaving its slot: remove what was read from IT, and nothing else.
 
@@ -8816,8 +8840,8 @@ def _drop_document_values(db: Session, job: Job, jd: JobDocument) -> None:
     Removed with the file:
       - every value read from it (they carry its job_document_id);
       - the per-row fields of its product lines, when it is the document that carries them
-        (_line_owner) - the lines themselves are gone. Hand-typed (hardcoded) ones are kept,
-        as they always were;
+        (_line_owner) - the lines themselves are gone. Fixed (hardcoded) ones are kept only on
+        a line another document still reads (_drop_lines_without_a_document);
       - a calculated field that reads ONLY this document, when no other file is left in its
         slot: emptied, with anything an operator typed over it kept.
     Every other calculated field is left exactly as it is. Does not commit.
@@ -8839,6 +8863,8 @@ def _drop_document_values(db: Session, job: Job, jd: JobDocument) -> None:
                 JobFieldValue.custom_field_id.in_(per_row),
                 func.coalesce(JobFieldValue.set_index, 1) == (jd.set_index or 1),
             ).delete(synchronize_session=False)
+    if had_lines:
+        _drop_lines_without_a_document(db, job, jd.set_index or 1)
     only_this = [cf.id for cf in _fields_reading_only(db, job, jd)]
     if only_this:
         db.query(JobFieldValue).filter(
@@ -13790,8 +13816,11 @@ def run_extraction(
     # the same reason as the importer rule above: the charge comes off the freight certificate
     # and the incoterm off the invoice, which are different files read at different moments.
     # See app/core/incoterm_charges.py - in particular why it cannot read the TOI field.
+    from app.core.awb_charges import clear_waybill_charges
     from app.core.incoterm_charges import clear_charges_by_incoterm
 
+    # Air Import, template switch: the rate on an air waybill is not the freight to declare.
+    clear_waybill_charges(db, job)
     clear_charges_by_incoterm(db, job)
 
     job.status = "extracted"
