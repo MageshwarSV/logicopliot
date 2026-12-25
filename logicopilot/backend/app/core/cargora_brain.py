@@ -25,12 +25,16 @@ logger = logging.getLogger(__name__)
 
 IST = ZoneInfo("Asia/Kolkata")
 LINE_SHEETS = ("INVOICES", "ITEMS")
-# Thought to be the ERP's own (seen on 4S's Live IMPEX, 25 Dec 2026). The team page switches each one per customer.
+MAX_CHANGES, MAX_TEXT = 200, 300
+# Thought to be the ERP's own (seen on 4S's Live IMPEX, 25 Dec 2026): a template field, a column, or "SHEET|Column".
+# The team page switches each one per customer.
 ERP_OWN_DEFAULT = frozenset((
     "AIDC_ExemptionNotn", "AIDC_ExemptionNotnSrNo", "AIDC_LevyNotn", "AIDC_LevyNotnSrNo", "IGST_LevyNotn", "IGST_LevyNotnSrNo",
     "IGST_CompCessNotn", "IGST_CompCessNotnSrNo", "item_material_code", "IsBondsCertificates", "MFG_PIN", "IGM No",
     "IGM Date", "IsKachchaBE", "IsUnderSec46", "IsUnderSec48", "IsTranshipment", "IsGreenChannel", "IsFirstCheck",
-    "IsHSS", "Supplier City", "Currency_type", "Frt_Currency", "Misc_Charge_Currency", "Ins_Currency"))
+    "IsHSS", "Supplier City", "Frt_Currency", "Misc_Charge_Currency", "Ins_Currency", "Agency_Currency", "Loading_Currency",
+    "INVOICES|Discount_Currency", "ITEMS|Tarrif_Value_Currency", "ITEMS|COO_Issuing_Country", "SHIPMENT|Port_of_Reporting",
+    "Standard_Preferential", "IGST_CompCessExemptionNotnType", "ADD_Basis", "isFTAbenefitClaimed", "CVD_CalculatedOn"))
 _busy = threading.Lock()
 
 
@@ -75,33 +79,57 @@ def pair_lines(sent: list[dict], final: list[dict]) -> tuple[list[tuple[dict, di
     return pairs, added, len(left)
 
 
-def compare(sent: dict, final: dict) -> dict:
-    """{"fields": {field: {n, c, from, to}}, "added": lines, "removed": lines} for two read_as_fields results."""
-    fields: dict[str, dict] = {}
+def compare(sent: dict, final: dict, fmap: list[dict]) -> dict:
+    """Two read_workbook results, column by column. {"fields": {"SHEET|Column": {n, c, field, changes}},
+    "added": lines, "removed": lines}. changes = [[line, before, after], ...]. Every sheet and column is compared; what
+    the ERP changes by itself is excluded on the team page (is_excluded), not here."""
+    from app.core.erp_learning_map import _hkey
 
-    def one(a: dict, b: dict) -> None:
-        for k in set(a) | set(b):
+    fields: dict[str, dict] = {}
+    mapped = {(e["sheet"], _hkey(e["header"])): e for e in fmap}
+    scopes = {e["sheet"]: e["scope"] for e in fmap}
+
+    def rows(book: dict, sheet: str) -> list[dict]:
+        """Same column names on both sides; the serial columns become "#...": they name the line."""
+        out = []
+        for r in book.get(sheet) or []:
+            row = {}
+            for h, v in r.items():
+                e = mapped.get((sheet, _hkey(h)))
+                serial = _hkey(h) in ("invsrno", "itemsrno") or (e and e["kind"] == "serial")
+                row[("#" if serial else "") + (e["header"] if e else h)] = v
+            out.append(row)
+        return out
+
+    def one(sheet: str, a: dict, b: dict, line: str) -> None:
+        for k in [*b, *(x for x in a if x not in b)]:
             if k.startswith("#"):
                 continue
             x, y = _text(a.get(k)), _text(b.get(k))
             changed = differs(x, y)
             if not y and not changed:
                 continue
-            f = fields.setdefault(k, {"n": 0, "c": 0})
+            e = mapped.get((sheet, _hkey(k)))
+            f = fields.setdefault(f"{sheet}|{k}", {"n": 0, "c": 0, "field": e["field"] if e else ""})
             f["n"] += 1
             if changed:
-                if not f["c"]:
-                    f["from"], f["to"] = x[:80], y[:80]
                 f["c"] += 1
+                if len(f.setdefault("changes", [])) < MAX_CHANGES:
+                    f["changes"].append([line, x[:MAX_TEXT], y[:MAX_TEXT]])
 
-    one(sent.get("job") or {}, final.get("job") or {})
     added = removed = 0
-    for sheet in LINE_SHEETS:
-        pairs, more, fewer = pair_lines((sent.get("lines") or {}).get(sheet) or [],
-                                        (final.get("lines") or {}).get(sheet) or [])
-        added, removed = added + more, removed + fewer
-        for a, b in pairs:
-            one(a, b)
+    for sheet in sorted(set(sent) | set(final)):
+        a, b = rows(sent, sheet), rows(final, sheet)
+        if scopes.get(sheet) == "job":
+            one(sheet, a[0] if a else {}, b[0] if b else {}, "")
+            continue
+        if sheet in LINE_SHEETS:
+            pairs, more, fewer = pair_lines(a, b)
+            added, removed = added + more, removed + fewer
+        else:
+            pairs = [(a[i] if i < len(a) else {}, b[i] if i < len(b) else {}) for i in range(max(len(a), len(b)))]
+        for i, (x, y) in enumerate(pairs, 1):
+            one(sheet, x, y, "/".join(v for k, v in y.items() if k.startswith("#") and v) or str(i))
     return {"fields": fields, "added": added, "removed": removed}
 
 
@@ -124,7 +152,7 @@ def refresh(db: Session, limit: int = 400) -> dict:
     """Compare the downloaded workbooks not compared yet. One bad workbook never stops the rest."""
     from app.core.config import get_settings
     from app.core.erp_final_pull import final_folder
-    from app.core.erp_learning_map import read_as_fields
+    from app.core.erp_learning_map import field_map, read_workbook
     from app.core.erp_rules import effective_config
     from app.models.cargora_brain import BrainJobCheck
     from app.models.erp_job_register import ErpJobRegister as R
@@ -147,9 +175,9 @@ def refresh(db: Session, limit: int = 400) -> dict:
             continue
         try:
             if job.group_id not in configs:
-                configs[job.group_id] = effective_config(db.get(TemplateGroup, job.group_id))
-            cfg = configs[job.group_id]
-            got = compare(read_as_fields(max(sent, key=lambda p: p.stat().st_mtime), cfg), read_as_fields(todo[no], cfg))
+                configs[job.group_id] = field_map(effective_config(db.get(TemplateGroup, job.group_id)))
+            fmap = configs[job.group_id]
+            got = compare(read_workbook(max(sent, key=lambda p: p.stat().st_mtime), fmap), read_workbook(todo[no], fmap), fmap)
         except Exception as exc:  # noqa: BLE001
             out["failed"] += 1
             logger.warning("cargora brain: %s not compared: %s", no, exc)
@@ -199,8 +227,18 @@ def setting(db: Session, tenant_id: str):
             or BrainSetting(tenant_id=tenant_id, erp_own={}, show_erp=False))
 
 
-def is_erp_own(field: str, chosen: dict) -> bool:
-    return bool(chosen[field]) if field in chosen else field in ERP_OWN_DEFAULT
+def is_excluded(key: str, field: str, chosen: dict) -> bool:
+    """Out of the percentage: excluded on the team page ("SHEET|Column", or "SHEET|*" for the whole sheet), or known as
+    the ERP's own. The column's own choice wins. field = the template field that feeds the column ("" = none)."""
+    for k in (key, key.split("|")[0] + "|*"):
+        if k in chosen:
+            return bool(chosen[k])
+    return any(k in ERP_OWN_DEFAULT for k in (key, field, key.split("|")[-1]) if k)
+
+
+def _name(key: str) -> dict:
+    sheet, _, column = key.rpartition("|")
+    return {"key": key, "sheet": sheet, "column": column}
 
 
 # ------------------------------------------------------------------ the numbers
@@ -261,7 +299,7 @@ def volume(db: Session, tenant_id: str, date_from: date, date_to: date, stream: 
 
 def after_erp(db: Session, tenant_id: str, date_from: date, date_to: date, stream: str = "", branch: str = "",
               importer: str = "") -> dict:
-    """The compared jobs of the period. Fields marked as the ERP's own are listed but never counted."""
+    """The compared jobs of the period. Excluded columns are listed but never counted."""
     from app.models.cargora_brain import BrainJobCheck as C
 
     lo, hi = bounds(date_from, date_to)
@@ -279,13 +317,14 @@ def after_erp(db: Session, tenant_id: str, date_from: date, date_to: date, strea
     for r in rows:
         n = c = topics = 0
         for name, f in (r.fields or {}).items():
-            own = is_erp_own(name, chosen)
+            out = is_excluded(name, f.get("field", ""), chosen)
             if f.get("c"):
-                x = fields.setdefault(name, {"field": name, "jobs": 0, "values": 0, "erp_own": own,
-                                             "from": f.get("from", ""), "to": f.get("to", "")})
+                first = (f.get("changes") or [["", "", ""]])[0]
+                x = fields.setdefault(name, {**_name(name), "jobs": 0, "values": 0, "excluded": out,
+                                             "from": first[1], "to": first[2]})
                 x["jobs"] += 1
                 x["values"] += f["c"]
-            if not own:
+            if not out:
                 n, c, topics = n + f.get("n", 0), c + f.get("c", 0), topics + bool(f.get("c"))
         item = {"job_id": r.job_id, "erp_job_no": r.erp_job_no, "importer": r.importer, "stream": r.stream,
                 "branch": r.branch, "values": n, "changed": c, "changed_pct": _pct(c, n), "topics": topics, "lines_added": r.lines_added,
@@ -310,18 +349,25 @@ def after_erp(db: Session, tenant_id: str, date_from: date, date_to: date, strea
             "streams": [{"stream": k, **total(v)} for k, v in sorted(by_stream.items(), key=lambda x: -len(x[1]))],
             "groups": [{"branch": b, "stream": s, **total(v)}
                        for (b, s), v in sorted(by_branch.items(), key=lambda x: -len(x[1]))],
-            "fields": sorted(fields.values(), key=lambda x: (x["erp_own"], -x["jobs"], x["field"])),
+            "fields": sorted(fields.values(), key=lambda x: (x["excluded"], -x["jobs"], x["key"])),
             "jobs": sorted(jobs, key=lambda x: (-(x["changed_pct"] or 0), x["erp_job_no"]))[:1000]}
 
 
 def job_changes(db: Session, tenant_id: str, job_id: str) -> list[dict] | None:
-    """One job: every field that differs, what Cargora entered and what the ERP has (the first such line)."""
+    """One job, column by column: {sheet, column, lines, before, after, excluded}. Lines with the same change are one
+    row. Excluded columns come last."""
     from app.models.cargora_brain import BrainJobCheck as C
 
     row = db.query(C).filter(C.tenant_id == tenant_id, C.job_id == job_id).first()
     if row is None:
         return None
-    chosen = setting(db, tenant_id).erp_own or {}
-    return sorted(({"field": k, "values": f["c"], "of": f["n"], "from": f.get("from", ""), "to": f.get("to", ""),
-                    "erp_own": is_erp_own(k, chosen)} for k, f in (row.fields or {}).items() if f.get("c")),
-                  key=lambda x: (x["erp_own"], x["field"]))
+    chosen, out = setting(db, tenant_id).erp_own or {}, []
+    for key, f in (row.fields or {}).items():
+        if not f.get("c"):
+            continue
+        same: dict[tuple, list[str]] = {}
+        for line, before, after in f.get("changes") or []:
+            same.setdefault((before, after), []).append(line)
+        out += [{**_name(key), "lines": [x for x in lines if x], "before": before, "after": after,
+                 "excluded": is_excluded(key, f.get("field", ""), chosen)} for (before, after), lines in same.items()]
+    return sorted(out, key=lambda x: (x["excluded"], x["sheet"]))

@@ -8,7 +8,7 @@ export interface BrainAfter {
   topics: number | null; clean_jobs: number; clean_pct: number | null;
 }
 export interface BrainAfterField {
-  field: string; jobs: number; values: number; pct: number | null; erp_own: boolean; from: string; to: string;
+  key: string; sheet: string; column: string; jobs: number; values: number; pct: number | null; excluded: boolean; from: string; to: string;
 }
 export interface BrainAfterJob {
   job_id: string; erp_job_no: string; importer: string; stream: string; branch: string; values: number; changed: number;
@@ -29,7 +29,7 @@ export interface BrainCustomer {
     jobs: Pick<BrainAfterJob, "erp_job_no" | "importer" | "stream" | "values" | "changed" | "changed_pct">[] } | null;
 }
 export interface BrainQuery { tenant_id: string; date_from: string; date_to: string; stream?: string; branch?: string; importer?: string }
-export interface BrainJobChange { field: string; values: number; of: number; from: string; to: string; erp_own: boolean }
+export interface BrainJobChange { key: string; sheet: string; column: string; lines: string[]; before: string; after: string; excluded: boolean }
 
 export async function getCustomers(): Promise<{ id: string; name: string }[]> {
   return (await apiClient.get("/support/brain/customers")).data;

@@ -1,8 +1,9 @@
 """Cargora Brain (25 Dec 2026): how much a person still changes after Cargora.
 
 BrainJobCheck  one job whose final ERP workbook was compared with the workbook Cargora uploaded.
-               fields = {field: {"n": values in the final, "c": values that differ, "from": ..., "to": ...}}.
-BrainSetting   per customer: fields the ERP fills by itself (never counted as a person's change) and
+               fields = {"SHEET|Column": {"n": values, "c": values that differ, "field": template field,
+               "changes": [[line, before, after], ...]}}.
+BrainSetting   per customer: columns excluded from the percentage (the ERP changes them by itself) and
                whether the customer page may show the "after the ERP entry" numbers.
 Nothing in the job pipeline or the ERP robot reads these tables."""
 from __future__ import annotations
@@ -36,6 +37,6 @@ class BrainSetting(Base, UUIDPrimaryKeyMixin, TimestampMixin):
     __tablename__ = "brain_settings"
 
     tenant_id: Mapped[str] = mapped_column(String(36), nullable=False, unique=True)
-    erp_own: Mapped[dict] = mapped_column(JSON, nullable=False, default=dict)          # {field: true | false}
+    erp_own: Mapped[dict] = mapped_column(JSON, nullable=False, default=dict)          # {"SHEET|Column" or "SHEET|*": excluded?}
     show_erp: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
     changed_by: Mapped[str] = mapped_column(String(255), nullable=False, default="")

@@ -32,14 +32,24 @@ def test_only_real_differences():
     assert b.differs("", "MAWB 1") and b.differs("5", "6") and b.differs("X", "")
 
 
-def test_compare_counts_values_and_pairs_moved_lines():
-    sent = {"job": {"mawb": "1", "marks": ""}, "lines": {"ITEMS": [{"part": "A", "qty": "1"}, {"part": "B", "qty": "2"}]}}
-    final = {"job": {"mawb": "1", "marks": "M/H"}, "lines": {"ITEMS": [{"part": "B", "qty": "2"}, {"part": "A", "qty": "9"},
-                                                                        {"part": "C", "qty": "3"}]}}
-    got = b.compare(sent, final)
+def test_compare_by_sheet_and_column_and_pairs_moved_lines():
+    def e(sheet, scope, header, field="", kind="field"):
+        return {"sheet": sheet, "scope": scope, "header": header, "field": field, "kind": kind}
+    fmap = [e("SHIPMENT", "job", "Marks_&_Nos", "marks"), e("ITEMS", "line", "ItemSrNo", "#row", "serial"),
+            e("ITEMS", "line", "Part", "part"), e("ITEMS", "line", "QTY", "qty"), e("ITEMS", "line", "Basic_Notn", "", "unmapped")]
+
+    def item(n, part, qty, notn=""):
+        return {"ItemSrNo": n, "Part": part, "QTY": qty, "Basic_Notn": notn}
+    sent = {"SHIPMENT": [{"Marks_&_Nos": ""}], "ITEMS": [item("1", "A", "1"), item("2", "B", "2")]}
+    final = {"SHIPMENT": [{"Marks_&_Nos": "M/H"}], "SUPPORTING_DOCS": [{"Doc_Type": "1"}], "LICENSE": [{"License_No": "9"}],
+             "ITEMS": [item("1", "B", "2"), item("2", "A", "9", "057/2017"), item("3", "C", "3")]}
+    got = b.compare(sent, final, fmap)
     f = got["fields"]
-    assert f["mawb"] == {"n": 1, "c": 0} and f["marks"]["c"] == 1 and f["marks"]["to"] == "M/H"
-    assert f["part"] == {"n": 2, "c": 0} and f["qty"]["c"] == 1            # A's quantity only
+    assert f["SHIPMENT|Marks_&_Nos"]["changes"] == [["", "", "M/H"]]
+    assert (f["ITEMS|Part"]["n"], f["ITEMS|Part"]["c"]) == (2, 0)
+    assert f["ITEMS|QTY"]["changes"] == [["2", "1", "9"]]      # A's quantity only
+    assert f["ITEMS|Basic_Notn"]["changes"] == [["2", "", "057/2017"]]
+    assert f["LICENSE|License_No"]["c"] == f["SUPPORTING_DOCS|Doc_Type"]["c"] == 1
     assert (got["added"], got["removed"]) == (1, 0)
 
 
@@ -85,20 +95,25 @@ def test_volume_counts_jobs_and_time_never_accuracy(db):
     assert b.volume(db, "other", *days)["total"]["jobs"] == 0
 
 
-def test_after_the_erp_leaves_out_the_erps_own_fields(db):
-    db.add(BrainJobCheck(tenant_id="t", job_id="1", erp_job_no="MAA/AI/1", stream="Air Import", branch="MAA",
-                         submitted_at=WHEN, fields={"marks": {"n": 1, "c": 1, "from": "", "to": "M"},
-                                                    "mawb": {"n": 3, "c": 0}, "IGM No": {"n": 1, "c": 1}}))
+def test_excluded_columns_and_sheets_are_not_counted(db):
+    one = {"n": 1, "c": 1, "changes": [["1", "", "x"]]}
+    db.add(BrainJobCheck(tenant_id="t", job_id="1", erp_job_no="MAA/AI/1", stream="Air Import", branch="MAA", submitted_at=WHEN,
+                         fields={"SHIPMENT|Marks": one, "SHIPMENT|MAWB": {"n": 3, "c": 0}, "SHIPMENT|IGM_No": {**one, "field": "IGM No"},
+                                 "EXCHANGE_RATE|RATE": one, "EXCHANGE_RATE|CODE": one}))
+    me = BrainSetting(tenant_id="t", erp_own={})
+    db.add(me)
     db.flush()
-    days = date(2026, 12, 1), date(2026, 12, 31)
-    got = b.after_erp(db, "t", *days)
-    assert (got["total"]["values"], got["total"]["changed"], got["total"]["changed_pct"]) == (4, 1, 25.0)
-    assert [(f["field"], f["erp_own"]) for f in got["fields"]] == [("marks", False), ("IGM No", True)]
-    db.add(BrainSetting(tenant_id="t", erp_own={"marks": True, "IGM No": False}))
-    db.flush()
-    got = b.after_erp(db, "t", *days)
-    assert (got["total"]["values"], got["total"]["changed"]) == (4, 1)
-    assert [(f["field"], f["erp_own"]) for f in got["fields"]] == [("IGM No", False), ("marks", True)]
+
+    def ask():
+        got = b.after_erp(db, "t", date(2026, 12, 1), date(2026, 12, 31))
+        return got["total"]["values"], got["total"]["changed"], {f["key"] for f in got["fields"] if f["excluded"]}
+    assert ask() == (6, 3, {"SHIPMENT|IGM_No"})                                  # known as the ERP's own
+    me.erp_own = {"SHIPMENT|Marks": True, "SHIPMENT|IGM_No": False}
+    assert ask() == (6, 3, {"SHIPMENT|Marks"})
+    me.erp_own = {"EXCHANGE_RATE|*": True}
+    assert ask() == (4, 1, {"SHIPMENT|IGM_No", "EXCHANGE_RATE|RATE", "EXCHANGE_RATE|CODE"})
+    me.erp_own = {"EXCHANGE_RATE|*": True, "EXCHANGE_RATE|RATE": False}          # one column of it back
+    assert ask() == (5, 2, {"SHIPMENT|IGM_No", "EXCHANGE_RATE|CODE"})
 
 
 def test_customer_page_shows_erp_numbers_only_when_switched_on(db, monkeypatch):
@@ -123,14 +138,19 @@ def test_one_importer_and_one_job(db):
     for j, no, party in ((a, "MAA/AI/1", "NOKIA"), (c, "MAA/AI/2", "CISCO")):
         db.add(ErpJobRegister(tenant_id="t", erp_job_no=no, party_name=party, branch="MAA", cargora_job_id=j.id))
         db.add(BrainJobCheck(tenant_id="t", job_id=j.id, erp_job_no=no, importer=party, stream="Air Import", branch="MAA",
-                             submitted_at=WHEN, fields={"marks": {"n": 5, "c": 1, "from": "", "to": "M"}, "qty": {"n": 20, "c": 4},
-                                                        "same": {"n": 0, "c": 0}, "IGM No": {"n": 1, "c": 1}}))
+                             submitted_at=WHEN, fields={
+                                 "SHIPMENT|Marks": {"n": 5, "c": 1, "changes": [["", "", "M"]]},
+                                 "ITEMS|QTY": {"n": 20, "c": 4, "changes": [["1/1", "5", "6"], ["1/2", "5", "6"], ["1/3", "1", "2"]]},
+                                 "ITEMS|Basic_Notn": {"n": 1, "c": 1, "changes": [["1/1", "", "057/2017"]]},
+                                 "SHIPMENT|IGM_No": {"n": 1, "c": 1, "field": "IGM No", "changes": [["", "", "1"]]}}))
     db.flush()
     days = date(2026, 12, 1), date(2026, 12, 31)
     v = b.volume(db, "t", *days, "Air Import", "", "NOKIA")
     assert v["total"]["jobs"] == 1 and v["importers"] == [{"name": "CISCO", "jobs": 1}, {"name": "NOKIA", "jobs": 1}]
     jobs = b.after_erp(db, "t", *days, "Air Import", "", "NOKIA")["jobs"]
-    assert [(j["erp_job_no"], j["values"], j["changed"], j["changed_pct"]) for j in jobs] == [("MAA/AI/1", 25, 5, 20.0)]
-    assert [(f["field"], f["values"], f["of"], f["erp_own"]) for f in b.job_changes(db, "t", a.id)] == [
-        ("marks", 1, 5, False), ("qty", 4, 20, False), ("IGM No", 1, 1, True)]
+    assert [(j["erp_job_no"], j["values"], j["changed"], j["changed_pct"]) for j in jobs] == [("MAA/AI/1", 26, 6, 23.1)]
+    assert [(f["sheet"], f["column"], f["lines"], f["before"], f["after"], f["excluded"]) for f in b.job_changes(db, "t", a.id)] == [
+        ("ITEMS", "QTY", ["1/1", "1/2"], "5", "6", False), ("ITEMS", "QTY", ["1/3"], "1", "2", False),
+        ("ITEMS", "Basic_Notn", ["1/1"], "", "057/2017", False), ("SHIPMENT", "Marks", [], "", "M", False),
+        ("SHIPMENT", "IGM_No", [], "", "1", True)]
     assert b.job_changes(db, "other", a.id) is None
