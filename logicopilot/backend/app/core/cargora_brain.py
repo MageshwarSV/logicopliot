@@ -150,7 +150,7 @@ def compare(sent: dict, final: dict, fmap: list[dict]) -> dict:
 
 # ------------------------------------------------------------------ reading the workbooks on the disk
 
-_FINAL = re.compile(r"^(.+)_(\d{8}-\d{6})(?:-w\d+)?\.xlsx$")
+_FINAL = re.compile(r"^(.+)_(\d{8}-\d{6})(?:-[\w-]+)?\.xlsx$")         # -w2 = second worker, -MAA = a branch login
 
 
 def final_files(folder: Path) -> dict[str, Path]:

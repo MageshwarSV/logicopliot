@@ -68,10 +68,11 @@ def test_a_line_split_in_two_takes_no_other_lines_place():
 def test_newest_download_of_a_job(tmp_path):
     d = tmp_path / "202612"
     d.mkdir()
-    for n in ("MAA_AI_1_26-27_20261203-232608.xlsx", "MAA_AI_1_26-27_20261204-010000-w2.xlsx", "notes.xlsx"):
+    for n in ("MAA_AI_1_26-27_20261203-232608.xlsx", "MAA_AI_1_26-27_20261204-010000-w2.xlsx",
+              "MAA_AI_2_26-27_20261225-174126-MAA.xlsx", "notes.xlsx"):
         (d / n).write_text("x")
     got = b.final_files(tmp_path)
-    assert list(got) == ["MAA/AI/1/26-27"] and got["MAA/AI/1/26-27"].name.endswith("-w2.xlsx")
+    assert sorted(got) == ["MAA/AI/1/26-27", "MAA/AI/2/26-27"] and got["MAA/AI/1/26-27"].name.endswith("-w2.xlsx")
 
 
 def add_job(db, n, *, typed=0, person=False, mode="Air Import", when=WHEN, **kw):
