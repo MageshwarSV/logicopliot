@@ -8,7 +8,7 @@ export interface Step {
 }
 export interface Onboarding {
   id: string; lead_id: string; company: string; erp: string; streams: string[]; tenant_id: string | null; nda_signed_on: string | null;
-  erp_url: string; erp_username: string; has_password: boolean; account_in_use: boolean; read_only: boolean; live_customer: string | null; steps: Step[]; ready: number; total: number; checked_at: string | null;
+  erp_url: string; erp_username: string; has_password: boolean; account_in_use: boolean; read_only: boolean; live_customer: string | null; erp_branches: string[]; branch_read: { status?: "requested" | "running" | "done" | "failed"; at?: string; note?: string }; steps: Step[]; ready: number; total: number; checked_at: string | null;
 }
 export interface OnboardingList { rows: Onboarding[]; tenants: { id: string; name: string; live: boolean }[] }
 
@@ -26,3 +26,16 @@ export interface Source { id: string; name: string; customer: string; jobs: numb
 export const setupChoices = (id: string) => d(apiClient.get<{ sources: Record<string, Source[]> }>(`${base}/${id}/setup`)).then((r) => r.sources);
 export const setUp = (id: string, b: { name: string; templates: Record<string, string> }) => d(apiClient.post<Onboarding>(`${base}/${id}/setup`, b));
 export const check = (id: string) => d(apiClient.post<Onboarding>(`${base}/${id}/check`));
+export const get = (id: string) => d(apiClient.get<Onboarding>(`${base}/${id}`));
+
+// Stage 1: what a first ERP entry needs
+export const readBranches = (id: string) => d(apiClient.post<Onboarding>(`${base}/${id}/branches/read`));
+export const typeBranches = (id: string, branches: string[]) => d(apiClient.put<Onboarding>(`${base}/${id}/branches`, { branches }));
+export interface Loaded { onboarding: Onboarding; result: { added: number; already_there?: number; skipped?: number; parties?: number; jobs?: number; tables?: number } }
+const send = <T,>(url: string, file: File) => { const f = new FormData(); f.append("file", file); return d(apiClient.post<T>(url, f)); };
+export const upload = (id: string, what: "parties" | "job-report", file: File) => send<Loaded>(`${base}/${id}/${what}`, file);
+export const fillCodes = (id: string) => d(apiClient.post<Loaded>(`${base}/${id}/codes`));
+export interface ProductUpload { id: string; file_name: string; status: "mapping" | "reading" | "ready" | "applying" | "done" | "failed"; counts: Record<string, number>; error: string; columns: { field: string; heading: string }[] }
+export const uploadProducts = (id: string, file: File) => send<ProductUpload>(`${base}/${id}/products`, file);
+export const productUpload = (id: string, iid: string) => d(apiClient.get<ProductUpload>(`${base}/${id}/products/${iid}`));
+export const applyProducts = (id: string, iid: string) => d(apiClient.post<ProductUpload>(`${base}/${id}/products/${iid}/apply`));

@@ -12,6 +12,7 @@ from datetime import datetime, timezone
 from sqlalchemy import func, or_
 from sqlalchemy.orm import Session
 
+from app.core.party_master import PARTY_KINDS
 from app.models.connected_mailbox import ConnectedMailbox
 from app.models.custom_field import CustomField
 from app.models.custom_field_reference import CustomFieldReferenceValue as Ref
@@ -33,23 +34,26 @@ READY, MISSING, CONFIRM, NOT_NEEDED = "ready", "missing", "confirm", "not_needed
 STEPS = (
     ("nda", "NDA signed", "Press Signed and enter the date it was signed."),
     ("erp_login", "ERP login", "Ask for a user made only for Cargora - a staff login would log that person out."),
+    ("branches", "ERP branches", "Read them from the ERP's own branch list, or type them."),
     ("account", "Cargora account", "Create it here, or link an existing one in Customer details."),
-    ("templates", "Templates", "Copy one here. After its fixed values and boxes are checked on the customer's own samples, make it live in Super Admin."),
-    ("parties", "Importers and exporters", "Upload name, branch, address and GSTIN in ERP Master Data - Party."),
-    ("quotations", "Quotations", "Add the ERP's quotation names and branches in the quotation master."),
-    ("products", "Products, CTH and duty", "Load the ERP's item report in Product Master."),
-    ("codes", "Port and customs house codes", "Load the lists: a copied template comes without them."),
-    ("fixed_values", "Fixed values", "A copied template comes with these empty. Enter this customer's own (branch number, destination ...), then confirm."),
+    ("templates", "Templates", "Copy one here. After the test jobs are right, make it live in Super Admin."),
+    ("parties", "Importers and exporters", "Upload the ERP's party list: country, name, branch, address, GSTIN."),
+    ("quotations", "Customers and quotations", "Upload the ERP's Pending Jobs or Completed Jobs report. It also adds the party names in it."),
+    ("products", "Products, CTH and duty", "Upload the ERP's Item Report."),
+    ("codes", "Port and customs house codes", "Fill them from Common Lists."),
+    ("fixed_values", "Compulsory values", "Enter these in the template: the ERP refuses a job without them."),
     ("robot", "ERP robot", "Set up this customer's ERP script and link it to the templates."),
     ("mailbox", "Mailbox", "Connect the mailbox the documents come to."),
     ("users", "Users", "Create the customer's logins."),
-    ("test", "Test on old jobs", "Run about 20 finished jobs and compare them with what the ERP holds."),
+    ("test", "Test jobs", "Run 2 or 3 jobs and compare them with what the ERP holds, then confirm."),
 )
 TITLES = {k: (t, h) for k, t, h in STEPS}
-CONFIRM_STEPS = ("nda", "fixed_values", "test")          # "nda" is confirmed by its date
+CONFIRM_STEPS = ("nda", "test")          # "nda" is confirmed by its date
 
-PARTY_LABEL, QUOTATION_LABEL = "erp branch address", "quotation name"
+PARTY_LABEL, QUOTATION_LABEL = "erp branch address", "erp entry name"
 CODE_LISTS = (("shipment port code", "port codes"), ("customshousecode", "customs house codes"))
+# filled on each job from the lists above, never a fixed value
+_FILLED_BY_LISTS = {"shipment port code", "customshousecode", "destination", *PARTY_KINDS}
 
 
 def _n(count: int, one: str, many: str | None = None) -> str:
@@ -132,6 +136,49 @@ def _own_login(db: Session, tenant_id: str | None) -> str:
     return "In use by the ERP robot" if script else ""
 
 
+def _live_branches(db: Session, tenant_id: str | None) -> list[str]:
+    """What a live customer's templates offer as its own branch (nothing is read from its ERP)."""
+    from app.core.sales_onboarding_load import is_branch_field
+
+    out: dict[str, None] = {}
+    for f in (db.query(CustomField).join(TemplateGroup, TemplateGroup.id == CustomField.group_id)
+              .filter(TemplateGroup.tenant_id == tenant_id, TemplateGroup.status == "approved")):
+        if is_branch_field(f):
+            out.update(dict.fromkeys(f.fixed_options or []))
+    return list(out)
+
+
+def _empty_fixed(db: Session, groups: list[TemplateGroup]) -> tuple[list[str], int]:
+    """(empty fixed values the ERP refuses a job without, how many others are empty). Compulsory = the box
+    feeds an ERP Excel column that any live template has a "must not be empty" rule for: set by a person,
+    or learnt from the ERP's own refusals (app/core/erp_rules.py)."""
+    from app.core.erp_rules import SUGGESTED_KEY, rule_key
+    from app.core.excel_entry import sheet_plans
+
+    required: set[str] = set()
+    for (rules,) in db.query(TemplateGroup.erp_column_rules).filter(TemplateGroup.status == "approved"):
+        rules = rules or {}
+        required |= {k for k, r in rules.items() if isinstance(r, dict) and r.get("required") and not r.get("off")}
+        required |= {k for k, s in (rules.get(SUGGESTED_KEY) or {}).items() if (s.get("rule") or {}).get("required")}
+    needed, others = [], 0
+    for g in groups:
+        columns: dict[str, set[str]] = {}
+        for p in sheet_plans(g.excel_config or {}):
+            for c in p["columns"]:
+                label = str(c.get("field") or "").split("@@")[0].strip().lower()
+                columns.setdefault(label, set()).add(rule_key(p["sheet"], c.get("header")))
+        for f in db.query(CustomField).filter(CustomField.group_id == g.id, CustomField.kind == "hardcoded",
+                                              CustomField.ask_operator.is_(False), CustomField.is_target_value.is_(False)):
+            label = (f.label_name or "").strip().lower()
+            if (f.hardcoded_value or "").strip() or label in _FILLED_BY_LISTS:
+                continue
+            if columns.get(label, set()) & required:
+                needed.append(f"{f.display_label or f.label_name} in {g.name}")
+            else:
+                others += 1
+    return needed, others
+
+
 def check(db: Session, row: SalesOnboarding) -> list[dict]:
     out: list[dict] = []
     streams = streams_of(db, row)
@@ -145,12 +192,16 @@ def check(db: Session, row: SalesOnboarding) -> list[dict]:
     if read_only(db, row):
         has_login = False                           # a login saved here is the new customer's, not this account's
     own = "" if has_login else _own_login(db, row.tenant_id)
-    add("erp_login", READY if has_login or own else MISSING, "Saved. Not tried in the ERP yet" if has_login else own or "Not saved yet")
+    add("erp_login", READY if has_login or own else MISSING, ("Saved, and it works" if (row.branch_read or {}).get("status") == "done" else "Saved. Not tried in the ERP yet") if has_login else own or "Not saved yet")
+
+    branches = _live_branches(db, row.tenant_id) if read_only(db, row) else list(row.erp_branches or [])
+    add("branches", READY if branches else MISSING,
+        f"{_n(len(branches), 'branch', 'branches')}: {', '.join(branches[:12])}{' ...' if len(branches) > 12 else ''}" if branches else "None yet")
 
     tenant = db.get(Tenant, row.tenant_id) if row.tenant_id else None
     if tenant is None:
         add("account", MISSING, "No account linked")
-        for key, _t, _h in STEPS[3:]:
+        for key, _t, _h in STEPS[len(out):]:
             add(key, MISSING, "Needs the Cargora account first")
         return out
     add("account", READY if tenant.is_active else MISSING,
@@ -201,13 +252,13 @@ def check(db: Session, row: SalesOnboarding) -> list[dict]:
             add("codes", MISSING if empty else READY, "Empty: " + ", ".join(empty) if empty else "Loaded in every import template")
 
     done = row.confirmed or {}
-    fixed = [v for (v,) in db.query(CustomField.hardcoded_value).filter(
-        CustomField.group_id.in_(ids), CustomField.kind == "hardcoded", CustomField.ask_operator.is_(False),
-        CustomField.is_target_value.is_(False))] if ids else []
     if not ids:
         add("fixed_values", MISSING, "Needs the templates first")
     else:
-        add("fixed_values", READY if "fixed_values" in done else CONFIRM, f"{sum(1 for v in fixed if (v or '').strip())} of {len(fixed)} fixed values filled")
+        needed, others = _empty_fixed(db, wanted)
+        later = f"{_n(others, 'other fixed value')} can be learnt after going live" if others else ""
+        add("fixed_values", MISSING if needed else READY,
+            "Empty: " + ", ".join(needed) if needed else "No compulsory value is empty" + (f". {later}" if later else ""))
 
     scripts = [s for s in db.query(ErpScript).filter(ErpScript.tenant_id == tenant.id, ErpScript.status == "ready").all()
                if not s.action_label]

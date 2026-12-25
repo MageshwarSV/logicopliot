@@ -27,6 +27,10 @@ class SalesOnboarding(Base, UUIDPrimaryKeyMixin, TimestampMixin):
     erp_url: Mapped[str] = mapped_column(String(1000), nullable=False, default="")
     erp_username: Mapped[str] = mapped_column(String(255), nullable=False, default="")
     erp_password_encrypted: Mapped[str | None] = mapped_column(Text, nullable=True)
+    # the branches this ERP login may work in - read from the ERP's own branch list, or typed
+    erp_branches: Mapped[list] = mapped_column(JSON, nullable=False, default=list, server_default="[]")
+    # the last read of them (app/core/sales_onboarding_erp.py): {"status": requested | running | done | failed, "at", "note"}
+    branch_read: Mapped[dict] = mapped_column(JSON, nullable=False, default=dict, server_default="{}")
     # what only a person can say is done: {step key: {"at": iso, "by": name}}
     confirmed: Mapped[dict] = mapped_column(JSON, nullable=False, default=dict)
     # the last check (app/core/sales_onboarding.py): [{"key", "status", "detail"}]
