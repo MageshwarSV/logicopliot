@@ -574,6 +574,30 @@ def _row_unit(row: dict, labels: tuple[str, ...]) -> tuple[str | None, str]:
     return None, ""
 
 
+def kilo_piece_total(raw, doc_text: str) -> str | None:
+    """A document's own printed TOTAL quantity, when the page prints that total in KPC.
+
+    A PACKING LIST carries a 'Total 7,275.000 KPC' line but no priced product rows of its own,
+    so `_sums` has nothing to offer and `reconcile_total` cannot settle it: '7275' reads only
+    one way and is returned untouched, a thousandfold below the invoice beside it. JOB-95A457
+    showed the two documents of one set disagreeing by exactly that, and which of them was
+    wrong changed from run to run.
+
+    The page itself is the evidence: the number is converted only when the document PRINTS it
+    followed by KPC, which is the same test `kilo_piece_rows` makes of its rows and the same
+    thing that makes running twice safe - 7275000 is not a number this page prints, so a
+    second pass finds no match and does nothing.
+
+    None = leave the value exactly as it is."""
+    q = _dec(raw)
+    if q is None or q <= 0 or not doc_text:
+        return None
+    quantities, _ = kpc_printed_lines(doc_text)
+    if q not in quantities:
+        return None
+    return _plain(q * KPC_MULTIPLIER)
+
+
 def _kpc_step(q, p, a) -> str | None:
     """How much of the KPC conversion this row still needs, settled by the amount PRINTED
     beside it on the page.
