@@ -34,6 +34,7 @@ from sqlalchemy.orm import Session
 
 from app.core import erp_explorer as ex
 from app.core.config import get_settings
+from app.core.spare_login import NOT_SET, spare_settings
 from app.models.erp_learning import ErpLearningRun
 
 logger = logging.getLogger(__name__)
@@ -619,13 +620,13 @@ def run_final_pull(db: Session, *, job_no: str = "", jobs: list[dict] | None = N
         raise ValueError("show me is for one job by its number, or a queue (next_job) - never discover")
     if not batch and not discover and not job_no:
         raise ValueError("downloading needs the job number")
-    st = get_settings()
+    st = spare_settings(db)
     url = url or st.liveimpex_explorer_url
     user = user or st.liveimpex_explorer_user
     password = password or st.liveimpex_explorer_password
     branch = (branch if branch is not None else st.liveimpex_explorer_branch).strip()
     if session is None and branch_session is None and not (url and user and password):
-        raise RuntimeError("LIVEIMPEX_EXPLORER_URL / _USER / _PASSWORD are not all set in .env")
+        raise RuntimeError(f"{NOT_SET} (not all set)")
     shared = session is not None or branch_session is not None or (feeder and windows > 1)   # several windows on one login
     import threading
     from contextlib import nullcontext as _no_lock

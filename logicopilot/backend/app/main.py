@@ -517,6 +517,22 @@ def create_app() -> FastAPI:
             logging.getLogger(__name__).exception("could not start the onboarding ERP reader")
 
     @app.on_event("startup")
+    def _start_spare_login_check() -> None:
+        """SaaS Admin > ERP Script Management > Spare login: tries the saved login when the page asks
+        (app/core/spare_login.py). ERP process only (it has Chromium), singleton."""
+        from app.core.process_role import runs
+        from app.core.worker_lock import am_i_the_singleton_worker
+
+        if not runs("learning") or not am_i_the_singleton_worker():
+            return
+        try:
+            from app.core.spare_login import start
+
+            start()
+        except Exception:  # noqa: BLE001 - must never stop the app starting
+            logging.getLogger(__name__).exception("could not start the spare login check")
+
+    @app.on_event("startup")
     def _start_tracking_intake() -> None:
         """Container Tracking intake (app/integrations/tracking_host.py): jobs, ERP register rows and
         extension saves of customers with tracking on -> the tracking module, every 10 min. Worker

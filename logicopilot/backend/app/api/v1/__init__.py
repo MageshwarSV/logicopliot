@@ -25,6 +25,7 @@ from app.api.v1.product_master_products import router as product_master_products
 from app.api.v1.reviews import router as reviews_router
 from app.api.v1.erp_scripts import router as erp_scripts_router
 from app.api.v1.erp_branch_sessions import router as erp_branch_sessions_router
+from app.api.v1.spare_login import router as spare_login_router
 from app.api.v1.email import router as email_router
 from app.api.v1.email_puller_mailboxes import router as email_puller_mailboxes_router
 from app.api.v1.mail_table_runs import router as mail_table_runs_router
@@ -110,6 +111,7 @@ api_router.include_router(notifications_router)
 api_router.include_router(reviews_router)
 api_router.include_router(erp_scripts_router)
 api_router.include_router(erp_branch_sessions_router)
+api_router.include_router(spare_login_router)
 api_router.include_router(email_router)
 api_router.include_router(email_puller_mailboxes_router)
 api_router.include_router(mail_table_runs_router)

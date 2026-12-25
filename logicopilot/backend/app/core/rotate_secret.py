@@ -42,6 +42,7 @@ COLUMNS = [
     ("archive_passwords", "id", "password_encrypted"),
     ("system_settings", "id", "notify_smtp_password_encrypted"),
     ("checklist_mail_settings", "id", "password_encrypted"),
+    ("system_settings", "id", "erp_spare_login_password_encrypted"),
 ]
 
 

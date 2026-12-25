@@ -133,3 +133,9 @@ class SystemSetting(Base, UUIDPrimaryKeyMixin, TimestampMixin):
     mail_intake_on: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True, server_default="true")
     mail_intake_changed_by: Mapped[str] = mapped_column(String(255), nullable=False, default="", server_default="")
     mail_intake_changed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    # The spare read-only ERP login (SaaS Admin > ERP Script Management > Spare login; app/core/spare_login.py):
+    # {"url", "user", "branch", "by", "at"}; NULL = the server's LIVEIMPEX_EXPLORER_* settings. The check is the
+    # last "does it log in" answer: {"status": requested | running | ok | failed, "at", "note"}.
+    erp_spare_login: Mapped[dict | None] = mapped_column(JSON, nullable=True)
+    erp_spare_login_password_encrypted: Mapped[str | None] = mapped_column(Text, nullable=True)
+    erp_spare_login_check: Mapped[dict | None] = mapped_column(JSON, nullable=True)
