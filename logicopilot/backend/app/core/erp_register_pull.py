@@ -403,15 +403,17 @@ def _generate_and_read(fr, page, guard: ReportGuard, folder: Path, name: str) ->
 def _wait_reload(fr, page, timeout_s: float = 300) -> None:
     # Five minutes (14 Dec 2026): the 06:00 read of a whole day, every branch, failed three mornings
     # running at two minutes ("the report did not answer") - Live IMPEX builds that report slowly.
+    # Plain short waits (25 Dec 2026): waiting for "the network is quiet" ran its full 10 seconds every time on
+    # a page that keeps polling - 42 seconds a report instead of 3. The check below is exact by itself.
     end = time.time() + timeout_s
     while time.time() < end:
         try:
             if fr.evaluate("() => (!window.__cargoraBefore || window.__cargoraDone === true) && document.readyState === 'complete'"):
-                ex._settle(page, 500)
+                page.wait_for_timeout(800)
                 return
         except Exception:  # noqa: BLE001 - the page is reloading
             pass
-        ex._settle(page, 700)
+        page.wait_for_timeout(500)
     raise RuntimeError(f"the report did not answer within {round(timeout_s / 60)} minutes")
 
 
