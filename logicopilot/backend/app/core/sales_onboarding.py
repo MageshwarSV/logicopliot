@@ -17,6 +17,7 @@ from app.models.custom_field_reference import CustomFieldReferenceValue as Ref
 from app.models.erp_branch_session import ErpBranchSession
 from app.models.erp_script import ErpScript
 from app.models.field_mark import FieldMark
+from app.models.job import Job
 from app.models.product_master import Product
 from app.models.sales_onboarding import SalesOnboarding
 from app.models.template_document import TemplateDocument
@@ -28,22 +29,22 @@ READY, MISSING, CONFIRM, NOT_NEEDED = "ready", "missing", "confirm", "not_needed
 
 # key, title, what to do today when it is missing
 STEPS = (
-    ("nda", "NDA signed", "Get the NDA signed, then enter its date."),
+    ("nda", "NDA signed", "Press Signed once it is signed. Another date can be set in Customer details."),
     ("erp_login", "ERP login", "Ask for a user made only for Cargora - a staff login would log that person out."),
-    ("account", "Cargora account", "Super Admin creates the customer account; link it here."),
-    ("templates", "Templates", "Copy the template of the same shipment type to this customer and make it live."),
+    ("account", "Cargora account", "Create it here, or link an existing one in Customer details."),
+    ("templates", "Templates", "Copy one here. After its fixed values and boxes are checked on the customer's own samples, make it live in Super Admin."),
     ("parties", "Importers and exporters", "Upload name, branch, address and GSTIN in ERP Master Data - Party."),
     ("quotations", "Quotations", "Add the ERP's quotation names and branches in the quotation master."),
     ("products", "Products, CTH and duty", "Load the ERP's item report in Product Master."),
     ("codes", "Port and customs house codes", "Load the lists: a copied template comes without them."),
-    ("fixed_values", "Fixed values", "Check each fixed value: a copied template still has the other customer's (branch number, destination ...)."),
+    ("fixed_values", "Fixed values", "A copied template comes with these empty. Enter this customer's own (branch number, destination ...), then confirm."),
     ("robot", "ERP robot", "Set up this customer's ERP script and link it to the templates."),
     ("mailbox", "Mailbox", "Connect the mailbox the documents come to."),
     ("users", "Users", "Create the customer's logins."),
     ("test", "Test on old jobs", "Run about 20 finished jobs and compare them with what the ERP holds."),
 )
 TITLES = {k: (t, h) for k, t, h in STEPS}
-CONFIRM_STEPS = ("fixed_values", "test")
+CONFIRM_STEPS = ("nda", "fixed_values", "test")          # "nda" is confirmed by its date
 
 PARTY_LABEL, QUOTATION_LABEL = "erp branch address", "quotation name"
 CODE_LISTS = (("shipment port code", "port codes"), ("customshousecode", "customs house codes"))
@@ -74,6 +75,24 @@ def _shared(db: Session, tenant_id: str, kind: str) -> int:
                                                Ref.is_active.is_(True)).scalar() or 0
 
 
+def in_use(db: Session, tenant_id: str | None) -> bool:
+    """The account already runs jobs - a working customer, not a new one."""
+    return bool(tenant_id) and db.query(Job.id).filter(Job.tenant_id == tenant_id).first() is not None
+
+
+def _own_login(db: Session, tenant_id: str | None) -> str:
+    """The ERP login the account's robot already works with, in words ("" = none). Only says that it is there."""
+    if not tenant_id:
+        return ""
+    branches = db.query(func.count(ErpBranchSession.id)).filter(ErpBranchSession.tenant_id == tenant_id,
+                                                                ErpBranchSession.enabled.is_(True)).scalar() or 0
+    if branches:
+        return _n(branches, "branch login") + " in use by the ERP robot"
+    script = db.query(ErpScript.id).filter(ErpScript.tenant_id == tenant_id, ErpScript.status == "ready",
+                                           ErpScript.has_login.is_(True)).first()
+    return "In use by the ERP robot" if script else ""
+
+
 def check(db: Session, row: SalesOnboarding) -> list[dict]:
     out: list[dict] = []
 
@@ -83,7 +102,8 @@ def check(db: Session, row: SalesOnboarding) -> list[dict]:
     add("nda", READY if row.nda_signed_on else MISSING,
         f"Signed on {row.nda_signed_on.strftime('%d %b %Y')}" if row.nda_signed_on else "No date yet")
     has_login = bool(row.erp_url and row.erp_username and row.erp_password_encrypted)
-    add("erp_login", READY if has_login else MISSING, "Saved. Not tried in the ERP yet" if has_login else "Not saved yet")
+    own = "" if has_login else _own_login(db, row.tenant_id)
+    add("erp_login", READY if has_login or own else MISSING, "Saved. Not tried in the ERP yet" if has_login else own or "Not saved yet")
 
     tenant = db.get(Tenant, row.tenant_id) if row.tenant_id else None
     if tenant is None:
@@ -91,23 +111,33 @@ def check(db: Session, row: SalesOnboarding) -> list[dict]:
         for key, _t, _h in STEPS[3:]:
             add(key, MISSING, "Needs the Cargora account first")
         return out
-    add("account", READY if tenant.is_active else MISSING, tenant.name if tenant.is_active else f"{tenant.name} is switched off")
+    add("account", READY if tenant.is_active else MISSING,
+        f"{tenant.name} is switched off" if not tenant.is_active
+        else f"{tenant.name} - a working customer, already running jobs" if in_use(db, tenant.id) else tenant.name)
 
-    groups = db.query(TemplateGroup).filter(TemplateGroup.tenant_id == tenant.id, TemplateGroup.status == "approved").all()
+    groups = db.query(TemplateGroup).filter(TemplateGroup.tenant_id == tenant.id).all()
     wanted = [g for g in groups if g.mode in (row.streams or [])]
+    # once a shipment type is live, its unfinished copies do not count
+    live = {g.mode for g in wanted if g.status == "approved"}
+    wanted = [g for g in wanted if g.status == "approved" or g.mode not in live]
     no_template = [s for s in row.streams or [] if s not in {g.mode for g in wanted}]
+    not_live = [g.name for g in wanted if g.status != "approved"]
     ids = [g.id for g in wanted]
     if not row.streams:
         add("templates", MISSING, "Pick the shipment types first")
     elif no_template:
-        add("templates", MISSING, "No live template for " + ", ".join(no_template))
+        add("templates", MISSING, "No template for " + ", ".join(no_template))
+    elif not_live:
+        add("templates", MISSING, "Copied, not live yet: " + ", ".join(not_live))
     else:
         add("templates", READY, _n(len(wanted), "live template"))
 
     parties = _shared(db, tenant.id, "address") + sum(_rows(db, ids, PARTY_LABEL).values())
     add("parties", READY if parties else MISSING, _n(parties, "branch", "branches") if parties else "None loaded")
 
-    if "impex" in (row.erp or "").lower() and "eroyal" not in (row.erp or "").lower():
+    if not (row.erp or "").strip():
+        add("quotations", MISSING, "Pick the ERP first")
+    elif "impex" in (row.erp or "").lower() and "eroyal" not in (row.erp or "").lower():
         quotations = _shared(db, tenant.id, "q_name") + sum(_rows(db, ids, QUOTATION_LABEL).values())
         add("quotations", READY if quotations else MISSING, _n(quotations, "quotation name") if quotations else "None loaded")
     else:
@@ -129,12 +159,13 @@ def check(db: Session, row: SalesOnboarding) -> list[dict]:
             add("codes", MISSING if empty else READY, "Empty: " + ", ".join(empty) if empty else "Loaded in every import template")
 
     done = row.confirmed or {}
-    fixed = (db.query(func.count(CustomField.id)).filter(CustomField.group_id.in_(ids), CustomField.kind == "hardcoded",
-                                                         func.coalesce(CustomField.hardcoded_value, "") != "").scalar() or 0) if ids else 0
+    fixed = [v for (v,) in db.query(CustomField.hardcoded_value).filter(
+        CustomField.group_id.in_(ids), CustomField.kind == "hardcoded", CustomField.ask_operator.is_(False),
+        CustomField.is_target_value.is_(False))] if ids else []
     if not ids:
         add("fixed_values", MISSING, "Needs the templates first")
     else:
-        add("fixed_values", READY if "fixed_values" in done else CONFIRM, f"{_n(fixed, 'fixed value')} in the templates")
+        add("fixed_values", READY if "fixed_values" in done else CONFIRM, f"{sum(1 for v in fixed if (v or '').strip())} of {len(fixed)} fixed values filled")
 
     scripts = [s for s in db.query(ErpScript).filter(ErpScript.tenant_id == tenant.id, ErpScript.status == "ready").all()
                if not s.action_label]
