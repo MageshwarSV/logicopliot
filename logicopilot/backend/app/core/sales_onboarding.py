@@ -119,11 +119,14 @@ def check(db: Session, row: SalesOnboarding) -> list[dict]:
     if not ids:
         add("codes", MISSING, "Needs the templates first")
     else:
-        empty = []
+        imports, empty = [g for g in wanted if "Import" in (g.mode or "")], []      # export templates have no such lists
         for label, name in CODE_LISTS:
             have = _rows(db, ids, label)
-            empty += [f"{name} in {g.name}" for g in wanted if not have.get(g.id)]
-        add("codes", MISSING if empty else READY, "Empty: " + ", ".join(empty) if empty else "Loaded in every template")
+            empty += [f"{name} in {g.name}" for g in imports if not have.get(g.id)]
+        if not imports:
+            add("codes", NOT_NEEDED, "Only import templates use these lists")
+        else:
+            add("codes", MISSING if empty else READY, "Empty: " + ", ".join(empty) if empty else "Loaded in every import template")
 
     done = row.confirmed or {}
     fixed = (db.query(func.count(CustomField.id)).filter(CustomField.group_id.in_(ids), CustomField.kind == "hardcoded",
