@@ -7,7 +7,8 @@ import type { BrainTeam } from "../../api/brain";
 import { Alert, InfoNote } from "../../components/ui/Alert";
 import { Button } from "../../components/ui/Button";
 import { FilterField, FilterSelect } from "../../components/ui/FilterBar";
-import { Toggle } from "../../components/ui/Toggle";
+import { Tabs } from "../../components/ui/Tabs";
+import { BrainSuggestions } from "./BrainSuggestions";
 import { BrainFilters, ExcludeButton, WeekBars, count, pct, useBrainFilters } from "./brainUi";
 import { EmptyRow, Pager, SectionCard, StatTile, SupportFrame, T, usePaged } from "./supportUi";
 
@@ -17,6 +18,7 @@ export function BrainTeamPage() {
   const f = useBrainFilters();
   const [branch, setBranch] = useState("");
   const [sheet, setSheet] = useState("");
+  const [tab, setTab] = useState("overview");
   const [data, setData] = useState<BrainTeam | null>(null);
   const [error, setError] = useState("");
   const { tenant, from, to, stream, importer } = f;
@@ -41,7 +43,7 @@ export function BrainTeamPage() {
     return () => clearTimeout(t);
   }, [data, load]);
 
-  const save = async (change: { field?: string; erp_own?: boolean; show_erp?: boolean }) => {
+  const save = async (change: { field: string; erp_own: boolean }) => {
     try { await brainApi.saveSetting({ tenant_id: tenant, ...change }); await load(); }
     catch { setError("Not saved. Please try again."); }
   };
@@ -70,19 +72,18 @@ export function BrainTeamPage() {
           </FilterField>
         </BrainFilters>
         {(error || f.failed) && <Alert>{error || "Could not load. Please try again."}</Alert>}
-        <InfoNote>
+        {tab === "overview" && <InfoNote>
           The Excel Cargora entered, against the final Excel downloaded from the ERP. Only downloaded jobs are here. It shows what is different, not who
           changed it. Press Exclude on a column the ERP changes by itself, and it is no longer in the %.
-        </InfoNote>
+        </InfoNote>}
         <div className="flex flex-wrap items-center justify-between gap-3">
-          <span className="inline-flex items-center gap-3 text-sm text-slate-700">
-            <Toggle checked={!!data?.show_erp} disabled={!data} label="Show these numbers on the customer page" onChange={() => save({ show_erp: !data?.show_erp })} />
-            Show these numbers on the customer page
-          </span>
+          <Tabs value={tab} onChange={setTab} items={[{ key: "overview", label: "Overview" }, { key: "suggestions", label: "Suggestions" }]} />
           <Button variant="secondary" size="sm" onClick={compare} disabled={!data || data.refreshing}>
             <RefreshCw className="mr-1.5 h-4 w-4" />{data?.refreshing ? "Comparing…" : "Compare new files"}
           </Button>
         </div>
+        {tab === "suggestions" && <BrainSuggestions data={data} loading={!data && !error} exclude={exclude} />}
+        {tab === "overview" && <>
         <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 xl:grid-cols-4">
           <StatTile tone="slate" icon={<FileCheck2 className="h-5 w-5" />} label="Jobs compared" value={count(a?.jobs)} sub={v && `of ${count(v.jobs)} entered in the ERP`} />
           <StatTile tone="amber" icon={<PencilLine className="h-5 w-5" />} label="Values different" value={pct(a?.changed_pct)} sub={a && `${count(a.changed)} of ${count(a.values)}`} />
@@ -139,6 +140,7 @@ export function BrainTeamPage() {
             </tbody></table></div>
           <Pager {...afterFields} />
         </SectionCard>
+        </>}
       </div>
     </SupportFrame>
   );

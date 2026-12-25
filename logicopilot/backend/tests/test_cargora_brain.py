@@ -129,21 +129,22 @@ def test_excluded_columns_and_sheets_are_not_counted(db):
     assert ask() == (5, 2, {"SHIPMENT|IGM_No", "EXCHANGE_RATE|CODE"})
 
 
-def test_customer_page_shows_erp_numbers_only_when_switched_on(db, monkeypatch):
+def test_customer_page_shows_the_modified_share_without_field_names(db, monkeypatch):
     from types import SimpleNamespace
 
     from app.api.v1 import brain as api
 
     monkeypatch.setattr(api, "_tenant", lambda _db, _id: SimpleNamespace(name="ACME"))
     add_job(db, "B", typed=1)
-    ask = lambda: api.customer("t", date(2026, 12, 1), date(2026, 12, 31), "", "", db, None)       # noqa: E731
-    out = ask()
-    assert "importers" in out["volume"] and out["after"] is None and set(out) == {"customer", "volume", "after"}
+    db.add(BrainJobCheck(tenant_id="t", job_id="1", erp_job_no="MAA/AI/1", stream="Air Import", branch="MAA", submitted_at=WHEN,
+                         fields={"SHIPMENT|Marks": {"n": 4, "c": 1, "changes": [["", "", "M"]]}}))
+    db.flush()
+    out = api.customer("t", date(2026, 12, 1), date(2026, 12, 31), "", "", db, None)
+    assert "importers" in out["volume"] and set(out["after"]) == {"total", "weeks", "streams", "jobs"}
+    assert out["after"]["total"]["changed_pct"] == 25.0 and "Marks" not in str(out)
     me = SimpleNamespace(full_name="Person", email="")
-    api.save_setting(api.SettingIn(tenant_id="t", show_erp=True), db, me)
-    assert set(ask()["after"]) == {"total", "weeks", "streams", "jobs"}
     assert api.save_setting(api.SettingIn(tenant_id="t", field="marks", erp_own=True), db, me) == {
-        "erp_own": {"marks": True}, "show_erp": True}
+        "erp_own": {"marks": True}}
 
 
 def test_one_importer_and_one_job(db):
@@ -169,3 +170,13 @@ def test_one_importer_and_one_job(db):
         ("ITEMS", "Basic_Notn", ["1/1"], "", "057/2017", False), ("SHIPMENT", "Marks", [], "", "M", False),
         ("SHIPMENT", "IGM_No", [], "", "1", True)]
     assert b.job_changes(db, "other", a.id) is None
+
+
+def test_advice_says_what_usually_happens_to_a_column():
+    rows = lambda *pairs: [["", x, y] for x, y in pairs]                         # noqa: E731
+    assert b.advice(rows(*[("", "N")] * 9, ("", "Y"))) == {"advice": "same_filled", "common": "N", "common_pct": 90.0}
+    assert b.advice(rows(*[("", str(i)) for i in range(9)]))["advice"] == "filled"
+    assert b.advice(rows(*[("A", "")] * 6))["advice"] == "cleared"
+    assert b.advice(rows(*[("A", "B")] * 6))["advice"] == "same_value"
+    assert b.advice(rows(("A", "B"), ("A", "B")))["advice"] == "changed"         # too few to call it a default
+    assert b.advice([])["advice"] == "changed"
