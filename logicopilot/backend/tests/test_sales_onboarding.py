@@ -106,3 +106,7 @@ def test_check_counts_only_this_customer(client, db_session):
     assert _step(o, "fixed_values")["confirmed"] is None                      # another account: confirm again
     o = client.patch(f"{URL}/{o['id']}", json={"erp": "eRoyal Impex"}).json()
     assert _step(o, "quotations")["status"] == "not_needed" and o["total"] == 12
+    db_session.add(TemplateGroup(tenant_id=mine.id, name="Air out", mode="Air Export", status="approved"))
+    db_session.commit()
+    o = client.patch(f"{URL}/{o['id']}", json={"tenant_id": mine.id, "streams": ["Air Export"]}).json()
+    assert _step(o, "codes")["status"] == "not_needed"                         # export templates have no code lists
