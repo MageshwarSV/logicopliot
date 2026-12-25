@@ -82,6 +82,7 @@ from app.core.extraction import (
     is_party_field,
     numeric_total,
     kilo_piece_rows,
+    kilo_piece_total,
     reconcile_row_numbers,
     reconcile_total,
 )
@@ -12946,6 +12947,11 @@ def run_extraction(
                 continue
             _std = reconcile_total(f.extracted_value, _target,
                                    kilo_pieces=_kpc_doc and "quantity" in _lab)
+            if "quantity" in _lab:
+                # A packing list prints 'Total 7,275.000 KPC' and has no priced rows of its
+                # own, so there is no lines' sum above to settle it - the page is the only
+                # evidence there is. See extraction.kilo_piece_total.
+                _std = kilo_piece_total(_std or f.extracted_value, ocr_text) or _std
             if _std is not None and _std != f.extracted_value.strip():
                 logger.warning("job %s, %s: %s %r -> %s (standard form%s)", job.reference,
                                tdoc.name, f.label_name, f.extracted_value, _std,

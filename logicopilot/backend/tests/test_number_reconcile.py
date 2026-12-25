@@ -80,3 +80,30 @@ def test_a_total_that_is_not_a_number_is_still_left_alone():
 def test_an_already_converted_total_is_not_scaled_again():
     # run twice: the second pass sees 7275000, which already equals the lines' sum
     assert reconcile_total("7275000", 7275000.0, kilo_pieces=True) == "7275000"
+
+
+# A packing list prints 'Total 7,275.000 KPC' and has no priced rows of its own, so there is
+# no lines' sum for reconcile_total to settle it against: '7275' reads one way and came back
+# untouched, a thousandfold below the invoice in the same set. JOB-95A457 had the two
+# documents disagreeing by exactly that, and which one was wrong changed from run to run.
+def test_a_packing_lists_own_kpc_total_is_converted_from_the_page():
+    from app.core.extraction import kilo_piece_total
+    text = "CIS1-12-5818-01   45.000KPC\nTotal\n7,275.000 KPC   76.858\n"
+    assert kilo_piece_total("7275", text) == "7275000"
+    assert kilo_piece_total("7,275.000", text) == "7275000"
+
+
+def test_a_total_the_page_does_not_print_in_kpc_is_left_alone():
+    from app.core.extraction import kilo_piece_total
+    text = "CIS1-12-5818-01   45.000KPC\nTotal\n7,275.000 KPC\n"
+    assert kilo_piece_total("999", text) is None          # not printed at all
+    assert kilo_piece_total("7275000", text) is None      # already converted - never twice
+    assert kilo_piece_total("7275", "") is None           # a scan, no text layer
+    assert kilo_piece_total("", text) is None
+    assert kilo_piece_total("0", text) is None
+    assert kilo_piece_total("N/A", text) is None
+
+
+def test_a_document_with_no_kpc_anywhere_is_untouched():
+    from app.core.extraction import kilo_piece_total
+    assert kilo_piece_total("7275", "Total\n7,275.000 PCS\n") is None
