@@ -88,6 +88,7 @@ def view(row) -> dict:
         "has_password": bool(row.erp_spare_login_password_encrypted if here else st.liveimpex_explorer_password),
         "changed_by": saved.get("by", ""), "changed_at": saved.get("at"),
         "check": check_state(row),
+        "reads_with": "branch" if saved.get("reads_with") == "branch" else "spare",
     }
 
 

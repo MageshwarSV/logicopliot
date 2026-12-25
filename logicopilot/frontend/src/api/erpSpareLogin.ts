@@ -10,6 +10,8 @@ export interface SpareLogin {
   has_password: boolean;
   changed_by: string;
   changed_at: string | null;
+  /** Which login the daily reads use: the branch logins while they are free, or this spare login. */
+  reads_with: "branch" | "spare";
   check: { status?: "requested" | "running" | "ok" | "failed"; at?: string; note?: string };
 }
 
@@ -29,6 +31,11 @@ export async function getSpareLogin(): Promise<SpareLogin> {
 /** Saves, and asks the ERP server to try the login. */
 export async function saveSpareLogin(body: SpareLoginInput): Promise<SpareLogin> {
   const { data } = await apiClient.put<SpareLogin>("/erp-spare-login", body);
+  return data;
+}
+
+export async function setReadsWith(reads_with: SpareLogin["reads_with"]): Promise<SpareLogin> {
+  const { data } = await apiClient.put<SpareLogin>("/erp-spare-login/reads-with", { reads_with });
   return data;
 }
 

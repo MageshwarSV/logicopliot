@@ -4,6 +4,7 @@ import { Card } from "../../components/ui/Card";
 import { Button } from "../../components/ui/Button";
 import { Modal } from "../../components/ui/Modal";
 import { Input } from "../../components/ui/Input";
+import { Toggle } from "../../components/ui/Toggle";
 import { Alert } from "../../components/ui/Alert";
 import { Pill } from "../../components/ui/StatusBadge";
 import * as api from "../../api/erpSpareLogin";
@@ -15,6 +16,7 @@ const message = (err: unknown, fallback: string) =>
 
 export function SpareLoginPill({ login }: { login: SpareLogin | null }) {
   if (!login) return null;
+  if (login.reads_with === "branch") return <Pill tone="slate">Not used</Pill>;
   if (login.source === "none") return <Pill tone="amber">Not set</Pill>;
   const s = login.check.status;
   if (s === "requested" || s === "running") return <Pill tone="brand">Checking…</Pill>;
@@ -86,6 +88,15 @@ export function SpareLoginCard({ onChange }: { onChange?: (l: SpareLogin) => voi
     }
   }
 
+  async function switchReads() {
+    try {
+      show(await api.setReadsWith(login?.reads_with === "branch" ? "spare" : "branch"));
+      setError(null);
+    } catch (err) {
+      setError(message(err, "Could not change it."));
+    }
+  }
+
   // The saved password is kept only for the same address and user ID.
   const keeps = login?.source === "saved" && login.has_password && url.trim() === login.url && username.trim() === login.username;
 
@@ -102,6 +113,18 @@ export function SpareLoginCard({ onChange }: { onChange?: (l: SpareLogin) => voi
         <Button size="sm" className="shrink-0" onClick={edit} disabled={!login}>{login?.source === "none" ? "Add login" : "Change login"}</Button>
       </div>
       {error && <div className="px-5 pt-4"><Alert>{error}</Alert></div>}
+      {login && (
+        <div className="flex items-center justify-between gap-4 border-b border-slate-200 px-5 py-3.5">
+          <div>
+            <p className="text-sm font-medium text-ink">Read with the branch logins instead</p>
+            <p className="mt-0.5 max-w-3xl text-xs text-slate-500">
+              The ERP job list and the quotation reads run on the branch logins that are already on, only while no ERP
+              entry is running there. The spare login is then not used for them.
+            </p>
+          </div>
+          <Toggle checked={login.reads_with === "branch"} onChange={switchReads} label="Read with the branch logins instead" />
+        </div>
+      )}
       {login?.source === "none" && <p className="px-5 py-4 text-sm text-slate-500">Nothing saved here yet. Until then the ERP server uses its own settings, if it has any.</p>}
       {login && login.source !== "none" && (
         <div className="flex items-center justify-between gap-4 px-5 py-3.5">

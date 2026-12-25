@@ -219,6 +219,10 @@ def _execute_register(run_id: str) -> None:
             rep0 = (r0.report or {}) if r0 else {}
             days = (_d.fromisoformat(rep0["to"]) - _d.fromisoformat(rep0["from"])).days + 1
             timeout = max(timeout, days * 5 * 60 + 10 * 60)
+            from app.core.branch_reads import BRANCH, reads_with
+
+            if reads_with(db0) == BRANCH:              # it also waits for quiet moments between ERP entries
+                timeout += 60 * 60
         finally:
             db0.close()
     except Exception:  # noqa: BLE001

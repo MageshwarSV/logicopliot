@@ -1,6 +1,6 @@
 """The ERP job register's robot: reads Live IMPEX's Pending Jobs and Completed Jobs reports itself.
 
-With the spare read-only login (the learning lane's user, and the same run lock, so it never runs at
+With the spare read-only login, or on the branch logins already logged in (branch_reads.py, a switch) (the learning lane's user, and the same run lock, so it never runs at
 the same time as a learning run): Reports > Custom Clearing > Pending Jobs, date = the days asked,
 Branch = Check All, Generate, Show: All - the result table is read with the register's own reader
 (erp_job_register.read_report), then Completed Jobs the same way, then log out. Rows go to
@@ -165,9 +165,11 @@ class StopRequested(Exception):
 
 def read_one_report(page, guard: ReportGuard, kind: str, date_from: date, date_to: date, folder: Path,
                     warnings: list[str] | None = None, on_rows=None, should_stop=None, skip_days=(),
-                    on_day=None) -> list[dict]:
+                    on_day=None, pick=None, before=None) -> list[dict]:
     """Open one report and read every job of the days: one day and one branch at a time (the ERP shows
-    at most CAP rows per report). Reads that reach CAP are noted in `warnings`."""
+    at most CAP rows per report). Reads that reach CAP are noted in `warnings`.
+    pick(branches): which of the report's branches to read here (several branch logins share the work).
+    before(): called before every Generate (on a branch login: an ERP entry goes first)."""
     warnings = warnings if warnings is not None else []
 
     title = REPORTS[kind]
@@ -198,6 +200,8 @@ def read_one_report(page, guard: ReportGuard, kind: str, date_from: date, date_t
     if not branches:
         _evidence(fr.page, folder, f"{kind}-branch")
         raise RuntimeError("the report shows no branch list")
+    if pick is not None:
+        branches = pick(branches)
     # Live IMPEX shows at most CAP rows per report (seen 6 Dec 2026: 5 Dec alone, every branch, stopped at
     # 200) - so one day and one branch at a time, each well under it; a read that still reaches CAP is flagged
     out: list[dict] = []
@@ -213,11 +217,13 @@ def read_one_report(page, guard: ReportGuard, kind: str, date_from: date, date_t
                 if on_rows is not None and day_rows:
                     on_rows(kind, day_rows)        # the part of the day already read is kept
                 raise StopRequested()
+            if before is not None:
+                before()
             _set_date(fr, day, day, folder, kind)
             _only_branch(fr, b, folder, kind)
             rows = _generate_and_read(fr, page, guard, folder, f"{kind}-{day:%Y%m%d}-{b.replace(' ', '_')}")
             if len(rows) >= CAP:
-                rows = rows + _read_in_pieces(fr, page, guard, folder, kind, title, day, b, warnings)
+                rows = rows + _read_in_pieces(fr, page, guard, folder, kind, title, day, b, warnings, before)
             for r in rows:
                 if r["erp_job_no"] not in seen and (r["job_date"] is None or date_from <= r["job_date"] <= date_to):
                     seen.add(r["erp_job_no"])
@@ -266,13 +272,15 @@ def missing_by_number(rows: list[dict]) -> int:
 
 
 def _read_in_pieces(fr, page, guard, folder: Path, kind: str, title: str, day: date, branch: str,
-                    warnings: list[str]) -> list[dict]:
+                    warnings: list[str], before=None) -> list[dict]:
     """A branch-day that reached CAP, read again as Air/Sea x Import/Export. Each piece must hold only its
     own shipment type (else the filter was not applied - noted, its rows still kept once). Filters are
     put back to Any/All afterwards."""
     out: list[dict] = []
     try:
         for mode, jt, stream in SPLITS:
+            if before is not None:
+                before()
             _set_filter(fr, mode, jt)
             _set_date(fr, day, day, folder, kind)
             _only_branch(fr, branch, folder, kind)
@@ -469,6 +477,93 @@ def read_reports_from_erp(date_from: date, date_to: date, *, folder: Path, headl
     return out
 
 
+def read_reports_on_branches(logins: list[dict], date_from: date, date_to: date, *, folder: Path, headless: bool = True,
+                             on_rows=None, should_stop=None, skip_days=(), on_day=None, kinds=None) -> dict:
+    """The same reports read on the branch logins that are already logged in (branch_reads.py): no login, no
+    logout. The report has its own branch list, so one login may cover every branch; another login is opened
+    only for a branch none before it showed. A day counts as read once no login is left to ask."""
+    from playwright.sync_api import sync_playwright
+
+    from app.core import branch_reads as br
+
+    kinds = list(kinds or REPORTS)
+    out: dict = {**{k: [] for k in kinds}, "report": {"login": "branch logins", "blocked": [], "steps": [], "warnings": [],
+                                                      "branches": {}}}
+    rep = out["report"]
+    covered: dict[str, set[str]] = {k: set() for k in kinds}
+    if not logins:
+        raise RuntimeError("No branch login is switched on: SaaS Admin > ERP Script Management > Branch logins")
+
+    def left(kind: str, after: int) -> bool:
+        return any(b["branch"].casefold() not in covered[kind] for b in logins[after:])
+
+    not_now: br.NotNow | None = None
+    for i, bs in enumerate(logins):
+        todo = [k for k in kinds if not covered[k] or bs["branch"].casefold() not in covered[k]]
+        if not todo:
+            continue
+        turn = br.Turn(bs, alone=False)
+        guard = ReportGuard()
+        try:
+            if not turn.take(should_stop):
+                if should_stop is not None and should_stop():
+                    raise StopRequested()
+                raise turn.busy()
+            ses = br.live(bs)
+
+            def before(turn=turn) -> None:
+                if not turn.again(should_stop):
+                    if should_stop is not None and should_stop():
+                        raise StopRequested()
+                    raise turn.busy()
+
+            with sync_playwright() as pw:
+                browser = pw.chromium.launch(headless=headless, args=["--no-sandbox", "--disable-dev-shm-usage", "--disable-gpu"])
+                try:
+                    ctx = browser.new_context(viewport=ex.VIEWPORT, user_agent=ex.USER_AGENT, ignore_https_errors=True,
+                                              accept_downloads=False, storage_state=ses["state"])
+                    ctx.set_default_timeout(15_000)
+                    ctx.route("**/*", br.keep_signed_in(guard.handle, guard))
+                    page = ctx.new_page()
+                    ctx.on("page", lambda p: p.on("dialog", lambda d: d.dismiss()))
+                    page.on("dialog", lambda d: d.dismiss())          # every question: Cancel
+                    guard.logged_in = True
+                    page.goto(ses["url"], wait_until="domcontentloaded", timeout=30_000)
+                    if "/login" in (page.url or "").lower():
+                        br.lost(bs)
+                        raise br.NotNow(f"The {bs['branch']} branch login had dropped - read at the next turn")
+                    page = ex.pick_home_page(ctx, page)
+                    for kind in todo:
+                        def pick(names: list[str], kind=kind) -> list[str]:
+                            new = [n for n in names if n.strip().casefold() not in covered[kind]]
+                            covered[kind].update(n.strip().casefold() for n in new)
+                            rep["branches"].setdefault(kind, {})[bs["branch"]] = new
+                            return new
+
+                        def day_done(k: str, day: date, i=i) -> None:
+                            if on_day is not None and not left(k, i + 1):
+                                on_day(k, day)
+
+                        rows = read_one_report(page, guard, kind, date_from, date_to, folder, rep["warnings"],
+                                               on_rows=on_rows, should_stop=should_stop, skip_days=skip_days,
+                                               on_day=day_done, pick=pick, before=before)
+                        out[kind] += rows
+                        rep["steps"].append(f"{kind} on {bs['branch']}: {len(rows)} rows")
+                finally:
+                    browser.close()
+        except br.NotNow as exc:                       # another login may still show its branches
+            for k in todo:                             # what it had begun is not finished: not covered
+                covered[k] -= {n.strip().casefold() for n in rep["branches"].get(k, {}).get(bs["branch"], [])}
+            rep["warnings"].append(str(exc))
+            not_now = exc
+        finally:
+            turn.release()
+            rep["blocked"] = (rep["blocked"] + guard.blocked)[:50]
+    if not_now is not None and any(left(k, 0) for k in kinds):
+        raise not_now
+    return out
+
+
 def run_register_pull(db: Session, tenant_id: str, date_from: date, date_to: date, *, read=None,
                       should_stop=None, skip_days=(), on_day=None, kinds=None) -> dict:
     """Read both reports (or only `kinds`, e.g. ["pending"] for the morning re-read) for the days and save
@@ -485,7 +580,15 @@ def run_register_pull(db: Session, tenant_id: str, date_from: date, date_to: dat
         r = save_rows(db, tenant_id, rows, report=kind, source="robot")
         s = saved[kind]
         s["read"] += r["read"]; s["added"] += r["added"]; s["updated"] += r["updated"]; s["matched"] = r["matched"]
-    reader = read or read_reports_from_erp
+    from app.core import branch_reads as br
+
+    if read is None and br.reads_with(db) == br.BRANCH:
+        from functools import partial
+
+        reader = partial(read_reports_on_branches, br.sessions(db, tenant_id))
+        db.commit()                                       # no open transaction during the ERP visit
+    else:
+        reader = read or read_reports_from_erp
     stopped = False
     skip_days = set(skip_days or ())
     todo = [date_from + timedelta(days=i) for i in range((date_to - date_from).days + 1)]
