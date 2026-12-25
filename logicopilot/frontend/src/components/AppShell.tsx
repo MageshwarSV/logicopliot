@@ -25,7 +25,7 @@ import {
   CheckBadgeIcon, DownloadIcon,
 } from "./ui/icons";
 import { BrandLogo } from "./BrandLogo";
-import { Archive, ClipboardList, Combine, Cpu, Layers, LayoutDashboard, MailCheck, MessageCircle, PanelLeftClose, PanelLeftOpen, Send, Ship, UserCheck, Wallet, Warehouse } from "lucide-react";
+import { Archive, Brain, ClipboardList, Combine, Cpu, Layers, LayoutDashboard, MailCheck, MessageCircle, PanelLeftClose, PanelLeftOpen, Presentation, Send, Ship, UserCheck, Wallet, Warehouse } from "lucide-react";
 import * as trackingApi from "../modules/tracking/api";
 import { PORTAL_DEFAULT, PORTAL_LABEL, portalFor, shade, usePortalThemes, type Portal } from "../utils/portal";
 import { pollWhileVisible } from "../utils/visiblePoll";
@@ -688,6 +688,8 @@ export function AppShell({
                   { to: "/support/items/archived", label: "Archived tickets", Icon: Archive },
                   ...(inbox ? [{ to: "/support/whatsapp", label: "WhatsApp inbox", Icon: MessageCircle }] : []),
                   { to: "/support/reports", label: "Reports", Icon: ChartBarIcon },
+                  { to: "/support/brain", label: "Cargora Brain - Team", Icon: Brain },
+                  { to: "/support/brain/customer", label: "Cargora Brain - Customer", Icon: Presentation },
                 ].map(({ to, label, Icon }) => (
                   <Link key={to} to={to} className={navClass(to)}>
                     <Icon className="h-4 w-4 shrink-0" />

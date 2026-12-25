@@ -58,6 +58,17 @@ minute for everyone (`GET /support/mail-intake`).
 Period pickers default to **Today** (also 7 days / this month). Times are shown in IST.
 "Investigate" opens the normal job screen, read-only for Support. **Raise defect** on a failed / delayed job opens the Tickets chat with the job filled in.
 
+### Cargora Brain (2 menus, 25 Dec 2026)
+One set of facts, two pages (`core/cargora_brain.py`, `api/v1/brain.py`).
+- **Cargora Brain - Team** (`/support/brain`): what people still change, by field, branch, shipment type and job.
+  *Before the ERP entry* is live for every job (typed values on the job screen). *After the ERP entry* compares the
+  workbook Cargora uploaded with the final workbook downloaded from the ERP; only downloaded jobs are in it.
+- **Cargora Brain - Customer** (`/support/brain/customer`): the page to show a customer. No field names and no job
+  numbers. The after-ERP numbers appear only when the team switches them on for that customer (off by default).
+- The comparison shows what changed, not who changed it. Fields the ERP fills by itself are marked on the team page,
+  per customer, and are then not counted.
+- **Compare new files** reads workbooks already on the server; it never opens the ERP.
+
 ## How it works
 
 ### 1. Where a job is (pipeline)

@@ -40,6 +40,7 @@ from app.api.v1.custom_filter_pages import router as custom_filter_pages_router
 from app.api.v1.duplicate_emails import router as duplicate_emails_router
 from app.api.v1.public_irn import router as public_irn_router
 from app.api.v1.saas_finance import router as saas_finance_router
+from app.api.v1.brain import router as brain_router
 from app.api.v1.support import router as support_router
 from app.api.v1.support_app import router as support_app_router
 from app.api.v1.support_items import router as support_items_router
@@ -129,6 +130,7 @@ api_router.include_router(saas_finance_router)
 api_router.include_router(support_items_router)
 api_router.include_router(support_whatsapp_router)
 api_router.include_router(customer_tickets_router)
+api_router.include_router(brain_router)
 api_router.include_router(support_router)
 api_router.include_router(support_app_router)
 api_router.include_router(operator_app_router)
