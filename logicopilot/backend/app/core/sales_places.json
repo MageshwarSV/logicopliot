@@ -4,16 +4,31 @@
     "bangalore": {"names": ["bangalore", "bengaluru"], "at": [12.9716, 77.5946]},
     "cochin": {"names": ["cochin", "kochi", "ernakulam"], "at": [9.9312, 76.2673]}
   },
+  "zones": [
+    {"name": "Parrys / George Town", "boxes": [[13.085, 80.285, 13.1, 80.33]]},
+    {"name": "Royapuram", "boxes": [[13.1, 80.28, 13.15, 80.33]]},
+    {"name": "Airport / Guindy", "boxes": [[12.85, 80.05, 13.02, 80.23]]},
+    {"name": "West / North Chennai", "boxes": [[12.85, 79.85, 13.4, 80.215], [13.15, 80.215, 13.4, 80.4]]},
+    {"name": "Central / South Chennai", "boxes": [[12.7, 80.05, 13.15, 80.33]]},
+    {"name": "Bengaluru", "boxes": [[12.75, 77.3, 13.3, 77.9]]},
+    {"name": "Cochin", "boxes": [[9.8, 76.1, 10.2, 76.5]]}
+  ],
+  "jumps": [
+    {"name": "Chennai", "box": [12.93, 80.07, 13.245, 80.31]},
+    {"name": "Parrys", "box": [13.0878, 80.286, 13.0972, 80.294]},
+    {"name": "Bengaluru", "box": [12.92, 77.55, 13.21, 77.72]},
+    {"name": "Cochin", "box": [9.9, 76.2, 10.02, 76.32]}
+  ],
   "streets": {
     "chennai": {
-      "linghi chetty|linghi chetti|lingi chetty": [13.09435, 80.28975],
-      "thambu chetty|thambu chetti": [13.0934, 80.2891],
-      "armenian": [13.0926, 80.2883],
-      "moore": [13.0940, 80.2909],
-      "jaffar sarang|jaffer syrang|jaffer sarang|jafer serang|jaffar syrang": [13.0960, 80.2916],
-      "angappa naicken|angappa naick": [13.0943, 80.2902],
+      "linghi chetty|linghi chetti|lingi chetty": [13.0945, 80.28984, 0.0030, 0.00054],
+      "thambu chetty|thambu chetti": [13.0937, 80.28911, 0.0034, 0.00054],
+      "armenian": [13.0926, 80.28833, 0.0024, 0.00034],
+      "moore": [13.0943, 80.29085, 0.0026, 0.00044],
+      "jaffar sarang|jaffer syrang|jaffer sarang|jafer serang|jaffar syrang": [13.0961, 80.29164, 0.0011, 0.00033],
+      "angappa naicken|angappa naick": [13.0943, 80.29030, 0.0026, 0.00044],
       "rajaji": [13.0960, 80.2927],
-      "2nd line beach|second line beach": [13.0932, 80.2911],
+      "2nd line beach|second line beach": [13.0933, 80.29118, 0.0012, 0.00034],
       "north beach": [13.0985, 80.2935],
       "marakayar": [13.0963, 80.2898],
       "jehangir": [13.0935, 80.2912],

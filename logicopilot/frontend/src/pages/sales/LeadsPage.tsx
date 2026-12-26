@@ -1,8 +1,8 @@
-/** Leads (2026-12-22 redesign): saved-view tabs, one row of filter chips (ERP fit first), the score / next step
- * table, and a bulk bar for the ticked rows (owner, next step, stage, send to my phone, export). */
-import { Suspense, lazy, useEffect, useMemo, useState } from "react";
-import { Link, useNavigate, useSearchParams } from "react-router-dom";
-import { AlertTriangle, List, Map as MapIcon, Plus, Search, Smartphone, Upload, X } from "lucide-react";
+/** Leads (2026-12-22, filters tidied 2026-12-26): saved-view tabs, one row of filters, the score / next step
+ * table, the map in its own window, and a bulk bar for the ticked rows (owner, next step, stage, send to my phone, export). */
+import { type MouseEvent, useEffect, useState } from "react";
+import { Link, Navigate, useNavigate, useSearchParams } from "react-router-dom";
+import { AlertTriangle, Map as MapIcon, Plus, Smartphone, Upload, X } from "lucide-react";
 import * as S from "../../api/sales";
 import { Button } from "../../components/ui/Button";
 import { Card } from "../../components/ui/Card";
@@ -13,24 +13,8 @@ import {
   BUSINESS_LABEL, ErpPicker, ErpPill, ErrorText, FIT_LABEL, LeadActions, SOURCE_LABEL, STAGE_LABEL, StagePill, StreamPicker, TextArea, apiError,
   num, useLoad, useSales,
 } from "./crm";
-import { Chip, INTEREST_LABEL, NextStepCell, NextStepModal, ScoreBadge, lastContact } from "./leadParts";
-
-const LeadMap = lazy(() => import("./LeadMap"));       // the map library loads only when the map is opened
-
-const FILTER_KEYS = ["q", "fit", "stage", "owner", "city", "source", "stream", "erp", "created_from", "created_to",
-  "interest", "area", "contact", "sort", "due"] as const;
-type View = { key: string; label: string; params: Record<string, string>; count?: keyof S.ViewCounts };
-const BUILT_IN: View[] = [
-  { key: "best", label: "Best to call", params: { stage: "open", fit: "ready", sort: "best" }, count: "best" },
-  { key: "due", label: "Due today", params: { due: "today", sort: "best" }, count: "due" },
-  { key: "never", label: "Never called", params: { stage: "open", contact: "never", sort: "best" }, count: "never" },
-  { key: "mine", label: "My leads", params: { owner: "me", sort: "best" }, count: "mine" },
-  { key: "parrys", label: "Parrys visit", params: { stage: "open", area: "Parrys", sort: "best" }, count: "parrys" },
-  { key: "all", label: "All", params: {}, count: "all" },
-];
-const VIEWS_KEY = (uid: string) => `sales_views_${uid}`;
-const sameParams = (a: Record<string, string>, b: URLSearchParams) =>
-  FILTER_KEYS.every((k) => (a[k] ?? "") === (k === "q" ? (a.q ?? "") : (b.get(k) ?? "")));
+import { LeadFilterBar, useLeadFilters } from "./leadFilters";
+import { NextStepCell, NextStepModal, ScoreBadge, lastContact } from "./leadParts";
 
 function csv(rows: S.Lead[]): string {
   const cols: [string, (l: S.Lead) => string | number | null][] = [
@@ -43,51 +27,28 @@ function csv(rows: S.Lead[]): string {
   return [cols.map(([h]) => q(h)).join(","), ...rows.map((l) => cols.map(([, f]) => q(f(l))).join(","))].join("\n");
 }
 
+const mapUrl = (p: URLSearchParams) => `/sales/map${p.size ? `?${p}` : ""}`;
+/** The map gets a window of its own, with the filters that are on; a phone (or a blocked window) opens it in place. */
+function openMap(e: MouseEvent, p: URLSearchParams) {
+  if (e.metaKey || e.ctrlKey || window.innerWidth < 768) return;
+  const w = window.open(mapUrl(p), "cargora-leads-map", `popup,left=0,top=0,width=${window.screen.availWidth},height=${window.screen.availHeight}`);
+  if (w) { e.preventDefault(); w.focus(); }
+}
+
 export function LeadsPage() {
-  const [params, setParams] = useSearchParams();
+  const [params] = useSearchParams();
   const { me, team } = useSales();
   const nav = useNavigate();
-  const filters = useMemo(() => Object.fromEntries(FILTER_KEYS.map((k) => [k, params.get(k) ?? ""])) as S.LeadFilters, [params]);
-  const [q, setQ] = useState(filters.q ?? "");
-  useEffect(() => { setQ(filters.q ?? ""); }, [filters.q]);
+  const f = useLeadFilters();
+  const { filters } = f;
   const { data, error, reload } = useLoad(() => S.listLeads(filters), [JSON.stringify(filters)]);
   const [adding, setAdding] = useState(false);
-  const [more, setMore] = useState(!!(filters.stream || filters.created_from || filters.created_to || filters.city || filters.erp));
   const [picked, setPicked] = useState<Set<string>>(new Set());
   const [nextFor, setNextFor] = useState<string[] | null>(null);
   const [msg, setMsg] = useState<string | null>(null);
   const [err, setErr] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
-  const [mine, setMine] = useState<View[]>([]);
-  useEffect(() => {
-    if (!me) return;
-    try { setMine(JSON.parse(localStorage.getItem(VIEWS_KEY(me.id)) || "[]")); } catch { setMine([]); }
-  }, [me]);
   useEffect(() => { setPicked(new Set()); }, [JSON.stringify(filters)]); // eslint-disable-line react-hooks/exhaustive-deps
-
-  const set = (k: string, v: string) => { const p = new URLSearchParams(params); if (v) p.set(k, v); else p.delete(k); setParams(p, { replace: true }); };
-  const onMap = params.get("view") === "map";
-  const goView = (v: View) => setParams(new URLSearchParams({ ...v.params, ...(onMap ? { view: "map" } : {}) }), { replace: true });
-  useEffect(() => { const t = setTimeout(() => { if ((q.trim()) !== (filters.q ?? "")) set("q", q.trim()); }, 350); return () => clearTimeout(t); }); // eslint-disable-line react-hooks/exhaustive-deps
-  const views = [...BUILT_IN, ...mine];
-  const current = views.find((v) => sameParams(v.params, params));
-
-  const saveView = () => {
-    if (!me) return;
-    const label = window.prompt("Name this view", "")?.trim();
-    if (!label) return;
-    const p: Record<string, string> = {};
-    FILTER_KEYS.forEach((k) => { const v = params.get(k); if (v && k !== "q") p[k] = v; });
-    const next = [...mine.filter((v) => v.label !== label), { key: `mine-${Date.now()}`, label, params: p }];
-    setMine(next);
-    localStorage.setItem(VIEWS_KEY(me.id), JSON.stringify(next));
-  };
-  const dropView = (v: View) => {
-    if (!me || !window.confirm(`Remove the view "${v.label}"?`)) return;
-    const next = mine.filter((x) => x.key !== v.key);
-    setMine(next);
-    localStorage.setItem(VIEWS_KEY(me.id), JSON.stringify(next));
-  };
 
   const rows = data?.leads ?? [];
   const ids = [...picked];
@@ -107,116 +68,38 @@ export function LeadsPage() {
     URL.revokeObjectURL(a.href);
   };
 
+  if (params.get("view") === "map") {                       // the first map's address
+    const p = new URLSearchParams(params); p.delete("view");
+    return <Navigate to={mapUrl(p)} replace />;
+  }
   return (
     <div className="space-y-4">
-      <div className="flex flex-wrap items-center gap-3">
-        <div className="relative min-w-[16rem] flex-1">
-          <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400" />
-          <input value={q} onChange={(e) => setQ(e.target.value)} placeholder="Company, mobile, person, ERP…"
-                 className="w-full rounded-xl border border-slate-200 bg-white py-2.5 pl-9 pr-3 text-sm outline-none focus:border-brand-500 focus:ring-2 focus:ring-brand-500/30" />
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <div className="flex max-w-full gap-1 overflow-x-auto rounded-xl border border-slate-200 bg-white p-1" role="group" aria-label="Views">
+          {f.views.map((v) => {
+            const on = f.current?.key === v.key;
+            const n = v.count && data?.views ? data.views[v.count] : undefined;
+            return (
+              <span key={v.key} className={`inline-flex shrink-0 items-center rounded-lg text-sm font-semibold ${on ? "bg-ink text-white" : "text-slate-600 hover:bg-slate-100"}`}>
+                <button type="button" aria-pressed={on} className="px-3 py-1.5" onClick={() => f.goView(v)}>
+                  {v.label}{n !== undefined && <span className={`ml-1.5 font-normal ${on ? "text-slate-300" : "text-slate-500"}`}>{n}</span>}
+                </button>
+                {!v.count && <button type="button" aria-label={`Remove ${v.label}`} className="pr-2" onClick={() => f.dropView(v)}><X className="h-3.5 w-3.5" /></button>}
+              </span>
+            );
+          })}
         </div>
-        <div className="inline-flex rounded-xl border border-slate-200 bg-white p-1" role="group" aria-label="Show as">
-          {([["", "List", List], ["map", "Map", MapIcon]] as const).map(([k, label, Icon]) => (
-            <button key={k} type="button" aria-pressed={onMap === (k === "map")} onClick={() => { setPicked(new Set()); set("view", k); }}
-              className={`inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-sm font-semibold ${onMap === (k === "map") ? "bg-ink text-white" : "text-slate-600 hover:bg-slate-50"}`}><Icon className="h-4 w-4" />{label}</button>))}
-        </div>
-        <Link to="/sales/import"><Button variant="secondary"><span className="inline-flex items-center gap-2"><Upload className="h-4 w-4" />Import</span></Button></Link>
-        <Button variant="accent" onClick={() => setAdding(true)}><span className="inline-flex items-center gap-2"><Plus className="h-4 w-4" />Add lead</span></Button>
-      </div>
-
-      <div className="flex flex-wrap items-center gap-2">
-        {views.map((v) => {
-          const on = current?.key === v.key;
-          const n = v.count && data?.views ? data.views[v.count] : undefined;
-          return (
-            <span key={v.key} className={`inline-flex items-center rounded-lg border text-sm font-semibold ${on ? "border-ink bg-ink text-white" : "border-slate-200 bg-white text-ink hover:bg-slate-50"}`}>
-              <button type="button" className="px-3 py-1.5" onClick={() => goView(v)}>
-                {v.label}{n !== undefined && <span className={`ml-1.5 font-normal ${on ? "text-slate-300" : "text-slate-500"}`}>{n}</span>}
-              </button>
-              {!v.count && <button type="button" aria-label={`Remove ${v.label}`} className="pr-2" onClick={() => dropView(v)}><X className="h-3.5 w-3.5" /></button>}
-            </span>
-          );
-        })}
-        <button type="button" className="rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-sm font-semibold text-brand-700 hover:bg-slate-50" onClick={saveView}>+ Save view</button>
-      </div>
-
-      {/* on a phone the map comes first: the chips show only when a filter outside the tabs is on */}
-      <div className={`flex-wrap items-center gap-2 ${onMap && current ? "hidden md:flex" : "flex"}`}>
-        <Chip label="ERP fit" value={filters.fit} onChange={(e) => set("fit", e.target.value)}>
-          <option value="">ERP fit: any</option>
-          {(["ready", "coming", "other", "unknown"] as const).map((k) => (
-            <option key={k} value={k}>ERP fit: {FIT_LABEL[k]}{data?.fits ? ` (${data.fits[k] ?? 0})` : ""}</option>))}
-        </Chip>
-        <Chip label="Stage" value={filters.stage} onChange={(e) => set("stage", e.target.value)}>
-          <option value="">Stage: any</option>
-          <option value="open">Stage: open</option>
-          {S.STAGES.map((s) => <option key={s} value={s}>{STAGE_LABEL[s]}{data ? ` (${data.stages[s] ?? 0})` : ""}</option>)}
-        </Chip>
-        <Chip label="Interest" value={filters.interest} onChange={(e) => set("interest", e.target.value)}>
-          <option value="">Interest: any</option>
-          {Object.entries(INTEREST_LABEL).map(([k, v]) => <option key={k} value={k}>{v}</option>)}
-        </Chip>
-        <Chip label="Area" value={filters.area} onChange={(e) => set("area", e.target.value)}>
-          <option value="">Area: any</option>
-          {(data?.areas ?? []).map((a) => <option key={a.name} value={a.name}>{a.name} ({a.count})</option>)}
-          {filters.area && !(data?.areas ?? []).some((a) => a.name === filters.area) && <option value={filters.area}>{filters.area}</option>}
-        </Chip>
-        <Chip label="Owner" value={filters.owner} onChange={(e) => set("owner", e.target.value)}>
-          <option value="">Owner: anyone</option>
-          <option value="me">Mine</option>
-          <option value="none">Nobody yet</option>
-          {me?.sees_all && team.filter((m) => m.id !== me.id).map((m) => <option key={m.id} value={m.id}>{m.name}</option>)}
-        </Chip>
-        <Chip label="Source" value={filters.source} onChange={(e) => set("source", e.target.value)}>
-          <option value="">Source: any</option>
-          {(data?.sources ?? []).map((s) => <option key={s.key} value={s.key}>{SOURCE_LABEL[s.key] ?? s.key} ({s.count})</option>)}
-        </Chip>
-        <Chip label="Last contact" value={filters.contact} onChange={(e) => set("contact", e.target.value)}>
-          <option value="">Last contact: any</option>
-          <option value="never">Never contacted</option>
-          <option value="7">Not in 7 days</option>
-          <option value="30">Not in 30 days</option>
-        </Chip>
-        <button type="button" onClick={() => setMore((m) => !m)}
-          className={`rounded-full border px-3 py-1.5 text-sm font-medium ${more ? "border-brand-300 bg-brand-50 text-brand-700" : "border-slate-200 bg-white text-slate-700 hover:bg-slate-50"}`}>More</button>
-        <div className="ml-auto flex items-center gap-2 text-sm text-slate-600">
-          Sort
-          <Chip label="Sort" value={filters.sort} active={false} onChange={(e) => set("sort", e.target.value)}>
-            <option value="best">Best to call</option>
-            <option value="">Recent</option>
-            <option value="az">A-Z</option>
-          </Chip>
+        <div className="flex items-center gap-2">
+          <a href={mapUrl(params)} onClick={(e) => openMap(e, params)}><Button variant="secondary" tabIndex={-1}><MapIcon className="h-4 w-4" />Map</Button></a>
+          <Link to="/sales/import"><Button variant="secondary" tabIndex={-1}><Upload className="h-4 w-4" />Import</Button></Link>
+          <Button variant="accent" onClick={() => setAdding(true)}><Plus className="h-4 w-4" />Add lead</Button>
         </div>
       </div>
-      {more && (
-        <div className="flex flex-wrap items-center gap-2 rounded-xl border border-slate-200 bg-white p-3">
-          <Chip label="Shipment type" value={filters.stream} onChange={(e) => set("stream", e.target.value)}>
-            <option value="">Shipment type: any</option>
-            {S.STREAMS.map((s) => <option key={s} value={s}>{s}</option>)}
-          </Chip>
-          <Chip label="City" value={filters.city} onChange={(e) => set("city", e.target.value)}>
-            <option value="">City: any</option>
-            {(data?.cities ?? []).map((c) => <option key={c} value={c}>{c}</option>)}
-          </Chip>
-          <Chip label="ERP" value={filters.erp} onChange={(e) => set("erp", e.target.value)}>
-            <option value="">ERP: any</option>
-            <option value="none">Not known</option>
-            {(data?.erps ?? []).map((x) => <option key={x} value={x}>{x}</option>)}
-          </Chip>
-          <label className="text-sm text-slate-600">Created from</label>
-          <input type="date" value={filters.created_from} onChange={(e) => set("created_from", e.target.value)} aria-label="Created from"
-                 className="rounded-full border border-slate-200 bg-white px-3 py-1.5 text-sm outline-none focus:border-brand-500" />
-          <label className="text-sm text-slate-600">to</label>
-          <input type="date" value={filters.created_to} min={filters.created_from} onChange={(e) => set("created_to", e.target.value)} aria-label="Created to"
-                 className="rounded-full border border-slate-200 bg-white px-3 py-1.5 text-sm outline-none focus:border-brand-500" />
-          <button type="button" className="ml-auto text-sm font-medium text-brand-700 hover:underline" onClick={() => goView(BUILT_IN[5])}>Clear all</button>
-        </div>
-      )}
 
       <ErrorText msg={error || err} />
       {msg && <p className="rounded-lg bg-emerald-50 px-3.5 py-2.5 text-sm text-emerald-800">{msg}</p>}
-      {onMap && data && <Suspense fallback={<p className="text-sm text-slate-500">Loading the map…</p>}><LeadMap leads={rows} onChanged={reload} /></Suspense>}
-      {!onMap && <Card className="overflow-hidden">
+      <Card>
+        <div className="flex items-center border-b border-slate-100 p-3"><LeadFilterBar f={f} data={data} /></div>
         {picked.size > 0 ? (
           <div className="flex flex-wrap items-center gap-2 bg-ink px-4 py-2.5 text-sm text-white">
             <span className="mr-auto font-semibold">{picked.size} selected</span>
@@ -239,8 +122,16 @@ export function LeadsPage() {
             <button type="button" aria-label="Clear the selection" className="rounded-lg p-1.5 hover:bg-white/20" onClick={() => setPicked(new Set())}><X className="h-4 w-4" /></button>
           </div>
         ) : (
-          <div className="border-b border-slate-100 px-5 py-3 text-sm text-slate-500">
-            {data ? `${data.total} lead${data.total === 1 ? "" : "s"}${data.total > rows.length ? ` (first ${rows.length} shown)` : ""}` : "Loading…"}
+          <div className="flex items-center justify-between gap-3 border-b border-slate-100 px-4 py-2 text-sm text-slate-500">
+            <span>{data ? `${data.total} lead${data.total === 1 ? "" : "s"}${data.total > rows.length ? ` (first ${rows.length} shown)` : ""}` : "Loading…"}</span>
+            <span className="flex items-center gap-2">
+              {!f.current && <button type="button" className="font-medium text-brand-700 hover:underline" onClick={f.saveView}>Save as a view</button>}
+              <select aria-label="Sort" value={filters.sort} onChange={(e) => f.put({ sort: e.target.value })} className="cursor-pointer rounded-lg bg-transparent px-2 py-1.5 font-medium text-slate-700 outline-none hover:bg-slate-50 focus:ring-2 focus:ring-brand-500/30">
+                <option value="best">Sort: Best to call</option>
+                <option value="">Sort: Recent</option>
+                <option value="az">Sort: A-Z</option>
+              </select>
+            </span>
           </div>
         )}
         {data && (
@@ -252,20 +143,21 @@ export function LeadsPage() {
                   onClick={(e) => e.stopPropagation()} onChange={() => toggle(l.id)} /> },
               { header: "Score", render: (l) => <span title={l.why.join(", ")}><ScoreBadge score={l.score} /></span> },
               { header: "Company", render: (l) => (
-                <div className="min-w-[14rem]">
-                  <div className="font-semibold text-ink">{l.company}</div>
-                  <div className="text-xs text-slate-500">{[l.contact_name, l.area || l.city, l.jobs_month ? `${l.jobs_month} jobs/mo` : "",
+                <div className="w-[13rem] 2xl:w-[22rem]" title={l.company}>
+                  <div className="truncate font-semibold text-ink">{l.company}</div>
+                  <div className="mt-0.5 truncate text-xs text-slate-500">{[l.contact_name, l.area || l.city, l.jobs_month ? `${l.jobs_month} jobs/mo` : "",
                     l.business_type ? BUSINESS_LABEL[l.business_type] : ""].filter(Boolean).join(" · ") || l.phone}</div>
                 </div>) },
               { header: "ERP", render: (l) => <ErpPill erp={l.erp} fit={l.erp_fit} /> },
-              { header: "Stage", render: (l) => <StagePill stage={l.stage} /> },
+              { header: "Stage", render: (l) => <div className="w-32 truncate" title={STAGE_LABEL[l.stage]}><StagePill stage={l.stage} /></div> },
               { header: "Next step", render: (l) => <NextStepCell lead={l} onSet={() => setNextFor([l.id])} /> },
-              { header: "Last contact", render: (l) => <span className="text-sm text-slate-600">{lastContact(l.last_contact_at)}</span> },
-              { header: "Owner", render: (l) => l.owner_name || <span className="text-slate-400">-</span> },
+              { header: "Owner", render: (l) => (
+                <div className="w-28"><div className="truncate text-sm font-medium text-slate-700">{l.owner_name || "Nobody yet"}</div>
+                  <div className="mt-0.5 truncate text-xs text-slate-500">{l.last_contact_at ? `Contact: ${lastContact(l.last_contact_at)}` : "No contact yet"}</div></div>) },
               { header: "", render: (l) => <LeadActions lead={l} /> },
             ]} />
         )}
-      </Card>}
+      </Card>
       {adding && <LeadFormModal onClose={() => setAdding(false)} onSaved={(id) => { setAdding(false); reload(); nav(`/sales/lead/${id}`); }} />}
       {nextFor && <NextStepModal ids={nextFor} onClose={() => setNextFor(null)}
         onDone={(text) => { setNextFor(null); setMsg(text); setPicked(new Set()); reload(); }} />}

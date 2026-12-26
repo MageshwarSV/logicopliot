@@ -836,6 +836,7 @@ def list_leads(q: str = "", stage: str = "", owner: str = "", city: str = "", so
     areas = Counter((a or "").strip() for (a,) in base.with_entities(SalesLead.area).all() if (a or "").strip())
     sources = Counter(x for (x,) in base.with_entities(SalesLead.source).all() if x)
     return {"leads": [lead_out(r, nxt.get(r.id)) for r in shown], "total": len(rows), "views": _view_counts(base, ctx, now),
+            "map": sales_geo.map_info(),
             "areas": [{"name": a, "count": n} for a, n in areas.most_common(40)],
             "sources": [{"key": k, "count": n} for k, n in sources.most_common()],
             "stages": {s: counts.get(s, 0) for s in STAGES}, "cities": cities,

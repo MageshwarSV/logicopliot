@@ -1,6 +1,6 @@
 /** Sales website redesign (2026-12-22) - pieces shared by Leads, Home and Pipeline: the lead score, the ONE
  * next step (cell + "Set next step" dialog, also used to plan many calls N per working day), chip filters. */
-import { useState, type SelectHTMLAttributes } from "react";
+import { useState } from "react";
 import * as S from "../../api/sales";
 import { Button } from "../../components/ui/Button";
 import { Input, Select } from "../../components/ui/Input";
@@ -57,17 +57,6 @@ export function NextStepCell({ lead, onSet }: { lead: S.Lead; onSet: () => void 
 /** "11 Dec" / "never" for the last contact. */
 export const lastContact = (iso: string | null | undefined) =>
   iso ? new Intl.DateTimeFormat("en-GB", { timeZone: "Asia/Kolkata", day: "2-digit", month: "short" }).format(new Date(iso)) : "never";
-
-/** A filter chip: a small rounded select; highlighted when set. */
-export function Chip({ label, value, active, children, ...rest }: { label: string; active?: boolean } & SelectHTMLAttributes<HTMLSelectElement>) {
-  const on = active ?? !!value;
-  return (
-    <select aria-label={label} value={value} {...rest}
-      className={`cursor-pointer rounded-full border px-3 py-1.5 text-sm font-medium outline-none focus:ring-2 focus:ring-brand-500/30 ${on ? "border-emerald-300 bg-emerald-50 text-emerald-800" : "border-slate-200 bg-white text-slate-700 hover:bg-slate-50"}`}>
-      {children}
-    </select>
-  );
-}
 
 /** Set the next step on one or many leads. `spread` (many leads): N a working day from a date, at a time. */
 export function NextStepModal({ ids, title, spreadDefault, onClose, onDone }: {

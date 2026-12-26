@@ -1,7 +1,7 @@
 /** The Sales CRM at /sales (2026-12-11 rebuild): one AppShell with the Sales menu, and the
  * pages in this folder. Levels (Admin / Sales Manager / Sales Executive) are enforced by the API
  * (app/api/v1/sales.py); the menu only hides what a level cannot use. */
-import { type FormEvent, useEffect, useState } from "react";
+import { type FormEvent, Suspense, lazy, useEffect, useState } from "react";
 import { NavLink, Navigate, Route, Routes, useLocation, useNavigate } from "react-router-dom";
 import { Bell, CalendarDays, Filter, LayoutDashboard, Megaphone, MessagesSquare, Presentation, Rocket, Search, Server, Shield, Trophy, Upload, Users } from "lucide-react";
 import { useAuth } from "../../auth/useAuth";
@@ -22,6 +22,8 @@ import { ErpsPage } from "./ErpsPage";
 import { OnboardingPage } from "./OnboardingPage";
 import { getAccess } from "../../api/salesOnboarding";
 import * as Pwa from "./salesPwa";
+
+const LeadMap = lazy(() => import("./LeadMap"));       // the map library loads only when the map is opened
 
 const PAGES: { to: string; label: string; title?: string; Icon: typeof LayoutDashboard; sub: string }[] = [
   // 2026-12-23: the same menu as the phone app ("Cargora Sales App - Final Menu & Goals")
@@ -57,7 +59,9 @@ export function SalesPortal() {
     document.addEventListener("visibilitychange", seen);
     return () => document.removeEventListener("visibilitychange", seen);
   }, []);
-  return <SalesProvider><Shell /></SalesProvider>;
+  // the map has a window to itself: no menu, no header
+  const map = useLocation().pathname.replace(/\/$/, "") === "/sales/map";
+  return <SalesProvider>{map ? <Suspense fallback={<p className="p-6 text-sm text-slate-500">Loading the map…</p>}><LeadMap /></Suspense> : <Shell />}</SalesProvider>;
 }
 
 function Shell() {
