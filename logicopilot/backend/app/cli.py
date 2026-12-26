@@ -549,6 +549,21 @@ def dsr_run(run_id: str = typer.Option(..., help="The DSR read run (requested or
         db.close()
 
 
+@cli.command("brain-pull")
+def brain_pull(run_id: str = typer.Option(..., help="The night's run row (app/core/cargora_brain_pull.py)")) -> None:
+    """Cargora Brain: tonight's final Excel files from Live IMPEX, read only, on the branch logins."""
+    import json
+    from datetime import datetime
+
+    from app.core.cargora_brain_pull import run as run_night
+    from app.models.erp_learning import ErpLearningRun
+
+    with SessionLocal() as db:
+        row = db.get(ErpLearningRun, run_id)
+        tenant_id, end = row.tenant_id, datetime.fromisoformat(row.report["end"])
+    typer.echo(json.dumps(run_night(tenant_id, end), indent=2, default=str))
+
+
 @cli.command("erp-job-details-read")
 def erp_job_details_read(
     job_no: str = typer.Option(..., help="The ERP job number, e.g. MAA/SI/04224/26-27"),

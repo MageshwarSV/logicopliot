@@ -7,6 +7,7 @@ import { Alert } from "../../components/ui/Alert";
 import { Button } from "../../components/ui/Button";
 import { FilterField, FilterSelect } from "../../components/ui/FilterBar";
 import { Tabs } from "../../components/ui/Tabs";
+import { BrainNightly } from "./BrainNightly";
 import { BrainSuggestions, FixFirst } from "./BrainSuggestions";
 import { BrainFilters, BrainJobs, BrainScore, EMPTY, ExcludeButton, ShareTable, WeekBars, count, pct, useBrainFilters } from "./brainUi";
 import { EmptyRow, Pager, SectionCard, SupportFrame, T, usePaged } from "./supportUi";
@@ -65,6 +66,7 @@ export function BrainTeamPage() {
           </FilterField>
         </BrainFilters>
         {(error || f.failed) && <Alert>{error || "Could not load. Please try again."}</Alert>}
+        {data && <BrainNightly key={tenant} tenant={tenant} value={data.nightly} onSaved={load} />}
         <BrainScore total={data?.after.total} before={data?.before} entered={data?.volume.total.jobs} />
         <Tabs value={tab} onChange={setTab} items={[{ key: "overview", label: "Overview" }, { key: "jobs", label: "Jobs", count: data?.after.total.jobs },
           { key: "columns", label: "Columns", count: data ? counted : undefined },

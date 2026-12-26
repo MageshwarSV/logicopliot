@@ -4,6 +4,7 @@
   GET  /support/brain/customer  the page to show a customer: how much stayed correct, no field names
   GET  /support/brain/job       one job's changed fields
   PUT  /support/brain/settings  one field as the ERP's own / a person's
+  PUT  /support/brain/nightly   the nightly download: on / off and its hours
   POST /support/brain/refresh   compare the ERP workbooks already downloaded (no ERP visit)"""
 from __future__ import annotations
 
@@ -15,6 +16,7 @@ from sqlalchemy import func
 from sqlalchemy.orm import Session
 
 from app.core import cargora_brain as brain
+from app.core import cargora_brain_pull as pull
 from app.core.deps import get_db, require_role
 from app.models.cargora_brain import BrainJobCheck
 from app.models.job import Job
@@ -54,6 +56,7 @@ def team(tenant_id: str, date_from: date, date_to: date, stream: str = "", branc
     _check(date_from, date_to)
     branches = sorted(b for (b,) in db.query(BrainJobCheck.branch).filter(BrainJobCheck.tenant_id == tenant_id).distinct() if b)
     return {"customer": tenant.name, "branches": branches,
+            "nightly": {**pull.nightly(brain.setting(db, tenant_id)), "last": pull.last_run(db, tenant_id)},
             "refreshing": brain.refreshing(), "volume": brain.volume(db, tenant_id, date_from, date_to, stream, branch, importer),
             "after": brain.after_erp(db, tenant_id, date_from, date_to, stream, branch, importer),
             "before": brain.before(db, tenant_id, date_from, date_to, stream, branch, importer)}
@@ -95,6 +98,26 @@ def save_setting(payload: SettingIn, db: Session = Depends(get_db), user: User =
     db.add(row)
     db.commit()
     return {"erp_own": row.erp_own}
+
+
+class NightlyIn(BaseModel):
+    tenant_id: str
+    on: bool
+    start: str
+    end: str
+
+
+@router.put("/nightly")
+def save_nightly(payload: NightlyIn, db: Session = Depends(get_db), user: User = Depends(_desk)) -> dict:
+    _tenant(db, payload.tenant_id)
+    if wrong := pull.wrong_hours(payload.start, payload.end):
+        raise HTTPException(status_code=422, detail=wrong)
+    row = brain.setting(db, payload.tenant_id)
+    row.nightly = {"on": payload.on, "from": payload.start, "to": payload.end}
+    row.changed_by = (user.full_name or user.email or "")[:255]
+    db.add(row)
+    db.commit()
+    return pull.nightly(row)
 
 
 @router.post("/refresh")
