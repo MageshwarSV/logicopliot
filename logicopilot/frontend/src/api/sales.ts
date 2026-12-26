@@ -22,7 +22,8 @@ export interface FollowUp {
   company?: string; contact_name?: string; phone?: string; stage?: Stage;
 }
 /** Where a lead is on the map: its own exact pin, or worked out from the address; null = not known (2026-12-26). */
-export interface Geo { lat: number; lng: number; how: "pin" | "plus_code" | "street" | "area" | "pin_code" }
+export interface Geo { lat: number; lng: number; how: "pin" | "plus_code" | "street" | "area" | "pin_code"; zone: string }
+export interface MapInfo { zones: string[]; jumps: { name: string; box: [number, number, number, number] }[] }
 export interface Lead {
   geo: Geo | null;
   id: string; company: string; cb_license: string; city: string; area: string; address: string; phone: string; alt_phone: string;
@@ -161,7 +162,7 @@ export const getDashboard = () => d(apiClient.get<Dashboard>(`${base}/dashboard`
 
 export const listLeads = (p: LeadFilters = {}) =>
   d(apiClient.get<{ leads: Lead[]; total: number; stages: Record<Stage, number>; cities: string[]; erps: string[]; fits: Record<ErpFit, number>;
-    areas: { name: string; count: number }[]; sources: { key: string; count: number }[]; views: ViewCounts }>(`${base}/leads`, { params: p }));
+    areas: { name: string; count: number }[]; sources: { key: string; count: number }[]; views: ViewCounts; map: MapInfo }>(`${base}/leads`, { params: p }));
 /** Bulk bar + Home's "Plan first calls": owner, one next step (spread per working day with start + per_day), stage, my phone. */
 export interface BulkIn {
   ids: string[]; owner_id?: string; stage?: string; to_phone?: boolean;

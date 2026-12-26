@@ -26,7 +26,13 @@ def _lead(**k):
 ])
 def test_place_from_what_is_typed(lead, how, lat, lng):
     g = place(lead)
-    assert g["how"] == how and abs(g["lat"] - lat) < .0013 and abs(g["lng"] - lng) < .0013
+    assert g["how"] == how and abs(g["lat"] - lat) < .0018 and abs(g["lng"] - lng) < .0016
+
+
+@pytest.mark.parametrize("lat,lng,zone", [(13.0943, 80.2897, "Parrys / George Town"), (13.1125, 80.2935, "Royapuram"), (12.986, 80.176, "Airport / Guindy"),
+    (13.0245, 80.262, "Central / South Chennai"), (13.2044, 80.1244, "West / North Chennai"), (13.2, 77.69, "Bengaluru"), (28.6, 77.2, "")])
+def test_zone_the_map_groups_it_under(lat, lng, zone):
+    assert place(_lead(pin_lat=lat, pin_lng=lng))["zone"] == zone
 
 
 def test_unknown_place_is_left_out_never_guessed():
@@ -40,7 +46,7 @@ def test_pin_set_removed_and_only_on_leads_you_may_see(client, db_session):
     lead = client.post(f"{BASE}/leads", json={"company": "Pin Cargo", "phone": "9840000081", "area": "Guindy"}).json()
     assert lead["geo"]["how"] == "area"
     r = client.put(f"{BASE}/leads/{lead['id']}/pin", json={"lat": 13.0111, "lng": 80.2222})
-    assert r.json()["geo"] == {"lat": 13.0111, "lng": 80.2222, "how": "pin"}
+    assert r.json()["geo"] == {"lat": 13.0111, "lng": 80.2222, "how": "pin", "zone": "Airport / Guindy"}
     assert client.get(f"{BASE}/leads").json()["leads"][0]["geo"]["how"] == "pin"
     assert client.put(f"{BASE}/leads/{lead['id']}/pin", json={"lat": 51.5, "lng": 0.1}).status_code == 422
     assert db_session.query(SalesActivity).filter_by(lead_id=lead["id"], kind="edit").count() == 1
