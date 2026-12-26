@@ -21,6 +21,12 @@ company, contact or phone; the bell opens App & notifications. All dates and tim
   WhatsApp buttons.
 - **Pipeline:** a board with a column a stage. Drag a card to move the lead; dropping on Won or Lost
   opens the dialog that asks what those need. "+ Add Lead" adds a lead straight into a stage.
+- **Leads > Map:** the same filtered leads on a map (OpenStreetMap through OpenFreeMap, no key). A dot's place is
+  worked out from the lead's address - plus code, street, area, then PIN code - against the public place names in
+  `backend/app/core/sales_places.json`; no address is sent anywhere for this. It is near, not exact: a
+  salesperson at the office taps **Set exact place > I am here now** (or taps the map) and that pin is kept.
+  A lead with no known place is listed under the map, never guessed. **Near me** sorts by distance; **Google
+  Maps** opens Google with the pin, or the company's name and address. New area or street: add it to the JSON file.
 - **Meetings & Demos, Follow-ups, Customers:** Schedule Demo, Add Follow-up and Add Customer first
   ask which lead - every demo, follow-up and customer belongs to a lead (Add Customer = mark it Won).
 - **Reports:** this month by default; won deals, active deals, expected revenue, conversion and

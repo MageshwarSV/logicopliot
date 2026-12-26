@@ -14,6 +14,7 @@ Levels are enforced here, on every call - never only on the screen.
   GET  /sales/dashboard                   KPIs, pipeline, today's work, recent leads, people
   GET  /sales/leads, POST /sales/leads    the list (filters) / add a lead (a likely duplicate is a 409 unless force)
   GET|PATCH /sales/leads/{id}             one lead with activities, demos, follow-ups, proposals, customer
+  PUT|DELETE /sales/leads/{id}/pin        the lead's exact place on the map (every lead carries `geo`, core/sales_geo.py)
   POST /sales/leads/{id}/activity         a call / WhatsApp / email / meeting / note happened
   POST /sales/leads/{id}/after-call       the phone app's after-call sheet: what happened + next step (required)
   GET  /sales/today                       the phone app's Today: due now (best to call first), meetings, going cold,
@@ -43,7 +44,7 @@ from datetime import date, datetime, time, timedelta, timezone
 from zoneinfo import ZoneInfo
 
 from fastapi import APIRouter, BackgroundTasks, Depends, File, HTTPException, UploadFile
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 from sqlalchemy import and_, func, or_
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session, sessionmaker
@@ -55,7 +56,7 @@ from app.models.sales import (CALL_RESULTS, DEMO_NEEDS, KIND_STEP, NEXT_STEPS, S
                               ERP_FITS, SOURCES, STAGES, STREAMS, SalesActivity, SalesAppointment, SalesCollectRun, SalesCustomer,
                               DAILY_NEW, PICK_LIVE, WEEKLY_TARGETS, SalesContact, SalesDailyPick, SalesErp, SalesFollowUp, SalesLead, SalesMember,
                               SalesProposal, SalesPushSubscription, SalesTarget)
-from app.core import sales_erp
+from app.core import sales_erp, sales_geo
 from app.models.user import SALES, SUPER_ADMIN, User
 
 router = APIRouter(prefix="/sales", tags=["sales"])
@@ -352,7 +353,7 @@ def followup_out(f: SalesFollowUp, lead: SalesLead | None = None) -> dict:
 def lead_out(lead: SalesLead, nxt: SalesFollowUp | None = None) -> dict:
     return {
         "id": lead.id, "company": lead.company, "cb_license": lead.cb_license, "city": lead.city, "area": lead.area,
-        "address": lead.address, "phone": lead.phone, "alt_phone": lead.alt_phone, "email": lead.email,
+        "address": lead.address, "geo": sales_geo.place(lead), "phone": lead.phone, "alt_phone": lead.alt_phone, "email": lead.email,
         "website": lead.website, "contact_name": lead.contact_name, "contact_role": lead.contact_role,
         "business_type": lead.business_type, "source": lead.source, "source_ref": lead.source_ref, "stage": lead.stage,
         "owner_id": lead.owner_id, "owner_name": lead.owner_name, "streams": _streams_list(lead.streams),
@@ -1096,6 +1097,30 @@ def patch_lead(lead_id: str, payload: LeadPatch, background: BackgroundTasks, db
         _notify(background, db, [lead.owner_id], "A lead for you", f"{ctx.name} gave you {lead.company}.",
                 f"/sales/lead/{lead.id}", f"lead-{lead.id}")
     return get_lead(lead.id, db, ctx)
+
+
+class PinIn(BaseModel):
+    lat: float = Field(ge=6, le=38)         # India
+    lng: float = Field(ge=68, le=98)
+
+
+@router.put("/leads/{lead_id}/pin")
+def set_pin(lead_id: str, payload: PinIn, db: Session = Depends(get_db), ctx: Ctx = Depends(_ctx)) -> dict:
+    lead = _lead_for(db, lead_id, ctx, write=True)
+    lead.pin_lat, lead.pin_lng = round(payload.lat, 6), round(payload.lng, 6)
+    _log(db, lead, ctx.user, "edit", "Set the exact place on the map")
+    db.commit()
+    return lead_out(lead)
+
+
+@router.delete("/leads/{lead_id}/pin")
+def clear_pin(lead_id: str, db: Session = Depends(get_db), ctx: Ctx = Depends(_ctx)) -> dict:
+    lead = _lead_for(db, lead_id, ctx, write=True)
+    if lead.pin_lat is not None:
+        lead.pin_lat = lead.pin_lng = None
+        _log(db, lead, ctx.user, "edit", "Removed the exact place on the map")
+    db.commit()
+    return lead_out(lead)
 
 
 class ActivityIn(BaseModel):
