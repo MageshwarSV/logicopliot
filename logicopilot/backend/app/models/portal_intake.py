@@ -33,6 +33,10 @@ class PortalSource(Base, UUIDPrimaryKeyMixin, TimestampMixin):
     url: Mapped[str] = mapped_column(String(500), nullable=False)
     username: Mapped[str] = mapped_column(String(255), nullable=False)
     password_encrypted: Mapped[str] = mapped_column(Text, nullable=False)
+    # Optional: the mailbox the portal mails its login code to (app password, encrypted). Empty = a person types the code.
+    code_email: Mapped[str] = mapped_column(String(255), nullable=False, default="", server_default="")
+    code_host: Mapped[str] = mapped_column(String(255), nullable=False, default="", server_default="")
+    code_password_encrypted: Mapped[str | None] = mapped_column(Text, nullable=True)
     check_every_minutes: Mapped[int] = mapped_column(Integer, nullable=False, default=5, server_default="5")
 
     # How the login stands: login_needed / logging_in / live

@@ -29,6 +29,8 @@ export interface Portal {
   url: string;
   username: string;
   check_every_minutes: number;
+  /** The mailbox that gets the login code; empty = someone types it. Its app password never comes back out. */
+  code_email: string;
   routes: PortalRoute[];
   status: PortalStatus;
   status_note: string;
@@ -64,6 +66,8 @@ export interface PortalForm {
   username: string;
   password?: string;
   check_every_minutes: number;
+  code_email: string;
+  code_app_password?: string;
   /** With an id: changes that one. Without: a new one, in Watch only. One left out is removed. */
   routes: { id?: string; shipment_type: PortalShipmentType; custom_house: string; destination_mailbox_id: string; start_from: string }[];
 }

@@ -440,3 +440,134 @@ def test_send_needs_its_type_switched_on(db_session, src, client, monkeypatch):
     db_session.expire_all()
     assert rows(db_session)["R1"].decision == "watch" and client.post(send).status_code == 400
     assert client.post(f"{url}/login").status_code == 400
+
+
+# --------------------------------------------------------------------------------- the login code from its mailbox
+
+from app.core import portal_code_mail as pcm  # noqa: E402
+
+
+@pytest.mark.parametrize("subject,text,want", [
+    ("Login", "Your verification code is 482913. It is valid for 10 minutes.", "482913"),
+    ("Login", "Verification code (valid for 10 minutes): 482913", "482913"),
+    ("登录", "您的验证码为482913，请勿泄露。", "482913"),
+    ("验证码", "发送时间 2026-12-26 13:40，验证码：0042", "0042"),
+    ("482913 is your login code", "", "482913"),
+    ("Pre alert", "Invoice 8200184525 of 24-12-2026, HS code: 85177910, 42000 PCS", None),
+    ("Login", "Your code: 482913", "482913"),
+    ("Pre alert", "Invoice 482913, 42000 PCS", None),
+    ("Login code", "Sent in 2026年 by the portal", None),
+])
+def test_finding_the_code(subject, text, want):
+    assert pcm.find_code(subject, text) == want
+
+
+class FakeInbox:
+    def __init__(self, *mails):
+        self.mails, self.calls = dict(enumerate(mails, 1)), []
+
+    def login(self, *a): self.calls.append("login")
+    def logout(self): self.calls.append("logout")
+    def select(self, box, readonly=False): assert readonly; return "OK", [b"1"]
+
+    def uid(self, cmd, uid, *a):
+        if cmd == "SEARCH":
+            return "OK", [b" ".join(str(i).encode() for i in self.mails)]
+        at, text = self.mails[int(uid)]
+        if "BODY.PEEK[]" in a[0]:
+            return "OK", [(b"1 (BODY[] {9}", f"Subject: Login\r\n\r\n{text}".encode()), b")"]
+        return "OK", [b'1 (UID 1 INTERNALDATE ' + pcm.imaplib.Time2Internaldate(at.timestamp()).encode() + b" RFC822.SIZE 200)"]
+
+
+def test_only_a_code_that_came_after_asking(db_session):
+    asked = datetime.now(timezone.utc)
+    old, new = (asked - timedelta(minutes=5), "Verification code: 111111"), (asked + timedelta(seconds=9), "Verification code: 222222")
+    read = lambda *m: pcm.read_code("h", "a@example.com", "x", asked, connect=lambda: FakeInbox(*m))  # noqa: E731
+    assert read(old) is None and read() is None
+    assert read(old, new, (asked + timedelta(seconds=10), "Lunch at 1300?")) == "222222"
+
+
+@pytest.fixture()
+def with_mailbox(db_session, src, monkeypatch):
+    src.code_email, src.code_host, src.code_password_encrypted = "codes@example.com", "h", encrypt_secret("x")
+    db_session.commit()
+    box = {"code": None, "reads": 0}
+
+    def read_code(host, address, pw, since):
+        box["reads"] += 1
+        if isinstance(box["code"], Exception):
+            raise box["code"]
+        return box["code"]
+    monkeypatch.setattr(pcm, "read_code", read_code)
+    monkeypatch.setattr(pi, "CODE_LOOK_EVERY_S", 0)
+    pi._looking.clear()
+    return box
+
+
+def to_code_step(db, src, b):
+    src.login_step = "start"
+    pi.login_tick(db, src, b)
+    src.answer_encrypted = encrypt_secret("1234")
+    pi.login_tick(db, src, b)
+    assert src.login_step == "code"
+
+
+def test_the_mailed_code_is_filled_in(db_session, src, with_mailbox):
+    b = FakeBrowser()
+    to_code_step(db_session, src, b)
+    pi.login_tick(db_session, src, b)
+    assert src.login_step == "code" and "Waiting for the code in codes@example.com" in src.status_note
+    with_mailbox["code"] = "482913"
+    pi.login_tick(db_session, src, b)
+    assert src.status == "live" and b.typed == ["1234", "482913"] and src.answer_encrypted is None
+
+
+def test_a_refused_mailed_code_is_not_tried_again(db_session, src, with_mailbox):
+    b = FakeBrowser(code=("", "Expired"))
+    to_code_step(db_session, src, b)
+    with_mailbox["code"] = "482913"
+    for _ in range(5):
+        pi.login_tick(db_session, src, b)
+    assert b.typed == ["1234", "482913"] and src.login_step == "code" and "Expired" in src.status_note
+    src.answer_encrypted = encrypt_secret("555555")          # a person can still type one
+    pi.login_tick(db_session, src, b)
+    assert b.typed[-1] == "555555"
+
+
+def test_the_picture_is_never_answered_from_mail(db_session, src, with_mailbox):
+    b = FakeBrowser()
+    with_mailbox["code"] = "482913"
+    src.login_step = "start"
+    for _ in range(4):
+        pi.login_tick(db_session, src, b)
+    assert src.login_step == "captcha" and not b.typed and not with_mailbox["reads"]
+
+
+def test_a_code_mailbox_that_fails_leaves_it_to_a_person(db_session, src, with_mailbox):
+    b = FakeBrowser()
+    to_code_step(db_session, src, b)
+    with_mailbox["code"] = OSError("down")
+    pi.login_tick(db_session, src, b)
+    assert src.login_step == "code" and "Could not read codes@example.com" in src.status_note
+    src.answer_encrypted = encrypt_secret("555555")
+    pi.login_tick(db_session, src, b)
+    assert src.status == "live"
+
+
+def test_saving_the_code_mailbox(db_session, src, client, monkeypatch):
+    make_user(db_session, email="root@example.com", role=SUPER_ADMIN)
+    login(client, "root@example.com")
+    tried = []
+    monkeypatch.setattr("app.api.v1.users._try_login", lambda host, address, pw: tried.append((address, pw)) or (None if pw == "goodpassword" else "refused"))
+    url = f"/api/v1/portal-intake/{src.id}"
+    assert client.patch(url, json={"code_email": "codes@example.com"}).status_code == 400
+    assert client.patch(url, json={"code_email": "codes@example.com", "code_app_password": "badpassword"}).status_code == 400
+    r = client.patch(url, json={"code_email": "Codes@example.com", "code_app_password": "goodpassword"})
+    assert r.json()["code_email"] == "codes@example.com" and "goodpassword" not in r.text and r.json()["status"] == "live"
+    n = len(tried)
+    assert client.patch(url, json={"code_email": "codes@example.com", "name": "New name"}).status_code == 200 and len(tried) == n
+    db_session.refresh(src)
+    assert src.code_password_encrypted and "goodpassword" not in src.code_password_encrypted
+    assert client.patch(url, json={"code_email": ""}).json()["code_email"] == ""
+    db_session.refresh(src)
+    assert src.code_password_encrypted is None

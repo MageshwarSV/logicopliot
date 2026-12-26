@@ -61,6 +61,9 @@ class PortalIn(BaseModel):
     username: str | None = Field(None, max_length=255)
     password: str | None = Field(None, max_length=500)
     check_every_minutes: int | None = None
+    # The mailbox that gets the login code; "" takes it away again.
+    code_email: str | None = Field(None, max_length=255)
+    code_app_password: str | None = Field(None, max_length=500)
     routes: list[RouteIn] | None = Field(None, max_length=50)
 
     @field_validator("name", "url", "username")
@@ -122,6 +125,7 @@ class PortalOut(BaseModel):
     url: str
     username: str
     check_every_minutes: int
+    code_email: str
     routes: list[RouteOut] = []
     status: str
     status_note: str
@@ -231,6 +235,25 @@ def _save_routes(db: Session, s: PortalSource, wanted: list[RouteIn]) -> None:
     s.last_check_at = None
 
 
+def _save_code_mailbox(s: PortalSource, address: str | None, app_password: str | None) -> None:
+    """Signed in to before it is saved, so a wrong app password shows now and not in the middle of a login."""
+    from app.api.v1.users import _detect_and_verify_mailbox, _normalize_app_password
+
+    if address is None and not app_password:
+        return
+    address = (s.code_email if address is None else address).strip().lower()
+    if not address:
+        s.code_email, s.code_host, s.code_password_encrypted = "", "", None
+        return
+    if not app_password:
+        if address == s.code_email:
+            return
+        raise _bad(f"Give the app password of {address}.")
+    pw = _normalize_app_password(app_password)
+    _, host = _detect_and_verify_mailbox(address, pw)
+    s.code_email, s.code_host, s.code_password_encrypted = address, host, encrypt_secret(pw)
+
+
 @router.get("", response_model=list[PortalOut])
 def list_portals(tenant_id: str | None = None, db: Session = Depends(get_db), _: User = Depends(require_role(SUPER_ADMIN))):
     q = db.query(PortalSource)
@@ -250,6 +273,7 @@ def add_portal(body: PortalCreate, db: Session = Depends(get_db), _: User = Depe
     s = PortalSource(tenant_id=body.tenant_id, name=body.name, kind=body.kind or "foxconn", url=body.url, username=body.username,
                      password_encrypted=encrypt_secret(body.password), check_every_minutes=body.check_every_minutes or 5,
                      status_note="Press Log in.")
+    _save_code_mailbox(s, body.code_email, body.code_app_password)
     db.add(s)
     db.flush()
     _save_routes(db, s, body.routes)
@@ -260,9 +284,10 @@ def add_portal(body: PortalCreate, db: Session = Depends(get_db), _: User = Depe
 @router.patch("/{source_id}", response_model=PortalOut)
 def change_portal(source_id: str, body: PortalIn, db: Session = Depends(get_db), _: User = Depends(require_role(SUPER_ADMIN))):
     s = _get(db, source_id)
-    given = {k: v for k, v in body.model_dump(exclude_unset=True, exclude={"routes"}).items() if v is not None}
+    given = {k: v for k, v in body.model_dump(exclude_unset=True, exclude={"routes", "code_email", "code_app_password"}).items() if v is not None}
     password = given.pop("password", None)
     new_login = bool(password) or any(k in given and given[k] != getattr(s, k) for k in ("url", "username"))
+    _save_code_mailbox(s, body.code_email, body.code_app_password)
     if body.routes is not None:
         _save_routes(db, s, body.routes)
     for k, v in given.items():
