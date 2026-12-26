@@ -17,7 +17,7 @@ import { Pill } from "../../components/ui/StatusBadge";
 import { Tabs } from "../../components/ui/Tabs";
 import {
   BUSINESS_LABEL, ErpPill, ErrorText, FIT_LABEL, KIND_LABEL, LOST_LABEL, ONBOARDING_LABEL, OUTCOME_LABEL, PLAN_LABEL, SOURCE_LABEL, STAGE_LABEL,
-  Section, StagePill, TextArea, apiError, istDate, istDateTime, plainDate, rupees, telOf, todayIst, useLoad, useSales, waOf,
+  Section, StagePill, TextArea, apiError, istDate, istDateTime, plainDate, rupees, telOf, todayIst, useLoad, waOf,
 } from "./crm";
 import { LeadFormModal } from "./LeadsPage";
 import { INTEREST_LABEL, NextStepModal, STEP_LABEL, ScoreBadge, dueText } from "./leadParts";
@@ -40,7 +40,6 @@ const INTEREST_TONE = { hot: "rose", warm: "amber", cold: "slate" } as const;
 
 export function LeadPage() {
   const { id = "" } = useParams();
-  const { me } = useSales();
   const { data: lead, error, reload, setData } = useLoad(() => S.getLead(id), [id]);
   const [tab, setTab] = useState("activity");
   const [params] = useSearchParams();
@@ -90,7 +89,7 @@ export function LeadPage() {
               <Button variant="secondary" onClick={() => setDialog({ k: "lost" })}><span className="inline-flex items-center gap-1.5"><XCircle className="h-4 w-4" />Lost</span></Button>
               {lead.stage !== "on_hold" && <Button variant="ghost" onClick={() => void run(() => S.setStage(lead.id, "on_hold"))}><span className="inline-flex items-center gap-1.5"><Pause className="h-4 w-4" />On hold</span></Button>}
             </>}
-            {lead.stage === "lost" && me?.sees_all && (
+            {lead.stage === "lost" && (
               <Button variant="secondary" onClick={() => void run(() => S.reopenLead(lead.id))}><span className="inline-flex items-center gap-1.5"><RotateCcw className="h-4 w-4" />Reopen</span></Button>
             )}
           </div>
