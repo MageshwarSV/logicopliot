@@ -69,8 +69,11 @@ def test_levels_are_enforced_by_the_api(client, db_session):
     assert client.get(f"{API}/leads/{mine['id']}").json()["company"] == "Visha Co"      # everyone sees every lead
     assert {x["company"] for x in client.get(f"{API}/leads").json()["leads"]} == {"Visha Co", "Kavya Co"}
     assert {x["company"] for s in client.get(f"{API}/pipeline").json()["stages"] for x in s["leads"]} == {"Visha Co", "Kavya Co"}
-    no = client.post(f"{API}/leads/{mine['id']}/contacts", json={"name": "Mr. Kumar"})    # but changes only their own
-    assert no.status_code == 403 and "Visha" in no.json()["detail"]
+    assert client.post(f"{API}/leads/{mine['id']}/contacts", json={"name": "Mr. Kumar"}).status_code == 200    # and changes it
+    assert client.post(f"{API}/leads/{mine['id']}/stage", json={"stage": "on_hold"}).status_code == 200
+    kept = client.get(f"{API}/leads/{mine['id']}").json()
+    assert kept["owner_name"] == "Visha" and kept["stage"] == "on_hold"                  # its owner stays
+    assert any(a["by"] == "Kavya" for a in kept["activities"])                      # the history says who did it
     assert client.get(f"{API}/home").json()["tiles"]["total"] == 1                       # the numbers stay their own
     assert client.patch(f"{API}/leads/{theirs['id']}", json={"owner_id": visha.id}).status_code == 403
     assert client.put(f"{API}/team/{visha.id}", json={"level": "manager"}).status_code == 403
@@ -170,15 +173,14 @@ def test_lead_to_demo_to_followup_to_proposal_to_won(client, db_session):
     assert {"stage", "demo", "proposal", "call", "added"} <= set(kinds)
 
 
-def test_lost_needs_a_reason_and_only_a_manager_reopens(client, db_session):
+def test_lost_needs_a_reason_and_can_be_reopened(client, db_session):
     _sales(client, db_session)
     lid = client.post(f"{API}/leads", json={"company": "Lost Co", "phone": "9000000201"}).json()["id"]
     assert client.post(f"{API}/leads/{lid}/lost", json={"reason": ""}).status_code == 400
     assert client.post(f"{API}/leads/{lid}/lost", json={"reason": "other"}).status_code == 400     # other needs remarks
     out = client.post(f"{API}/leads/{lid}/lost", json={"reason": "pricing", "competitor": "LogiLENS"}).json()
     assert out["stage"] == "lost" and out["lost_competitor"] == "LogiLENS" and out["next_followup"] is None
-    assert client.post(f"{API}/leads/{lid}/reopen").status_code == 403
-    _sales(client, db_session, "pandian@axiora-sales.com", "Pandian", level="manager")
+    _sales(client, db_session, "pandian@axiora-sales.com", "Pandian")                # any salesperson may
     out = client.post(f"{API}/leads/{lid}/reopen").json()
     assert out["stage"] == "discussion" and out["lost_reason"] == "" and out["next_followup"]["kind"] == "call"
     # On Hold is set by hand; the next real step (a demo) takes it off hold.

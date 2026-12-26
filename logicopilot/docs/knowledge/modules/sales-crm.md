@@ -58,8 +58,8 @@ Every sales login has a level, set by an Admin on **Team**. A Super Admin is alw
 | Level | Sees | Can |
 |---|---|---|
 | Admin | Every lead | Everything, plus levels and linking a customer to its Cargora tenant |
-| Sales Manager | Every lead | Assign / reassign leads, reopen Won or Lost leads |
-| Sales Executive | Every lead (list, pipeline, map); their own numbers, follow-ups and customers | Work their leads; the first to act on an unassigned lead owns it |
+| Sales Manager | Every lead | Assign / reassign leads |
+| Sales Executive | Every lead (list, pipeline, map); their own numbers, follow-ups and customers | Change any lead and its stage, whoever owns it (the owner stays, the history says who did it); the first to act on an unassigned lead owns it |
 
 The API enforces the levels (`backend/app/api/v1/sales.py`); the screens only hide what a level
 cannot use.
@@ -78,7 +78,7 @@ cannot use.
 - **Won** needs the plan, platform fee, per-page price, start date and shipment types. It creates
   a Sales customer with handover notes and closes open follow-ups. It never creates a Cargora
   tenant: the Admin links the tenant on Customers once onboarding is done.
-- **Lost** needs a reason (and remarks for "Other"). Only a Manager or Admin can reopen.
+- **Lost** needs a reason (and remarks for "Other"). Anyone in the team can reopen.
 - Nothing is deleted: activities, follow-ups, demos and proposals stay in the lead's history.
 - Imported and website leads arrive unassigned. A website demo request also adds a call follow-up
   (see Public pages & Book a demo).

@@ -26,7 +26,7 @@ Levels are enforced here, on every call - never only on the screen.
   POST /sales/leads/{id}/stage            move along the pipeline (not won / lost; Implementation Pending needs the hand-over)
   POST /sales/leads/{id}/handover         hand over to Support: the customer record, a Support ticket and a push
   POST /sales/leads/{id}/won | lost       close it (won: the deal -> a SalesCustomer; lost: a reason)
-  POST /sales/leads/{id}/reopen           a lost lead back to Contacted (manager / admin)
+  POST /sales/leads/{id}/reopen           a lost lead back to Contacted
   POST /sales/leads/{id}/demos, GET /sales/demos, PATCH /sales/demos/{id}   schedule, list, reschedule / cancel / feedback
   POST /sales/leads/{id}/followups, GET /sales/followups, PATCH /sales/followups/{id}, POST /sales/followups/{id}/done
   GET  /sales/pricing, POST /sales/leads/{id}/proposals, PATCH /sales/proposals/{id}
@@ -235,21 +235,18 @@ def _scoped(q, ctx: Ctx):
     return q.filter(or_(SalesLead.owner_id == ctx.user.id, SalesLead.owner_id.is_(None)))
 
 
-def _works(lead: SalesLead, ctx: Ctx) -> bool:
-    """May change this lead (everyone in the team may see it)."""
+def _on_my_list(lead: SalesLead, ctx: Ctx) -> bool:
+    """For a person's own work lists (follow-ups, today). It never stops anyone from seeing or changing a lead."""
     return ctx.sees_all or lead.owner_id in (None, ctx.user.id)
 
 
 def _lead_for(db: Session, lead_id: str, ctx: Ctx, write: bool = False) -> SalesLead:
-    """Everyone in the team sees every lead; an executive changes their own and unassigned ones.
-    Writing on an unassigned lead makes an executive its owner."""
+    """Everyone in the team sees and changes every lead, whoever owns it (Senthil, 27 Dec 2026); the history says
+    who did it. Writing on an unassigned lead makes an executive its owner; someone else's lead keeps its owner."""
     lead = db.get(SalesLead, lead_id)
     if lead is None:
         raise HTTPException(status_code=404, detail="No such lead")
     if write:
-        if not _works(lead, ctx):
-            raise HTTPException(status_code=403, detail=f"This is {lead.owner_name or 'another salesperson'}'s lead: you can see it, "
-                                                        "only they or a manager can change it.")
         lead.updated_by_name = ctx.name
         if lead.owner_id is None and ctx.user.role == SALES and not ctx.sees_all:
             lead.owner_id, lead.owner_name = ctx.user.id, ctx.name
@@ -942,7 +939,7 @@ def bulk_leads(payload: BulkIn, background: BackgroundTasks, db: Session = Depen
             raise HTTPException(status_code=400, detail="Pick the next step.")
         if nxt.due_at is None and nxt.per_day <= 0:
             raise HTTPException(status_code=400, detail="Pick when.")
-    leads = [lead for lead in db.query(SalesLead).filter(SalesLead.id.in_(ids)).all() if _works(lead, ctx)]
+    leads = db.query(SalesLead).filter(SalesLead.id.in_(ids)).all()
     leads.sort(key=lambda r: ids.index(r.id))
     out = {"leads": len(leads), "assigned": 0, "planned": 0, "moved": 0, "to_phone": 0, "closed_skipped": 0}
     now = datetime.now(timezone.utc)
@@ -969,7 +966,7 @@ def bulk_leads(payload: BulkIn, background: BackgroundTasks, db: Session = Depen
         if nxt is not None:
             for f in db.query(SalesFollowUp).filter(SalesFollowUp.lead_id == lead.id, SalesFollowUp.status == "open").all():
                 f.status, f.outcome, f.done_at, f.done_by_name = "cancelled", "Replaced by the next step", now, ctx.name
-            who = ctx.user if not ctx.sees_all or lead.owner_id is None else (_member(db, lead.owner_id) or ctx.user)
+            who = ctx.user if lead.owner_id is None else (_member(db, lead.owner_id) or ctx.user)
             f = add_followup(db, lead, ctx.user, STEP_KIND[nxt.step], times[i], STEP_LABEL[nxt.step], who, step=nxt.step)
             _log(db, lead, ctx.user, "followup", f"Next step: {STEP_LABEL[nxt.step]} on {_when(f.due_at)}")
             out["planned"] += 1
@@ -1264,7 +1261,7 @@ def after_call(lead_id: str, payload: AfterCallIn, background: BackgroundTasks, 
         _book_demo(db, lead, payload.demo, ctx, background)
     elif payload.next_step:
         nf = add_followup(db, lead, ctx.user, STEP_KIND[payload.next_step], payload.when, STEP_LABEL[payload.next_step],
-                          ctx.user if not ctx.sees_all or lead.owner_id is None else (_member(db, lead.owner_id) or ctx.user),
+                          ctx.user if lead.owner_id is None else (_member(db, lead.owner_id) or ctx.user),
                           step=payload.next_step)
         _log(db, lead, ctx.user, "followup", f"Next step: {STEP_LABEL[payload.next_step]} on {_when(nf.due_at)}")
     else:
@@ -1568,9 +1565,7 @@ def mark_lost(lead_id: str, payload: LostIn, db: Session = Depends(get_db), ctx:
 
 @router.post("/leads/{lead_id}/reopen")
 def reopen(lead_id: str, db: Session = Depends(get_db), ctx: Ctx = Depends(_ctx)) -> dict:
-    """A lost lead back to Contacted, with a call today (manager / admin)."""
-    if not ctx.sees_all:
-        raise HTTPException(status_code=403, detail="Ask a manager to reopen a lost lead.")
+    """A lost lead back to Contacted, with a call today."""
     lead = _lead_for(db, lead_id, ctx, write=True)
     if lead.stage != "lost":
         raise HTTPException(status_code=400, detail="Only a lost lead can be reopened.")
@@ -1679,7 +1674,7 @@ def update_demo(demo_id: str, payload: DemoPatch, background: BackgroundTasks, d
     if a is None:
         raise HTTPException(status_code=404, detail="No such demo")
     lead = db.get(SalesLead, a.lead_id)
-    if lead is None or not (_works(lead, ctx) or a.with_id == ctx.user.id):
+    if lead is None:
         raise HTTPException(status_code=404, detail="No such demo")
     lead.updated_by_name = ctx.name
     if payload.action == "reschedule":
@@ -1766,7 +1761,7 @@ def plan_followup(lead_id: str, payload: FollowUpIn, background: BackgroundTasks
         owner = _member(db, payload.owner_id)
         if owner is None:
             raise HTTPException(status_code=400, detail="Pick someone from the team.")
-    owner = owner or (ctx.user if not ctx.sees_all or lead.owner_id is None else _member(db, lead.owner_id) or ctx.user)
+    owner = owner or (ctx.user if lead.owner_id is None else _member(db, lead.owner_id) or ctx.user)
     if payload.step:
         if payload.step not in NEXT_STEPS:
             raise HTTPException(status_code=400, detail="Pick the next step.")
@@ -1799,7 +1794,7 @@ def list_followups(view: str = "today", owner: str = "", db: Session = Depends(g
         raise HTTPException(status_code=400, detail="View is today, overdue, upcoming or completed.")
     rows = views[view].limit(500).all()
     leads = {r.id: r for r in db.query(SalesLead).filter(SalesLead.id.in_({f.lead_id for f in rows})).all()} if rows else {}
-    rows = [f for f in rows if f.lead_id in leads and (_works(leads[f.lead_id], ctx) or f.owner_id == ctx.user.id)]
+    rows = [f for f in rows if f.lead_id in leads and (_on_my_list(leads[f.lead_id], ctx) or f.owner_id == ctx.user.id)]
     return {"followups": [followup_out(f, leads[f.lead_id]) for f in rows],
             "counts": {k: (v.count() if k != "completed" else None) for k, v in views.items()}}
 
@@ -2145,7 +2140,7 @@ def today(db: Session = Depends(get_db), ctx: Ctx = Depends(_ctx)) -> dict:
     first: dict[str, SalesFollowUp] = {}
     for f in fus:
         l = leads.get(f.lead_id)
-        if l is not None and l.stage in OPEN_STAGES and (_works(l, ctx) or f.owner_id == ctx.user.id):
+        if l is not None and l.stage in OPEN_STAGES and (_on_my_list(l, ctx) or f.owner_id == ctx.user.id):
             first.setdefault(l.id, f)
     meetings, met = [], set()
     for a in appts:
@@ -2234,7 +2229,7 @@ class FollowUpPatch(BaseModel):
 def _followup_for(db: Session, fid: str, ctx: Ctx) -> tuple[SalesFollowUp, SalesLead]:
     f = db.get(SalesFollowUp, fid)
     lead = db.get(SalesLead, f.lead_id) if f else None
-    if f is None or lead is None or not (_works(lead, ctx) or f.owner_id == ctx.user.id):
+    if f is None or lead is None:
         raise HTTPException(status_code=404, detail="No such follow-up")
     return f, lead
 
@@ -2385,7 +2380,7 @@ def edit_proposal(proposal_id: str, payload: ProposalPatch, db: Session = Depend
     """Mark shared, set the expected closing date, add negotiation notes. Prices change by a new version."""
     p = db.get(SalesProposal, proposal_id)
     lead = db.get(SalesLead, p.lead_id) if p else None
-    if p is None or lead is None or not _works(lead, ctx):
+    if p is None or lead is None:
         raise HTTPException(status_code=404, detail="No such proposal")
     data = payload.model_dump(exclude_unset=True)
     if "shared_at" in data:
