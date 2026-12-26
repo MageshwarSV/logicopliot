@@ -213,9 +213,8 @@ export function MailPortals({ tenants, destinations, initialTenantId }: {
                       disabled={selected.answer_waiting} />
                   </div>
                   <Button type="submit" isLoading={busy === "answer" || selected.answer_waiting} disabled={!answer.trim()}>Continue</Button>
-                  {selected.login_step === "captcha" && (
-                    <Button type="button" variant="secondary" disabled={selected.answer_waiting}
-                      onClick={() => void run("login", () => api.startLogin(selected.id))}><RefreshCw className="h-4 w-4" /> New picture</Button>)}
+                  <Button type="button" variant="secondary" disabled={selected.answer_waiting}
+                    onClick={() => void run("login", () => api.startLogin(selected.id))}><RefreshCw className="h-4 w-4" /> {selected.login_step === "code" ? "Start again" : "New picture"}</Button>
                 </>)}
                 <Button type="button" variant="secondary" onClick={() => void run("cancel", () => api.cancelLogin(selected.id))}>Stop</Button>
               </div>
