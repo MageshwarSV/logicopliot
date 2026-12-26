@@ -505,6 +505,12 @@ def create_app() -> FastAPI:
             start()
         except Exception:  # noqa: BLE001 - must never stop the app starting
             logging.getLogger(__name__).exception("could not start the ERP learning scheduler")
+        try:
+            from app.core.cargora_brain_pull import start as start_brain_night
+
+            start_brain_night()
+        except Exception:  # noqa: BLE001
+            logging.getLogger(__name__).exception("could not start the Cargora Brain night download")
 
     @app.on_event("startup")
     def _start_onboarding_erp() -> None:

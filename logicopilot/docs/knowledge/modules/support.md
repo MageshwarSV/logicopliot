@@ -73,6 +73,11 @@ One set of facts, two pages (`core/cargora_brain.py`, `api/v1/brain.py`).
   when it and those above it are right, and what usually happens to it (left empty, always the same value, corrected).
 - **Cargora Brain - Customer** (`/support/brain/customer`): the page to show a customer. How much stays as Cargora
   entered it, by week, shipment type and job. No field names. Only Support and Super Admin can open it.
+- **Nightly download** (`core/cargora_brain_pull.py`, 26 Dec 2026): switched on per customer on the Team page, with its
+  hours (00:30 to 01:30 unless changed). It downloads the final Excel of every import job Cargora entered that has a BE
+  number and no file yet (jobs of the last 45 days, newest first), each branch on its own login, then compares them. Read
+  only; ERP entry, quotation, job list and DSR reads go first. What is left is taken the next night. BE numbers come from
+  the ERP job list reads (last one at 20:00). Exports are not in it yet.
 - The comparison shows what changed, not who changed it. Fields the ERP fills by itself are marked on the team page,
   per customer, and are then not counted.
 - **Compare new files** reads workbooks already on the server; it never opens the ERP.

@@ -39,4 +39,5 @@ class BrainSetting(Base, UUIDPrimaryKeyMixin, TimestampMixin):
     tenant_id: Mapped[str] = mapped_column(String(36), nullable=False, unique=True)
     erp_own: Mapped[dict] = mapped_column(JSON, nullable=False, default=dict)          # {"SHEET|Column" or "SHEET|*": excluded?}
     show_erp: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)     # not used since 26 Dec 2026
+    nightly: Mapped[dict | None] = mapped_column(JSON, nullable=True, default=dict)    # {"on", "from", "to"}: cargora_brain_pull.py
     changed_by: Mapped[str] = mapped_column(String(255), nullable=False, default="")

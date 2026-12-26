@@ -571,7 +571,8 @@ def run_final_pull(db: Session, *, job_no: str = "", jobs: list[dict] | None = N
                    template_id: str | None = None, url: str | None = None, user: str | None = None,
                    password: str | None = None, branch: str | None = None, show_me=None, progress=None,
                    next_job=None, on_job_done=None, windows: int = 1, session: dict | None = None,
-                   lock_key: str = "", branch_session: dict | None = None, search_job_no: bool = False) -> dict:
+                   lock_key: str = "", branch_session: dict | None = None, search_job_no: bool = False,
+                   save_final: bool = True) -> dict:
     """Log in with the spare explorer user and, for each job: find it in the job list, open it
     read-only, open its Excel pop-up, then either record the pop-up (discover) or press Download Job
     Data (the one request allowed) and keep the Excel as the job's FINAL data; close the job with its
@@ -609,7 +610,8 @@ def run_final_pull(db: Session, *, job_no: str = "", jobs: list[dict] | None = N
     search_job_no (OOC quotation read, 15 Dec 2026): one job - also type its number in the list's Job No
     search, so a job on a busy day's later page is still found. With next_job, show_me runs on each job of
     the queue in ONE login (OOC quotation read robot, 16 Dec 2026) - its result is on_job_done's
-    result["show_me"]."""
+    result["show_me"].
+    save_final=False (Cargora Brain, 26 Dec 2026), with next_job: keep the file only, no FINAL snapshot."""
     feeder = next_job is not None
     if feeder:
         jobs = jobs or []
@@ -900,8 +902,8 @@ def run_final_pull(db: Session, *, job_no: str = "", jobs: list[dict] | None = N
                         # saved now, not after logout: a restart never loses a downloaded job
                         if (jr.get("download") or {}).get("saved") and not jr["error"]:
                             try:
-                                jr["final"] = record_final(db, jr["download"]["saved"], jr["job_no"],
-                                                           template_id=template_id, job_id=jr.get("job_id"))
+                                jr["final"] = {"skipped": "the file only"} if not save_final else record_final(
+                                    db, jr["download"]["saved"], jr["job_no"], template_id=template_id, job_id=jr.get("job_id"))
                             except Exception as exc:  # noqa: BLE001
                                 db.rollback()
                                 jr["final"] = {"error": f"{type(exc).__name__}: {str(exc)[:200]}"}

@@ -19,7 +19,13 @@ export interface BrainAfterJob {
 /** The same share in the period before (last month, or as many days before). */
 export interface BrainBefore { from: string; to: string; jobs: number; kept_pct: number | null }
 export type BrainJobHead = BrainAfterJob & { created_at: string | null };
+/** The nightly download of the final Excel files (backend: core/cargora_brain_pull.py). India time, "HH:MM". */
+export interface BrainNightly {
+  on: boolean; from: string; to: string;
+  last: { status: "running" | "done" | "failed"; started_at: string | null; error: string; saved: number; failed: number; left: number } | null;
+}
 export interface BrainTeam {
+  nightly: BrainNightly;
   customer: string; branches: string[]; refreshing: boolean;
   volume: BrainVolumes;
   after: {
@@ -52,6 +58,9 @@ export async function getJob(tenant_id: string, job_id: string): Promise<{ job: 
 }
 export async function saveSetting(body: { tenant_id: string; field: string; erp_own: boolean }): Promise<void> {
   await apiClient.put("/support/brain/settings", body);
+}
+export async function saveNightly(body: { tenant_id: string; on: boolean; start: string; end: string }): Promise<void> {
+  await apiClient.put("/support/brain/nightly", body);
 }
 export async function refreshBrain(): Promise<{ started: boolean }> {
   return (await apiClient.post("/support/brain/refresh")).data;
