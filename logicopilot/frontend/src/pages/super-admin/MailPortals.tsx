@@ -19,7 +19,6 @@ import type { Tenant } from "../../types/tenant";
  *  then become pre-alert mails in the chosen Cargora mailbox. Backend: app/core/portal_intake.py. */
 
 const EVERY = [1, 3, 5, 10, 15, 30, 60];
-const TRANSPORT = { S: "Sea Import", A: "Air Import" } as const;
 const MODE: Record<api.PortalMode, string> = { watch: "Watch only", on: "On", paused: "Off" };
 const DECISION: Record<api.ShipmentDecision, { label: string; tone: Tone }> = {
   sent: { label: "Sent", tone: "emerald" }, watch: { label: "Would send", tone: "amber" }, queued: { label: "Sending", tone: "brand" },
@@ -39,14 +38,19 @@ function errText(e: unknown): string {
   return "The request failed.";
 }
 
+const allOff = (p: api.Portal) => p.routes.every((r) => r.mode === "paused");
+
 function statusPill(p: api.Portal) {
-  if (p.mode === "paused") return <Pill tone="slate">Off</Pill>;
+  if (allOff(p)) return <Pill tone="slate">Off</Pill>;
   if (p.status === "live") return <Pill tone="emerald">Logged in</Pill>;
   return p.status === "logging_in" ? <Pill tone="brand">Logging in</Pill> : <Pill tone="rose">Login needed</Pill>;
 }
 
-const EMPTY = { name: "", url: "", username: "", password: "", custom_house: "", transport: "S" as "S" | "A",
-  destination_mailbox_id: "", check_every_minutes: "5", start_from: "" };
+type FormRoute = { key: string; id?: string; shipment_type: api.PortalShipmentType; custom_house: string; destination_mailbox_id: string; start_from: string };
+const EMPTY = { name: "", url: "", username: "", password: "", check_every_minutes: "5" };
+let nextKey = 0;
+const newRoute = (type: api.PortalShipmentType): FormRoute =>
+  ({ key: `new-${nextKey++}`, shipment_type: type, custom_house: "", destination_mailbox_id: "", start_from: toLocal(new Date().toISOString()) });
 
 export function MailPortals({ tenants, destinations, initialTenantId }: {
   tenants: Tenant[]; destinations: IntakeDestination[]; initialTenantId: string;
@@ -60,13 +64,14 @@ export function MailPortals({ tenants, destinations, initialTenantId }: {
   const [editing, setEditing] = useState<"new" | "edit" | null>(null);
   const [tenantId, setTenantId] = useState(initialTenantId);
   const [form, setForm] = useState(EMPTY);
+  const [routes, setRoutes] = useState<FormRoute[]>([]);
   const [answer, setAnswer] = useState("");
   const [removing, setRemoving] = useState(false);
 
   const selected = portals?.find((p) => p.id === selectedId) ?? portals?.[0] ?? null;
   const id = selected?.id ?? null;
   // A login under way, or a check about to run (just logged in, or Send pressed).
-  const soon = !!selected && (!!selected.login_step || (selected.status === "live" && selected.mode !== "paused" && !selected.last_check_at));
+  const soon = !!selected && (!!selected.login_step || (selected.status === "live" && !allOff(selected) && !selected.last_check_at));
 
   const load = useCallback(async () => {
     try { setPortals(await api.listPortals()); } catch (e) { setError(errText(e)); setPortals((p) => p ?? []); }
@@ -94,16 +99,17 @@ export function MailPortals({ tenants, destinations, initialTenantId }: {
   function openForm(p: api.Portal | null) {
     setFormError(null);
     setTenantId(p?.tenant_id ?? initialTenantId);
-    setForm(p ? { name: p.name, url: p.url, username: p.username, password: "", custom_house: p.custom_house, transport: p.transport,
-      destination_mailbox_id: p.destination_mailbox_id, check_every_minutes: String(p.check_every_minutes), start_from: toLocal(p.start_from) }
-      : { ...EMPTY, start_from: toLocal(new Date().toISOString()) });
+    setForm(p ? { name: p.name, url: p.url, username: p.username, password: "", check_every_minutes: String(p.check_every_minutes) } : EMPTY);
+    setRoutes(p ? p.routes.map((r) => ({ key: r.id, id: r.id, shipment_type: r.shipment_type, custom_house: r.custom_house,
+      destination_mailbox_id: r.destination_mailbox_id, start_from: toLocal(r.start_from) })) : [newRoute("Sea Import")]);
     setEditing(p ? "edit" : "new");
   }
 
   async function save(e: FormEvent) {
     e.preventDefault();
     const { password, ...rest } = form;
-    const body = { ...rest, check_every_minutes: Number(form.check_every_minutes), start_from: new Date(form.start_from).toISOString(),
+    const body = { ...rest, check_every_minutes: Number(form.check_every_minutes),
+      routes: routes.map(({ key: _key, ...r }) => ({ ...r, start_from: new Date(r.start_from).toISOString() })),
       ...(password ? { password } : {}) };
     const ok = await run("save", async () => {
       if (editing === "edit" && selected) await api.changePortal(selected.id, body);
@@ -112,13 +118,15 @@ export function MailPortals({ tenants, destinations, initialTenantId }: {
     if (ok) setEditing(null);
   }
 
-  const boxes = destinations.filter((d) => d.tenant_id === tenantId && d.shipment_type === TRANSPORT[form.transport]);
+  const boxesFor = (type: string) => destinations.filter((d) => d.tenant_id === tenantId && d.shipment_type === type);
+  const setRoute = (key: string, change: Partial<FormRoute>) => setRoutes((all) => all.map((r) => (r.key === key ? { ...r, ...change } : r)));
   const set = (k: keyof typeof EMPTY) => (e: { target: { value: string } }) => setForm((f) => ({ ...f, [k]: e.target.value }));
 
   const columns: Column<api.PortalShipment>[] = [
     { header: "Request", render: (s) => <div><p className="font-medium text-slate-800">{s.request_no}</p><p className="text-xs text-slate-500">{when(s.applied_at)}</p></div> },
+    { header: "Type", render: (s) => <div><p>{s.shipment_type}</p><p className="text-xs text-slate-500">{s.custom_house}</p></div> },
     { header: "HBL", render: (s) => s.house_bill || "—" },
-    { header: "Supplier", render: (s) => s.supplier || "—" },
+    { header: "Supplier / buyer", render: (s) => s.supplier || "—" },
     { header: "Files", render: (s) => (s.files.length ? <span title={s.files.join("\n")}>{s.files.length}</span> : "—") },
     { header: "Result", render: (s) => (
       <div><Pill tone={DECISION[s.decision].tone}>{DECISION[s.decision].label}</Pill>
@@ -128,6 +136,18 @@ export function MailPortals({ tenants, destinations, initialTenantId }: {
         onClick={() => void run(s.id, async () => { await api.sendShipment(selected.id, s.id); setShipments(await api.listShipments(selected.id)); })}>
         <Send className="h-3.5 w-3.5" /> Send
       </Button>) : null) },
+  ];
+
+  const routeColumns: Column<api.PortalRoute>[] = [
+    { header: "Shipment type", render: (r) => <span className="font-medium text-slate-800">{r.shipment_type}</span> },
+    { header: "Custom house", render: (r) => r.custom_house },
+    { header: "Sends to", render: (r) => r.destination_email ?? "—" },
+    { header: "Start from", render: (r) => when(r.start_from) },
+    { header: "", render: (r) => (
+      <Select label="Mode" id={`mode-${r.id}`} value={r.mode} disabled={busy === r.id}
+        onChange={(e) => { const mode = e.target.value as api.PortalMode; if (selected) void run(r.id, () => api.setRouteMode(selected.id, r.id, mode)); }}>
+        {(Object.keys(MODE) as api.PortalMode[]).map((m) => <option key={m} value={m}>{MODE[m]}</option>)}
+      </Select>) },
   ];
 
   return (
@@ -149,8 +169,8 @@ export function MailPortals({ tenants, destinations, initialTenantId }: {
               <button key={p.id} type="button" onClick={() => setSelectedId(p.id)} aria-pressed={p.id === id}
                 className={`rounded-xl border p-4 text-left ${p.id === id ? "border-brand-500 bg-brand-50" : "border-slate-200 hover:bg-slate-50"}`}>
                 <div className="flex items-center justify-between gap-2"><span className="font-semibold text-slate-800">{p.name}</span>{statusPill(p)}</div>
-                <p className="mt-1 text-sm text-slate-600">{p.tenant_name} · {TRANSPORT[p.transport]} · {p.custom_house}</p>
-                <p className="mt-1 text-xs text-slate-500">{MODE[p.mode]} · last check {when(p.last_check_at)}</p>
+                <p className="mt-1 text-sm text-slate-600">{p.tenant_name} · {[...new Set(p.routes.map((r) => r.shipment_type))].join(", ")}</p>
+                <p className="mt-1 text-xs text-slate-500">Last check {when(p.last_check_at)}</p>
               </button>))}
           </div>)}
       </Card>
@@ -161,19 +181,13 @@ export function MailPortals({ tenants, destinations, initialTenantId }: {
             <div>
               <div className="flex items-center gap-2"><h3 className="text-lg font-semibold text-slate-800">{selected.name}</h3>{statusPill(selected)}</div>
               <p className="mt-1 text-sm text-slate-600">
-                Sends to {selected.destination_email ?? "—"} · every {selected.check_every_minutes} min · from {when(selected.start_from)}
+                Checked every {selected.check_every_minutes} min · last check {when(selected.last_check_at)}
               </p>
             </div>
             <div className="flex flex-wrap items-end gap-2">
-              <div className="w-40">
-                <Select label="Mode" value={selected.mode} disabled={busy === "mode"}
-                  onChange={(e) => { const mode = e.target.value as api.PortalMode; void run("mode", () => api.changePortal(selected.id, { mode })); }}>
-                  {(Object.keys(MODE) as api.PortalMode[]).map((m) => <option key={m} value={m}>{MODE[m]}</option>)}
-                </Select>
-              </div>
               <Button variant="secondary" onClick={() => openForm(selected)}><Pencil className="h-4 w-4" /> Edit</Button>
               <Button variant="secondary" onClick={() => setRemoving(true)}><Trash2 className="h-4 w-4" /> Remove</Button>
-              {!selected.login_step && selected.mode !== "paused" && (
+              {!selected.login_step && !allOff(selected) && (
                 <Button variant={selected.status === "live" ? "secondary" : "primary"} isLoading={busy === "login"}
                   onClick={() => void run("login", () => api.startLogin(selected.id))}>
                   <LogIn className="h-4 w-4" /> {selected.status === "live" ? "Log in again" : "Log in"}
@@ -182,10 +196,8 @@ export function MailPortals({ tenants, destinations, initialTenantId }: {
           </div>
 
           {selected.last_error && <div className="mt-4"><Alert>Last check failed: {selected.last_error}</Alert></div>}
-          {!selected.login_step && selected.status === "login_needed" && selected.mode !== "paused" && selected.status_note && (
+          {!selected.login_step && selected.status === "login_needed" && !allOff(selected) && selected.status_note && (
             <InfoNote className="mt-4">{selected.status_note}</InfoNote>)}
-          {selected.mode === "watch" && selected.status === "live" && (
-            <InfoNote className="mt-4">Watch only: new ones are listed below and nothing is sent. Send sends that one.</InfoNote>)}
 
           {selected.login_step && (
             <form className="mt-4 rounded-xl border border-brand-200 bg-brand-50 p-4"
@@ -210,6 +222,13 @@ export function MailPortals({ tenants, destinations, initialTenantId }: {
             </form>)}
 
           <div className="mt-5">
+            <DataTable columns={routeColumns} rows={selected.routes} keyFor={(r) => r.id} emptyMessage="No shipment type yet. Press Edit to add one." />
+            <p className="mt-2 text-xs text-slate-500">Watch only: new ones are listed below and nothing is sent. Send sends that one.</p>
+            {selected.routes.some((r) => r.shipment_type.endsWith("Export") && r.mode !== "paused") && (
+              <InfoNote className="mt-3">Export: this portal may not show which ones your team has already done. Check before you press Send or switch it On.</InfoNote>)}
+          </div>
+
+          <div className="mt-5">
             <DataTable columns={columns} rows={shipments} keyFor={(s) => s.id}
               emptyMessage={selected.status !== "live" ? "Log in to start checking." : selected.last_check_at ? "Nothing new since the start time." : "Checking…"} />
           </div>
@@ -220,7 +239,7 @@ export function MailPortals({ tenants, destinations, initialTenantId }: {
           {formError && <Alert>{formError}</Alert>}
           <div className="grid gap-4 sm:grid-cols-2">
             <Select label="Customer" value={tenantId} disabled={editing === "edit"} required
-              onChange={(e) => { setTenantId(e.target.value); setForm((f) => ({ ...f, destination_mailbox_id: "" })); }}>
+              onChange={(e) => { setTenantId(e.target.value); setRoutes((all) => all.map((r) => ({ ...r, destination_mailbox_id: "" }))); }}>
               <option value="">Choose</option>
               {tenants.map((t) => <option key={t.id} value={t.id}>{t.name}</option>)}
             </Select>
@@ -231,22 +250,45 @@ export function MailPortals({ tenants, destinations, initialTenantId }: {
             <Input label="User ID" value={form.username} onChange={set("username")} required autoComplete="off" />
             <Input label="Password" type="password" value={form.password} onChange={set("password")} required={editing === "new"}
               autoComplete="new-password" placeholder={editing === "edit" ? "Unchanged" : ""} />
-            <Select label="Shipment type" value={form.transport}
-              onChange={(e) => setForm((f) => ({ ...f, transport: e.target.value as "S" | "A", destination_mailbox_id: "" }))}>
-              <option value="S">Sea Import</option>
-              <option value="A">Air Import</option>
-            </Select>
-            <Input label="Custom house" value={form.custom_house} onChange={set("custom_house")} required placeholder="INMAA1" />
-            <Select label="Send to Cargora mailbox" value={form.destination_mailbox_id} onChange={set("destination_mailbox_id")} required>
-              <option value="">{boxes.length ? "Choose" : `No ${TRANSPORT[form.transport]} mailbox`}</option>
-              {boxes.map((b) => <option key={b.id} value={b.id}>{b.email}{b.group_name ? ` (${b.group_name})` : ""}</option>)}
-            </Select>
             <Select label="Check every" value={form.check_every_minutes} onChange={set("check_every_minutes")}>
               {EVERY.map((m) => <option key={m} value={m}>{m} {m === 1 ? "minute" : "minutes"}</option>)}
             </Select>
-            <Input label="Start from (date and time)" type="datetime-local" value={form.start_from} onChange={set("start_from")} required />
           </div>
-          <p className="text-xs text-slate-500">A new portal starts in Watch only. Nothing from before the start time is ever taken.</p>
+          <div className="space-y-3">
+            <h4 className="text-sm font-semibold text-slate-800">Shipment types to take</h4>
+            {routes.map((r) => {
+              const boxes = boxesFor(r.shipment_type);
+              return (
+                <div key={r.key} className="rounded-xl border border-slate-200 p-4">
+                  <div className="grid gap-4 sm:grid-cols-2">
+                    <Select label="Shipment type" id={`type-${r.key}`} value={r.shipment_type}
+                      onChange={(e) => setRoute(r.key, { shipment_type: e.target.value as api.PortalShipmentType, destination_mailbox_id: "" })}>
+                      {api.SHIPMENT_TYPES.map((t) => <option key={t} value={t}>{t}</option>)}
+                    </Select>
+                    <Input label="Custom house" id={`house-${r.key}`} value={r.custom_house} required maxLength={20} placeholder={r.shipment_type.startsWith("Air") ? "INMAA4" : "INMAA1"}
+                      onChange={(e) => setRoute(r.key, { custom_house: e.target.value })} />
+                    <Select label="Send to Cargora mailbox" id={`box-${r.key}`} value={r.destination_mailbox_id} required
+                      onChange={(e) => setRoute(r.key, { destination_mailbox_id: e.target.value })}>
+                      <option value="">{boxes.length ? "Choose" : `No ${r.shipment_type} mailbox`}</option>
+                      {boxes.map((b) => <option key={b.id} value={b.id}>{b.email}{b.group_name ? ` (${b.group_name})` : ""}</option>)}
+                    </Select>
+                    <Input label="Start from (date and time)" id={`from-${r.key}`} type="datetime-local" value={r.start_from} required
+                      onChange={(e) => setRoute(r.key, { start_from: e.target.value })} />
+                  </div>
+                  {routes.length > 1 && (
+                    <div className="mt-3 flex justify-end">
+                      <Button type="button" size="sm" variant="secondary" onClick={() => setRoutes((all) => all.filter((x) => x.key !== r.key))}>
+                        <Trash2 className="h-3.5 w-3.5" /> Remove
+                      </Button>
+                    </div>)}
+                </div>);
+            })}
+            <Button type="button" variant="secondary" onClick={() => setRoutes((all) => [...all,
+              newRoute(api.SHIPMENT_TYPES.find((t) => !all.some((r) => r.shipment_type === t)) ?? "Sea Import")])}>
+              <Plus className="h-4 w-4" /> Add shipment type
+            </Button>
+          </div>
+          <p className="text-xs text-slate-500">A new shipment type starts in Watch only. Nothing from before the start time is ever taken.</p>
           <div className="flex justify-end gap-2">
             <Button type="button" variant="secondary" onClick={() => setEditing(null)}>Cancel</Button>
             <Button type="submit" isLoading={busy === "save"}>Save</Button>

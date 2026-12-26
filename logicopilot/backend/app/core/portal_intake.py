@@ -11,7 +11,8 @@ email puller makes the job exactly as for any other pre-alert.
     browser stays logged in; when the portal ends the session the status says "Login needed" and nothing is taken.
     A login is never retried by itself - wrong tries could lock the customer's account.
   * Read only. The portal is asked for lists, details and files (all GET). Nothing is uploaded, saved or confirmed.
-  * Nothing older than "Start from" is taken, and a request whose checklist or BE is already on the portal is left
+  * One login takes several shipment types (PortalRoute): each has its own custom house, mailbox, mode and start time.
+  * Nothing older than "Start from" is taken, and a request whose checklist, BE or SB is already on the portal is left
     alone - the team has done it by hand.
   * Each request is one PortalShipment row, so it is sent once. The mail's Message-ID comes from the request number:
     if the server stops between the copy and the save, the next check finds the mail already there.
@@ -38,7 +39,7 @@ from zoneinfo import ZoneInfo
 from sqlalchemy.orm import Session
 
 from app.core.mail_crypto import decrypt_secret, encrypt_secret
-from app.models.portal_intake import TRANSPORT, PortalShipment, PortalSource
+from app.models.portal_intake import SHIPMENT_TYPES, PortalRoute, PortalShipment, PortalSource
 
 logger = logging.getLogger(__name__)
 
@@ -84,9 +85,10 @@ class FoxconnPortal:
     """The Foxconn customs platform's lists, details and files. `get(path, params)` returns the answer's JSON and
     `get_file(path, params)` its bytes; both raise LoginNeeded when the session is over."""
 
-    LIST = "/api/india/declaration/be/cb-operation/page"
-    DETAIL = "/api/india/declaration/be/req-summary/get"
-    INVOICES = "/api/india/declaration/be/req-invoice/page"
+    # {doc}: "be" = Bill Of Entry (import), "sb" = Shipping Bill (export); the portal keeps both the same way
+    LIST = "/api/india/declaration/{doc}/cb-operation/page"
+    DETAIL = "/api/india/declaration/{doc}/req-summary/get"
+    INVOICES = "/api/india/declaration/{doc}/req-invoice/page"
     FILES = "/api/india/declaration/apply-attach/page"
     FILE = "/api/india/declaration/apply/attach-download"
 
@@ -96,18 +98,19 @@ class FoxconnPortal:
     def _rows(self, path: str, params: dict) -> list[dict]:
         return list(((self._get(path, params) or {}).get("result") or {}).get("list") or [])
 
-    def requests(self, page_no: int, custom_house: str) -> list[dict]:
-        """One page of the Bill Of Entry list, newest first."""
-        return self._rows(self.LIST, {"pageSize": PAGE_SIZE, "pageNo": page_no, "cusHouseCode": custom_house, "decDoc": "BOE"})
+    def requests(self, doc: str, page_no: int, custom_house: str) -> list[dict]:
+        """One page of the Bill Of Entry or Shipping Bill list, newest day first."""
+        return self._rows(self.LIST.format(doc=doc), {"pageSize": PAGE_SIZE, "pageNo": page_no, "cusHouseCode": custom_house,
+                                                      **({"decDoc": "BOE"} if doc == "be" else {})})
 
-    def detail(self, request_no: str) -> dict:
-        d = (self._get(self.DETAIL, {"demandNo": request_no}) or {}).get("result")
+    def detail(self, doc: str, request_no: str) -> dict:
+        d = (self._get(self.DETAIL.format(doc=doc), {"demandNo": request_no}) or {}).get("result")
         if not d:
             raise RuntimeError("the portal gave no details for this request")
         return d
 
-    def invoices(self, request_no: str) -> list[dict]:
-        return self._rows(self.INVOICES, {"pageNo": 1, "pageSize": 100, "demandNo": request_no})
+    def invoices(self, doc: str, request_no: str) -> list[dict]:
+        return self._rows(self.INVOICES.format(doc=doc), {"pageNo": 1, "pageSize": 100, "demandNo": request_no})
 
     def files(self, request_no: str) -> list[dict]:
         return self._rows(self.FILES, {"pageNo": 1, "pageSize": 100, "demandNo": request_no})
@@ -132,12 +135,12 @@ def message_id(src: PortalSource, request_no: str) -> str:
     return f"<portal-{src.kind}-{re.sub(r'[^A-Za-z0-9._-]', '-', request_no)}@portal-intake.invalid>"
 
 
-def subject_for(src: PortalSource, request_no: str, house_bill: str) -> str:
+def subject_for(src: PortalSource, shipment_type: str, request_no: str, house_bill: str) -> str:
     hbl = f" // HBL NO: {_clean(house_bill)}" if _clean(house_bill) else ""
-    return f"PRE ALERT // {_clean(src.name)}{hbl} // {_clean(request_no)} // {TRANSPORT.get(src.transport, '')}"[:480]
+    return f"PRE ALERT // {_clean(src.name)}{hbl} // {_clean(request_no)} // {shipment_type}"[:480]
 
 
-def build_mail(src: PortalSource, request_no: str, detail: dict, invoices: list[dict],
+def build_mail(src: PortalSource, shipment_type: str, request_no: str, detail: dict, invoices: list[dict],
                files: list[tuple[str, bytes]], *, to: str, excel_as_is: bool) -> bytes:
     """The request as a pre-alert mail. Excel files go inside a zip: the puller reads a directly attached Excel only
     on an "Excel by sheet" template (excel_as_is), but converts one inside a zip on every template."""
@@ -146,7 +149,7 @@ def build_mail(src: PortalSource, request_no: str, detail: dict, invoices: list[
     m = EmailMessage()
     m["From"] = f'"{_clean(src.name).replace(chr(34), "")}" <portal@portal-intake.invalid>'
     m["To"] = to
-    m["Subject"] = subject_for(src, request_no, detail.get("hblNo") or "")
+    m["Subject"] = subject_for(src, shipment_type, request_no, detail.get("hblNo") or "")
     m["Date"] = format_datetime(_now())
     m["Message-ID"] = message_id(src, request_no)
     m["X-Cargora-Portal-Request"] = _clean(request_no)
@@ -156,11 +159,14 @@ def build_mail(src: PortalSource, request_no: str, detail: dict, invoices: list[
         return f"{label}: {text}" if text else None
 
     d = detail
+    export = SHIPMENT_TYPES[shipment_type][0] == "sb"
+    party = "Exporter" if export else "Importer"
     body = [line("Request number", request_no), line("Applied on", d.get("applyTime")),
-            line("Type", d.get("templateName") or d.get("decBizTypeName")), line("Shipment", TRANSPORT.get(src.transport)),
+            line("Type", d.get("templateName") or d.get("decBizTypeName")), line("Shipment", shipment_type),
             line("Custom house", d.get("cusHouseCode")), line("HBL number", d.get("hblNo")), line("HBL date", d.get("hblDate")),
-            line("Supplier", d.get("vendorName")), line("Supplier address", d.get("vendorAddress")),
-            line("Importer", d.get("corpName")), line("Importer GSTIN", d.get("gstin")), line("AD code", d.get("authorizedDealerCode")),
+            line("Buyer" if export else "Supplier", _other_party(d, {}, SHIPMENT_TYPES[shipment_type][0])),
+            line("Buyer address", d.get("consigneeAddressDetails")) if export else None, line("Supplier address", d.get("vendorAddress")),
+            line(party, d.get("corpName")), line(f"{party} GSTIN", d.get("gstin")), line("AD code", d.get("authorizedDealerCode")),
             line("Gross weight", d.get("grossWeight")), line("Packages", d.get("packageQty"), d.get("packageCode")),
             line("Invoice terms", d.get("invoiceTermsName") or d.get("invoiceTerms"))]
     for inv in invoices:
@@ -191,35 +197,47 @@ def build_mail(src: PortalSource, request_no: str, detail: dict, invoices: list[
 
 # ------------------------------------------------------------------------------------------- one check
 
-def _row(db: Session, src: PortalSource, request_no: str) -> PortalShipment:
+def _row(db: Session, src: PortalSource, route: PortalRoute, request_no: str) -> PortalShipment:
     row = db.query(PortalShipment).filter(PortalShipment.source_id == src.id, PortalShipment.request_no == request_no).first()
     if row is None:
         row = PortalShipment(tenant_id=src.tenant_id, source_id=src.id, request_no=request_no, decision="error", files=[], attempts=0)
         db.add(row)
+    row.shipment_type, row.custom_house = route.shipment_type, route.custom_house
     return row
+
+
+def _other_party(detail: dict, entry: dict, doc: str) -> str:
+    """The supplier; on an export the buyer - the portal's vendor name is only a code there, the address starts with the name."""
+    if doc == "sb":
+        lines = str(detail.get("consigneeAddressDetails") or "").strip().splitlines()
+        return _clean((lines[0] if lines else "") or detail.get("vendorName") or entry.get("receiverName"))
+    return _clean(detail.get("vendorName") or entry.get("consignorName"))
 
 
 def _done_by_hand(entry: dict) -> str | None:
     if _clean(entry.get("beNo")):
         return "The portal already has a BE number for it."
+    if _clean(entry.get("sbNo")) or _clean(entry.get("sbPath")):
+        return "The portal already has its Shipping Bill."
     if _clean(entry.get("checkListPath")):
         return "Its checklist is already on the portal."
     return None
 
 
-def take(db: Session, src: PortalSource, portal, entry: dict, *, send, forced: bool = False) -> PortalShipment:
+def take(db: Session, src: PortalSource, route: PortalRoute, portal, entry: dict, *, send, forced: bool = False) -> PortalShipment:
     """One portal request -> its row, and (mode On, or a person pressed Send) its pre-alert mail."""
     no = _clean(entry.get("demandNo"))
-    row = _row(db, src, no)
+    doc = SHIPMENT_TYPES[route.shipment_type][0]
+    row = _row(db, src, route, no)
     row.attempts = (row.attempts or 0) + 1
     try:
-        detail = portal.detail(no)
+        detail = portal.detail(doc, no)
         row.applied_at = portal_time(detail.get("applyTime")) or portal_time(entry.get("createdDate"))
         row.house_bill = _clean(detail.get("hblNo") or entry.get("hblNo"))[:100]
-        row.supplier = _clean(detail.get("vendorName") or entry.get("consignorName"))[:300]
-        row.subject = subject_for(src, no, row.house_bill)
+        row.supplier = _other_party(detail, entry, doc)[:300]
+        row.subject = subject_for(src, route.shipment_type, no, row.house_bill)
         by_hand = _done_by_hand(entry)
-        if not forced and (row.applied_at is None or row.applied_at < _aware(src.start_from)):
+        if not forced and (row.applied_at is None or row.applied_at < _aware(route.start_from)):
             row.decision, row.note = "old", ("Applied before the start time." if row.applied_at else "The portal gave no application time.")
         elif not forced and by_hand:
             row.decision, row.note = "by_hand", by_hand
@@ -228,14 +246,14 @@ def take(db: Session, src: PortalSource, portal, entry: dict, *, send, forced: b
             row.files = [safe_name(f.get("attachName") or "") for f in listed]
             if not listed:
                 row.decision, row.note = "no_files", "No file on the portal yet - looked at again at every check."
-            elif not forced and src.mode != "on":
+            elif not forced and route.mode != "on":
                 row.decision, row.note = "watch", "Watch only: it would be sent."
             else:
                 files = [(n, portal.download(f)) for n, f in zip(row.files, listed)]
                 empty = [n for n, b in files if not b]
                 if empty:
                     raise RuntimeError(f"the portal gave an empty file: {', '.join(empty)}")
-                send(db, src, no, detail, portal.invoices(no), files)
+                send(db, src, route, no, detail, portal.invoices(doc, no), files)
                 row.decision, row.note, row.sent_at = "sent", "", _now()
     except LoginNeeded:
         db.rollback()
@@ -253,20 +271,21 @@ def _look_again(row: PortalShipment, now: datetime) -> bool:
     return row.decision == "error" and (row.attempts or 0) < MAX_ATTEMPTS
 
 
-def check(db: Session, src: PortalSource, portal, *, send=None) -> dict:
-    """The new requests of one portal, oldest first. Queued ones (a person pressed Send) go whatever the mode."""
+def check(db: Session, src: PortalSource, route: PortalRoute, portal, *, send=None) -> dict:
+    """The new requests of one shipment type at one custom house, oldest first. Queued ones (a person pressed Send) go whatever the mode."""
     send = send or send_mail
     now = _now()
     known = {r.request_no: r for r in db.query(PortalShipment).filter(PortalShipment.source_id == src.id).all()}
     counts: dict[str, int] = {}
-    for row in [r for r in known.values() if r.decision == "queued"]:
-        d = take(db, src, portal, {"demandNo": row.request_no}, send=send, forced=True).decision
+    for row in [r for r in known.values() if r.decision == "queued" and (r.shipment_type, r.custom_house) == (route.shipment_type, route.custom_house)]:
+        d = take(db, src, route, portal, {"demandNo": row.request_no}, send=send, forced=True).decision
         counts[d] = counts.get(d, 0) + 1
-    first_day = _aware(src.start_from).astimezone(IST).date()
+    first_day = _aware(route.start_from).astimezone(IST).date()
+    doc, letter = SHIPMENT_TYPES[route.shipment_type]
     new: list[dict] = []
     seen: set[str] = set()
     for page_no in range(1, MAX_PAGES + 1):
-        entries = portal.requests(page_no, src.custom_house)
+        entries = portal.requests(doc, page_no, route.custom_house)
         recent = 0
         for e in entries:
             no, made = _clean(e.get("demandNo")), portal_time(e.get("createdDate"))
@@ -274,8 +293,8 @@ def check(db: Session, src: PortalSource, portal, *, send=None) -> dict:
                 recent += 1
             else:
                 continue
-            if (not no or no in seen or _clean(e.get("transMode")).upper() != src.transport
-                    or _clean(e.get("cusHouseCode")).upper() != src.custom_house.upper()):
+            if (not no or no in seen or _clean(e.get("transMode")).upper() != letter
+                    or _clean(e.get("cusHouseCode")).upper() != route.custom_house.upper()):
                 continue
             seen.add(no)
             if no not in known or _look_again(known[no], now):
@@ -283,12 +302,12 @@ def check(db: Session, src: PortalSource, portal, *, send=None) -> dict:
         if not recent or len(entries) < PAGE_SIZE:
             break
     for e in list(reversed(new))[:MAX_NEW_PER_CHECK]:
-        d = take(db, src, portal, e, send=send).decision
+        d = take(db, src, route, portal, e, send=send).decision
         counts[d] = counts.get(d, 0) + 1
     return counts
 
 
-def send_mail(db: Session, src: PortalSource, request_no: str, detail: dict, invoices: list[dict],
+def send_mail(db: Session, src: PortalSource, route: PortalRoute, request_no: str, detail: dict, invoices: list[dict],
               files: list[tuple[str, bytes]]) -> None:
     """Into the Cargora mailbox, unread - unless a mail of this request is already there."""
     from app.core.excel_intake import is_sheet_mode
@@ -296,13 +315,13 @@ def send_mail(db: Session, src: PortalSource, request_no: str, detail: dict, inv
     from app.models.connected_mailbox import ConnectedMailbox
     from app.models.template_group import TemplateGroup
 
-    box = db.get(ConnectedMailbox, src.destination_mailbox_id)
+    box = db.get(ConnectedMailbox, route.destination_mailbox_id)
     if box is None:
         raise RuntimeError("the Cargora mailbox it goes to is gone")
     if box.tenant_id != src.tenant_id:
         raise RuntimeError("the Cargora mailbox it goes to belongs to another customer now")
     group = db.get(TemplateGroup, box.group_id) if box.group_id else None
-    raw = build_mail(src, request_no, detail, invoices, files, to=box.email, excel_as_is=is_sheet_mode(group))
+    raw = build_mail(src, route.shipment_type, request_no, detail, invoices, files, to=box.email, excel_as_is=is_sheet_mode(group))
     conn = _login(box.host, box.email, box.app_password_encrypted)
     try:
         if not _already_in(conn, message_id(src, request_no)):
@@ -442,7 +461,7 @@ class Browser:
         page = self.open(src)
         origin = "{0.scheme}://{0.netloc}".format(urlsplit(src.url))
         try:
-            with page.expect_request(lambda r: FoxconnPortal.LIST in r.url, timeout=45000) as got:
+            with page.expect_request(lambda r: FoxconnPortal.LIST.format(doc="be") in r.url, timeout=45000) as got:
                 page.goto(origin + self.LIST_VIEW, wait_until="domcontentloaded", timeout=60000)
                 page.reload(wait_until="domcontentloaded", timeout=60000)
             headers = got.value.all_headers()
@@ -548,19 +567,37 @@ def login_tick(db: Session, src: PortalSource, browser) -> None:
     db.commit()
 
 
+def active_routes(db: Session, src: PortalSource) -> list[PortalRoute]:
+    return (db.query(PortalRoute).filter(PortalRoute.source_id == src.id, PortalRoute.mode != "paused")
+            .order_by(PortalRoute.created_at, PortalRoute.id).all())
+
+
 def due(src: PortalSource, now: datetime) -> bool:
     last = _aware(src.last_check_at)
     return last is None or (now - last).total_seconds() >= src.check_every_minutes * 60 - TICK_S
 
 
 def check_tick(db: Session, src: PortalSource, browser) -> None:
-    source_id = src.id
+    source_id, failed = src.id, []
     try:
-        counts = check(db, src, browser.portal(src))
-        src.last_error = None
+        portal = browser.portal(src)
+        for route in active_routes(db, src):
+            what = f"{route.shipment_type} {route.custom_house}"
+            try:
+                counts = check(db, src, route, portal)
+                if counts:
+                    logger.info("portal intake %s, %s: %s", src.name, what, counts)
+            except LoginNeeded:
+                raise
+            except Exception as exc:  # noqa: BLE001 - one type that fails never stops the others
+                db.rollback()
+                src = db.get(PortalSource, source_id)
+                failed.append(_clean(f"{what}: {type(exc).__name__}: {exc}")[:300])
+                logger.warning("portal intake %s failed: %s", src.name, failed[-1])
+        src.last_error = " / ".join(failed)[:900] or None
         src.session_encrypted = encrypt_secret(browser.session(src))      # the portal renews it as it goes
-        if counts:
-            logger.info("portal intake %s: %s", src.name, counts)
+        if failed:
+            browser.forget(source_id)        # a stuck page is opened again at the next check
     except LoginNeeded as exc:
         db.rollback()
         src = db.get(PortalSource, source_id)
@@ -592,7 +629,7 @@ def tick(db: Session, browser) -> None:
             continue
         if src.login_step:
             login_tick(db, src, browser)
-        elif src.mode == "paused" or src.status != "live":
+        elif src.status != "live" or not active_routes(db, src):
             if browser.has(src.id):           # switched off, or a login that was stopped
                 browser.forget(src.id)
         elif due(src, now) and is_on(db):

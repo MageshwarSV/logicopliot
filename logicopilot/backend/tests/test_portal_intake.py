@@ -9,7 +9,7 @@ import pytest
 from app.core import portal_intake as pi
 from app.core.mail_crypto import encrypt_secret
 from app.models.connected_mailbox import ConnectedMailbox
-from app.models.portal_intake import PortalShipment, PortalSource
+from app.models.portal_intake import PortalRoute, PortalShipment, PortalSource
 from app.models.template_group import TemplateGroup
 from app.models.tenant import Tenant
 from app.models.user import SUPER_ADMIN, TENANT_ADMIN
@@ -23,21 +23,22 @@ def entry(no, day="24-12-2026", **kw):
 
 
 class FakePortal:
-    def __init__(self, entries, applied=None, files=None, fail=()):
+    def __init__(self, entries, applied=None, files=None, fail=(), exports=()):
+        self.exports = list(exports)
         self.entries, self.applied, self._files, self.fail = entries, applied or {}, files, set(fail)
         self.downloads, self.pages = [], 0
 
-    def requests(self, page_no, custom_house):
+    def requests(self, doc, page_no, custom_house):
         self.pages += 1
-        return self.entries[(page_no - 1) * pi.PAGE_SIZE:page_no * pi.PAGE_SIZE]
+        return (self.exports if doc == "sb" else self.entries)[(page_no - 1) * pi.PAGE_SIZE:page_no * pi.PAGE_SIZE]
 
-    def detail(self, no):
+    def detail(self, doc, no):
         if no in self.fail:
             raise RuntimeError("the portal answered 500")
         return {"applyTime": self.applied.get(no, "24-12-2026 17:46:17"), "hblNo": f"HBL{no}001", "vendorName": "Sample Supplier",
                 "cusHouseCode": "INXXX1", "grossWeight": 12.5}
 
-    def invoices(self, no):
+    def invoices(self, doc, no):
         return [{"invoiceNo": f"INV-{no}", "invoiceDate": "21-12-2026", "invoiceValue": 100, "invoiceCurrency": "USD"}]
 
     def files(self, no):
@@ -59,16 +60,37 @@ def src(db_session):
     db_session.add(box)
     db_session.commit()
     s = PortalSource(tenant_id=t.id, name="Sample Portal", kind="foxconn", url="https://portal.example.com/#/login", username="u",
-                     password_encrypted=encrypt_secret("p"), custom_house="INXXX1", transport="S", destination_mailbox_id=box.id,
-                     mode="on", start_from=START, status="live")
+                     password_encrypted=encrypt_secret("p"), status="live")
     db_session.add(s)
+    db_session.flush()
+    db_session.add(PortalRoute(source_id=s.id, shipment_type="Sea Import", custom_house="INXXX1", destination_mailbox_id=box.id,
+                               mode="on", start_from=START))
     db_session.commit()
     return s
 
 
-def run(db, src, portal):
+def route(db, src, shipment_type="Sea Import"):
+    return db.query(PortalRoute).filter_by(source_id=src.id, shipment_type=shipment_type).one()
+
+
+def add_route(db, src, shipment_type, custom_house, mode="watch"):
+    g = TemplateGroup(tenant_id=src.tenant_id, name=shipment_type, mode=shipment_type)
+    db.add(g)
+    db.flush()
+    box = ConnectedMailbox(provider="zoho", email=f"{shipment_type.replace(' ', '').lower()}@example.com", host="imap.example.com",
+                           app_password_encrypted=encrypt_secret("x"), tenant_id=src.tenant_id, group_id=g.id)
+    db.add(box)
+    db.flush()
+    r = PortalRoute(source_id=src.id, shipment_type=shipment_type, custom_house=custom_house, destination_mailbox_id=box.id,
+                    mode=mode, start_from=START)
+    db.add(r)
+    db.commit()
+    return r
+
+
+def run(db, src, portal, shipment_type="Sea Import"):
     sent = []
-    out = pi.check(db, src, portal, send=lambda db, s, no, d, inv, files: sent.append((no, files)))
+    out = pi.check(db, src, route(db, src, shipment_type), portal, send=lambda db, s, r, no, d, inv, files: sent.append((no, files)))
     return out, sent
 
 
@@ -110,7 +132,7 @@ def test_one_done_by_hand_is_not_sent(db_session, src, done):
 
 
 def test_watch_only_downloads_nothing_and_send_sends_that_one(db_session, src):
-    src.mode = "watch"
+    route(db_session, src).mode = "watch"
     db_session.commit()
     p = FakePortal([entry("R1"), entry("R2")])
     out, sent = run(db_session, src, p)
@@ -141,7 +163,7 @@ def test_one_failing_request_does_not_stop_the_rest_and_gives_up(db_session, src
 def test_a_failed_copy_is_not_marked_sent(db_session, src):
     def boom(*a):
         raise OSError("mailbox is down")
-    assert pi.check(db_session, src, FakePortal([entry("R1")]), send=boom) == {"error": 1}
+    assert pi.check(db_session, src, route(db_session, src), FakePortal([entry("R1")]), send=boom) == {"error": 1}
     assert rows(db_session)["R1"].sent_at is None
 
 
@@ -150,13 +172,13 @@ def test_the_mail(db_session, src):
 
     p = FakePortal([])
     files = [("invoice.xls", b"x"), ("bl.pdf", b"%PDF")]
-    raw = pi.build_mail(src, "R1", p.detail("R1"), p.invoices("R1"), files, to="sea@example.com", excel_as_is=False)
+    raw = pi.build_mail(src, "Sea Import", "R1", p.detail("be", "R1"), p.invoices("be", "R1"), files, to="sea@example.com", excel_as_is=False)
     m = email.message_from_bytes(raw)
     assert extract_bl_number(m["Subject"]) == "HBLR1001" and m["Message-ID"] == pi.message_id(src, "R1")
     att = {x.get_filename(): x.get_payload(decode=True) for x in m.walk() if x.get_filename()}
     assert set(att) == {"bl.pdf", "R1_excel.zip"}
     assert zipfile.ZipFile(io.BytesIO(att["R1_excel.zip"])).read("invoice.xls") == b"x"
-    m = email.message_from_bytes(pi.build_mail(src, "R1", p.detail("R1"), [], files, to="s@example.com", excel_as_is=True))
+    m = email.message_from_bytes(pi.build_mail(src, "Sea Import", "R1", p.detail("be", "R1"), [], files, to="s@example.com", excel_as_is=True))
     assert {x.get_filename() for x in m.walk() if x.get_filename()} == {"bl.pdf", "invoice.xls"}
 
 
@@ -166,7 +188,7 @@ def test_the_puller_reads_every_file_of_the_mail(src):
     from app.core.attachment_unpack import unpack_attachments
     from app.core.email_puller import ATTACH_EXTS, CLASSIFY_EXTS, _extract_attachments
 
-    raw = pi.build_mail(src, "R1", {}, [], [("invoice.xls", b"x" * 50), ("bl.pdf", b"%PDF-1.4 x")], to="s@example.com", excel_as_is=False)
+    raw = pi.build_mail(src, "Sea Import", "R1", {}, [], [("invoice.xls", b"x" * 50), ("bl.pdf", b"%PDF-1.4 x")], to="s@example.com", excel_as_is=False)
     got = unpack_attachments(_extract_attachments(email.message_from_bytes(raw), ATTACH_EXTS), CLASSIFY_EXTS | office_convert.OFFICE_EXTS)
     names = [str(f[0] if isinstance(f, tuple) else getattr(f, "name", f)) for f in got.files]
     assert len(names) == 2 and any("invoice.xls" in n for n in names) and any("bl.pdf" in n for n in names)
@@ -174,7 +196,7 @@ def test_the_puller_reads_every_file_of_the_mail(src):
 
 def test_names_from_the_portal_are_harmless(src):
     assert pi.safe_name("../../etc/pa:ss.pdf") == "pa_ss.pdf" and pi.safe_name("") == "document"
-    raw = pi.build_mail(src, "R1", {"hblNo": "H1\r\nBcc: someone@example.com"}, [], [], to="s@example.com", excel_as_is=True)
+    raw = pi.build_mail(src, "Sea Import", "R1", {"hblNo": "H1\r\nBcc: someone@example.com"}, [], [], to="s@example.com", excel_as_is=True)
     assert email.message_from_bytes(raw)["Bcc"] is None
 
 
@@ -258,7 +280,7 @@ def test_paused_or_not_due_is_not_opened(db_session, src):
     src.last_check_at = pi._now() - timedelta(minutes=2)
     db_session.commit()
     pi.tick(db_session, b)
-    src.last_check_at, src.mode = None, "paused"
+    src.last_check_at, route(db_session, src).mode = None, "paused"
     db_session.commit()
     pi.tick(db_session, b)
     assert not b._pages
@@ -266,33 +288,44 @@ def test_paused_or_not_due_is_not_opened(db_session, src):
 
 # -------------------------------------------------------------------------------------------------- API
 
-def _body(src, **kw):
+def _route(r, **kw):
+    return {"shipment_type": r.shipment_type, "custom_house": r.custom_house, "destination_mailbox_id": r.destination_mailbox_id, **kw}
+
+
+def _body(src, *routes, **kw):
     return {"tenant_id": src.tenant_id, "name": "P2", "url": "https://p.example.com/#/login", "username": "me", "password": "made-up-pw",
-            "custom_house": "inxxx1", "destination_mailbox_id": src.destination_mailbox_id, **kw}
+            "routes": list(routes), **kw}
 
 
 def test_only_super_admin(db_session, src, client):
     make_user(db_session, email="admin@example.com", role=TENANT_ADMIN, tenant=db_session.get(Tenant, src.tenant_id))
     login(client, "admin@example.com")
     assert client.get("/api/v1/portal-intake").status_code == 403
-    assert client.post("/api/v1/portal-intake", json=_body(src)).status_code == 403
+    assert client.post("/api/v1/portal-intake", json=_body(src, _route(route(db_session, src)))).status_code == 403
 
 
 def test_adding_and_changing(db_session, src, client):
     make_user(db_session, email="root@example.com", role=SUPER_ADMIN)
     login(client, "root@example.com")
-    r = client.post("/api/v1/portal-intake", json=_body(src, mode="on"))
+    sea = _route(route(db_session, src), custom_house="inxxx1")
+    r = client.post("/api/v1/portal-intake", json=_body(src, sea))
     out = r.json()
-    assert r.status_code == 201 and out["mode"] == "watch" and out["custom_house"] == "INXXX1" and out["start_from"]
+    assert r.status_code == 201 and [(x["mode"], x["custom_house"]) for x in out["routes"]] == [("watch", "INXXX1")] and out["routes"][0]["start_from"]
     assert "made-up-pw" not in r.text and "password" not in r.text
-    assert client.post("/api/v1/portal-intake", json=_body(src, url="http://p.example.com")).status_code == 422
-    assert client.post("/api/v1/portal-intake", json=_body(src, transport="A")).status_code == 400      # a sea mailbox
-    assert client.post("/api/v1/portal-intake", json=_body(src, password=None)).status_code == 400
+    assert client.post("/api/v1/portal-intake", json=_body(src, sea, url="http://p.example.com")).status_code == 422
+    assert client.post("/api/v1/portal-intake", json=_body(src, {**sea, "shipment_type": "Air Import"})).status_code == 400      # a sea mailbox
+    assert client.post("/api/v1/portal-intake", json=_body(src, sea, {**sea, "custom_house": "INXXX1 "})).status_code == 422       # twice
+    assert client.post("/api/v1/portal-intake", json=_body(src)).status_code == 422                                              # none
+    assert client.post("/api/v1/portal-intake", json=_body(src, sea, password=None)).status_code == 400
+    assert db_session.query(PortalSource).count() == 2
     row = db_session.get(PortalSource, out["id"])
     row.status, row.session_encrypted = "live", encrypt_secret("{}")
     db_session.commit()
     url = f"/api/v1/portal-intake/{out['id']}"
-    assert client.patch(url, json={"mode": "on"}).json()["status"] == "live"
+    on = client.patch(f"{url}/routes/{out['routes'][0]['id']}", json={"mode": "on"}).json()
+    assert on["status"] == "live" and on["routes"][0]["mode"] == "on"
+    assert client.patch(f"{url}/routes/{route(db_session, src).id}", json={"mode": "on"}).status_code == 404     # another portal's
+    assert client.patch(f"{url}/routes/{out['routes'][0]['id']}", json={"mode": "loud"}).status_code == 422
     assert client.patch(url, json={"password": "another"}).json()["status"] == "login_needed"
     db_session.refresh(row)
     assert row.session_encrypted is None
@@ -312,6 +345,98 @@ def test_an_earlier_start_time_looks_again(db_session, src, client):
     login(client, "root@example.com")
     p = FakePortal([entry("R1")], applied={"R1": "24-12-2026 09:00:00"})
     assert run(db_session, src, p)[0] == {"old": 1}
-    client.patch(f"/api/v1/portal-intake/{src.id}", json={"start_from": datetime(2026, 12, 24, 1, tzinfo=timezone.utc).isoformat()})
+    client.patch(f"/api/v1/portal-intake/{src.id}", json={"routes": [
+        _route(route(db_session, src), id=route(db_session, src).id, start_from=datetime(2026, 12, 24, 1, tzinfo=timezone.utc).isoformat())]})
     db_session.expire_all()
     assert run(db_session, src, p)[0] == {"sent": 1}
+
+
+# ------------------------------------------------------------------------------- several shipment types, one login
+
+def test_each_type_takes_only_its_own(db_session, src):
+    add_route(db_session, src, "Air Import", "INYYY4", "on")
+    add_route(db_session, src, "Air Export", "INYYY4", "on")
+    air = dict(transMode="A", cusHouseCode="INYYY4")
+    p = FakePortal([entry("SEA"), entry("AIR", **air)], exports=[entry("EXP", **air), entry("SEAEXP")])
+    got = {t: [n for n, _ in run(db_session, src, p, t)[1]] for t in ("Sea Import", "Air Import", "Air Export")}
+    assert got == {"Sea Import": ["SEA"], "Air Import": ["AIR"], "Air Export": ["EXP"]}
+    assert {r.request_no: r.shipment_type for r in rows(db_session).values()} == {"SEA": "Sea Import", "AIR": "Air Import", "EXP": "Air Export"}
+    assert rows(db_session)["EXP"].subject.endswith("Air Export")
+
+
+def test_an_export_with_a_shipping_bill_is_done(db_session, src):
+    add_route(db_session, src, "Sea Export", "INXXX1", "on")
+    out, sent = run(db_session, src, FakePortal([], exports=[entry("E1", sbNo="55"), entry("E2", sbPath="x.pdf")]), "Sea Export")
+    assert out == {"by_hand": 2} and not sent
+
+
+def test_the_export_mail(src):
+    from app.core.email_bl import extract_bl_number
+
+    d = {"corpName": "Sample Exporter", "vendorName": "C001", "consigneeAddressDetails": "Sample Buyer\nSome Road"}
+    m = email.message_from_bytes(pi.build_mail(src, "Air Export", "INB520260000000001", d, [], [], to="s@example.com", excel_as_is=True))
+    body = m.get_payload(decode=True).decode()
+    assert "Exporter: Sample Exporter" in body and "Buyer: Sample Buyer\n" in body and "Importer" not in body and "Supplier" not in body
+    assert extract_bl_number(m["Subject"]) is None                 # a request number is not a bill of lading
+
+
+def test_one_type_failing_does_not_stop_the_others(db_session, src, monkeypatch):
+    add_route(db_session, src, "Air Export", "INYYY4", "on")
+    seen = []
+
+    def check(db, s, r, portal):
+        seen.append(r.shipment_type)
+        if r.shipment_type == "Sea Import":
+            raise RuntimeError("the portal answered 500")
+        return {}
+    monkeypatch.setattr(pi, "check", check)
+    pi.tick(db_session, FakeBrowser())
+    db_session.refresh(src)
+    assert sorted(seen) == ["Air Export", "Sea Import"] and src.status == "live" and src.last_error.startswith("Sea Import INXXX1:")
+
+
+def test_a_type_that_is_off_is_not_looked_at(db_session, src, monkeypatch):
+    add_route(db_session, src, "Air Export", "INYYY4", "paused")
+    seen = []
+    monkeypatch.setattr(pi, "check", lambda db, s, r, portal: seen.append(r.shipment_type) or {})
+    pi.tick(db_session, FakeBrowser())
+    assert seen == ["Sea Import"]
+
+
+def test_adding_changing_and_removing_types(db_session, src, client):
+    make_user(db_session, email="root@example.com", role=SUPER_ADMIN)
+    login(client, "root@example.com")
+    air = add_route(db_session, src, "Air Import", "INYYY4", "on")
+    url, sea = f"/api/v1/portal-intake/{src.id}", route(db_session, src)
+    run(db_session, src, FakePortal([entry("R1")]))
+    keep, gone = _route(sea, id=sea.id), _route(air, id=air.id)
+    # one moved to another custom house watches first; the untouched one stays On, with its start time
+    out = client.patch(url, json={"routes": [keep, {**gone, "custom_house": "INZZZ4"}]}).json()["routes"]
+    assert {(r["shipment_type"], r["custom_house"], r["mode"]) for r in out} == {("Sea Import", "INXXX1", "on"), ("Air Import", "INZZZ4", "watch")}
+    db_session.expire_all()
+    assert pi._aware(route(db_session, src).start_from) == START
+    # taken away and added again: watch only, and what was sent stays sent
+    row = rows(db_session)["R1"]
+    client.patch(url, json={"routes": [{**gone, "custom_house": "INZZZ4"}]})
+    assert client.patch(url, json={"routes": [keep]}).status_code == 400              # its id is gone
+    out = client.patch(url, json={"routes": [{k: v for k, v in keep.items() if k != "id"}]}).json()["routes"]
+    assert [r["mode"] for r in out] == ["watch"]
+    db_session.expire_all()
+    assert run(db_session, src, FakePortal([entry("R1")])) == ({}, []) and row.decision == "sent"
+
+
+def test_send_needs_its_type_switched_on(db_session, src, client, monkeypatch):
+    monkeypatch.setattr("app.core.mail_intake.is_on", lambda db: True)
+    make_user(db_session, email="root@example.com", role=SUPER_ADMIN)
+    login(client, "root@example.com")
+    r = route(db_session, src)
+    r.mode = "watch"
+    db_session.commit()
+    run(db_session, src, FakePortal([entry("R1")]))
+    url = f"/api/v1/portal-intake/{src.id}"
+    send = f"{url}/shipments/{rows(db_session)['R1'].id}/send"
+    assert client.post(send).json()["decision"] == "queued"
+    client.patch(f"{url}/routes/{r.id}", json={"mode": "paused"})
+    db_session.expire_all()
+    assert rows(db_session)["R1"].decision == "watch" and client.post(send).status_code == 400
+    assert client.post(f"{url}/login").status_code == 400
