@@ -56,3 +56,11 @@ def test_pin_set_removed_and_only_on_leads_you_may_see(client, db_session):
     assert client.put(f"{BASE}/leads/{lead['id']}/pin", json={"lat": 13.0, "lng": 80.0}).status_code == 404
     _as(client, me.email)
     assert client.delete(f"{BASE}/leads/{lead['id']}/pin").json()["geo"]["how"] == "area"
+
+
+@pytest.mark.parametrize("q,found", [("7rays", True), ("7 rays", True), ("7-RAYS", True), ("7rayslog", True), ("9840000082", True), ("logistics rays", True),
+    ("7raysx", False), ("parrys9840", False), ("...", False)])
+def test_search_does_not_care_about_spaces(client, db_session, q, found):
+    _sales(client, db_session)
+    client.post(f"{BASE}/leads", json={"company": "7 RAYS LOGISTICS", "phone": "98400 00082", "area": "Parrys"})
+    assert bool(client.get(f"{BASE}/leads", params={"q": q}).json()["leads"]) is found

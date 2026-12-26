@@ -758,6 +758,21 @@ def add_lead(payload: LeadIn, db: Session = Depends(get_db), ctx: Ctx = Depends(
     return lead_out(lead, _next_open(db, [lead.id]).get(lead.id))
 
 
+def _squash(s: str | None) -> str:
+    return re.sub(r"[\W_]+", "", (s or "").lower())
+
+
+def _found(r: SalesLead, q: str) -> bool:
+    """The search box: every word is somewhere on the lead, or one field holds the whole text when spaces and
+    signs are left out ("5ways" and "5-ways" find "5 WAYS LOGISTICS", "9840012345" finds "98400 12345")."""
+    fields = (r.company, r.phone, r.contact_name, r.city, r.area, r.email, r.erp)
+    text = " ".join(f or "" for f in fields).lower()
+    if all(w in text for w in q.lower().split()):
+        return True
+    k = _squash(q)
+    return len(k) >= 3 and any(k in _squash(f) for f in fields)
+
+
 @router.get("/leads")
 def list_leads(q: str = "", stage: str = "", owner: str = "", city: str = "", source: str = "", stream: str = "",
                erp: str = "", fit: str = "", created_from: str = "", created_to: str = "", interest: str = "",
@@ -818,9 +833,7 @@ def list_leads(q: str = "", stage: str = "", owner: str = "", city: str = "", so
     elif due == "none":                # open, nothing planned
         rows = [r for r in rows if r.stage in OPEN_STAGES and r.next_action_at is None]
     if q.strip():
-        words = q.lower().split()
-        rows = [r for r in rows if all(w in f"{r.company} {r.phone} {r.contact_name} {r.city} {r.area} {r.email} {r.erp}".lower()
-                                       for w in words)]
+        rows = [r for r in rows if _found(r, q)]
     if sort == "best":
         rows.sort(key=lambda r: (-call_score(r, now)[0], r.company.lower()))
     elif sort == "az":
