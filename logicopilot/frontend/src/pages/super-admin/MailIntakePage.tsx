@@ -4,7 +4,7 @@ import { Link, useParams, useSearchParams } from "react-router-dom";
 import {
   ArrowLeft, ArrowRight, CalendarClock, CheckCircle2, Clock, Eye, Filter, Inbox, Mail, Pencil, Play, Plus, RefreshCw, RotateCcw,
   ExternalLink, Lightbulb, Save, ScanSearch, ScrollText, Search, Send, Settings2, ShieldAlert, ShieldCheck, Trash2, TriangleAlert, Layers,
-  Sparkles, ThumbsDown, ThumbsUp,
+  Sparkles, ThumbsDown, ThumbsUp, Globe,
 } from "lucide-react";
 import { AppShell } from "../../components/AppShell";
 import { Card, StatCard } from "../../components/ui/Card";
@@ -23,6 +23,7 @@ import * as tenantsApi from "../../api/tenants";
 import type { Tenant } from "../../types/tenant";
 import { MailGapCheck } from "./MailGapCheck";
 import { MailIgnoreList } from "./MailIgnoreList";
+import { MailPortals } from "./MailPortals";
 
 /** Super Admin > Mail intake: a customer's own mailbox (e.g. airimport@...) is read on its own interval and
  *  each mail matching a rule is copied, unchanged, into one of Cargora's mailboxes - no forwarding by hand.
@@ -609,12 +610,17 @@ export function MailIntakePage() {
       {!isDetail && (
         <Tabs value={listTab} onChange={setListTab}
           items={[{ key: "mailboxes", label: "Mailboxes", icon: <Inbox className="h-4 w-4" /> },
+            { key: "portals", label: "Portals", icon: <Globe className="h-4 w-4" /> },
             { key: "gap", label: "Gap check", icon: <Search className="h-4 w-4" /> }]} />
       )}
 
       {!isDetail && listTab === "gap" && (
         <MailGapCheck tenants={tenants} destinations={destinations}
           initialTenantId={tenantId || (tenants.find((x) => x.name.toLowerCase().startsWith("4s"))?.id ?? tenants[0]?.id ?? "")} />
+      )}
+
+      {!isDetail && listTab === "portals" && (
+        <MailPortals tenants={tenants} destinations={destinations} initialTenantId={tenantId} />
       )}
 
       {!isDetail && listTab === "mailboxes" && (

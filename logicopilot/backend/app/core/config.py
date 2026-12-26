@@ -149,6 +149,9 @@ class Settings(BaseSettings):
     # Optional: only these tenants' source mailboxes on THIS server (comma-separated tenant ids) - for a
     # customer's own dedicated server. Empty = every tenant.
     mail_intake_tenants: str = ""
+    # Portal intake (app/core/portal_intake.py): checks the customer portals added on Mail intake > Portals. With no
+    # portal added it does nothing. Its own setting, so a server that must not read customer mailboxes can still do it.
+    portal_intake: bool = True
     # Practice AI (app/core/ai_practice.py) - free testing. Only a server whose .env sets
     # PRACTICE_AI_ALLOWED=1 (SIT) can switch it on; production never sets it.
     practice_ai_allowed: bool = False

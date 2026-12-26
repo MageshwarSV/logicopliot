@@ -270,6 +270,13 @@ def create_app() -> FastAPI:
         except Exception:  # noqa: BLE001 - never stop the app from starting
             logging.getLogger(__name__).exception("could not start mail intake")
         try:
+            # Portal intake: pre-alerts a customer puts on its own web portal (app/core/portal_intake.py).
+            from app.core.portal_intake import start_scheduler as start_portal_intake
+
+            start_portal_intake()
+        except Exception:  # noqa: BLE001
+            logging.getLogger(__name__).exception("could not start portal intake")
+        try:
             # OOC Copy Automation reads the ICEGATE mailboxes in the same process (app/core/ooc_copies.py).
             from app.core.ooc_copies import start_scheduler as start_ooc_copies
 

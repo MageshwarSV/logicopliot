@@ -250,6 +250,27 @@ takes a *Check ERP* one (since 19 Dec 2026). **Log** shows the robot's step-by-s
 BOE's last ERP run (kept on the BOE, `mail_table_run_items.run_log`) - which step ran, was skipped or
 waited. It refreshes every 30 seconds.
 
+## Customer portals (since 26 Dec 2026)
+
+Some customers do not mail their pre-alerts: they put each shipment on their own web portal (Foxconn's customs
+platform, for 4S). **Super Admin > Mail intake > Portals** keeps one logged-in browser per portal
+(`app/core/portal_intake.py`, API `app/api/v1/portal_intake.py`, tables `portal_sources` and `portal_shipments`).
+
+- **Settings:** customer, login page address, user ID, password (encrypted), shipment type, custom house, the Cargora
+  mailbox to send to (it must have a template of the same shipment type), check every N minutes, and start from
+  (date and time). A new portal starts in Watch only.
+- **Login:** Cargora fills the user and password; a person types the picture code and the mailed code on the Portals
+  tab. No code reads the picture, and a login is never repeated by itself. The session is kept (encrypted) over a
+  restart. When the portal ends it, the status says "Login needed" and nothing is taken until someone logs in.
+- **Check:** new requests of that custom house and shipment type, applied after the start time, oldest first. Each
+  becomes one pre-alert mail (subject with the HBL number, the request's details, its files) in the Cargora mailbox;
+  the email puller makes the job as always. Excel files go inside a zip, because the puller reads a directly attached
+  Excel only on an "Excel by sheet" template.
+- **Not sent:** a request that already has a checklist or BE number on the portal (done by hand), or one without files
+  (looked at again for 48 hours). "Send" on the list sends one of these anyway.
+- **Read only:** only lists, details and files are read; nothing is uploaded, saved or confirmed on the portal.
+- The main switch at the top of Mail intake stops portals too. It runs in the worker (`PORTAL_INTAKE=false` turns it off on a server).
+
 ## How it works - Smart Upload
 1. The operator drops one or more files on a job (`smart_upload`). Files are sent **together in
    one request**, so the classifier can weigh them against each other (for example, three
