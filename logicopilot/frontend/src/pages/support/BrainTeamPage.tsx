@@ -67,7 +67,8 @@ export function BrainTeamPage() {
         {(error || f.failed) && <Alert>{error || "Could not load. Please try again."}</Alert>}
         <BrainScore total={data?.after.total} before={data?.before} entered={data?.volume.total.jobs} />
         <Tabs value={tab} onChange={setTab} items={[{ key: "overview", label: "Overview" }, { key: "jobs", label: "Jobs", count: data?.after.total.jobs },
-          { key: "columns", label: "Columns", count: data ? counted : undefined }, { key: "suggestions", label: "Suggestions" }]} />
+          { key: "columns", label: "Columns", count: data ? counted : undefined },
+          { key: "excluded", label: "Excluded", count: data ? data.after.fields.length - counted : undefined }, { key: "suggestions", label: "Suggestions" }]} />
         {tab === "overview" && (
           <>
             <div className="grid grid-cols-1 items-start gap-4 xl:grid-cols-2">
@@ -80,41 +81,37 @@ export function BrainTeamPage() {
           </>
         )}
         {tab === "jobs" && <BrainJobs rows={data?.after.jobs ?? []} loading={loading} tenant={tenant} />}
-        {tab === "columns" && <Columns data={data} loading={loading} exclude={exclude} />}
+        {(tab === "columns" || tab === "excluded") && <Columns key={tab} data={data} loading={loading} excluded={tab === "excluded"} exclude={exclude} />}
         {tab === "suggestions" && <BrainSuggestions data={data} loading={loading} exclude={exclude} />}
       </div>
     </SupportFrame>
   );
 }
 
-/** Every column that is different, with an example. Exclude = the ERP changes it by itself: out of the %. */
-function Columns({ data, loading, exclude }: { data: BrainTeam | null; loading: boolean; exclude: (key: string, on: boolean) => void }) {
+/** The columns that are different, with an example. excluded = the ones the ERP changes by itself, out of the %. */
+function Columns({ data, loading, excluded, exclude }: { data: BrainTeam | null; loading: boolean; excluded: boolean; exclude: (key: string, on: boolean) => void }) {
   const [sheet, setSheet] = useState("");
-  const [show, setShow] = useState("counted");
-  const all = data?.after.fields ?? [];
-  const inSheet = all.filter((x) => !sheet || x.sheet === sheet);
-  const paged = usePaged(inSheet.filter((x) => show === "all" || x.excluded === (show === "excluded")), `${sheet}|${show}`);
+  const all = (data?.after.fields ?? []).filter((x) => x.excluded === excluded);
+  const rows = all.filter((x) => !sheet || x.sheet === sheet);
+  const paged = usePaged(rows, sheet);
   return (
-    <SectionCard padded={false} title="Columns that are different" extra={
+    <SectionCard padded={false} title={excluded ? "Excluded columns, not in the %" : "Columns that are different"} extra={
       <span className="flex flex-wrap items-center gap-2">
-        {sheet && inSheet.some((x) => !x.excluded) && <Button variant="secondary" size="sm" onClick={() => exclude(`${sheet}|*`, true)}>Exclude the whole sheet</Button>}
+        {!excluded && sheet && rows.length > 0 && <Button variant="secondary" size="sm" onClick={() => exclude(`${sheet}|*`, true)}>Exclude the whole sheet</Button>}
         <span className="w-48"><FilterSelect aria-label="Sheet" value={sheet} onChange={(e) => setSheet(e.target.value)}>
           <option value="">All sheets</option>
-          {[...new Set(all.map((x) => x.sheet))].sort().map((x) => <option key={x} value={x}>{x}</option>)}
-        </FilterSelect></span>
-        <span className="w-32"><FilterSelect aria-label="Show" value={show} onChange={(e) => setShow(e.target.value)}>
-          <option value="counted">In the %</option><option value="excluded">Excluded</option><option value="all">All</option>
+          {[...new Set([...all.map((x) => x.sheet), ...(sheet ? [sheet] : [])])].sort().map((x) => <option key={x} value={x}>{x}</option>)}
         </FilterSelect></span>
       </span>}>
       <div className={T.wrap}><table className={T.table}>
         <thead className={T.thead}><tr><th className={T.thSno}>S.No</th><th className={T.th}>Sheet</th><th className={T.th}>Column</th><th className={T.thRight}>Jobs</th><th className={T.thRight}>Share of jobs</th><th className={T.th}>Before (example)</th><th className={T.th}>After</th><th className={T.th}>In the %</th></tr></thead>
         <tbody>
-          {!paged.shown.length && <EmptyRow cols={8} loading={loading} text="No column here." />}
+          {!paged.shown.length && <EmptyRow cols={8} loading={loading} text={excluded ? "No excluded column in this period." : "No column here."} />}
           {paged.shown.map((x, i) => (
-            <tr key={x.key} className={`border-b border-slate-100 ${x.excluded ? "text-slate-500" : ""}`}><td className={T.tdSno}>{(paged.page - 1) * paged.size + i + 1}</td>
+            <tr key={x.key} className="border-b border-slate-100"><td className={T.tdSno}>{(paged.page - 1) * paged.size + i + 1}</td>
               <td className={T.td}>{x.sheet}</td><td className={`${T.td} font-medium`}>{x.column}</td><td className={T.tdRight}>{count(x.jobs)}</td><td className={T.tdRight}>{pct(x.pct)}</td>
               <td className={`${T.td} max-w-56 break-words`}>{x.from || EMPTY}</td><td className={`${T.td} max-w-56 break-words`}>{x.to || EMPTY}</td>
-              <td className={T.td}><ExcludeButton on={x.excluded} name={`${x.sheet} ${x.column}`} onClick={() => exclude(x.key, !x.excluded)} /></td></tr>
+              <td className={T.td}><ExcludeButton on={excluded} name={`${x.sheet} ${x.column}`} onClick={() => exclude(x.key, !excluded)} /></td></tr>
           ))}
         </tbody></table></div>
       <Pager {...paged} />

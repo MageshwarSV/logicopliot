@@ -66,7 +66,8 @@ One set of facts, two pages (`core/cargora_brain.py`, `api/v1/brain.py`).
   jobs are in it. Pressing a job opens its own tab (filters: sheet, column) with each change by Excel sheet, column and line, before and after. Every column of every
   sheet is compared. Exclude (one column, or a whole sheet) takes what the ERP changes by itself out of the percentage.
   Both pages open on one number, **Correct %** (goal 100), with the move against the period before (the whole last month,
-  or as many days before), then tabs: Overview, Jobs, and for our team Columns (with Exclude) and Suggestions. The filters
+  or as many days before), then tabs: Overview, Jobs, and for our team Columns, Excluded (Include brings one
+  back) and Suggestions. The filters
   stay when going from one page to the other (this browser tab only).
   The **Suggestions** tab lists the sheets and columns to fix first: how many points each adds to the correct %, what the % reaches
   when it and those above it are right, and what usually happens to it (left empty, always the same value, corrected).

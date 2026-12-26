@@ -164,6 +164,7 @@ def test_one_importer_and_one_job(db):
     jobs = b.after_erp(db, "t", *days, "Air Import", "", "ACME")["jobs"]
     assert [(j["erp_job_no"], j["values"], j["changed"], j["changed_pct"]) for j in jobs] == [("MAA/AI/1", 26, 6, 23.1)]
     one = b.job_changes(db, "t", a.id)
+    assert one["job"].pop("created_at").startswith(WHEN.date().isoformat())
     assert one["job"] == jobs[0]
     assert [(f["sheet"], f["column"], f["lines"], f["before"], f["after"], f["excluded"]) for f in one["changes"]] == [
         ("ITEMS", "QTY", ["1/1", "1/2"], "5", "6", False), ("ITEMS", "QTY", ["1/3"], "1", "2", False),
