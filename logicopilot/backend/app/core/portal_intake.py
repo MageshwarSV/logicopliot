@@ -470,7 +470,7 @@ class Browser:
             with page.expect_request(lambda r: FoxconnPortal.LIST.format(doc="be") in r.url, timeout=45000) as got:
                 page.goto(origin + self.LIST_VIEW, wait_until="domcontentloaded", timeout=60000)
                 page.reload(wait_until="domcontentloaded", timeout=60000)
-            headers = got.value.all_headers()
+            headers = got.value.headers      # not all_headers(): it has no time limit, and the reload can end the request it waits for
         except Exception:
             if self._at_login(page):
                 raise LoginNeeded("The portal asks for the login again.") from None
@@ -625,7 +625,9 @@ def due(src: PortalSource, now: datetime) -> bool:
 def check_tick(db: Session, src: PortalSource, browser) -> None:
     source_id, failed = src.id, []
     try:
+        logger.info("portal intake %s: opening the list", src.name)
         portal = browser.portal(src)
+        logger.info("portal intake %s: list opened", src.name)
         for route in active_routes(db, src):
             what = f"{route.shipment_type} {route.custom_house}"
             try:
@@ -640,6 +642,7 @@ def check_tick(db: Session, src: PortalSource, browser) -> None:
                 failed.append(_clean(f"{what}: {type(exc).__name__}: {exc}")[:300])
                 logger.warning("portal intake %s failed: %s", src.name, failed[-1])
         src.last_error = " / ".join(failed)[:900] or None
+        logger.info("portal intake %s: read, keeping the session", src.name)
         src.session_encrypted = encrypt_secret(browser.session(src))      # the portal renews it as it goes
         if failed:
             browser.forget(source_id)        # a stuck page is opened again at the next check
