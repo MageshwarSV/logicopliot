@@ -21,7 +21,10 @@ export interface FollowUp {
   created_by_name: string; created_at: string | null;
   company?: string; contact_name?: string; phone?: string; stage?: Stage;
 }
+/** Where a lead is on the map: its own exact pin, or worked out from the address; null = not known (2026-12-26). */
+export interface Geo { lat: number; lng: number; how: "pin" | "plus_code" | "street" | "area" | "pin_code" }
 export interface Lead {
+  geo: Geo | null;
   id: string; company: string; cb_license: string; city: string; area: string; address: string; phone: string; alt_phone: string;
   email: string; website: string; contact_name: string; contact_role: string; business_type: string; source: string; source_ref: string;
   stage: Stage; owner_id: string | null; owner_name: string; streams: string[]; jobs_month: number | null; erp: string;
@@ -175,6 +178,8 @@ export const getLead = (id: string) => d(apiClient.get<LeadFull>(`${base}/leads/
 export const handOver = (id: string, b: HandoverIn) => d(apiClient.post<LeadFull>(`${base}/leads/${id}/handover`, b));
 export const addLead = (b: LeadIn) => d(apiClient.post<Lead>(`${base}/leads`, b));
 export const patchLead = (id: string, b: LeadPatch & { force?: boolean }) => d(apiClient.patch<LeadFull>(`${base}/leads/${id}`, b));
+export const setLeadPin = (id: string, at: { lat: number; lng: number }) => d(apiClient.put<Lead>(`${base}/leads/${id}/pin`, { lat: at.lat, lng: at.lng }));
+export const clearLeadPin = (id: string) => d(apiClient.delete<Lead>(`${base}/leads/${id}/pin`));
 export const addActivity = (id: string, b: { kind: string; note: string; outcome?: string }) => d(apiClient.post<LeadFull>(`${base}/leads/${id}/activity`, b));
 export const addContact = (leadId: string, b: ContactIn) => d(apiClient.post<Contact>(`${base}/leads/${leadId}/contacts`, b));
 export const editContact = (id: string, b: ContactIn) => d(apiClient.put<Contact>(`${base}/contacts/${id}`, b));

@@ -22,7 +22,7 @@ from __future__ import annotations
 
 from datetime import date, datetime
 
-from sqlalchemy import JSON, Boolean, Date, DateTime, ForeignKey, Index, Integer, Numeric, String, Text, UniqueConstraint, text
+from sqlalchemy import JSON, Boolean, Date, DateTime, Float, ForeignKey, Index, Integer, Numeric, String, Text, UniqueConstraint, text
 from sqlalchemy.orm import Mapped, mapped_column
 
 from app.db.base_class import Base
@@ -136,6 +136,9 @@ class SalesLead(Base, UUIDPrimaryKeyMixin, TimestampMixin):
     stage_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)   # 2026-12-22 entered this stage (Pipeline: days in stage)
     created_by_id: Mapped[str | None] = mapped_column(String(36), nullable=True)
     updated_by_name: Mapped[str] = mapped_column(String(255), nullable=False, default="")
+    # 2026-12-26 the exact place a salesperson pinned on the map; blank = worked out from the address (core/sales_geo.py)
+    pin_lat: Mapped[float | None] = mapped_column(Float, nullable=True)
+    pin_lng: Mapped[float | None] = mapped_column(Float, nullable=True)
 
 
 class SalesContact(Base, UUIDPrimaryKeyMixin, TimestampMixin):

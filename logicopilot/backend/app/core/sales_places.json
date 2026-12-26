@@ -1,0 +1,65 @@
+{
+  "cities": {
+    "chennai": {"names": ["chennai", "madras"], "at": [13.0827, 80.2707]},
+    "bangalore": {"names": ["bangalore", "bengaluru"], "at": [12.9716, 77.5946]},
+    "cochin": {"names": ["cochin", "kochi", "ernakulam"], "at": [9.9312, 76.2673]}
+  },
+  "streets": {
+    "chennai": {
+      "linghi chetty|linghi chetti|lingi chetty": [13.09435, 80.28975],
+      "thambu chetty|thambu chetti": [13.0934, 80.2891],
+      "armenian": [13.0926, 80.2883],
+      "moore": [13.0940, 80.2909],
+      "jaffar sarang|jaffer syrang|jaffer sarang|jafer serang|jaffar syrang": [13.0960, 80.2916],
+      "angappa naicken|angappa naick": [13.0943, 80.2902],
+      "rajaji": [13.0960, 80.2927],
+      "2nd line beach|second line beach": [13.0932, 80.2911],
+      "north beach": [13.0985, 80.2935],
+      "marakayar": [13.0963, 80.2898],
+      "jehangir": [13.0935, 80.2912],
+      "west madha church|w madha church": [13.1125, 80.2935],
+      "east madha church|e madha church": [13.1120, 80.2950],
+      "south madha church|s madha church": [13.1085, 80.2940],
+      "nelson manickam": [13.0705, 80.2230],
+      "haddows": [13.0620, 80.2490],
+      "flowers": [13.0820, 80.2485],
+      "adithanar": [13.0690, 80.2640],
+      "club house": [13.0610, 80.2640],
+      "radhakrishnan salai": [13.0440, 80.2620],
+      "gopathy narayana": [13.0440, 80.2380],
+      "bharathiyar st, meenambakkam": [12.9858, 80.1755],
+      "kamarajar st, meenambakkam": [12.9868, 80.1772],
+      "voc st, meenambakkam": [12.9851, 80.1773]
+    },
+    "bangalore": {"millers": [12.9950, 77.5960]}
+  },
+  "areas": {
+    "chennai": {
+      "parrys": [13.0915, 80.2885], "george town": [13.0935, 80.2885], "mannady": [13.0960, 80.2890], "clive battery": [13.0985, 80.2930],
+      "royapuram": [13.1110, 80.2930], "thiruvottiyur|tiruvottiyur": [13.1600, 80.3000], "egmore": [13.0780, 80.2600],
+      "pudupet": [13.0690, 80.2640], "purasaiwakkam|purasawalkam": [13.0840, 80.2510], "kilpauk": [13.0830, 80.2420],
+      "aminjikarai": [13.0720, 80.2230], "anna nagar": [13.0850, 80.2100], "arumbakkam": [13.0735, 80.2080], "koyambedu": [13.0700, 80.1950],
+      "nungambakkam": [13.0600, 80.2420], "teynampet": [13.0400, 80.2500], "t nagar|t. nagar|thyagaraya nagar": [13.0410, 80.2340],
+      "nandanam": [13.0290, 80.2400], "spencer plaza|anna salai": [13.0610, 80.2620], "mylapore": [13.0340, 80.2670],
+      "mandaveli": [13.0245, 80.2620], "adyar": [13.0060, 80.2570], "saidapet": [13.0210, 80.2230], "little mount": [13.0145, 80.2240],
+      "guindy": [13.0100, 80.2130], "alandur": [13.0030, 80.2000], "thomas mount": [12.9981, 80.1934], "nanganallur": [12.9800, 80.1870],
+      "pazhavanthangal|palavanthangal": [12.9890, 80.1870], "meenambakkam": [12.9860, 80.1760], "pallavaram": [12.9675, 80.1500],
+      "velachery": [12.9800, 80.2200], "thoraipakkam": [12.9400, 80.2360], "korattur": [13.1100, 80.1850], "ambattur": [13.1140, 80.1550],
+      "madhavaram": [13.1480, 80.2310], "manali": [13.1670, 80.2600], "red hills": [13.1950, 80.1840], "sholavaram": [13.2350, 80.1650],
+      "morai": [13.1790, 80.0850], "sriperumbudur": [12.9680, 79.9480], "ennore": [13.2140, 80.3200]
+    },
+    "bangalore": {
+      "koramangala": [12.9335, 77.6300], "vasanth nagar": [12.9900, 77.5930], "devanahalli": [13.2000, 77.6900],
+      "visvesvaraya inst": [13.1510, 77.6100], "whitefield": [12.9700, 77.7500], "peenya": [13.0300, 77.5200], "yelahanka": [13.1000, 77.5960]
+    },
+    "cochin": {"vallarpadam": [9.9930, 76.2500], "willingdon": [9.9530, 76.2700]}
+  },
+  "pins": {
+    "600001": [13.0940, 80.2890], "600002": [13.0640, 80.2640], "600004": [13.0340, 80.2670], "600006": [13.0620, 80.2490],
+    "600008": [13.0780, 80.2600], "600010": [13.0830, 80.2420], "600013": [13.1110, 80.2930], "600015": [13.0210, 80.2230],
+    "600016": [12.9990, 80.1960], "600017": [13.0410, 80.2340], "600018": [13.0400, 80.2500], "600020": [13.0060, 80.2570],
+    "600028": [13.0250, 80.2600], "600029": [13.0720, 80.2230], "600032": [13.0100, 80.2130], "600034": [13.0600, 80.2420],
+    "600035": [13.0290, 80.2400], "600040": [13.0850, 80.2100], "600042": [12.9800, 80.2200], "600097": [12.9400, 80.2360],
+    "600106": [13.0735, 80.2080], "682504": [9.9930, 76.2500]
+  }
+}

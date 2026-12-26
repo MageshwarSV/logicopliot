@@ -1,8 +1,8 @@
 /** Leads (2026-12-22 redesign): saved-view tabs, one row of filter chips (ERP fit first), the score / next step
  * table, and a bulk bar for the ticked rows (owner, next step, stage, send to my phone, export). */
-import { useEffect, useMemo, useState } from "react";
+import { Suspense, lazy, useEffect, useMemo, useState } from "react";
 import { Link, useNavigate, useSearchParams } from "react-router-dom";
-import { AlertTriangle, Plus, Search, Smartphone, Upload, X } from "lucide-react";
+import { AlertTriangle, List, Map as MapIcon, Plus, Search, Smartphone, Upload, X } from "lucide-react";
 import * as S from "../../api/sales";
 import { Button } from "../../components/ui/Button";
 import { Card } from "../../components/ui/Card";
@@ -14,6 +14,8 @@ import {
   num, useLoad, useSales,
 } from "./crm";
 import { Chip, INTEREST_LABEL, NextStepCell, NextStepModal, ScoreBadge, lastContact } from "./leadParts";
+
+const LeadMap = lazy(() => import("./LeadMap"));       // the map library loads only when the map is opened
 
 const FILTER_KEYS = ["q", "fit", "stage", "owner", "city", "source", "stream", "erp", "created_from", "created_to",
   "interest", "area", "contact", "sort", "due"] as const;
@@ -64,7 +66,8 @@ export function LeadsPage() {
   useEffect(() => { setPicked(new Set()); }, [JSON.stringify(filters)]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const set = (k: string, v: string) => { const p = new URLSearchParams(params); if (v) p.set(k, v); else p.delete(k); setParams(p, { replace: true }); };
-  const goView = (v: View) => setParams(new URLSearchParams(v.params), { replace: true });
+  const onMap = params.get("view") === "map";
+  const goView = (v: View) => setParams(new URLSearchParams({ ...v.params, ...(onMap ? { view: "map" } : {}) }), { replace: true });
   useEffect(() => { const t = setTimeout(() => { if ((q.trim()) !== (filters.q ?? "")) set("q", q.trim()); }, 350); return () => clearTimeout(t); }); // eslint-disable-line react-hooks/exhaustive-deps
   const views = [...BUILT_IN, ...mine];
   const current = views.find((v) => sameParams(v.params, params));
@@ -112,6 +115,11 @@ export function LeadsPage() {
           <input value={q} onChange={(e) => setQ(e.target.value)} placeholder="Company, mobile, person, ERP…"
                  className="w-full rounded-xl border border-slate-200 bg-white py-2.5 pl-9 pr-3 text-sm outline-none focus:border-brand-500 focus:ring-2 focus:ring-brand-500/30" />
         </div>
+        <div className="inline-flex rounded-xl border border-slate-200 bg-white p-1" role="group" aria-label="Show as">
+          {([["", "List", List], ["map", "Map", MapIcon]] as const).map(([k, label, Icon]) => (
+            <button key={k} type="button" aria-pressed={onMap === (k === "map")} onClick={() => { setPicked(new Set()); set("view", k); }}
+              className={`inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-sm font-semibold ${onMap === (k === "map") ? "bg-ink text-white" : "text-slate-600 hover:bg-slate-50"}`}><Icon className="h-4 w-4" />{label}</button>))}
+        </div>
         <Link to="/sales/import"><Button variant="secondary"><span className="inline-flex items-center gap-2"><Upload className="h-4 w-4" />Import</span></Button></Link>
         <Button variant="accent" onClick={() => setAdding(true)}><span className="inline-flex items-center gap-2"><Plus className="h-4 w-4" />Add lead</span></Button>
       </div>
@@ -132,7 +140,8 @@ export function LeadsPage() {
         <button type="button" className="rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-sm font-semibold text-brand-700 hover:bg-slate-50" onClick={saveView}>+ Save view</button>
       </div>
 
-      <div className="flex flex-wrap items-center gap-2">
+      {/* on a phone the map comes first: the chips show only when a filter outside the tabs is on */}
+      <div className={`flex-wrap items-center gap-2 ${onMap && current ? "hidden md:flex" : "flex"}`}>
         <Chip label="ERP fit" value={filters.fit} onChange={(e) => set("fit", e.target.value)}>
           <option value="">ERP fit: any</option>
           {(["ready", "coming", "other", "unknown"] as const).map((k) => (
@@ -206,7 +215,8 @@ export function LeadsPage() {
 
       <ErrorText msg={error || err} />
       {msg && <p className="rounded-lg bg-emerald-50 px-3.5 py-2.5 text-sm text-emerald-800">{msg}</p>}
-      <Card className="overflow-hidden">
+      {onMap && data && <Suspense fallback={<p className="text-sm text-slate-500">Loading the map…</p>}><LeadMap leads={rows} onChanged={reload} /></Suspense>}
+      {!onMap && <Card className="overflow-hidden">
         {picked.size > 0 ? (
           <div className="flex flex-wrap items-center gap-2 bg-ink px-4 py-2.5 text-sm text-white">
             <span className="mr-auto font-semibold">{picked.size} selected</span>
@@ -255,7 +265,7 @@ export function LeadsPage() {
               { header: "", render: (l) => <LeadActions lead={l} /> },
             ]} />
         )}
-      </Card>
+      </Card>}
       {adding && <LeadFormModal onClose={() => setAdding(false)} onSaved={(id) => { setAdding(false); reload(); nav(`/sales/lead/${id}`); }} />}
       {nextFor && <NextStepModal ids={nextFor} onClose={() => setNextFor(null)}
         onDone={(text) => { setNextFor(null); setMsg(text); setPicked(new Set()); reload(); }} />}

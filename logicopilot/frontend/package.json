@@ -17,6 +17,7 @@
     "dompurify": "3.4.18",
     "html-to-image": "1.11.11",
     "lucide-react": "^1.88.0",
+    "maplibre-gl": "^5.24.2",
     "marked": "18.2.0",
     "mermaid": "11.4.1",
     "pdf-lib": "1.17.1",
