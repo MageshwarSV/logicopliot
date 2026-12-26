@@ -404,7 +404,7 @@ class Browser:
     @staticmethod
     def _message(page) -> str:
         try:
-            return _clean(" ".join(page.locator(".el-message, .el-form-item__error").all_inner_texts()))[:200]
+            return _clean(" ".join(page.locator(".el-message--error:visible, .el-form-item__error:visible").all_inner_texts()))[:200]
         except Exception:  # noqa: BLE001
             return ""
 
@@ -425,32 +425,37 @@ class Browser:
         page = self._pages[src.id]
         return base64.b64encode(page.locator("canvas:visible").first.screenshot()).decode()
 
-    def _logged_in(self, page, seconds: int, *, or_drawer: bool) -> str:
-        """"in", "code" (the mailed code is asked for) or "" (still at the login page after `seconds`)."""
-        for _ in range(seconds * 2):
+    def _logged_in(self, page, seconds: int, *, or_drawer: bool) -> tuple[str, str]:
+        """"in", "code" (the mailed code is asked for) or "" (still at the login page), and what the portal said.
+        The portal shows its reason for only a few seconds, so it is read while waiting, not afterwards."""
+        said, left = "", seconds * 2
+        while left > 0:
             if not self._at_login(page):
-                return "in"
+                return "in", ""
             if or_drawer and page.locator(".el-drawer .getPhone-btn:visible").count():
-                return "code"
+                return "code", ""
+            if not said and (said := self._message(page)):
+                left = min(left, 6)              # it said no: 3 more seconds in case it goes on anyway
             page.wait_for_timeout(500)
-        return ""
+            left -= 1
+        return "", said
 
     def answer_captcha(self, src: PortalSource, text: str) -> tuple[str, str]:
         page = self._pages[src.id]
         page.locator("input[tabindex='3']:visible").first.fill(text)
         page.locator(".login-btn:visible").first.click()
-        res = self._logged_in(page, 12, or_drawer=True)
+        res, said = self._logged_in(page, 12, or_drawer=True)
         if res == "code":
             page.locator(".el-drawer .getPhone-btn:visible").first.click()       # the portal mails the code
             page.wait_for_timeout(1500)
-        return res, ("" if res == "in" else self._message(page))
+            said = self._message(page)
+        return res, said
 
     def answer_code(self, src: PortalSource, text: str) -> tuple[str, str]:
         page = self._pages[src.id]
         page.locator(".el-drawer input:not([disabled]):visible").last.fill(text)
         page.locator(".el-drawer .login-btn:visible").first.click()
-        res = self._logged_in(page, 15, or_drawer=False)
-        return res, ("" if res else self._message(page))
+        return self._logged_in(page, 15, or_drawer=False)
 
     def session(self, src: PortalSource) -> str:
         return json.dumps(self._pages[src.id].context.storage_state())
@@ -552,12 +557,13 @@ def login_tick(db: Session, src: PortalSource, browser) -> None:
                 src.login_step_at, src.status, src.live_since, src.last_check_at = None, "live", _now(), None
                 src.last_error = None
             elif res == "code":
-                _set_login(src, "code", "The portal mailed a code. Type it here.")
+                _set_login(src, "code", f"The portal did not mail a code: {said}. Press Start again." if said
+                           else "The portal mailed a code. Type the newest one here.")
             elif step == "captcha":
                 _set_login(src, "captcha", f"Not accepted{': ' + said if said else ''}. Type the code from the new picture.",
                            browser.fill_login(src))
             else:
-                _set_login(src, "code", f"Not accepted{': ' + said if said else ''}. Type the mailed code again.")
+                _set_login(src, "code", f"Not accepted{': ' + said if said else ''}. Type the code from the newest mail, or press Start again for a new one.")
         else:
             return
     except Exception as exc:  # noqa: BLE001 - the login page did not behave: say so, a person starts again
