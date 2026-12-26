@@ -227,23 +227,29 @@ def _ctx(db: Session = Depends(get_db), user: User = Depends(_team)) -> Ctx:
 
 
 def _scoped(q, ctx: Ctx):
-    """An executive sees their own leads and unassigned ones; a manager / admin all of them."""
+    """The numbers and work lists (home, dashboard, demos, reports): an executive's own leads and unassigned ones; a
+    manager / admin all of them. The lead list, the pipeline, the map and a lead's page show every lead to everyone
+    (Senthil, 27 Dec 2026)."""
     if ctx.sees_all:
         return q
     return q.filter(or_(SalesLead.owner_id == ctx.user.id, SalesLead.owner_id.is_(None)))
 
 
-def _visible(lead: SalesLead, ctx: Ctx) -> bool:
+def _works(lead: SalesLead, ctx: Ctx) -> bool:
+    """May change this lead (everyone in the team may see it)."""
     return ctx.sees_all or lead.owner_id in (None, ctx.user.id)
 
 
 def _lead_for(db: Session, lead_id: str, ctx: Ctx, write: bool = False) -> SalesLead:
-    """The lead if this person may see it (404 otherwise, so a hidden lead is not even confirmed).
+    """Everyone in the team sees every lead; an executive changes their own and unassigned ones.
     Writing on an unassigned lead makes an executive its owner."""
     lead = db.get(SalesLead, lead_id)
-    if lead is None or not _visible(lead, ctx):
+    if lead is None:
         raise HTTPException(status_code=404, detail="No such lead")
     if write:
+        if not _works(lead, ctx):
+            raise HTTPException(status_code=403, detail=f"This is {lead.owner_name or 'another salesperson'}'s lead: you can see it, "
+                                                        "only they or a manager can change it.")
         lead.updated_by_name = ctx.name
         if lead.owner_id is None and ctx.user.role == SALES and not ctx.sees_all:
             lead.owner_id, lead.owner_name = ctx.user.id, ctx.name
@@ -740,10 +746,9 @@ def add_lead(payload: LeadIn, db: Session = Depends(get_db), ctx: Ctx = Depends(
         owner = ctx.user
     dup = _duplicate(db, payload.company, payload.phone)
     if dup is not None and not payload.force:
-        seen = _visible(dup, ctx)
         raise HTTPException(status_code=409, detail={
             "message": f"Looks like a lead we have: {dup.company}" + (f" (owned by {dup.owner_name})" if dup.owner_name else ""),
-            "lead": lead_out(dup) if seen else {"company": dup.company, "owner_name": dup.owner_name}})
+            "lead": lead_out(dup)})
     lead = _new_lead(db, payload, ctx.user, source, owner)
     if dup is not None:
         _log(db, lead, ctx.user, "note", f"Added although it looks like {dup.company} (warned)")
@@ -781,7 +786,7 @@ def list_leads(q: str = "", stage: str = "", owner: str = "", city: str = "", so
     """The lead list (website + phone). Phone filters (2026-12-22): interest (hot / warm / cold), area, contact
     (never = no contact yet, 7 / 30 = no contact in that many days); sort best (call_score) / az / recent
     (the default). areas / sources: what there is to pick, with counts."""
-    query = _scoped(db.query(SalesLead), ctx)
+    query = db.query(SalesLead)
     base = query
     if stage == "open":
         query = query.filter(SalesLead.stage.in_(OPEN_STAGES))
@@ -937,7 +942,7 @@ def bulk_leads(payload: BulkIn, background: BackgroundTasks, db: Session = Depen
             raise HTTPException(status_code=400, detail="Pick the next step.")
         if nxt.due_at is None and nxt.per_day <= 0:
             raise HTTPException(status_code=400, detail="Pick when.")
-    leads = [lead for lead in db.query(SalesLead).filter(SalesLead.id.in_(ids)).all() if _visible(lead, ctx)]
+    leads = [lead for lead in db.query(SalesLead).filter(SalesLead.id.in_(ids)).all() if _works(lead, ctx)]
     leads.sort(key=lambda r: ids.index(r.id))
     out = {"leads": len(leads), "assigned": 0, "planned": 0, "moved": 0, "to_phone": 0, "closed_skipped": 0}
     now = datetime.now(timezone.utc)
@@ -987,11 +992,11 @@ def bulk_leads(payload: BulkIn, background: BackgroundTasks, db: Session = Depen
 @router.get("/lead-check")
 def lead_check(company: str = "", phone: str = "", db: Session = Depends(get_db), ctx: Ctx = Depends(_ctx)) -> dict:
     """Add lead, while typing (2026-12-22): a lead we already have with this company or mobile - "Already in
-    CRM: X. Open it?". Someone else's lead is named but not opened (the app shows who has it)."""
+    CRM: X. Open it?"."""
     dup = _duplicate(db, company, phone) if (len(company_key(company)) >= 3 or len(phone_key(phone)) >= 10) else None
     if dup is None:
         return {"lead": None}
-    return {"lead": {"id": dup.id if _visible(dup, ctx) else None, "company": dup.company, "owner_name": dup.owner_name,
+    return {"lead": {"id": dup.id, "company": dup.company, "owner_name": dup.owner_name,
                      "stage": dup.stage, "phone_match": len(phone_key(phone)) >= 8 and dup.phone_key == phone_key(phone)}}
 
 
@@ -1674,7 +1679,7 @@ def update_demo(demo_id: str, payload: DemoPatch, background: BackgroundTasks, d
     if a is None:
         raise HTTPException(status_code=404, detail="No such demo")
     lead = db.get(SalesLead, a.lead_id)
-    if lead is None or not (_visible(lead, ctx) or a.with_id == ctx.user.id):
+    if lead is None or not (_works(lead, ctx) or a.with_id == ctx.user.id):
         raise HTTPException(status_code=404, detail="No such demo")
     lead.updated_by_name = ctx.name
     if payload.action == "reschedule":
@@ -1794,7 +1799,7 @@ def list_followups(view: str = "today", owner: str = "", db: Session = Depends(g
         raise HTTPException(status_code=400, detail="View is today, overdue, upcoming or completed.")
     rows = views[view].limit(500).all()
     leads = {r.id: r for r in db.query(SalesLead).filter(SalesLead.id.in_({f.lead_id for f in rows})).all()} if rows else {}
-    rows = [f for f in rows if f.lead_id in leads and (_visible(leads[f.lead_id], ctx) or f.owner_id == ctx.user.id)]
+    rows = [f for f in rows if f.lead_id in leads and (_works(leads[f.lead_id], ctx) or f.owner_id == ctx.user.id)]
     return {"followups": [followup_out(f, leads[f.lead_id]) for f in rows],
             "counts": {k: (v.count() if k != "completed" else None) for k, v in views.items()}}
 
@@ -1840,7 +1845,7 @@ def pipeline(fit: str = "", db: Session = Depends(get_db), ctx: Ctx = Depends(_c
     first, 100 a stage), days in stage, the ERP fit counts and filter, and Customers = Won + Implementation
     Pending (customers being set up are customers)."""
     now = datetime.now(timezone.utc)
-    rows = _scoped(db.query(SalesLead), ctx).filter(SalesLead.stage.in_(PIPE_STAGES)).all()
+    rows = db.query(SalesLead).filter(SalesLead.stage.in_(PIPE_STAGES)).all()
     fits = Counter(r.erp_fit or "unknown" for r in rows)
     custs = {r[0] for r in db.query(SalesCustomer.lead_id).all()}
     demos = _planned_demos(db, [r.id for r in rows if r.stage in ("discussion", "demo_scheduled")])
@@ -2140,7 +2145,7 @@ def today(db: Session = Depends(get_db), ctx: Ctx = Depends(_ctx)) -> dict:
     first: dict[str, SalesFollowUp] = {}
     for f in fus:
         l = leads.get(f.lead_id)
-        if l is not None and l.stage in OPEN_STAGES and (_visible(l, ctx) or f.owner_id == ctx.user.id):
+        if l is not None and l.stage in OPEN_STAGES and (_works(l, ctx) or f.owner_id == ctx.user.id):
             first.setdefault(l.id, f)
     meetings, met = [], set()
     for a in appts:
@@ -2229,7 +2234,7 @@ class FollowUpPatch(BaseModel):
 def _followup_for(db: Session, fid: str, ctx: Ctx) -> tuple[SalesFollowUp, SalesLead]:
     f = db.get(SalesFollowUp, fid)
     lead = db.get(SalesLead, f.lead_id) if f else None
-    if f is None or lead is None or not (_visible(lead, ctx) or f.owner_id == ctx.user.id):
+    if f is None or lead is None or not (_works(lead, ctx) or f.owner_id == ctx.user.id):
         raise HTTPException(status_code=404, detail="No such follow-up")
     return f, lead
 
@@ -2380,7 +2385,7 @@ def edit_proposal(proposal_id: str, payload: ProposalPatch, db: Session = Depend
     """Mark shared, set the expected closing date, add negotiation notes. Prices change by a new version."""
     p = db.get(SalesProposal, proposal_id)
     lead = db.get(SalesLead, p.lead_id) if p else None
-    if p is None or lead is None or not _visible(lead, ctx):
+    if p is None or lead is None or not _works(lead, ctx):
         raise HTTPException(status_code=404, detail="No such proposal")
     data = payload.model_dump(exclude_unset=True)
     if "shared_at" in data:

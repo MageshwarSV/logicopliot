@@ -5,7 +5,8 @@ export interface Column<T> {
   header: string;
   /** Drawn in place of `header` when given (e.g. a sort button). */
   headerNode?: ReactNode;
-  render: (row: T) => ReactNode;
+  /** index = the row's place in the list, from 0 (a serial number). */
+  render: (row: T, index: number) => ReactNode;
   className?: string;
 }
 
@@ -56,7 +57,7 @@ export function DataTable<T>({
           </tr>
         </thead>
         <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
-          {rows.map((row) => {
+          {rows.map((row, i) => {
             const drawer = renderExpanded ? renderExpanded(row) : null;
             return (
             <Fragment key={keyFor(row)}>
@@ -68,7 +69,7 @@ export function DataTable<T>({
             >
               {columns.map((col) => (
                 <td key={col.header} className={`whitespace-nowrap px-5 py-3.5 text-slate-700 dark:text-slate-300 ${col.className ?? ""}`}>
-                  {col.render(row)}
+                  {col.render(row, i)}
                 </td>
               ))}
             </tr>

@@ -14,7 +14,8 @@ freight forwarders. It is not a customer feature: no tenant data is visible from
 
 Menu: **Dashboard, Leads, Pipeline, Meetings & Demos, Follow-ups, Customers, Reports**, and under
 More: Import leads, App & notifications, Team (Admin only). The search box at the top finds a lead by
-company, contact or phone, with or without the spaces ("5ways" finds "5 Ways"); the bell opens App & notifications. All dates and times are in IST.
+company, contact or phone, with or without the spaces ("5ways" finds "5 Ways"); the bell opens App & notifications. A lead keeps any number of people (lead page > People:
+name, designation, mobile, email, one decision maker); designation is a short list with "Other". All dates and times are in IST.
 
 - **Dashboard:** six numbers, the pipeline strip (count and share a stage), today's tasks (tick one
   to mark it done), upcoming demos, this month's lead sources and the latest leads with call /
@@ -25,7 +26,7 @@ company, contact or phone, with or without the spaces ("5ways" finds "5 Ways"); 
 - **Leads > Map** opens `/sales/map` in a window of its own (a phone opens it in place): numbered pins, the same
   numbers in the list beside it, grouped by the part of the city. Same filters as the Leads page. Numbers follow
   the list, so they change with the filters. **Our customers** (stage Won or Implementation Pending) are gold stars,
-  shown whatever the filters, to the people who may see those leads. OpenStreetMap through OpenFreeMap, no key.
+  shown whatever the filters, to everyone in the team. OpenStreetMap through OpenFreeMap, no key.
   A pin's place is worked out from the lead's address - plus code, street, area, then PIN code - against the public
   names in `backend/app/core/sales_places.json` (also the city parts and the jump buttons); no address is sent
   anywhere for this. It is near, not exact: a salesperson at the office taps **Set exact place > I am here now** (or
@@ -58,7 +59,7 @@ Every sales login has a level, set by an Admin on **Team**. A Super Admin is alw
 |---|---|---|
 | Admin | Every lead | Everything, plus levels and linking a customer to its Cargora tenant |
 | Sales Manager | Every lead | Assign / reassign leads, reopen Won or Lost leads |
-| Sales Executive | Own leads + unassigned ones | Work their leads; the first to act on an unassigned lead owns it |
+| Sales Executive | Every lead (list, pipeline, map); their own numbers, follow-ups and customers | Work their leads; the first to act on an unassigned lead owns it |
 
 The API enforces the levels (`backend/app/api/v1/sales.py`); the screens only hide what a level
 cannot use.

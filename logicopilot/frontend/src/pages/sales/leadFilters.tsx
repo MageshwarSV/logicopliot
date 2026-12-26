@@ -123,7 +123,7 @@ export function LeadFilterBar({ f, data, viewPick }: { f: LeadFilterState; data:
       <option value="">Owner: any</option>
       <option value="me">Mine</option>
       <option value="none">Nobody yet</option>
-      {me?.sees_all && team.filter((m) => m.id !== me.id).map((m) => <option key={m.id} value={m.id}>{m.name}</option>)}
+      {team.filter((m) => m.id !== me?.id).map((m) => <option key={m.id} value={m.id}>{m.name}</option>)}
     </Pick>);
 
   return (

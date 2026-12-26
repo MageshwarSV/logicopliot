@@ -66,8 +66,12 @@ def test_levels_are_enforced_by_the_api(client, db_session):
     mine = client.post(f"{API}/leads", json={"company": "Visha Co", "phone": "9000000101"}).json()
     _sales(client, db_session, "mkt@axiora-sales.com", "Kavya")
     theirs = client.post(f"{API}/leads", json={"company": "Kavya Co", "phone": "9000000102"}).json()
-    assert client.get(f"{API}/leads/{mine['id']}").status_code == 404           # not Visha's lead to see
-    assert [x["company"] for x in client.get(f"{API}/leads").json()["leads"]] == ["Kavya Co"]
+    assert client.get(f"{API}/leads/{mine['id']}").json()["company"] == "Visha Co"      # everyone sees every lead
+    assert {x["company"] for x in client.get(f"{API}/leads").json()["leads"]} == {"Visha Co", "Kavya Co"}
+    assert {x["company"] for s in client.get(f"{API}/pipeline").json()["stages"] for x in s["leads"]} == {"Visha Co", "Kavya Co"}
+    no = client.post(f"{API}/leads/{mine['id']}/contacts", json={"name": "Mr. Kumar"})    # but changes only their own
+    assert no.status_code == 403 and "Visha" in no.json()["detail"]
+    assert client.get(f"{API}/home").json()["tiles"]["total"] == 1                       # the numbers stay their own
     assert client.patch(f"{API}/leads/{theirs['id']}", json={"owner_id": visha.id}).status_code == 403
     assert client.put(f"{API}/team/{visha.id}", json={"level": "manager"}).status_code == 403
 

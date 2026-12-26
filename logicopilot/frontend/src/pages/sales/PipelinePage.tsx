@@ -12,7 +12,7 @@ import { LeadFormModal } from "./LeadsPage";
 import { HandoverModal, LostModal, WonModal } from "./modals";
 
 export function PipelinePage() {
-  const { me, team } = useSales();
+  const { team } = useSales();
   const nav = useNavigate();
   const [owner, setOwner] = useState("");
   const [period, setPeriod] = useState("all");
@@ -51,10 +51,10 @@ export function PipelinePage() {
       <FilterBar onReset={() => { setOwner(""); setPeriod("all"); }}>
         <FilterField label="Assigned to" width="w-48">
           <FilterSelect value={owner} onChange={(e) => setOwner(e.target.value)}>
-            <option value="">{me?.sees_all ? "All assigned" : "Mine and unassigned"}</option>
+            <option value="">All assigned</option>
             <option value="me">Mine</option>
             <option value="none">Unassigned</option>
-            {me?.sees_all && team.map((m) => <option key={m.id} value={m.id}>{m.name}</option>)}
+            {team.map((m) => <option key={m.id} value={m.id}>{m.name}</option>)}
           </FilterSelect>
         </FilterField>
         <FilterField label="Created" width="w-44">
