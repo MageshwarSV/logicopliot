@@ -17,6 +17,8 @@ def _lead(**k):
 @pytest.mark.parametrize("lead,how,lat,lng", [
     (_lead(address="1, Linghi Chetty St, Parrys, Chennai 600001", area="Parrys"), "street", 13.0943, 80.2897),
     (_lead(area="Moore Street"), "street", 13.0940, 80.2909),
+    (_lead(address="1, Beach Rd, Seethakadi Nagar, Chennai Port Trust, Chennai 600001"), "street", 13.0960, 80.2927),     # the old name of Rajaji Salai
+    (_lead(address="2, 2nd Line Beach Rd, Chennai 600001"), "street", 13.0933, 80.2912),
     (_lead(area="Meenambakkam"), "area", 12.986, 80.176),
     (_lead(address="9, Some New Road, Chennai 600 017"), "pin_code", 13.041, 80.234),
     (_lead(address="Veerapuram (plus code 53HP+P52)", area="Morai"), "plus_code", 13.1793, 80.0853),
