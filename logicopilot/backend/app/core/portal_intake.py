@@ -7,7 +7,8 @@ pre-alert mail - subject, the request's details, its files - put into the chosen
 email puller makes the job exactly as for any other pre-alert.
 
   * The login is done by a person. Cargora fills the saved user and password; the picture code and the mailed code
-    are shown on / asked for on the Portals tab and typed by someone. No code here reads the picture. After that the
+    are shown on / asked for on the Portals tab and typed by someone. No code here reads the picture. The mailed code is
+    taken from its mailbox when one is saved on the portal (portal_code_mail.py), once per login. After that the
     browser stays logged in; when the portal ends the session the status says "Login needed" and nothing is taken.
     A login is never retried by itself - wrong tries could lock the customer's account.
   * Read only. The portal is asked for lists, details and files (all GET). Nothing is uploaded, saved or confirmed.
@@ -535,10 +536,48 @@ def end_login(src: PortalSource, note: str) -> None:
     src.status, src.status_note, src.live_since = "login_needed", note[:500], None
 
 
+CODE_LOOK_EVERY_S = 6
+CODE_LOOK_FOR_S = 180
+_looking: dict[str, dict] = {}        # per portal, only while a login waits for its mailed code: {"next": ..., "until": ...}
+
+
+def _mailed_code(src: PortalSource) -> str | None:
+    """The code from the portal's code mailbox, when it has arrived. One found is used once: if the portal refuses it,
+    a person takes over - a login is never tried again and again by itself."""
+    if not (src.code_email and src.code_password_encrypted):
+        return None
+    from app.core.portal_code_mail import read_code
+
+    now = _now()
+    look = _looking.setdefault(src.id, {"next": now, "until": now + timedelta(seconds=CODE_LOOK_FOR_S), "since": _aware(src.login_step_at) or now})
+    if look["until"] is None or now < look["next"]:
+        return None
+    try:
+        code = read_code(src.code_host, src.code_email, decrypt_secret(src.code_password_encrypted), look["since"])
+        note = ""
+    except Exception as exc:  # noqa: BLE001 - the person can still type it
+        code, note = None, f"Could not read {src.code_email} ({type(exc).__name__}). "
+        logger.warning("portal login %s: code mailbox not read: %s", src.name, type(exc).__name__)
+    look["next"] = _now() + timedelta(seconds=CODE_LOOK_EVERY_S)
+    if code or now >= look["until"]:
+        look["until"] = None
+    if not code:
+        src.status_note = (f"{note or f'No code found in {src.code_email}. '}Type it here." if look["until"] is None
+                           else f"{note}Waiting for the code in {src.code_email}. You can also type it.")[:500]
+    return code
+
+
 def login_tick(db: Session, src: PortalSource, browser) -> None:
     """One step of a login under way: open the page, or use the code a person typed."""
     step = src.login_step
     try:
+        if step != "code" or src.answer_encrypted:
+            if step == "code":
+                _looking[src.id] = {"next": None, "until": None, "since": None}      # a person typed it: theirs counts
+            else:
+                _looking.pop(src.id, None)
+        elif browser.has(src.id) and (mailed := _mailed_code(src)):
+            src.answer_encrypted = encrypt_secret(mailed)
         if step == "start":
             _set_login(src, "captcha", "Type the code from the picture.", browser.start_login(src))
         elif _now() - (_aware(src.login_step_at) or _now()) > timedelta(seconds=LOGIN_WAIT_S):

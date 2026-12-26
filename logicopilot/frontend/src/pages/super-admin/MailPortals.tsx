@@ -47,7 +47,7 @@ function statusPill(p: api.Portal) {
 }
 
 type FormRoute = { key: string; id?: string; shipment_type: api.PortalShipmentType; custom_house: string; destination_mailbox_id: string; start_from: string };
-const EMPTY = { name: "", url: "", username: "", password: "", check_every_minutes: "5" };
+const EMPTY = { name: "", url: "", username: "", password: "", check_every_minutes: "5", code_email: "", code_app_password: "" };
 let nextKey = 0;
 const newRoute = (type: api.PortalShipmentType): FormRoute =>
   ({ key: `new-${nextKey++}`, shipment_type: type, custom_house: "", destination_mailbox_id: "", start_from: toLocal(new Date().toISOString()) });
@@ -99,7 +99,8 @@ export function MailPortals({ tenants, destinations, initialTenantId }: {
   function openForm(p: api.Portal | null) {
     setFormError(null);
     setTenantId(p?.tenant_id ?? initialTenantId);
-    setForm(p ? { name: p.name, url: p.url, username: p.username, password: "", check_every_minutes: String(p.check_every_minutes) } : EMPTY);
+    setForm(p ? { name: p.name, url: p.url, username: p.username, password: "", check_every_minutes: String(p.check_every_minutes),
+      code_email: p.code_email, code_app_password: "" } : EMPTY);
     setRoutes(p ? p.routes.map((r) => ({ key: r.id, id: r.id, shipment_type: r.shipment_type, custom_house: r.custom_house,
       destination_mailbox_id: r.destination_mailbox_id, start_from: toLocal(r.start_from) })) : [newRoute("Sea Import")]);
     setEditing(p ? "edit" : "new");
@@ -107,10 +108,10 @@ export function MailPortals({ tenants, destinations, initialTenantId }: {
 
   async function save(e: FormEvent) {
     e.preventDefault();
-    const { password, ...rest } = form;
+    const { password, code_app_password, ...rest } = form;
     const body = { ...rest, check_every_minutes: Number(form.check_every_minutes),
       routes: routes.map(({ key: _key, ...r }) => ({ ...r, start_from: new Date(r.start_from).toISOString() })),
-      ...(password ? { password } : {}) };
+      ...(password ? { password } : {}), ...(code_app_password ? { code_app_password } : {}) };
     const ok = await run("save", async () => {
       if (editing === "edit" && selected) await api.changePortal(selected.id, body);
       else setSelectedId((await api.addPortal({ ...body, tenant_id: tenantId })).id);
@@ -181,7 +182,7 @@ export function MailPortals({ tenants, destinations, initialTenantId }: {
             <div>
               <div className="flex items-center gap-2"><h3 className="text-lg font-semibold text-slate-800">{selected.name}</h3>{statusPill(selected)}</div>
               <p className="mt-1 text-sm text-slate-600">
-                Checked every {selected.check_every_minutes} min · last check {when(selected.last_check_at)}
+                Checked every {selected.check_every_minutes} min · last check {when(selected.last_check_at)}{selected.code_email && ` · login code from ${selected.code_email}`}
               </p>
             </div>
             <div className="flex flex-wrap items-end gap-2">
@@ -252,6 +253,16 @@ export function MailPortals({ tenants, destinations, initialTenantId }: {
             <Select label="Check every" value={form.check_every_minutes} onChange={set("check_every_minutes")}>
               {EVERY.map((m) => <option key={m} value={m}>{m} {m === 1 ? "minute" : "minutes"}</option>)}
             </Select>
+          </div>
+          <div className="space-y-3">
+            <h4 className="text-sm font-semibold text-slate-800">Login code from mail (optional)</h4>
+            <p className="text-xs text-slate-500">The Google or Zoho mailbox that gets the portal's login code. Cargora reads the code there and fills it in. Someone still types the code from the picture.</p>
+            <div className="grid gap-4 sm:grid-cols-2">
+              <Input label="Mailbox that gets the code" type="email" value={form.code_email} onChange={set("code_email")} autoComplete="off" placeholder="name@company.com" />
+              <Input label="App password" type="password" value={form.code_app_password} onChange={set("code_app_password")} autoComplete="new-password"
+                required={!!form.code_email && form.code_email !== (editing === "edit" ? selected?.code_email : "")}
+                placeholder={editing === "edit" && selected?.code_email ? "Unchanged" : ""} />
+            </div>
           </div>
           <div className="space-y-3">
             <h4 className="text-sm font-semibold text-slate-800">Shipment types to take</h4>

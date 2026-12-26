@@ -264,6 +264,10 @@ platform, for 4S). **Super Admin > Mail intake > Portals** keeps one logged-in b
 - **Login:** Cargora fills the user and password; a person types the picture code and the mailed code on the Portals
   tab. No code reads the picture, and a login is never repeated by itself. The session is kept (encrypted) over a
   restart. When the portal ends it, the status says "Login needed" and nothing is taken until someone logs in.
+- **Mailed code without typing (optional):** save the mailbox that gets the code (Google or Zoho, with an app password) on
+  the portal. After the picture code, Cargora looks there for up to 3 minutes for a code that came after it was asked
+  for, and fills it in (`app/core/portal_code_mail.py`). Read-only: the mail stays unread. One found code is used once; if
+  the portal refuses it, or none comes, a person types it. The picture code is always typed by a person.
 - **Check:** new requests of that custom house and shipment type, applied after the start time, oldest first. Each
   becomes one pre-alert mail (subject with the HBL number, the request's details, its files) in the Cargora mailbox;
   the email puller makes the job as always. Excel files go inside a zip, because the puller reads a directly attached
