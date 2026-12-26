@@ -15,6 +15,7 @@ import {
 } from "./crm";
 import { LeadFilterBar, useLeadFilters } from "./leadFilters";
 import { NextStepCell, NextStepModal, ScoreBadge, lastContact } from "./leadParts";
+import { RoleSelect } from "./RoleSelect";
 
 function csv(rows: S.Lead[]): string {
   const cols: [string, (l: S.Lead) => string | number | null][] = [
@@ -137,13 +138,13 @@ export function LeadsPage() {
         {data && (
           <DataTable rows={rows} keyFor={(l) => l.id} onRowClick={(l) => nav(`/sales/lead/${l.id}`)} emptyMessage="No leads match these filters."
             columns={[
-              { header: "", headerNode: <input type="checkbox" aria-label="Select all" className="h-4 w-4 accent-brand-600" checked={allOn}
-                  onChange={() => setPicked(allOn ? new Set() : new Set(rows.map((l) => l.id)))} />,
-                render: (l) => <input type="checkbox" aria-label={`Select ${l.company}`} className="h-4 w-4 accent-brand-600" checked={picked.has(l.id)}
-                  onClick={(e) => e.stopPropagation()} onChange={() => toggle(l.id)} /> },
+              { header: "S.No", headerNode: <span className="flex items-center gap-2"><input type="checkbox" aria-label="Select all" className="h-4 w-4 accent-brand-600" checked={allOn}
+                  onChange={() => setPicked(allOn ? new Set() : new Set(rows.map((l) => l.id)))} />S.No</span>,
+                render: (l, i) => <span className="flex items-center gap-2"><input type="checkbox" aria-label={`Select ${l.company}`} className="h-4 w-4 accent-brand-600" checked={picked.has(l.id)}
+                  onClick={(e) => e.stopPropagation()} onChange={() => toggle(l.id)} /><span className="tabular-nums text-slate-500">{i + 1}</span></span> },
               { header: "Score", render: (l) => <span title={l.why.join(", ")}><ScoreBadge score={l.score} /></span> },
               { header: "Company", render: (l) => (
-                <div className="w-[13rem] 2xl:w-[22rem]" title={l.company}>
+                <div className="w-[11rem] 2xl:w-[22rem]" title={l.company}>
                   <div className="truncate font-semibold text-ink">{l.company}</div>
                   <div className="mt-0.5 truncate text-xs text-slate-500">{[l.contact_name, l.area || l.city, l.jobs_month ? `${l.jobs_month} jobs/mo` : "",
                     l.business_type ? BUSINESS_LABEL[l.business_type] : ""].filter(Boolean).join(" · ") || l.phone}</div>
@@ -223,7 +224,7 @@ export function LeadFormModal({ lead, onClose, onSaved }: { lead?: S.Lead; onClo
         </Group>
         <Group title="Contact">
           <Input label="Contact person" value={f.contact_name} onChange={up("contact_name")} />
-          <Input label="Designation" value={f.contact_role} onChange={up("contact_role")} placeholder="MD, Operations head…" />
+          <RoleSelect value={f.contact_role} onChange={(contact_role) => setF({ ...f, contact_role })} />
           <Input label="Mobile number *" value={f.phone} onChange={up("phone")} inputMode="tel" placeholder="98400 12345" />
           <Input label="Email" type="email" value={f.email} onChange={up("email")} />
         </Group>

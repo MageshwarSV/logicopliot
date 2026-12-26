@@ -43,7 +43,7 @@ def test_unknown_place_is_left_out_never_guessed():
     assert place(_lead(city="Tuticorin", area="Parrys")) is None       # a Chennai area does not count elsewhere
 
 
-def test_pin_set_removed_and_only_on_leads_you_may_see(client, db_session):
+def test_pin_set_removed_and_only_on_leads_you_may_change(client, db_session):
     me = _sales(client, db_session)
     lead = client.post(f"{BASE}/leads", json={"company": "Pin Cargo", "phone": "9840000081", "area": "Guindy"}).json()
     assert lead["geo"]["how"] == "area"
@@ -53,7 +53,7 @@ def test_pin_set_removed_and_only_on_leads_you_may_see(client, db_session):
     assert client.put(f"{BASE}/leads/{lead['id']}/pin", json={"lat": 51.5, "lng": 0.1}).status_code == 422
     assert db_session.query(SalesActivity).filter_by(lead_id=lead["id"], kind="edit").count() == 1
     _sales(client, db_session, email="other@axiora-sales.com", name="Other")
-    assert client.put(f"{BASE}/leads/{lead['id']}/pin", json={"lat": 13.0, "lng": 80.0}).status_code == 404
+    assert client.put(f"{BASE}/leads/{lead['id']}/pin", json={"lat": 13.0, "lng": 80.0}).status_code == 403
     _as(client, me.email)
     assert client.delete(f"{BASE}/leads/{lead['id']}/pin").json()["geo"]["how"] == "area"
 

@@ -24,6 +24,7 @@ import { INTEREST_LABEL, NextStepModal, STEP_LABEL, ScoreBadge, dueText } from "
 import {
   DemoFeedbackModal, DemoModal, DemoMoveModal, FollowUpDoneModal, FollowUpModal, HandoverModal, LostModal, ProposalModal, WonModal,
 } from "./modals";
+import { RoleSelect } from "./RoleSelect";
 
 type Dialog =
   | { k: "edit" } | { k: "demo"; demo?: S.Demo } | { k: "feedback"; demo: S.Demo } | { k: "move"; demo: S.Demo; cancel?: boolean }
@@ -254,7 +255,7 @@ function PersonModal({ lead, person, onClose, onDone }: { lead: S.LeadFull; pers
       <div className="grid gap-4">
         <div className="grid gap-4 sm:grid-cols-2">
           <Input label="Name *" value={f.name} onChange={(e) => setF({ ...f, name: e.target.value })} autoFocus />
-          <Input label="Designation" value={f.role} onChange={(e) => setF({ ...f, role: e.target.value })} placeholder="MD, Operations head…" />
+          <RoleSelect value={f.role} onChange={(role) => setF({ ...f, role })} />
           <Input label="Mobile" inputMode="tel" value={f.phone} onChange={(e) => setF({ ...f, phone: e.target.value })} />
           <Input label="Email" type="email" value={f.email} onChange={(e) => setF({ ...f, email: e.target.value })} />
         </div>
