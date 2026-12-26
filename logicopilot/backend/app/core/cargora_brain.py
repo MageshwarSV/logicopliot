@@ -418,6 +418,7 @@ def job_changes(db: Session, tenant_id: str, job_id: str) -> dict | None:
     """{job: the job in short, changes: column by column}: {sheet, column, lines, before, after, excluded}. Lines with the same change are one
     row. Excluded columns come last."""
     from app.models.cargora_brain import BrainJobCheck as C
+    from app.models.job import Job
 
     row = db.query(C).filter(C.tenant_id == tenant_id, C.job_id == job_id).first()
     if row is None:
@@ -431,4 +432,5 @@ def job_changes(db: Session, tenant_id: str, job_id: str) -> dict | None:
             same.setdefault((before, after), []).append(line)
         out += [{**_name(key), "lines": [x for x in lines if x], "before": before, "after": after,
                  "excluded": is_excluded(key, f.get("field", ""), chosen)} for (before, after), lines in same.items()]
-    return {"job": _job_item(row, chosen), "changes": sorted(out, key=lambda x: (x["excluded"], x["sheet"]))}
+    made = db.query(Job.created_at).filter(Job.id == job_id, Job.tenant_id == tenant_id).scalar()
+    return {"job": {**_job_item(row, chosen), "created_at": made.isoformat() if made else None}, "changes": sorted(out, key=lambda x: (x["excluded"], x["sheet"]))}
