@@ -6,6 +6,20 @@ export type PortalMode = "watch" | "on" | "paused";
 export type PortalStatus = "login_needed" | "logging_in" | "live";
 export type ShipmentDecision = "sent" | "watch" | "queued" | "no_files" | "by_hand" | "old" | "error";
 
+export const SHIPMENT_TYPES = ["Sea Import", "Air Import", "Sea Export", "Air Export"] as const;
+export type PortalShipmentType = (typeof SHIPMENT_TYPES)[number];
+
+/** What a portal login takes: one per shipment type and custom house, each with its own mailbox, mode and start time. */
+export interface PortalRoute {
+  id: string;
+  shipment_type: PortalShipmentType;
+  custom_house: string;
+  destination_mailbox_id: string;
+  destination_email: string | null;
+  mode: PortalMode;
+  start_from: string;
+}
+
 export interface Portal {
   id: string;
   tenant_id: string;
@@ -14,14 +28,8 @@ export interface Portal {
   kind: string;
   url: string;
   username: string;
-  custom_house: string;
-  /** S = Sea Import, A = Air Import */
-  transport: "S" | "A";
-  destination_mailbox_id: string;
-  destination_email: string | null;
-  mode: PortalMode;
   check_every_minutes: number;
-  start_from: string;
+  routes: PortalRoute[];
   status: PortalStatus;
   status_note: string;
   live_since: string | null;
@@ -37,6 +45,8 @@ export interface Portal {
 export interface PortalShipment {
   id: string;
   request_no: string;
+  shipment_type: string;
+  custom_house: string;
   applied_at: string | null;
   house_bill: string;
   supplier: string;
@@ -53,11 +63,9 @@ export interface PortalForm {
   url: string;
   username: string;
   password?: string;
-  custom_house: string;
-  transport: "S" | "A";
-  destination_mailbox_id: string;
   check_every_minutes: number;
-  start_from: string;
+  /** With an id: changes that one. Without: a new one, in Watch only. One left out is removed. */
+  routes: { id?: string; shipment_type: PortalShipmentType; custom_house: string; destination_mailbox_id: string; start_from: string }[];
 }
 
 const BASE = "/portal-intake";
@@ -65,8 +73,10 @@ const BASE = "/portal-intake";
 export const listPortals = async (tenantId?: string) =>
   (await apiClient.get<Portal[]>(BASE, { params: tenantId ? { tenant_id: tenantId } : {} })).data;
 export const addPortal = async (body: PortalForm & { tenant_id: string }) => (await apiClient.post<Portal>(BASE, body)).data;
-export const changePortal = async (id: string, body: Partial<PortalForm> & { mode?: PortalMode }) =>
+export const changePortal = async (id: string, body: Partial<PortalForm>) =>
   (await apiClient.patch<Portal>(`${BASE}/${id}`, body)).data;
+export const setRouteMode = async (id: string, routeId: string, mode: PortalMode) =>
+  (await apiClient.patch<Portal>(`${BASE}/${id}/routes/${routeId}`, { mode })).data;
 export const removePortal = async (id: string) => { await apiClient.delete(`${BASE}/${id}`); };
 export const startLogin = async (id: string) => (await apiClient.post<Portal>(`${BASE}/${id}/login`)).data;
 export const answerLogin = async (id: string, text: string) => (await apiClient.post<Portal>(`${BASE}/${id}/answer`, { text })).data;

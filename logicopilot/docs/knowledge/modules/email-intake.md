@@ -254,11 +254,13 @@ waited. It refreshes every 30 seconds.
 
 Some customers do not mail their pre-alerts: they put each shipment on their own web portal (Foxconn's customs
 platform, for 4S). **Super Admin > Mail intake > Portals** keeps one logged-in browser per portal
-(`app/core/portal_intake.py`, API `app/api/v1/portal_intake.py`, tables `portal_sources` and `portal_shipments`).
+(`app/core/portal_intake.py`, API `app/api/v1/portal_intake.py`, tables `portal_sources`, `portal_routes` and `portal_shipments`).
 
-- **Settings:** customer, login page address, user ID, password (encrypted), shipment type, custom house, the Cargora
-  mailbox to send to (it must have a template of the same shipment type), check every N minutes, and start from
-  (date and time). A new portal starts in Watch only.
+- **Settings:** customer, login page address, user ID, password (encrypted), check every N minutes.
+- **Shipment types:** one login takes any number of them: Sea or Air, Import (the portal's Bill Of Entry list) or Export
+  (its Shipping Bill list). Each has its own custom house, Cargora mailbox (with a template of the same type), start from
+  (date and time) and mode: Watch only, On or Off. A new one, or one moved to another type or custom house, starts in
+  Watch only; the others stay as they are. If one type fails, the others are still checked.
 - **Login:** Cargora fills the user and password; a person types the picture code and the mailed code on the Portals
   tab. No code reads the picture, and a login is never repeated by itself. The session is kept (encrypted) over a
   restart. When the portal ends it, the status says "Login needed" and nothing is taken until someone logs in.
@@ -266,8 +268,9 @@ platform, for 4S). **Super Admin > Mail intake > Portals** keeps one logged-in b
   becomes one pre-alert mail (subject with the HBL number, the request's details, its files) in the Cargora mailbox;
   the email puller makes the job as always. Excel files go inside a zip, because the puller reads a directly attached
   Excel only on an "Excel by sheet" template.
-- **Not sent:** a request that already has a checklist or BE number on the portal (done by hand), or one without files
-  (looked at again for 48 hours). "Send" on the list sends one of these anyway.
+- **Not sent:** a request that already has a checklist, BE number or Shipping Bill on the portal (done by hand), or one without files
+  (looked at again for 48 hours). "Send" on the list sends one of these anyway. Foxconn's export entries were seen
+  without any such mark even when executed (26 Dec 2026), so there Cargora cannot tell what was done by hand.
 - **Read only:** only lists, details and files are read; nothing is uploaded, saved or confirmed on the portal.
 - The main switch at the top of Mail intake stops portals too. It runs in the worker (`PORTAL_INTAKE=false` turns it off on a server).
 
