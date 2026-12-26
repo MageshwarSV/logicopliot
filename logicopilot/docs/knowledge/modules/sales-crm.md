@@ -14,7 +14,7 @@ freight forwarders. It is not a customer feature: no tenant data is visible from
 
 Menu: **Dashboard, Leads, Pipeline, Meetings & Demos, Follow-ups, Customers, Reports**, and under
 More: Import leads, App & notifications, Team (Admin only). The search box at the top finds a lead by
-company, contact or phone; the bell opens App & notifications. All dates and times are in IST.
+company, contact or phone, with or without the spaces ("5ways" finds "5 Ways"); the bell opens App & notifications. All dates and times are in IST.
 
 - **Dashboard:** six numbers, the pipeline strip (count and share a stage), today's tasks (tick one
   to mark it done), upcoming demos, this month's lead sources and the latest leads with call /
