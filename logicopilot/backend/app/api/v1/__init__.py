@@ -31,6 +31,7 @@ from app.api.v1.email_puller_mailboxes import router as email_puller_mailboxes_r
 from app.api.v1.mail_table_runs import router as mail_table_runs_router
 from app.api.v1.exbond_jobs import router as exbond_jobs_router
 from app.api.v1.mail_intake import router as mail_intake_router
+from app.api.v1.portal_intake import router as portal_intake_router
 from app.api.v1.ooc_copies import router as ooc_copies_router
 from app.api.v1.checklist_compare import router as checklist_compare_router
 from app.api.v1.entry_browser import router as entry_browser_router
@@ -118,6 +119,7 @@ api_router.include_router(email_puller_mailboxes_router)
 api_router.include_router(mail_table_runs_router)
 api_router.include_router(exbond_jobs_router)
 api_router.include_router(mail_intake_router)
+api_router.include_router(portal_intake_router)
 api_router.include_router(ooc_copies_router)
 api_router.include_router(checklist_compare_router)
 api_router.include_router(entry_browser_router)

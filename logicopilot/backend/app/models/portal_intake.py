@@ -1,0 +1,78 @@
+"""Portal intake (Dec 2026, 4S): a customer that puts its pre-alerts on its own web portal instead of mailing them.
+
+  PortalSource    one portal login: address, user, password (encrypted, mail_crypto), which entries to take, where
+                  they go, and how the login stands. Saved on Super Admin > Mail intake > Portals.
+  PortalShipment  one row per portal request looked at: sent, would send (watch), skipped or error - and why.
+
+The work: app/core/portal_intake.py. It only reads the portal and downloads its files; it never uploads, saves or
+confirms anything there.
+"""
+from datetime import datetime
+
+from sqlalchemy import JSON, DateTime, ForeignKey, Integer, String, Text, UniqueConstraint
+from sqlalchemy.orm import Mapped, mapped_column
+
+from app.db.base_class import Base
+from app.models.mixins import TimestampMixin, UUIDPrimaryKeyMixin
+
+PORTAL_KINDS = {"foxconn": "Foxconn customs platform"}
+PORTAL_MODES = ("watch", "on", "paused")
+# The portal's own letter for how the goods travel -> Cargora's shipment type.
+TRANSPORT = {"S": "Sea Import", "A": "Air Import"}
+
+
+class PortalSource(Base, UUIDPrimaryKeyMixin, TimestampMixin):
+    __tablename__ = "portal_sources"
+
+    tenant_id: Mapped[str] = mapped_column(String(36), ForeignKey("tenants.id", ondelete="CASCADE"), nullable=False, index=True)
+    name: Mapped[str] = mapped_column(String(255), nullable=False)
+    kind: Mapped[str] = mapped_column(String(20), nullable=False, default="foxconn", server_default="foxconn")
+    url: Mapped[str] = mapped_column(String(500), nullable=False)
+    username: Mapped[str] = mapped_column(String(255), nullable=False)
+    password_encrypted: Mapped[str] = mapped_column(Text, nullable=False)
+    # Only entries of this custom house (INMAA1) and this transport (S = Sea, A = Air) are taken.
+    custom_house: Mapped[str] = mapped_column(String(20), nullable=False)
+    transport: Mapped[str] = mapped_column(String(2), nullable=False, default="S", server_default="S")
+    # The Cargora mailbox the pre-alert is put into; the email puller makes the job from there.
+    destination_mailbox_id: Mapped[str] = mapped_column(String(36), ForeignKey("connected_mailboxes.id", ondelete="CASCADE"), nullable=False)
+    # watch: log what would be sent, download nothing / on: send / paused: the portal is not opened
+    mode: Mapped[str] = mapped_column(String(10), nullable=False, default="watch", server_default="watch")
+    check_every_minutes: Mapped[int] = mapped_column(Integer, nullable=False, default=5, server_default="5")
+    # A request applied before this moment is never taken. Never empty: the portal holds years of old entries.
+    start_from: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+
+    # How the login stands: login_needed / logging_in / live
+    status: Mapped[str] = mapped_column(String(20), nullable=False, default="login_needed", server_default="login_needed")
+    status_note: Mapped[str] = mapped_column(String(500), nullable=False, default="", server_default="")
+    live_since: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    # A login in progress: "" / start / captcha / code. The picture is shown to a person, who types the answer; the
+    # answer is encrypted, used once and cleared.
+    login_step: Mapped[str] = mapped_column(String(10), nullable=False, default="", server_default="")
+    login_step_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    captcha_png: Mapped[str | None] = mapped_column(Text, nullable=True)
+    answer_encrypted: Mapped[str | None] = mapped_column(Text, nullable=True)
+    # The logged-in browser state, so a server restart does not ask for the login again.
+    session_encrypted: Mapped[str | None] = mapped_column(Text, nullable=True)
+
+    last_check_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    last_error: Mapped[str | None] = mapped_column(Text, nullable=True)
+
+
+class PortalShipment(Base, UUIDPrimaryKeyMixin, TimestampMixin):
+    __tablename__ = "portal_shipments"
+    __table_args__ = (UniqueConstraint("source_id", "request_no", name="uq_portal_shipments_source_request"),)
+
+    tenant_id: Mapped[str] = mapped_column(String(36), ForeignKey("tenants.id", ondelete="CASCADE"), nullable=False, index=True)
+    source_id: Mapped[str] = mapped_column(String(36), ForeignKey("portal_sources.id", ondelete="CASCADE"), nullable=False, index=True)
+    request_no: Mapped[str] = mapped_column(String(100), nullable=False)
+    applied_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    house_bill: Mapped[str] = mapped_column(String(100), nullable=False, default="", server_default="")
+    supplier: Mapped[str] = mapped_column(String(300), nullable=False, default="", server_default="")
+    subject: Mapped[str] = mapped_column(String(500), nullable=False, default="", server_default="")
+    files: Mapped[list] = mapped_column(JSON, nullable=False, default=list, server_default="[]")
+    # sent / watch (would send) / queued (a person pressed Send) / no_files (none on the portal yet, looked at again) /
+    # by_hand (its checklist or BE is already there) / old (before start_from) / error
+    decision: Mapped[str] = mapped_column(String(12), nullable=False, index=True)
+    note: Mapped[str] = mapped_column(String(1000), nullable=False, default="", server_default="")
+    attempts: Mapped[int] = mapped_column(Integer, nullable=False, default=0, server_default="0")
+    sent_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
