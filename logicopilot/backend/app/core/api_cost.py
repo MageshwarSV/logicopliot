@@ -430,9 +430,9 @@ def _claim(key: str) -> bool:
     kind, ist_day = key.split(":", 1)
     db = SessionLocal()
     try:
-        start = datetime.combine(date.fromisoformat(ist_day), dtime.min, IST)
+        start = datetime.combine(date.fromisoformat(ist_day[:10]), dtime(int(ist_day[11:] or 0)), IST)
         seen = (db.query(ApiCostRun.id).filter(ApiCostRun.kind == kind, ApiCostRun.started_at >= start,
-                                                ApiCostRun.started_at < start + timedelta(days=1)).first())
+                                                ApiCostRun.started_at < start + timedelta(**({"hours": 1} if "T" in ist_day else {"days": 1}))).first())
         return seen is None
     finally:
         db.close()
@@ -450,7 +450,20 @@ def tick(now: datetime | None = None) -> str | None:
         utc_today = now.astimezone(timezone.utc).date()
         run([utc_today - timedelta(days=i) for i in range(RECONCILE_DAYS, 0, -1)], "reconcile", "scheduler")
         return "reconcile"
+    if _claim(f"balance:{now:%Y-%m-%dT%H}") and _balance_in_use():
+        # the credit left is worked out from the cost, so it is read every hour (app/core/ai_balance.py)
+        utc_today = now.astimezone(timezone.utc).date()
+        run([utc_today - timedelta(days=1), utc_today], "balance", "scheduler")
+        return "balance"
     return None
+
+
+def _balance_in_use() -> bool:
+    from app.core import ai_balance
+    from app.db.session import SessionLocal
+
+    with SessionLocal() as db:
+        return ai_balance.in_use(db)
 
 
 _started = False

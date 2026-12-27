@@ -9,6 +9,7 @@ website runs several workers) looks for:
   - new failed jobs since the last check;
   - extractions running past the SLA;
   - an OOC copy that did not go to its customer, or an OOC mailbox that cannot be read;
+  - the OpenAI credit running out, or one day's cost far above the usual (app/core/ai_balance.py);
   - a customer portal (Mail intake > Portals) that asks for its login again, or is not read.
 
 Each alert is written to the support activity log (kind "alert", shown on the support screen)
@@ -23,6 +24,7 @@ import fcntl
 import hashlib
 import logging
 import os
+import re
 import smtplib
 import ssl
 import threading
@@ -47,7 +49,8 @@ OOC_WHY = {"no_job": "no ERP job with this BE yet", "no_pdf": "the mail has no P
            "no_quotation": "its quotation is not read from the ERP yet",
            "would_send": "ready, but waits for a person to press Send"}
 PORTAL_SILENT = timedelta(minutes=30)   # a logged-in portal not looked at for this long
-REPEAT_BY_KIND = {"portal:": timedelta(hours=4), "ooc_email:": timedelta(days=1), "ooc_copy:": OOC_WINDOW + timedelta(days=1)}
+NO_CREDIT = re.compile(r"no credits remaining|credit_balance_exhausted|insufficient_quota", re.I)
+REPEAT_BY_KIND = {"ai_low:": timedelta(days=1), "ai_spend:": timedelta(days=1), "portal:": timedelta(hours=4), "ooc_email:": timedelta(days=1), "ooc_copy:": OOC_WINDOW + timedelta(days=1)}
 
 DEFAULT_SLA = {"email_to_ai": 2, "extraction": 4, "queue_wait": 3, "erp": 5}
 
@@ -70,13 +73,16 @@ def get_config(db: Session) -> dict:
             "auto_retry_tenants": list(raw.get("auto_retry_tenants") or []),
             # Duplicate jobs whose first job is fine are archived by themselves
             # (app/core/duplicate_archive.py). On unless switched off.
-            "auto_archive_duplicates": bool(raw.get("auto_archive_duplicates", True))}
+            "auto_archive_duplicates": bool(raw.get("auto_archive_duplicates", True)),
+            # OpenAI credit (app/core/ai_balance.py): warn when it lasts less than this many days, and when one
+            # day costs more than this (None = twice the usual day).
+            "ai_low_days": int(raw.get("ai_low_days") or 1), "ai_day_limit_usd": raw.get("ai_day_limit_usd") or None}
 
 
 def set_config(db: Session, sla: dict | None, alert_emails: list[str] | None,
                auto_recover_tenants: list[str] | None = None,
                auto_retry_tenants: list[str] | None = None,
-               auto_archive_duplicates: bool | None = None) -> dict:
+               auto_archive_duplicates: bool | None = None, ai_credit: dict | None = None) -> dict:
     from app.core.system_settings import get_system_settings
 
     row = get_system_settings(db)
@@ -91,6 +97,8 @@ def set_config(db: Session, sla: dict | None, alert_emails: list[str] | None,
         cur["auto_retry_tenants"] = sorted({t for t in auto_retry_tenants if t})
     if auto_archive_duplicates is not None:
         cur["auto_archive_duplicates"] = bool(auto_archive_duplicates)
+    if ai_credit is not None:
+        cur["ai_low_days"], cur["ai_day_limit_usd"] = ai_credit["low_days"], ai_credit["day_limit_usd"]
     row.support_config = cur
     db.commit()
     return cur
@@ -150,7 +158,11 @@ def find_alerts(db: Session, since: datetime) -> list[tuple[str, str]]:
     health = components(db)
     for b in health["components"]:
         if b["status"] == DOWN and b["key"] not in ("printing", "whatsapp"):   # those raise their own (below)
-            out.append((f"down:{b['key']}", f"{b['label']} is DOWN - {b['detail']}"))
+            text = f"{b['label']} is DOWN - {b['detail']}"
+            if b["key"] == "ai" and NO_CREDIT.search(b["detail"]):
+                text = ("OpenAI credit is finished, so no mail is read and no job is made. Top up on OpenAI "
+                        "(API Cost & Usage > Top up); the waiting mails are then read by themselves.")
+            out.append((f"down:{b['key']}", text))
     for q in health.get("queues") or []:
         if q.get("stale"):
             out.append((f"queue:{q['name']}", f"{q['label']} queue: the oldest item has waited "
@@ -173,6 +185,13 @@ def find_alerts(db: Session, since: datetime) -> list[tuple[str, str]]:
     except Exception:  # noqa: BLE001 - the other alerts still go out
         db.rollback()
         logger.exception("portal alert check failed")
+    try:
+        from app.core import ai_balance
+
+        out += ai_balance.alerts(db)
+    except Exception:  # noqa: BLE001
+        db.rollback()
+        logger.exception("OpenAI credit alert check failed")
     # Self-healing level 1: stuck jobs the watchdog could not fix by itself need a person.
     from app.models.support_activity import SupportActivity
 
@@ -378,6 +397,8 @@ def _push(db: Session, raised: list[tuple[str, str]]) -> None:
                 data["job_id"] = job.id
         title = ("Job failed" if key.startswith("failed:") else "Job delayed" if key.startswith("slow:")
                  else "Print agent offline" if key.startswith("print_agent:") else "Print failed" if key.startswith("print_failed:")
+                 else "OpenAI credit finished" if txt.startswith("OpenAI credit is finished")
+                 else "OpenAI credit is low" if key.startswith("ai_low:") else "OpenAI cost is high today" if key.startswith("ai_spend:")
                  else "Portal login needed" if key.startswith("portal:") and "logged out" in txt
                  else "Portal not read" if key.startswith("portal:")
                  else "OOC mailbox not read" if key.startswith("ooc_box:") else "OOC copy not sent" if key.startswith("ooc_")

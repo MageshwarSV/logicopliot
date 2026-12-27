@@ -92,3 +92,25 @@ export async function live(date_from: string, date_to: string) {
     "/api-cost/live", { date_from, date_to }, { timeout: 120000 });
   return data;
 }
+
+export interface CreditStatus {
+  left_usd: number | null; days_left: number | null; since: string | null; usual_day_usd: number | null; today_usd: number;
+  low_days: number; day_limit_usd: number | null; warn_above_usd: number | null; low: boolean; spike: boolean; read_at: string | null;
+  entries: { id: string; kind: "balance" | "topup"; amount_usd: number; at: string; by_name: string }[];
+}
+
+export async function getCredit() {
+  const { data } = await apiClient.get<CreditStatus>("/api-cost/balance");
+  return data;
+}
+
+/** Notes what OpenAI shows, or what was paid there. No money moves. */
+export async function addCredit(kind: "balance" | "topup", amount_usd: number) {
+  const { data } = await apiClient.post<CreditStatus>("/api-cost/balance", { kind, amount_usd }, { timeout: 120000 });
+  return data;
+}
+
+export async function saveCreditAlerts(low_days: number, day_limit_usd: number | null) {
+  const { data } = await apiClient.put<CreditStatus>("/api-cost/balance/alerts", { low_days, day_limit_usd });
+  return data;
+}

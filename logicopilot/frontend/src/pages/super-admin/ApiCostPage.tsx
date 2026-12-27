@@ -4,6 +4,7 @@ import { AppShell } from "../../components/AppShell";
 import { Card } from "../../components/ui/Card";
 import { formatDateTime } from "../../utils/dateTime";
 import * as api from "../../api/apiCost";
+import { OpenAICreditCard } from "./OpenAICreditCard";
 import { SpendAnalyticsPanel } from "./SpendAnalyticsPage";
 import type { CostRow, CostTotals, CustomerPages, DayDetail, MonthRow } from "../../api/apiCost";
 
@@ -126,6 +127,7 @@ export function ApiCostPage() {
 
   return (
     <AppShell title="API Cost & Usage" subtitle="What OpenAI actually charged, and the jobs and billed pages it paid for - the cost per page is per billed page.">
+      <OpenAICreditCard />
       <div className="mb-5 flex flex-wrap gap-6 border-b border-slate-200 dark:border-slate-800" role="tablist">
         {([["live", "Overview"], ["daily", "Daily cost & pages"]] as const).map(([k, label]) => (
           <button key={k} type="button" role="tab" aria-selected={view === k} onClick={() => setView(k)}

@@ -111,6 +111,7 @@ def test_failed_run_is_logged_and_the_day_shows_failed(db_session, session_facto
 def test_scheduler_times_are_ist(monkeypatch):
     started = []
     monkeypatch.setattr(api_cost, "_claim", lambda key: True)
+    monkeypatch.setattr(api_cost, "_balance_in_use", lambda: False)
     monkeypatch.setattr(api_cost, "run", lambda days, kind, by=None: started.append((kind, days)))
     # 23:56 IST on 20 Nov = 18:26 UTC on 20 Nov -> collect OpenAI day 20 Nov
     assert api_cost.tick(datetime(2026, 11, 20, 18, 26, tzinfo=timezone.utc)) == "daily"
