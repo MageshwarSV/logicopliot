@@ -8,7 +8,8 @@ website runs several workers) looks for:
   - a stuck queue (queue_status warnings);
   - new failed jobs since the last check;
   - extractions running past the SLA;
-  - an OOC copy that did not go to its customer, or an OOC mailbox that cannot be read.
+  - an OOC copy that did not go to its customer, or an OOC mailbox that cannot be read;
+  - a customer portal (Mail intake > Portals) that asks for its login again, or is not read.
 
 Each alert is written to the support activity log (kind "alert", shown on the support screen)
 and emailed to the addresses saved on Application Health, through the SMTP_* settings in
@@ -45,7 +46,8 @@ OOC_LIST = 12                           # names in one alert; the rest come with
 OOC_WHY = {"no_job": "no ERP job with this BE yet", "no_pdf": "the mail has no PDF",
            "no_quotation": "its quotation is not read from the ERP yet",
            "would_send": "ready, but waits for a person to press Send"}
-REPEAT_BY_KIND = {"ooc_email:": timedelta(days=1), "ooc_copy:": OOC_WINDOW + timedelta(days=1)}
+PORTAL_SILENT = timedelta(minutes=30)   # a logged-in portal not looked at for this long
+REPEAT_BY_KIND = {"portal:": timedelta(hours=4), "ooc_email:": timedelta(days=1), "ooc_copy:": OOC_WINDOW + timedelta(days=1)}
 
 DEFAULT_SLA = {"email_to_ai": 2, "extraction": 4, "queue_wait": 3, "erp": 5}
 
@@ -166,6 +168,11 @@ def find_alerts(db: Session, since: datetime) -> list[tuple[str, str]]:
     except Exception:  # noqa: BLE001 - the other alerts still go out
         db.rollback()
         logger.exception("OOC alert check failed")
+    try:
+        out += _portal_alerts(db)
+    except Exception:  # noqa: BLE001 - the other alerts still go out
+        db.rollback()
+        logger.exception("portal alert check failed")
     # Self-healing level 1: stuck jobs the watchdog could not fix by itself need a person.
     from app.models.support_activity import SupportActivity
 
@@ -232,6 +239,34 @@ def _whatsapp_alerts(db: Session, since: datetime) -> list[tuple[str, str]]:
     if failed:
         out.append(("wa_failed:" + ",".join(sorted(f.id[:8] for f in failed))[:100],
                     f"{len(failed)} WhatsApp report(s) failed after retries: " + "; ".join(f.error[:60] for f in failed[:3])))
+    return out
+
+
+def _portal_alerts(db: Session, now: datetime | None = None) -> list[tuple[str, str]]:
+    """A customer portal that was read before and now needs a person to log in, or is logged in but not read.
+    The key carries the last look, so the next logout is told at once and the same one every 4 hours."""
+    from app.core.mail_intake import is_on
+    from app.core.portal_intake import IST, active_routes
+    from app.models.portal_intake import PortalSource
+    from app.models.tenant import Tenant
+
+    if not is_on(db):
+        return []
+    now = now or datetime.now(timezone.utc)
+    out: list[tuple[str, str]] = []
+    for src in db.query(PortalSource).all():
+        last = src.last_check_at
+        if last is None or not active_routes(db, src):
+            continue                       # never read yet, or nothing to take from it
+        last = last.replace(tzinfo=timezone.utc) if last.tzinfo is None else last
+        tenant = db.get(Tenant, src.tenant_id)
+        who = f"Portal '{src.name}' ({tenant.name if tenant else 'customer'})"
+        at = last.astimezone(IST).strftime("%d %b, %I:%M %p")
+        if src.status == "login_needed":
+            out.append((f"portal:{src.id}:{last:%Y%m%d%H%M}", f"{who} is logged out since {at}, so its new pre-alerts do not come "
+                                                             "in. Open Mail intake > Portals and press Log in."))
+        elif src.status == "live" and now - last > max(PORTAL_SILENT, timedelta(minutes=3 * src.check_every_minutes)):
+            out.append((f"portal:{src.id}:{last:%Y%m%d%H%M}", f"{who} was not read since {at}, so its new pre-alerts do not come in."))
     return out
 
 
@@ -343,6 +378,8 @@ def _push(db: Session, raised: list[tuple[str, str]]) -> None:
                 data["job_id"] = job.id
         title = ("Job failed" if key.startswith("failed:") else "Job delayed" if key.startswith("slow:")
                  else "Print agent offline" if key.startswith("print_agent:") else "Print failed" if key.startswith("print_failed:")
+                 else "Portal login needed" if key.startswith("portal:") and "logged out" in txt
+                 else "Portal not read" if key.startswith("portal:")
                  else "OOC mailbox not read" if key.startswith("ooc_box:") else "OOC copy not sent" if key.startswith("ooc_")
                  else "Queue stuck" if key.startswith("queue:") else "Cargora is DOWN" if key.startswith("down:")
                  else "Cargora alert")

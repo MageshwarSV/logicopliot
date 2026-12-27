@@ -275,6 +275,43 @@ def test_an_ended_session_asks_for_the_login_and_stops(db_session, src):
     assert src.last_error is None
 
 
+def test_a_logged_out_portal_is_told(db_session, src, monkeypatch):
+    from app.core import mail_intake, support_alerts as sa
+    from app.models.support_activity import SupportActivity
+
+    on = [True]
+    monkeypatch.setattr(mail_intake, "is_on", lambda db: on[0])
+    now = pi._now()
+    assert sa._portal_alerts(db_session, now) == []              # added, never read yet
+    src.last_check_at = now - timedelta(minutes=5)
+    db_session.commit()
+    assert sa._portal_alerts(db_session, now) == []              # live and read
+    pi.end_login(src, "The portal asks for the login again. Press Log in.")
+    db_session.commit()
+    (key, text), = sa._portal_alerts(db_session, now)
+    assert key.startswith("portal:") and len(key) <= 120 and "logged out since" in text and "Sample Portal" in text
+    (again, _), = sa._portal_alerts(db_session, now + timedelta(hours=1))
+    assert again == key                                          # the same logout: held back by the repeat time
+    sa_row = SupportActivity(kind="alert", text=text, alert_key=key)
+    db_session.add(sa_row)
+    db_session.commit()
+    assert sa._recent(db_session, key)
+    sa_row.created_at = now - timedelta(hours=5)
+    src.last_check_at = now
+    db_session.commit()
+    assert not sa._recent(db_session, key)
+    (next_one, _), = sa._portal_alerts(db_session, now)
+    assert next_one != key                                       # another logout is told at once
+    src.status, src.last_check_at = "live", now - timedelta(hours=1)
+    db_session.commit()
+    assert "was not read since" in sa._portal_alerts(db_session, now)[0][1]
+    on[0] = False
+    assert sa._portal_alerts(db_session, now) == []
+    on[0], route(db_session, src).mode = True, "paused"
+    db_session.commit()
+    assert sa._portal_alerts(db_session, now) == []
+
+
 def test_paused_or_not_due_is_not_opened(db_session, src):
     b = FakeBrowser()
     src.last_check_at = pi._now() - timedelta(minutes=2)
