@@ -192,6 +192,86 @@ def test_failed_copy_is_tried_again(db_session, setup):
     assert res["forwarded"] == 2 and src.last_error is None
 
 
+class _Refuses(FakeIMAP):
+    """A Cargora mailbox that says no to mail `bad`, and takes the rest."""
+
+    def __init__(self, bad, answer):
+        super().__init__({})
+        self.bad, self.answer, self.tried = f"<m{bad}@agent>".encode(), answer, 0
+
+    def append(self, folder, flags, date, raw):
+        if self.bad in raw:
+            self.tried += 1
+            raise self.answer
+        return super().append(folder, flags, date, raw)
+
+
+def _on(db, src):
+    mi._refused.clear()
+    src.mode, src.last_uid, src.uid_validity = "on", 0, "77"
+    db.commit()
+
+
+def test_a_mail_too_large_is_passed_over_and_the_next_ones_come_in(db_session, setup):
+    import imaplib
+
+    from app.core import support_alerts as sa
+
+    _, _, src = setup
+    _on(db_session, src)
+    source = FakeIMAP({1: FORWARD[0], 2: FORWARD[1], 3: FORWARD[2]})
+    dest = _Refuses(2, imaplib.IMAP4.error("APPEND command error: BAD [b'[TOOBIG] Message too large.']"))
+    res = _check(db_session, src, connect=lambda s: source, connect_dest=lambda b: dest)
+    assert (res["forwarded"], res["errors"], src.last_uid, src.last_error) == (2, 1, 3, None)
+    row = db_session.query(MailIntakeLog).filter(MailIntakeLog.decision == "error").one()
+    assert row.uid == 2 and "too large" in row.reason
+    _check(db_session, src, connect=lambda s: source, connect_dest=lambda b: dest)
+    assert dest.tried == 1                                                 # never tried again by itself
+    mp = pytest.MonkeyPatch()
+    mp.setattr(mi, "is_on", lambda db: True)
+    try:
+        [(key, text)] = sa._mail_alerts(db_session)
+        assert key == f"mail_error:{row.id}" and "too large" in text and src.email in text
+    finally:
+        mp.undo()
+
+
+def test_another_refusal_is_passed_over_after_three_checks_a_full_mailbox_never(db_session, setup):
+    import imaplib
+
+    _, _, src = setup
+    source = FakeIMAP({1: FORWARD[0], 2: FORWARD[1]})
+    for answer, forwarded_at_last in ((imaplib.IMAP4.error("BAD [invalid message]"), 1), (imaplib.IMAP4.error("NO [OVERQUOTA] mailbox full"), 0),
+                                      (imaplib.IMAP4.error("NO mailbox size limit exceeded, quota"), 0),
+                                      (imaplib.IMAP4.abort("socket error: EOF"), 0), (TimeoutError("timed out"), 0)):
+        db_session.query(MailIntakeLog).delete()
+        _on(db_session, src)
+        dest = _Refuses(1, answer)
+        for n in range(3):
+            assert src.last_uid == 0
+            res = _check(db_session, src, connect=lambda s: source, connect_dest=lambda b: dest)
+        assert res["forwarded"] == forwarded_at_last and src.last_uid == (2 if forwarded_at_last else 0), answer
+
+
+def test_a_mailbox_stuck_for_an_hour_is_told(db_session, setup, monkeypatch):
+    from datetime import datetime, timedelta, timezone
+
+    from app.core import support_alerts as sa
+
+    _, _, src = setup
+    monkeypatch.setattr(mi, "is_on", lambda db: True)
+    sa._failing_since.clear()
+    src.mode, src.last_error = "on", "copy failed for 'X': over quota"
+    db_session.commit()
+    now = datetime.now(timezone.utc)
+    assert sa._mail_alerts(db_session, now) == []
+    [(key, text)] = sa._mail_alerts(db_session, now + timedelta(minutes=61))
+    assert key == f"mail_stuck:{src.id}" and "over quota" in text
+    src.last_error = None
+    db_session.commit()
+    assert sa._mail_alerts(db_session, now + timedelta(minutes=70)) == [] and not sa._failing_since
+
+
 def test_paused_reads_nothing(db_session, setup):
     _, _, src = setup
     src.mode = "paused"

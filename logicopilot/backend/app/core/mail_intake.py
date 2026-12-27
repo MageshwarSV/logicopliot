@@ -460,7 +460,37 @@ def _append(dest_conn, raw: bytes) -> None:
     _long_wait(dest_conn)
     typ, data = dest_conn.append("INBOX", None, imaplib.Time2Internaldate(time.time()), raw)
     if typ != "OK":
-        raise RuntimeError(f"could not copy into the Cargora mailbox ({typ} {data})")
+        raise CopyRefused(f"could not copy into the Cargora mailbox ({typ} {data})")
+
+
+# A mail the Cargora mailbox will never take (Zoho: "BAD [TOOBIG] Message too large") is passed over at once.
+# Only words about the message itself: "mailbox size limit exceeded" is a full mailbox, not a big mail.
+TOO_BIG = re.compile(r"TOOBIG|(?:message|mail) (?:is )?too (?:large|big)|message size", re.I)
+# The mailbox itself has a problem (full, busy, logged out): every mail would fail, so none is passed over.
+BOX_TROUBLE = re.compile(r"quota|mailbox (?:is )?full|storage|try again|temporar|unavailable|rate|too many|auth|login|\bbye\b", re.I)
+COPY_TRIES = 3              # any other refusal of one mail: passed over after this many checks
+_refused: dict[tuple[str, int], int] = {}     # (source, uid) -> times refused; a restart only starts the count again
+
+
+def give_up(exc: Exception, source_id: str, uid: int) -> str:
+    """Why this mail is passed over so the ones behind it still come in, or "" = stop here and try it again.
+    23-27 Dec 2026: one 28 MB mail held up a mailbox for more than three days, 276 mails behind it."""
+    text = str(exc)
+    if TOO_BIG.search(text):
+        return "too large for the Cargora mailbox"
+    # only a clear "no" from the mail server counts: a lost connection or a timeout is always tried again
+    refused = (isinstance(exc, imaplib.IMAP4.error) and not isinstance(exc, imaplib.IMAP4.abort)) or isinstance(exc, CopyRefused)
+    if not refused or BOX_TROUBLE.search(text):
+        return ""
+    n = _refused[(source_id, uid)] = _refused.get((source_id, uid), 0) + 1
+    if n < COPY_TRIES:
+        return ""
+    _refused.pop((source_id, uid), None)
+    return f"refused {n} times by the mail server"
+
+
+class CopyRefused(RuntimeError):
+    """The Cargora mailbox answered, and said no to this mail."""
 
 
 def _now() -> datetime:
@@ -632,7 +662,8 @@ def forward_late(db: Session, source, row, box, by: str, *, connect=None, connec
 
 def _copy_rows(db: Session, source, rows: list, box, note: str, by: str, *, connect=None, connect_dest=None) -> dict:
     """Copy these logged mails (by IMAP uid, checked against their Message-ID) from the customer's mailbox into
-    the Cargora mailbox `box`, and mark each forwarded. Stops at the first failure."""
+    the Cargora mailbox `box`, and mark each forwarded. A mail too large for it is marked Error and passed over;
+    any other failure stops here."""
     out = {"forwarded": 0, "errors": 0, "error": None}
     conn = (connect or (lambda s: _login(s.host, s.email, s.app_password_encrypted)))(source)
     dest = None
@@ -661,7 +692,12 @@ def _copy_rows(db: Session, source, rows: list, box, note: str, by: str, *, conn
                 db.rollback()
                 out["errors"] += 1
                 out["error"] = f"'{row.subject[:80]}': {exc}"[:300]
-                break
+                if not TOO_BIG.search(str(exc)):
+                    break
+                row.decision, row.destination_email = "error", box.email
+                row.reason = (row.reason + f" | not copied: too large for the Cargora mailbox ({exc})")[:2000]
+                db.commit()
+                dest = _reopen(dest, box, connect_dest)
     finally:
         for c in (conn, dest):
             try:
@@ -670,6 +706,15 @@ def _copy_rows(db: Session, source, rows: list, box, note: str, by: str, *, conn
             except Exception:  # noqa: BLE001
                 pass
     return out
+
+
+def _reopen(dest, box, connect_dest=None):
+    """A fresh connection after the server broke off a copy half way."""
+    try:
+        dest.logout()
+    except Exception:  # noqa: BLE001
+        pass
+    return (connect_dest or (lambda b: _login(b.host, b.email, b.app_password_encrypted)))(box)
 
 
 def _own_addresses(db: Session) -> set[str]:
@@ -891,6 +936,7 @@ def check_source(db: Session, source, *, connect=None, connect_dest=None) -> dic
                 log.decision = "watch"
                 counts["watch"] += 1
             else:
+                box = None
                 try:
                     raw = cache.get("raw") or _fetch_full(conn, uid)
                     box = ai_forward if rule is None else db.get(ConnectedMailbox, rule.destination_mailbox_id)
@@ -907,8 +953,23 @@ def check_source(db: Session, source, *, connect=None, connect_dest=None) -> dic
                     source.last_forward_at = _now()
                     if known is not None:
                         known.add(h["subject"], source.email)
-                except Exception as exc:  # noqa: BLE001 - stop here; this mail is tried again next check
+                except Exception as exc:  # noqa: BLE001 - passed over, or stop here and try it again next check
                     counts["errors"] += 1
+                    gone = give_up(exc, source.id, uid)
+                    if gone:
+                        log.decision = "error"
+                        log.reason = (log.reason + f" | not copied: {gone} ({exc})")[:2000]
+                        db.add(log)
+                        source.last_uid = uid
+                        db.commit()
+                        logger.warning("mail intake %s: passed over '%s': %s", source.email, h["subject"][:80], exc)
+                        broken = dest_conns.pop(box.id, None) if box is not None else None
+                        if broken is not None:      # the server may have broken off half way: a fresh one for the next
+                            try:
+                                broken.logout()
+                            except Exception:  # noqa: BLE001
+                                pass
+                        continue
                     source.last_error = f"copy failed for '{h['subject'][:80]}': {exc}"[:2000]
                     source.last_check_at = _now()
                     db.commit()

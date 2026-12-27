@@ -10,6 +10,7 @@ website runs several workers) looks for:
   - extractions running past the SLA;
   - an OOC copy that did not go to its customer, or an OOC mailbox that cannot be read;
   - the OpenAI credit running out, or one day's cost far above the usual (app/core/ai_balance.py);
+  - a mail that Mail intake could not copy, or a mailbox it is stuck on;
   - a customer portal (Mail intake > Portals) that asks for its login again, or is not read.
 
 Each alert is written to the support activity log (kind "alert", shown on the support screen)
@@ -49,8 +50,11 @@ OOC_WHY = {"no_job": "no ERP job with this BE yet", "no_pdf": "the mail has no P
            "no_quotation": "its quotation is not read from the ERP yet",
            "would_send": "ready, but waits for a person to press Send"}
 PORTAL_SILENT = timedelta(minutes=30)   # a logged-in portal not looked at for this long
+MAIL_WINDOW = timedelta(hours=24)       # mails passed over in this time are told, once each
+MAIL_STUCK = timedelta(minutes=60)      # a mailbox whose every check failed for this long
+_failing_since: dict[str, datetime] = {}
 NO_CREDIT = re.compile(r"no credits remaining|credit_balance_exhausted|insufficient_quota", re.I)
-REPEAT_BY_KIND = {"ai_low:": timedelta(days=1), "ai_spend:": timedelta(days=1), "portal:": timedelta(hours=4), "ooc_email:": timedelta(days=1), "ooc_copy:": OOC_WINDOW + timedelta(days=1)}
+REPEAT_BY_KIND = {"ai_low:": timedelta(days=1), "ai_spend:": timedelta(days=1), "portal:": timedelta(hours=4), "mail_error:": MAIL_WINDOW + timedelta(days=1), "mail_stuck:": timedelta(hours=4), "ooc_email:": timedelta(days=1), "ooc_copy:": OOC_WINDOW + timedelta(days=1)}
 
 DEFAULT_SLA = {"email_to_ai": 2, "extraction": 4, "queue_wait": 3, "erp": 5}
 
@@ -186,6 +190,11 @@ def find_alerts(db: Session, since: datetime) -> list[tuple[str, str]]:
         db.rollback()
         logger.exception("portal alert check failed")
     try:
+        out += _mail_alerts(db)
+    except Exception:  # noqa: BLE001 - the other alerts still go out
+        db.rollback()
+        logger.exception("mail intake alert check failed")
+    try:
         from app.core import ai_balance
 
         out += ai_balance.alerts(db)
@@ -286,6 +295,33 @@ def _portal_alerts(db: Session, now: datetime | None = None) -> list[tuple[str, 
                                                              "in. Open Mail intake > Portals and press Log in."))
         elif src.status == "live" and now - last > max(PORTAL_SILENT, timedelta(minutes=3 * src.check_every_minutes)):
             out.append((f"portal:{src.id}:{last:%Y%m%d%H%M}", f"{who} was not read since {at}, so its new pre-alerts do not come in."))
+    return out
+
+
+def _mail_alerts(db: Session, now: datetime | None = None) -> list[tuple[str, str]]:
+    """Mail intake: a mail it passed over (too large for the Cargora mailbox ...), told once; and a mailbox whose
+    checks have all failed for an hour, so nothing behind the failing mail comes in."""
+    from app.core.mail_intake import is_on
+    from app.models.mail_intake import MailIntakeLog, MailIntakeSource
+
+    if not is_on(db):
+        return []
+    now = now or datetime.now(timezone.utc)
+    out: list[tuple[str, str]] = []
+    rows = (db.query(MailIntakeLog, MailIntakeSource.email).join(MailIntakeSource, MailIntakeSource.id == MailIntakeLog.source_id)
+            .filter(MailIntakeLog.decision == "error", MailIntakeLog.created_at >= now - MAIL_WINDOW)
+            .order_by(MailIntakeLog.created_at).limit(20).all())
+    for row, email in rows:
+        why = "it is too large for the Cargora mailbox" if "too large" in row.reason else "the mail server refused it"
+        out.append((f"mail_error:{row.id}", f"A mail in {email} was not copied to Cargora: {why}. '{row.subject[:90]}' from {row.sender}. "
+                                            "Make this job by hand (Document Capture). The mails after it come in as usual."))
+    failing = {s.id: s for s in db.query(MailIntakeSource).filter(MailIntakeSource.mode == "on", MailIntakeSource.last_error.isnot(None),
+                                                                  MailIntakeSource.last_error != "")}
+    for sid in [k for k in _failing_since if k not in failing]:
+        del _failing_since[sid]
+    for sid, s in failing.items():
+        if now - _failing_since.setdefault(sid, now) >= MAIL_STUCK:
+            out.append((f"mail_stuck:{sid}", f"Mailbox {s.email} is stuck: no new mail comes in from it. {s.last_error[:160]}"))
     return out
 
 
@@ -399,6 +435,7 @@ def _push(db: Session, raised: list[tuple[str, str]]) -> None:
                  else "Print agent offline" if key.startswith("print_agent:") else "Print failed" if key.startswith("print_failed:")
                  else "OpenAI credit finished" if txt.startswith("OpenAI credit is finished")
                  else "OpenAI credit is low" if key.startswith("ai_low:") else "OpenAI cost is high today" if key.startswith("ai_spend:")
+                 else "Mail not copied" if key.startswith("mail_error:") else "Mailbox is stuck" if key.startswith("mail_stuck:")
                  else "Portal login needed" if key.startswith("portal:") and "logged out" in txt
                  else "Portal not read" if key.startswith("portal:")
                  else "OOC mailbox not read" if key.startswith("ooc_box:") else "OOC copy not sent" if key.startswith("ooc_")
