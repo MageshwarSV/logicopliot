@@ -43,12 +43,14 @@ PULL_TIME_LIMIT_S = 420
 # The two clicks that open the Excel pop-up in a Live IMPEX Pro job window (the same two the
 # robot's recorded script uses). Both only show a window; anything else is never clicked.
 POPUP_OPENERS = (("#btnShowWinImportJob", "Import/Export Data"), ("#dvPlgdefimpXLSXUpload", "Excel Import/Export"))
+# An export job's window has the same menu item under another id (seen 27 Dec 2026, 154 export jobs).
+EXPORT_ITEM = '[id^="dvPlgdef" i][id$="XLSXUpload" i]'
 PORTAL_PROMPT = ex.ALREADY_LOGGED_IN
 # The Excel pop-up's own page carries "Upload" in its address (Live IMPEX Pro:
-# /Plugins/XLSXUpload/ImpUpload.aspx), so the job guard refuses even to LOAD it. Loading exactly
-# this page (GET, nothing sent) is the one exception; everything the page then sends - its Upload
+# /Plugins/XLSXUpload/ImpUpload.aspx, ExpUpload.aspx for an export), so the job guard refuses even to LOAD it. Loading exactly
+# these pages (GET, nothing sent) is the one exception; everything the page then sends - its Upload
 # above all - still goes through JobScreenGuard.
-POPUP_PAGE_LOADS = {"/plugins/xlsxupload/impupload.aspx"}
+POPUP_PAGE_LOADS = {"/plugins/xlsxupload/impupload.aspx", "/plugins/xlsxupload/expupload.aspx"}
 # What "Download Job Data" sends (seen with a dry click on SIT, 3 Dec 2026): one multipart POST
 # naming the job and nothing else. Phase 2b lets exactly ONE such request through, and only with
 # these fields; Cargora keeps the reply itself when it is an Excel file.
@@ -67,6 +69,9 @@ CLOSE_CALLS: set[str] = {   # learned on SIT 2026-12-04 by a dry close of a real
     "/modules/customclearing/import/impdoc/impdoc.aspx/docleanup",
     "/modules/customclearing/import/impdoc/impdoc.aspx/releaseform",
     "/modules/customclearing/import/impdoc/impdoc.aspx/releaseformsession",
+    "/modules/customclearing/export/expdoc/expdoc.aspx/docleanup",         # the same lock release on an export job
+    "/modules/customclearing/export/expdoc/expdoc.aspx/releaseform",
+    "/modules/customclearing/export/expdoc/expdoc.aspx/releaseformsession",
 }
 
 
@@ -504,8 +509,11 @@ def discover_popup(job, ctx, folder: Path, stamp: str, report: dict, *, dry_clic
     out: dict = {"steps": [], "windows": [], "screens": [], "screenshots": []}
     before = set(ctx.pages)
     for n, (selector, label) in enumerate(POPUP_OPENERS):
-        step = {"click": label, "selector": selector}
         fr = _frame_with(job, selector)
+        if fr is None and n == 1:
+            selector = EXPORT_ITEM
+            fr = _frame_with(job, selector)
+        step = {"click": label, "selector": selector}
         if fr is None:
             step["error"] = "not on the screen"
             out["steps"].append(step)

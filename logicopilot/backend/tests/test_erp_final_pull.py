@@ -71,6 +71,7 @@ class _ErpX(fake._Erp):
     extra_field = False
     save_question = False
     bond_tab = False
+    export = False
 
     def do_POST(self):  # noqa: N802
         if self.path.split("?")[0] == "/Plugins/XLSXDownload/DownloadJobData":
@@ -99,8 +100,10 @@ class _ErpX(fake._Erp):
                 page = page.replace(b"<script>", b"<script>window.SAVEQ=true;", 1)
             if _ErpX.bond_tab:
                 page = page.replace(b"<div id=win", BOND_TAB + b"<div id=win", 1)
+            if _ErpX.export:
+                page = page.replace(b"dvPlgdefimpXLSXUpload", b"dvPlgdefexpXLSXUpload").replace(b"ImpUpload.aspx", b"ExpUpload.aspx")
             return self._send(page)
-        if path == "/Plugins/XLSXUpload/ImpUpload.aspx":
+        if path == f"/Plugins/XLSXUpload/{'Exp' if _ErpX.export else 'Imp'}Upload.aspx":
             fake._Erp.hits.append(("GET", self.path))
             return self._send(PLUGIN.replace(b"<script>", b"<script>window.EXTRA=true;", 1) if _ErpX.extra_field else PLUGIN)
         return super().do_GET()
@@ -120,6 +123,7 @@ def erp_x():
     _ErpX.extra_field = False
     _ErpX.save_question = False
     _ErpX.bond_tab = False
+    _ErpX.export = False
     srv = ThreadingHTTPServer(("127.0.0.1", 0), _ErpX)
     threading.Thread(target=srv.serve_forever, daemon=True).start()
     yield f"http://127.0.0.1:{srv.server_address[1]}"
@@ -206,6 +210,8 @@ def test_pull_guard_allows_only_the_popup_page_view():
     cases = [("GET", "https://x/Plugins/XLSXUpload/ImpUpload.aspx?FTK=1", "go"),
              ("POST", "https://x/Plugins/XLSXUpload/ImpUpload.aspx?FTK=1", "stop"),
              ("POST", "https://x/Plugins/XLSXUpload/ImpUpload.aspx/UploadExcel", "stop"),
+             ("GET", "https://x/Plugins/XLSXUpload/ExpUpload.aspx?FTK=1", "go"),
+             ("POST", "https://x/Plugins/XLSXUpload/ExpUpload.aspx/UploadExcel", "stop"),
              ("GET", "https://x/Plugins/XLSXUpload/DoUpload.aspx", "stop"),
              ("GET", "https://x/Modules/ImpDoc/ImpDoc.aspx", "go")]
     for method, url, want in cases:
@@ -260,6 +266,15 @@ def test_download_keeps_the_excel_and_saves_the_final_snapshot(db_session, erp_x
     assert snap.fields["job"]["TransportModeCode"] == "A" and snap.fields["erp_only"]["GENERAL"][0]["AD_Code"] == "6390005"
     assert r["job"]["closed"] and r["logged_out"]
     assert "ACME" not in json.dumps({k: v for k, v in r.items() if k != "final"})
+
+
+def test_an_export_job_is_downloaded_from_its_own_popup(db_session, erp_x, tmp_path, monkeypatch):
+    _ErpX.export = True
+    r = _pull(db_session, erp_x, tmp_path, monkeypatch, discover=False, accept_portal_prompt=True)
+    assert r["error"] == "" and r["download"]["saved"].endswith(".xlsx"), r
+    assert any(p.startswith("/Plugins/XLSXUpload/ExpUpload.aspx") for m, p in fake._Erp.hits)
+    assert not any("UploadExcel" in p for m, p in fake._Erp.hits) and not any("btnSave" in b for b in fake._Erp.bodies)
+    assert r["job"]["closed"]
 
 
 def test_download_request_with_an_unexpected_field_is_refused(db_session, erp_x, tmp_path, monkeypatch):
