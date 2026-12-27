@@ -1,5 +1,5 @@
-"""Cargora Brain's nightly download (Senthil, 26 Dec 2026): the final Excel ("Download Job Data") of every import job
-Cargora entered that has its BE number and is not downloaded yet, then compared (cargora_brain.refresh).
+"""Cargora Brain's nightly download (Senthil, 26 Dec 2026): the final Excel ("Download Job Data") of every job
+Cargora entered that has its BE / SB number and is not downloaded yet, then compared (cargora_brain.refresh).
 
 Switched on per customer on the Cargora Brain - Team page, with its own hours (brain_settings.nightly). Runs on the ERP
 server only. Read only, on the branch logins that are already on (branch_reads.py): no login, no logout, and an ERP entry
@@ -24,7 +24,8 @@ from sqlalchemy.orm import Session
 logger = logging.getLogger(__name__)
 
 KIND = "brain"
-STREAMS = ("Air Import", "Sea Import")     # exports: not tried in this pop-up yet
+STREAMS = ("Air Import", "Sea Import", "Air Export", "Sea Export")
+MODULES = {"Import": "Customs - IMP", "Export": "Customs - EXP"}     # the ERP module each kind is listed in
 HOURS = ("00:30", "01:30")                 # India time, unless the page says otherwise
 LOOKBACK_DAYS = 45
 VISIT_JOBS = 40                            # one browser visit; the files are compared after each
@@ -65,7 +66,7 @@ def window_end(n: dict, now: datetime) -> datetime | None:
 # ------------------------------------------------------------------ what is waiting
 
 def waiting(db: Session, tenant_id: str, code: str = "", today: date | None = None) -> list[dict]:
-    """Import jobs entered by Cargora, with a BE number, whose final Excel is not on the disk. Newest first."""
+    """Jobs entered by Cargora, with a BE / SB number, whose final Excel is not on the disk. Newest first."""
     from app.core.cargora_brain import final_files
     from app.core.erp_final_pull import final_folder
     from app.models.erp_job_register import ErpJobRegister as R
@@ -73,7 +74,7 @@ def waiting(db: Session, tenant_id: str, code: str = "", today: date | None = No
 
     today = today or _now().astimezone(IST).date()
     sent = func.coalesce(Job.erp_first_submitted_at, Job.erp_submitted_at)
-    q = (db.query(R.erp_job_no, R.job_date, R.branch, sent).join(Job, Job.id == R.cargora_job_id)
+    q = (db.query(R.erp_job_no, R.job_date, R.branch, R.stream, sent).join(Job, Job.id == R.cargora_job_id)
          .filter(R.tenant_id == tenant_id, Job.tenant_id == tenant_id, R.stream.in_(STREAMS), R.be_sb_no != "",
                  R.job_date >= today - timedelta(days=LOOKBACK_DAYS), Job.gk2_status == "submitted",
                  Job.archived_at.is_(None), sent.isnot(None)))
@@ -81,10 +82,10 @@ def waiting(db: Session, tenant_id: str, code: str = "", today: date | None = No
         q = q.filter(R.branch == code)
     have = final_files(final_folder().parent)
     out, seen = [], set()
-    for no, made, branch, _ in q.order_by(sent.desc(), R.erp_job_no):
+    for no, made, branch, stream, _ in q.order_by(sent.desc(), R.erp_job_no):
         if no not in have and no not in seen:
             seen.add(no)
-            out.append({"job_no": no, "age_days": max((today - made).days, 0), "branch": branch})
+            out.append({"job_no": no, "age_days": max((today - made).days, 0), "branch": branch, "stream": stream})
     return out
 
 
@@ -95,11 +96,6 @@ def _others_reading(db: Session) -> bool:
 
     return db.query(Run.id).filter(Run.kind.in_(("register", "quotation", "dsr")),
                                    Run.status.in_(("requested", "running"))).first() is not None
-
-
-def _mode(job_no: str) -> str:
-    """The job list's Mode filter: MAA/SI/04548/26-27 is a Sea job."""
-    return "Sea" if "/S" in job_no.upper() else "Air"
 
 
 def run(tenant_id: str, end: datetime, *, new_session=None, sleep=time.sleep, clock=_now) -> dict:
@@ -117,8 +113,9 @@ def run(tenant_id: str, end: datetime, *, new_session=None, sleep=time.sleep, cl
     for code, bs in logins.items():
         with new_session() as db:
             jobs = waiting(db, tenant_id, code)
-        for mode in ("Sea", "Air"):
-            todo = [j for j in jobs if _mode(j["job_no"]) == mode]
+        for stream in ("Sea Import", "Air Import", "Sea Export", "Air Export"):
+            mode, kind = stream.split()                    # the job list's Mode filter, and its module
+            todo = [j for j in jobs if j["stream"] == stream]
             tries: dict[str, int] = {}
             empty = 0
             while todo and empty < 3 and clock() < end:
@@ -159,7 +156,7 @@ def run(tenant_id: str, end: datetime, *, new_session=None, sleep=time.sleep, cl
                 error = ""
                 try:
                     with new_session() as db:
-                        rep = fp.run_final_pull(db, next_job=next_job, on_job_done=job_done, mode=mode, discover=False,
+                        rep = fp.run_final_pull(db, next_job=next_job, on_job_done=job_done, mode=mode, module=MODULES[kind], discover=False,
                                                 branch_session=br.live(bs), save_final=False)
                     error = rep.get("error") or ""
                 except Exception as exc:  # noqa: BLE001 - the login is not live, the ERP does not answer: tried again
@@ -176,7 +173,7 @@ def run(tenant_id: str, end: datetime, *, new_session=None, sleep=time.sleep, cl
                 else:
                     empty += 1
                     if error:
-                        out["notes"].append(f"{code} {mode}: {error[:160]}")
+                        out["notes"].append(f"{code} {stream}: {error[:160]}")
                     sleep(60)
     with new_session() as db:
         out["left"] = sum(1 for j in waiting(db, tenant_id) if j["branch"] in logins)

@@ -38,7 +38,7 @@ def world(db, tmp_path, monkeypatch, *jobs):
 
 def test_waiting_is_only_what_cargora_entered_with_a_be_number_and_no_file(db_session, tmp_path, monkeypatch):
     t = world(db_session, tmp_path, monkeypatch, ("MAA/SI/1/26-27", "Sea Import", "MAA", "9", {}), ("MAA/SI/2/26-27", "Sea Import", "MAA", "", {}),
-              ("MAA/SE/3/26-27", "Sea Export", "MAA", "9", {}), ("MAA/AI/4/26-27", "Air Import", "MAA", "9", {"archived_at": NIGHT}),
+              ("MAA/SE/3/26-27", "Sea Export", "MAA", "", {}), ("MAA/AI/4/26-27", "Air Import", "MAA", "9", {"archived_at": NIGHT}),
               ("MAA/AI/5/26-27", "Air Import", "MAA", "9", {}), ("BLR/AI/6/26-27", "Air Import", "BLR", "9", {}))
     (tmp_path / "202612" / "MAA_AI_5_26-27_20261225-200025-MAA.xlsx").write_bytes(b"x")
     got = pull.waiting(db_session, t.id, today=date(2026, 12, 27))
@@ -81,7 +81,7 @@ def erp(monkeypatch, db_session, tmp_path):
         again = take
         def release(self): log["released"] = True
 
-    def visit(db, *, next_job, on_job_done, mode, save_final, branch_session, discover):
+    def visit(db, *, next_job, on_job_done, mode, module, save_final, branch_session, discover):
         assert save_final is False and discover is False
         got = []
         while (item := next_job()) is not None:
@@ -91,6 +91,7 @@ def erp(monkeypatch, db_session, tmp_path):
                 (tmp_path / "202612" / f"{item['job_no'].replace('/', '_')}_20261227-004100-MAA.xlsx").write_bytes(b"x")
             on_job_done(item, {"download": {"saved": "f"}, "error": ""} if ok else {"error": "TimeoutError"})
         log["visits"].append((branch_session["name"], mode, got))
+        log.setdefault("modules", []).append(module)
         return {"error": ""}
 
     monkeypatch.setattr(br, "Turn", Turn)
@@ -116,6 +117,16 @@ def test_each_branch_on_its_own_login_sea_and_air_apart(db_session, tmp_path, mo
     out = erp["run"](t)
     assert erp["visits"] == [("MAA", "Sea", ["MAA/SI/1/26-27"]), ("MAA", "Air", ["MAA/AI/2/26-27"]), ("BLR", "Air", ["BLR/AI/3/26-27"])]
     assert (out["saved"], out["failed"], out["left"], out["compared"]) == (3, 0, 0, 3)       # Hyderabad has no login that is on
+
+
+def test_exports_come_after_the_imports_from_their_own_module(db_session, tmp_path, monkeypatch, erp):
+    t = world(db_session, tmp_path, monkeypatch, ("MAA/SE/5/26-27", "Sea Export", "MAA", "7", {}), ("BLR/AE/6/26-27", "Air Export", "BLR", "7", {}),
+              ("MAA/SE/7/26-27", "Sea Export", "MAA", "", {}), *JOBS)
+    out = erp["run"](t)
+    assert erp["visits"] == [("MAA", "Sea", ["MAA/SI/1/26-27"]), ("MAA", "Air", ["MAA/AI/2/26-27"]), ("MAA", "Sea", ["MAA/SE/5/26-27"]),
+                             ("BLR", "Air", ["BLR/AI/3/26-27"]), ("BLR", "Air", ["BLR/AE/6/26-27"])]
+    assert erp["modules"] == ["Customs - IMP", "Customs - IMP", "Customs - EXP", "Customs - IMP", "Customs - EXP"]
+    assert (out["saved"], out["failed"], out["left"]) == (5, 0, 0)
 
 
 def test_a_job_that_fails_twice_waits_and_never_stops_the_others(db_session, tmp_path, monkeypatch, erp):
