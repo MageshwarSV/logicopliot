@@ -467,26 +467,70 @@ def _append(dest_conn, raw: bytes) -> None:
 # Only words about the message itself: "mailbox size limit exceeded" is a full mailbox, not a big mail.
 TOO_BIG = re.compile(r"TOOBIG|(?:message|mail) (?:is )?too (?:large|big)|message size", re.I)
 # The mailbox itself has a problem (full, busy, logged out): every mail would fail, so none is passed over.
-BOX_TROUBLE = re.compile(r"quota|mailbox (?:is )?full|storage|try again|temporar|unavailable|rate|too many|auth|login|\bbye\b", re.I)
-COPY_TRIES = 3              # any other refusal of one mail: passed over after this many checks
-_refused: dict[tuple[str, int], int] = {}     # (source, uid) -> times refused; a restart only starts the count again
+BOX_TROUBLE = re.compile(r"quota|mailbox (?:is )?full|storage|try again|temporar|unavailable|\brate\b|too many|auth|login|\bbye\b", re.I)
+COPY_TRIES = 3              # any other failure of one mail: passed over after this many checks
+_refused: dict[tuple[str, int], int] = {}     # (source, uid) -> times failed; a restart only starts the count again
+_reading: dict[str, tuple[int, str, dict]] = {}     # source -> the mail being looked at: (uid, message id, headers)
 
 
-def give_up(exc: Exception, source_id: str, uid: int) -> str:
+def give_up(exc: Exception, source_id: str, uid: int, mailboxes_ok=lambda: False) -> str:
     """Why this mail is passed over so the ones behind it still come in, or "" = stop here and try it again.
-    23-27 Dec 2026: one 28 MB mail held up a mailbox for more than three days, 276 mails behind it."""
+    23-27 Dec 2026: one 28 MB mail held up a mailbox for more than three days, 276 mails behind it.
+    `mailboxes_ok` logs in again: a lost connection or a timeout counts against the mail only when the mailboxes
+    themselves answer, so an outage never passes over a mail."""
     text = str(exc)
     if TOO_BIG.search(text):
         return "too large for the Cargora mailbox"
-    # only a clear "no" from the mail server counts: a lost connection or a timeout is always tried again
-    refused = (isinstance(exc, imaplib.IMAP4.error) and not isinstance(exc, imaplib.IMAP4.abort)) or isinstance(exc, CopyRefused)
-    if not refused or BOX_TROUBLE.search(text):
+    if BOX_TROUBLE.search(text):
         return ""
+    refused = (isinstance(exc, imaplib.IMAP4.error) and not isinstance(exc, imaplib.IMAP4.abort)) or isinstance(exc, CopyRefused)
     n = _refused[(source_id, uid)] = _refused.get((source_id, uid), 0) + 1
     if n < COPY_TRIES:
         return ""
+    if not (refused or mailboxes_ok()):
+        _refused.pop((source_id, uid), None)        # an outage: count afresh when it is over
+        return ""
     _refused.pop((source_id, uid), None)
-    return f"refused {n} times by the mail server"
+    return f"refused {n} times by the mail server" if refused else f"it failed {n} times while the mailboxes work"
+
+
+def _answers(*logins) -> bool:
+    """True when every one of these mailboxes lets us log in and answers."""
+    for login in logins:
+        conn = None
+        try:
+            conn = login()
+            if conn.select("INBOX", readonly=True)[0] != "OK":
+                return False
+        except Exception:  # noqa: BLE001
+            return False
+        finally:
+            try:
+                if conn is not None:
+                    conn.logout()
+            except Exception:  # noqa: BLE001
+                pass
+    return True
+
+
+def pass_over_unreadable(db: Session, source, exc: Exception, *, connect=None) -> bool:
+    """The check itself broke on one mail (its content could not be read or worked out). After COPY_TRIES checks
+    that mail is marked Error and passed over. False = the next check tries it again."""
+    from app.models.mail_intake import MailIntakeLog
+
+    at = _reading.pop(source.id, None)
+    if at is None:
+        return False                        # it broke before any mail: a login or folder problem
+    uid, mid, h = at
+    gone = give_up(exc, source.id, uid, lambda: _answers(
+        lambda: (connect or (lambda s: _login(s.host, s.email, s.app_password_encrypted)))(source)))
+    if not gone:
+        return False
+    db.add(MailIntakeLog(tenant_id=source.tenant_id, source_id=source.id, message_id=mid, uid=uid, sender=h["sender"][:320],
+                         subject=h["subject"][:500], created_at=_now(), decision="error",
+                         reason=f"not read: {gone} ({type(exc).__name__}: {exc})"[:2000]))
+    source.last_uid = uid
+    return True
 
 
 class CopyRefused(RuntimeError):
@@ -806,6 +850,7 @@ def check_source(db: Session, source, *, connect=None, connect_dest=None) -> dic
                 source.last_uid = uid
                 continue
             counts["looked"] += 1
+            _reading[source.id] = (uid, mid, h)
             why_ignored = ignored(getattr(source, "ignore_list", None), h["sender"], h["subject"])
             if why_ignored:
                 # on the ignore list: not downloaded, not shown to the AI, never sent on
@@ -955,7 +1000,11 @@ def check_source(db: Session, source, *, connect=None, connect_dest=None) -> dic
                         known.add(h["subject"], source.email)
                 except Exception as exc:  # noqa: BLE001 - passed over, or stop here and try it again next check
                     counts["errors"] += 1
-                    gone = give_up(exc, source.id, uid)
+                    _reading.pop(source.id, None)
+                    # no destination mailbox = every mail would fail: never passed over
+                    gone = "" if box is None else give_up(exc, source.id, uid, lambda _b=box: _answers(
+                        lambda: (connect or (lambda s: _login(s.host, s.email, s.app_password_encrypted)))(source),
+                        lambda: (connect_dest or (lambda b: _login(b.host, b.email, b.app_password_encrypted)))(_b)))
                     if gone:
                         log.decision = "error"
                         log.reason = (log.reason + f" | not copied: {gone} ({exc})")[:2000]
@@ -969,6 +1018,12 @@ def check_source(db: Session, source, *, connect=None, connect_dest=None) -> dic
                                 broken.logout()
                             except Exception:  # noqa: BLE001
                                 pass
+                        try:                        # the same for the customer's mailbox, after a failed read
+                            conn.logout()
+                        except Exception:  # noqa: BLE001
+                            pass
+                        conn = (connect or (lambda s: _login(s.host, s.email, s.app_password_encrypted)))(source)
+                        conn.select(source.folder or "INBOX", readonly=True)
                         continue
                     source.last_error = f"copy failed for '{h['subject'][:80]}': {exc}"[:2000]
                     source.last_check_at = _now()
@@ -980,6 +1035,7 @@ def check_source(db: Session, source, *, connect=None, connect_dest=None) -> dic
             db.add(log)
             source.last_uid = uid
             db.commit()
+        _reading.pop(source.id, None)
         source.last_check_at, source.last_error = _now(), None
         db.commit()
         if counts["ai_yes"]:
@@ -1062,11 +1118,19 @@ def run_all(db: Session) -> list[dict]:
         for src in q.all():
             if not due(src):
                 continue
+            sid = src.id
+            _reading.pop(sid, None)
             try:
                 out.append({"source": src.email, **check_source(db, src)})
             except Exception as exc:  # noqa: BLE001
                 db.rollback()
-                src = db.get(MailIntakeSource, src.id)
+                src = db.get(MailIntakeSource, sid)
+                if pass_over_unreadable(db, src, exc):
+                    logger.warning("mail intake %s: passed over mail UID %s: %s", src.email, src.last_uid, exc)
+                    src.last_check_at, src.last_error = None, None      # the mails after it: in the next round
+                    db.commit()
+                    out.append({"source": src.email, "error": f"passed over one mail: {exc}"[:300]})
+                    continue
                 src.last_error = f"{type(exc).__name__}: {exc}"[:2000]
                 src.last_check_at = _now()
                 db.commit()

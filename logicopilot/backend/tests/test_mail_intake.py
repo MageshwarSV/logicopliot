@@ -243,7 +243,7 @@ def test_another_refusal_is_passed_over_after_three_checks_a_full_mailbox_never(
     source = FakeIMAP({1: FORWARD[0], 2: FORWARD[1]})
     for answer, forwarded_at_last in ((imaplib.IMAP4.error("BAD [invalid message]"), 1), (imaplib.IMAP4.error("NO [OVERQUOTA] mailbox full"), 0),
                                       (imaplib.IMAP4.error("NO mailbox size limit exceeded, quota"), 0),
-                                      (imaplib.IMAP4.abort("socket error: EOF"), 0), (TimeoutError("timed out"), 0)):
+                                      (imaplib.IMAP4.abort("socket error: EOF"), 1), (TimeoutError("timed out"), 1)):
         db_session.query(MailIntakeLog).delete()
         _on(db_session, src)
         dest = _Refuses(1, answer)
@@ -253,7 +253,53 @@ def test_another_refusal_is_passed_over_after_three_checks_a_full_mailbox_never(
         assert res["forwarded"] == forwarded_at_last and src.last_uid == (2 if forwarded_at_last else 0), answer
 
 
-def test_a_mailbox_stuck_for_an_hour_is_told(db_session, setup, monkeypatch):
+def test_an_outage_never_passes_over_a_mail(db_session, setup):
+    _, _, src = setup
+    _on(db_session, src)
+    source = FakeIMAP({1: FORWARD[0], 2: FORWARD[1]})
+    dest, logins = _Refuses(1, TimeoutError("timed out")), []
+
+    def connect_dest(b):                    # the mailbox takes the first login of a check, then does not answer
+        logins.append(1)
+        if len(logins) % 4 == 0:            # 3 checks, then the look whether it answers
+            raise OSError("no route to host")
+        return dest
+
+    for _ in range(5):
+        _check(db_session, src, connect=lambda s: source, connect_dest=connect_dest)
+    assert src.last_uid == 0 and db_session.query(MailIntakeLog).count() == 0 and src.last_error
+
+
+def test_a_mail_that_breaks_the_check_is_passed_over_after_three_checks(db_session, setup, monkeypatch):
+    _, _, src = setup
+    _on(db_session, src)
+    for r in db_session.query(MailIntakeRule).all():
+        mi.approve_rule(db_session, r, "test")
+    source, dest, real, check = FakeIMAP({1: FORWARD[0], 2: FORWARD[1]}), FakeIMAP({}), mi.first_match, mi.check_source
+
+    def breaks(rules, sender, subject, *a, **k):
+        if subject == FORWARD[0][1]:
+            raise ValueError("odd mail")
+        return real(rules, sender, subject, *a, **k)
+
+    monkeypatch.setattr(mi, "is_on", lambda db: True)
+    monkeypatch.setattr(mi, "_tenant_filter", lambda: None)
+    monkeypatch.setattr(mi, "first_match", breaks)
+    monkeypatch.setattr(mi, "_login", lambda *a: source)
+    monkeypatch.setattr(mi, "check_source", lambda db, s: check(db, s, connect=lambda s: source, connect_dest=lambda b: dest))
+    for n in range(4):
+        assert src.last_uid == (0 if n < 3 else 1)
+        mi.run_all(db_session)
+        if n < 2:
+            assert "odd mail" in src.last_error
+            src.last_check_at = None
+            db_session.commit()
+    assert src.last_uid == 2 and len(dest.appended) == 1 and src.last_error is None
+    row = db_session.query(MailIntakeLog).filter(MailIntakeLog.decision == "error").one()
+    assert row.uid == 1 and "odd mail" in row.reason
+
+
+def test_a_mailbox_stuck_for_half_an_hour_is_told(db_session, setup, monkeypatch):
     from datetime import datetime, timedelta, timezone
 
     from app.core import support_alerts as sa
@@ -265,7 +311,7 @@ def test_a_mailbox_stuck_for_an_hour_is_told(db_session, setup, monkeypatch):
     db_session.commit()
     now = datetime.now(timezone.utc)
     assert sa._mail_alerts(db_session, now) == []
-    [(key, text)] = sa._mail_alerts(db_session, now + timedelta(minutes=61))
+    [(key, text)] = sa._mail_alerts(db_session, now + timedelta(minutes=31))
     assert key == f"mail_stuck:{src.id}" and "over quota" in text
     src.last_error = None
     db_session.commit()
