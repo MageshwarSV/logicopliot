@@ -4,13 +4,14 @@ from __future__ import annotations
 
 import re
 import threading
-from datetime import date, timedelta
+from datetime import date, datetime, timedelta, timezone
+from typing import Literal
 
 from fastapi import APIRouter, Depends, HTTPException
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 from sqlalchemy.orm import Session
 
-from app.core import api_cost
+from app.core import ai_balance, api_cost
 from app.core.deps import get_db, require_role
 from app.models.user import SAAS_FINANCE, SUPER_ADMIN, User
 
@@ -52,6 +53,45 @@ def api_cost_run(body: RunBody, user: User = Depends(require_role(SUPER_ADMIN, S
     threading.Thread(target=api_cost.run, args=(days, "manual", user.email), daemon=True,
                      name="api-cost-manual").start()
     return {"started": True, "days": len(days)}
+
+
+class CreditBody(BaseModel):
+    kind: Literal["balance", "topup"]
+    amount_usd: float = Field(ge=0, le=100000)
+
+
+class CreditAlertsBody(BaseModel):
+    low_days: int = Field(ge=1, le=60)
+    day_limit_usd: float | None = Field(None, gt=0, le=100000)      # empty = twice the usual day
+
+
+@router.get("/balance")
+def credit(db: Session = Depends(get_db), _: User = Depends(require_role(SUPER_ADMIN, SAAS_FINANCE))) -> dict:
+    return ai_balance.status(db)
+
+
+@router.post("/balance")
+def credit_add(body: CreditBody, db: Session = Depends(get_db),
+               user: User = Depends(require_role(SUPER_ADMIN, SAAS_FINANCE))) -> dict:
+    """The balance OpenAI shows now, or a top-up just paid there. No money moves here."""
+    if body.kind == "topup" and not ai_balance.in_use(db):
+        raise HTTPException(status_code=409, detail="Enter the balance OpenAI shows now first.")
+    if body.kind == "topup" and body.amount_usd <= 0:
+        raise HTTPException(status_code=400, detail="Enter the amount you added.")
+    # today's cost so far, read now: only what is spent after this moment comes off the balance
+    api_cost.run([datetime.now(timezone.utc).date()], "balance", user.email)
+    db.expire_all()
+    ai_balance.add(db, body.kind, body.amount_usd, user.full_name or user.email)
+    return ai_balance.status(db)
+
+
+@router.put("/balance/alerts")
+def credit_alerts(body: CreditAlertsBody, db: Session = Depends(get_db),
+                  _: User = Depends(require_role(SUPER_ADMIN, SAAS_FINANCE))) -> dict:
+    from app.core.support_alerts import set_config
+
+    set_config(db, None, None, ai_credit=body.model_dump())
+    return ai_balance.status(db)
 
 
 class LiveBody(BaseModel):

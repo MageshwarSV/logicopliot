@@ -45,6 +45,20 @@ class ApiCostDaily(Base, UUIDPrimaryKeyMixin, TimestampMixin):
     raw: Mapped[dict | None] = mapped_column(JSON, nullable=True)
 
 
+class OpenAICredit(Base, UUIDPrimaryKeyMixin, TimestampMixin):
+    """The OpenAI balance a person typed (kind balance), and each top-up after it (kind topup). app/core/ai_balance.py."""
+
+    __tablename__ = "openai_credits"
+
+    kind: Mapped[str] = mapped_column(String(10), nullable=False)
+    amount_usd: Mapped[float] = mapped_column(Float, nullable=False)
+    at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    # OpenAI's (UTC) day of `at`, and what that day had cost by then: only the rest of the day is taken off the balance.
+    day: Mapped[date] = mapped_column(Date, nullable=False)
+    day_spent_usd: Mapped[float] = mapped_column(Float, nullable=False, default=0.0)
+    by_name: Mapped[str] = mapped_column(String(255), nullable=False, default="")
+
+
 class ApiCostDailyCustomer(Base, UUIDPrimaryKeyMixin, TimestampMixin):
     """Pages each customer used that day. No cost here, by design."""
 
