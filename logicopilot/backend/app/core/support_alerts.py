@@ -51,7 +51,7 @@ OOC_WHY = {"no_job": "no ERP job with this BE yet", "no_pdf": "the mail has no P
            "would_send": "ready, but waits for a person to press Send"}
 PORTAL_SILENT = timedelta(minutes=30)   # a logged-in portal not looked at for this long
 MAIL_WINDOW = timedelta(hours=24)       # mails passed over in this time are told, once each
-MAIL_STUCK = timedelta(minutes=60)      # a mailbox whose every check failed for this long
+MAIL_STUCK = timedelta(minutes=30)      # a mailbox whose every check failed for this long
 _failing_since: dict[str, datetime] = {}
 NO_CREDIT = re.compile(r"no credits remaining|credit_balance_exhausted|insufficient_quota", re.I)
 REPEAT_BY_KIND = {"ai_low:": timedelta(days=1), "ai_spend:": timedelta(days=1), "portal:": timedelta(hours=4), "mail_error:": MAIL_WINDOW + timedelta(days=1), "mail_stuck:": timedelta(hours=4), "ooc_email:": timedelta(days=1), "ooc_copy:": OOC_WINDOW + timedelta(days=1)}
@@ -300,7 +300,7 @@ def _portal_alerts(db: Session, now: datetime | None = None) -> list[tuple[str, 
 
 def _mail_alerts(db: Session, now: datetime | None = None) -> list[tuple[str, str]]:
     """Mail intake: a mail it passed over (too large for the Cargora mailbox ...), told once; and a mailbox whose
-    checks have all failed for an hour, so nothing behind the failing mail comes in."""
+    checks have all failed for half an hour, so nothing behind the failing mail comes in."""
     from app.core.mail_intake import is_on
     from app.models.mail_intake import MailIntakeLog, MailIntakeSource
 
@@ -312,7 +312,7 @@ def _mail_alerts(db: Session, now: datetime | None = None) -> list[tuple[str, st
             .filter(MailIntakeLog.decision == "error", MailIntakeLog.created_at >= now - MAIL_WINDOW)
             .order_by(MailIntakeLog.created_at).limit(20).all())
     for row, email in rows:
-        why = "it is too large for the Cargora mailbox" if "too large" in row.reason else "the mail server refused it"
+        why = "it is too large for the Cargora mailbox" if "too large" in row.reason else "it could not be read or copied, tried 3 times"
         out.append((f"mail_error:{row.id}", f"A mail in {email} was not copied to Cargora: {why}. '{row.subject[:90]}' from {row.sender}. "
                                             "Make this job by hand (Document Capture). The mails after it come in as usual."))
     failing = {s.id: s for s in db.query(MailIntakeSource).filter(MailIntakeSource.mode == "on", MailIntakeSource.last_error.isnot(None),
