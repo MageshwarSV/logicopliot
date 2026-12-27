@@ -36,17 +36,28 @@ const whereAmI = () => new Promise<Spot>((ok, no) => {
     () => no(new Error("Could not get your location. Allow location for this site and try again.")), { enableHighAccuracy: true, timeout: 15000 });
 });
 
+const STEM = 22;                                                  // a customer's star stands this far above its place, clear of a group's number
 /** One pin, drawn once per number and colour: a filled circle with its number, or a star for a customer. */
 function pinImage(id: string): ImageData {
   const [, text, colour, open] = id.split("|");
   const r = text.length > 2 ? 15 : 13, big = open === "1" ? 5 : 0, n = (r + big + 5) * 2, k = 2;
-  const star = text === "★", c = document.createElement("canvas"); c.width = n * k; c.height = (n + (star ? 4 : 0)) * k;
+  const star = text === "★", c = document.createElement("canvas"); c.width = n * k; c.height = n * k;
   const g = c.getContext("2d")!; g.scale(k, k); g.translate(n / 2, n / 2);
   g.shadowColor = "rgba(9,21,58,.45)"; g.shadowBlur = 5; g.shadowOffsetY = 2;
   g.fillStyle = "#fff"; g.beginPath(); g.arc(0, 0, r + big, 0, 7); g.fill();
-  if (star) { g.beginPath(); g.moveTo(-9, r + big - 5); g.lineTo(0, n / 2 + 3); g.lineTo(9, r + big - 5); g.fill(); }      // its tip is the place
   g.shadowColor = "transparent"; g.fillStyle = colour; g.beginPath(); g.arc(0, 0, r + big - 2.5, 0, 7); g.fill();
   g.fillStyle = "#fff"; g.textAlign = "center"; g.textBaseline = "middle"; g.font = `700 ${star ? 15 : 12.5 + big / 2}px system-ui, sans-serif`; g.fillText(text, 0, 1);
+  return g.getImageData(0, 0, c.width, c.height);
+}
+
+/** The stem from a customer's star down to its place, on a white edge. It is drawn under the groups, so their numbers stay readable. */
+function stemImage(): ImageData {
+  const c = document.createElement("canvas"); c.width = 20; c.height = (STEM + 14) * 2;
+  const g = c.getContext("2d")!; g.scale(2, 2);
+  for (const [w, colour] of [[5, "#fff"], [2.5, GOLD]] as const) {
+    g.strokeStyle = g.fillStyle = colour; g.lineWidth = w; g.beginPath(); g.moveTo(5, 0); g.lineTo(5, STEM + 10); g.stroke();
+    g.beginPath(); g.arc(5, STEM + 10, w / 2 + 1.5, 0, 7); g.fill();
+  }
   return g.getImageData(0, 0, c.width, c.height);
 }
 
@@ -115,16 +126,24 @@ export default function LeadMap() {
         clusterProperties: { lo: ["min", ["get", "zone"]], hi: ["max", ["get", "zone"]] } });
       m.addSource("ours", { type: "geojson", data: none });
       const colour = ["case", ["==", ["get", "lo"], ["get", "hi"]], ["match", ["get", "lo"], ...ZONE_COLOURS.flatMap((c, i) => [i, c]), OTHER], "#09153a"] as unknown as string;
+      m.addImage("stem", stemImage(), { pixelRatio: 2 });
+      m.addLayer({ id: "stems", type: "symbol", source: "ours", layout: { "icon-image": "stem", "icon-anchor": "bottom", "icon-offset": [0, 4], "icon-allow-overlap": true, "icon-ignore-placement": true } });
       m.addLayer({ id: "groups", type: "circle", source: "leads", filter: ["has", "point_count"],
         paint: { "circle-color": colour, "circle-stroke-color": "#fff", "circle-stroke-width": 3, "circle-radius": ["step", ["get", "point_count"], 17, 10, 21, 30, 26] } });
-      m.addLayer({ id: "counts", type: "symbol", source: "leads", filter: ["has", "point_count"], paint: { "text-color": "#fff" },
-        layout: { "text-field": ["get", "point_count_abbreviated"], "text-font": ["Noto Sans Bold"], "text-size": 15, "text-allow-overlap": true } });
+      const counts = { id: "counts", type: "symbol", source: "leads", filter: ["has", "point_count"], paint: { "text-color": "#fff" },
+        layout: { "text-field": ["get", "point_count_abbreviated"], "text-font": ["Noto Sans Bold"], "text-size": 15, "text-allow-overlap": true } } as const;
       const pin = { "icon-image": ["get", "pin"] as unknown as string, "icon-allow-overlap": true, "text-field": ["get", "name"] as unknown as string, "text-font": ["Noto Sans Bold"], "text-size": 12.5,
         "text-offset": [0, 1.35] as [number, number], "text-anchor": "top" as const, "text-max-width": 9, "text-optional": true };
+      // Room is given from the last layer to the first: stars, then the numbers, then the customers' names. A name takes a
+      // free side of its star, and waits for a closer zoom when there is none, so it never covers a number or another name.
+      m.addLayer({ id: "our-names", type: "symbol", source: "ours", paint: { "text-color": "#744210", "text-halo-color": "#fff", "text-halo-width": 2.5 },
+        layout: { "text-field": ["get", "name"], "text-font": ["Noto Sans Bold"], "text-size": 12.5, "text-max-width": 12, "text-justify": "auto", "text-padding": 4,
+          "text-variable-anchor-offset": ["left", [2.1, -3.2], "right", [-2.1, -3.2], "bottom", [0, -5.3]] } });
       m.addLayer({ id: "dots", type: "symbol", source: "leads", filter: ["!", ["has", "point_count"]], layout: { ...pin, "text-field": ["step", ["zoom"], "", 17.2, ["get", "name"]] },
         paint: { "text-color": "#09153a", "text-halo-color": "#fff", "text-halo-width": 2 } });
-      m.addLayer({ id: "ours", type: "symbol", source: "ours", layout: { ...pin, "icon-anchor": "bottom", "text-anchor": "left", "text-justify": "left", "text-offset": [1.35, -1.7], "text-allow-overlap": true }, paint: { "text-color": "#744210", "text-halo-color": "#fff", "text-halo-width": 2.5 } });
-      const hits = ["ours", "dots", "groups"];
+      m.addLayer(counts as unknown as Parameters<MapGl["addLayer"]>[0]);
+      m.addLayer({ id: "ours", type: "symbol", source: "ours", layout: { "icon-image": ["get", "pin"], "icon-allow-overlap": true, "icon-anchor": "bottom", "icon-offset": [0, -STEM] } });
+      const hits = ["ours", "our-names", "dots", "groups"];
       m.on("click", (e) => {
         if (placingRef.current) { void saveRef.current(placingRef.current, e.lngLat); return; }
         const hit = m.queryRenderedFeatures([[e.point.x - 6, e.point.y - 6], [e.point.x + 6, e.point.y + 6]], { layers: hits })[0];
