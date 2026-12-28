@@ -9,7 +9,7 @@ const send = async (msg) => {
   try { return await chrome.runtime.sendMessage(msg); } catch (e) { return { ok: false, error: String(e.message || e) }; }
 };
 const inPage = window.top !== window;
-// Sending the checklist to the client from the ERP is switched off for now (Senthil, 25 Dec 2026): people
+// Sending the checklist to the client from the ERP is switched off for now (25 Dec 2026): people
 // still mail it themselves. true brings the button and its box back.
 const CHECKLIST_MAIL = false;
 let tabId = null, jobNo = "", site = "", turn = 0;
