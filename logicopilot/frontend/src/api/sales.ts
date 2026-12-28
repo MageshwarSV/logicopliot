@@ -268,8 +268,12 @@ export const getPipeline = () => d(apiClient.get<Pipeline>(`${base}/pipeline`));
 /** GET /sales/today - the parts the Outreach page uses: today's batch of never-called New leads, and going cold. */
 export interface Outreach {
   new_leads: (Lead & { pick_id: string })[]; new_batch: { done: number; target: number };
+  /** open next steps due by today, best to call first */
+  due: Lead[];
   cold: (Lead & { cold_days: number | null })[]; counts: { cold: number; new: number };
   done_today: { calls: number; connected: number; demos: number; conversions: number };
 }
 export const getToday = () => d(apiClient.get<Outreach>(`${base}/today`));
+/** My own calls-a-day goal (1-50), set on the phone's Outreach. */
+export const setMyGoal = (daily_new: number) => d(apiClient.put<{ daily_new: number }>(`${base}/me/goal`, { daily_new }));
 export const skipPick = (pickId: string) => d(apiClient.post<Outreach>(`${base}/today/picks/${pickId}/skip`));

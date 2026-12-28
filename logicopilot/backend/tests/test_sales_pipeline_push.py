@@ -33,6 +33,8 @@ def test_today_hands_out_a_daily_batch_of_new_leads_best_first_one_person_each(c
     _new_leads(db_session, 14, erp_ready=3)
     _sales(client, db_session)
     make_user(db_session, role=SALES, email="viswa@axiora-sales.com", full_name="Viswa")
+    assert client.put(f"{BASE}/me/goal", json={"daily_new": 0}).status_code == 400
+    assert client.put(f"{BASE}/me/goal", json={"daily_new": 10}).json() == {"daily_new": 10}     # my own calls a day
 
     t = client.get(f"{BASE}/today").json()
     assert t["counts"]["new"] == 10 and t["new_batch"] == {"done": 0, "target": 10}
@@ -75,7 +77,7 @@ def test_the_sales_admin_sets_new_leads_a_day(client, db_session):
 
 
 def test_after_call_books_a_demo_which_becomes_the_next_step(client, db_session):
-    from app.models.sales import SalesAppointment, SalesFollowUp
+    from app.models.sales import SalesDailyPick, SalesAppointment, SalesFollowUp
     _sales(client, db_session)
     lead = client.post(f"{BASE}/leads", json={"company": "Sarvam Logistics", "phone": "9840000101"}).json()
     at = (datetime.now(timezone.utc) + timedelta(days=2)).isoformat()
@@ -97,7 +99,7 @@ def test_after_call_books_a_demo_which_becomes_the_next_step(client, db_session)
 
 
 def test_a_past_demo_asks_how_it_went_and_feedback_moves_to_decision(client, db_session):
-    from app.models.sales import SalesAppointment
+    from app.models.sales import SalesDailyPick, SalesAppointment
     _sales(client, db_session)
     lead = client.post(f"{BASE}/leads", json={"company": "Professional Impex", "phone": "9840000201"}).json()
     at = (datetime.now(timezone.utc) + timedelta(days=1)).isoformat()
@@ -126,7 +128,7 @@ def test_a_past_demo_asks_how_it_went_and_feedback_moves_to_decision(client, db_
 
 def test_hand_over_to_support_makes_one_customer_a_ticket_and_won_reuses_it(client, db_session, monkeypatch):
     from app.core import support_app
-    from app.models.sales import SalesCustomer
+    from app.models.sales import SalesDailyPick, SalesCustomer
     from app.models.support_item import SupportItem
     pushed = []
     monkeypatch.setattr(support_app, "push_to_users_later", lambda ids, title, body, data=None: pushed.append((ids, title, body)))
@@ -177,14 +179,14 @@ def test_week_targets_count_stage_changes_and_hint_what_to_do(client, db_session
     assert client.get(f"{BASE}/me/week").json()["targets"]["discussions"]["done"] == 2
     t = client.get(f"{BASE}/today").json()
     assert set(t["week"]) == {"discussions", "demos", "decisions"}
-    from app.models.sales import SalesTarget
+    from app.models.sales import SalesDailyPick, SalesTarget
     db_session.add(SalesTarget(user_id=u.id, demos=1))
     db_session.commit()
     assert client.get(f"{BASE}/me/week").json()["targets"]["demos"]["target"] == 1
 
 
 def test_stuck_leads_are_flagged_in_every_stage(client, db_session):
-    from app.models.sales import SalesAppointment
+    from app.models.sales import SalesDailyPick, SalesAppointment
     _sales(client, db_session)
     a = client.post(f"{BASE}/leads", json={"company": "Indo Overseas", "phone": "9840000501"}).json()
     b = client.post(f"{BASE}/leads", json={"company": "V Unit Logistics", "phone": "9840000502"}).json()
@@ -233,3 +235,24 @@ def test_outreach_asks_jobs_a_month_and_dashboard_counts_the_day(client, db_sess
     cust = client.get(f"{BASE}/customers").json()["customers"]
     assert [c["stage"] for c in cust] == ["implementation_pending"]
     assert client.get(f"{BASE}/today").json()["done_today"]["conversions"] == 1
+
+
+def test_outreach_hands_out_only_leads_that_can_be_called(client, db_session):
+    """28 Dec 2026, the phone's simple Outreach: 20 a day unless changed; no lead without a mobile, and a wrong
+    number is not handed out again on another day."""
+    ids = _new_leads(db_session, 24)
+    db_session.get(SalesLead, ids[0]).phone = ""
+    db_session.commit()
+    _sales(client, db_session)
+    t = client.get(f"{BASE}/today").json()
+    assert t["new_batch"] == {"done": 0, "target": 20} and len(t["new_leads"]) == 20
+    assert ids[0] not in {l["id"] for l in t["new_leads"]}
+    wrong = t["new_leads"][0]["id"]
+    r = client.post(f"{BASE}/leads/{wrong}/after-call", json={"result": "wrong_number", "no_next_reason": "Wrong number"})
+    assert r.status_code == 200, r.text
+    t = client.get(f"{BASE}/today").json()
+    assert t["done_today"]["calls"] == 1 and wrong not in {l["id"] for l in t["new_leads"]}
+    db_session.query(SalesDailyPick).delete()                 # the next day: a fresh batch
+    db_session.commit()
+    client.put(f"{BASE}/me/goal", json={"daily_new": 50})
+    assert wrong not in {l["id"] for l in client.get(f"{BASE}/today").json()["new_leads"]}

@@ -11,7 +11,7 @@ import { Modal } from "../../components/ui/Modal";
 import { ErpPicker, ErrorText, TextArea, apiError, istInput, istToIso, num, waOf } from "./crm";
 import * as Pwa from "./salesPwa";
 
-const isPhone = () => window.matchMedia?.("(pointer: coarse)").matches && Math.min(window.innerWidth, window.innerHeight) < 768;
+export const isPhone = () => window.matchMedia?.("(pointer: coarse)").matches && Math.min(window.innerWidth, window.innerHeight) < 768;
 const say = (e: unknown) => (e instanceof Error && !("isAxiosError" in e) ? e.message : apiError(e, "Something went wrong."));
 
 function store(key: string, value?: string | null): string | null {
@@ -198,9 +198,10 @@ function Chips<K extends string>({ label, items, value, onPick }: { label: strin
 }
 
 /** The phone app's after-call sheet on the website: what happened, then always a next step (or why there is none). */
-export function AfterCallModal({ leadId, onClose, onDone }: { leadId: string; onClose: () => void; onDone: () => void }) {
+/** `result`: already known (Outreach asked), so it is not asked again. */
+export function AfterCallModal({ leadId, result: known = "", onClose, onDone }: { leadId: string; result?: S.CallResult | ""; onClose: () => void; onDone: () => void }) {
   const [lead, setLead] = useState<S.LeadFull | null>(null);
-  const [result, setResult] = useState<S.CallResult | "">("");
+  const [result, setResult] = useState<S.CallResult | "">(known);
   const [step, setStep] = useState<S.NextStep | "">("");
   const [at, setAt] = useState(istInput(1, 11));
   const [note, setNote] = useState("");
@@ -234,7 +235,7 @@ export function AfterCallModal({ leadId, onClose, onDone }: { leadId: string; on
         {lead && <p className="flex items-center gap-2 text-base font-bold text-ink"><Phone className="h-4 w-4 text-brand-600" />{lead.company}</p>}
         {closed ? <p className="text-sm text-slate-600">This lead is closed, so there is nothing to log.</p> : (
           <>
-            <Chips label="What happened *" items={RESULTS} value={result} onPick={pick} />
+            {!known && <Chips label="What happened *" items={RESULTS} value={result} onPick={pick} />}
             {result === "no_answer" && wa && (lead?.no_answer_count ?? 0) + 1 >= 3 && (
               <p className="rounded-lg bg-amber-50 px-3.5 py-2.5 text-sm text-amber-900">{(lead?.no_answer_count ?? 0) + 1} calls not picked. <a className="font-semibold underline" href={wa} target="_blank" rel="noreferrer">Send a WhatsApp instead</a></p>
             )}
@@ -247,9 +248,14 @@ export function AfterCallModal({ leadId, onClose, onDone }: { leadId: string; on
                 </div>
               </div>
             ) : ends && <Input label="Why no next step *" value={reason} onChange={(e) => setReason(e.target.value)} placeholder="Has their own team, not this year" />}
-            <TextArea label="Note" value={note} onChange={(e) => setNote(e.target.value)} placeholder="What they said, who decides…" />
-            {result === "spoke" && lead && !lead.erp && <ErpPicker value={erp} onChange={setErp} />}
-            {result === "spoke" && lead && !lead.jobs_month && <Input label="Jobs a month" inputMode="numeric" value={jobs} onChange={(e) => setJobs(e.target.value)} />}
+            <details className="rounded-lg border border-slate-200 px-3.5 py-2">
+              <summary className="min-h-8 cursor-pointer py-1 text-sm font-medium text-slate-700">Add a note or details</summary>
+              <div className="space-y-4 py-2">
+                <TextArea label="Note" value={note} onChange={(e) => setNote(e.target.value)} placeholder="What they said, who decides…" />
+                {result === "spoke" && lead && !lead.erp && <ErpPicker value={erp} onChange={setErp} />}
+                {result === "spoke" && lead && !lead.jobs_month && <Input label="Jobs a month" inputMode="numeric" value={jobs} onChange={(e) => setJobs(e.target.value)} />}
+              </div>
+            </details>
           </>
         )}
         <ErrorText msg={error} />
