@@ -5,6 +5,8 @@
 // message when a job did not go into the ERP,
 // and the box to send the checklist to the client (opened from the panel).
 (async () => {
+  // The ERP's login page: nothing of Job Buddy there. What failed is told on the first page after the login.
+  if (/\/(login|logon|signin)(\.aspx)?\/?$/i.test(location.pathname) || (location.pathname === "/" && document.querySelector("input[type=password]"))) return;
   const cfg = await chrome.runtime.sendMessage({ type: "config" }).catch(() => null);
   if (!cfg || !cfg.enabled) return;
   const MAX_FIELDS = cfg.max_fields || 2000;
@@ -107,7 +109,7 @@
       font: "700 11px/1 system-ui, sans-serif", textAlign: "center" });
     buddy.append(stand, name, badge);
     css(buddy, { position: "fixed", right: "88px", bottom: "48px", zIndex: 2147483646, display: "block", cursor: "pointer", width: "auto",
-      background: "none", border: "0", padding: "0", margin: "0", touchAction: "none" });
+      background: "none", border: "0", padding: "0", margin: "0", touchAction: "none", userSelect: "none" });
     document.documentElement.appendChild(buddy);
 
     // The panel: the extension's own page in a frame, docked on the right. Not Chrome's side panel, which
@@ -239,7 +241,8 @@
       const go = button("Correct now", true);
       const later = button("Later", false);
       go.onclick = () => {
-        if (one) chrome.runtime.sendMessage({ type: "open-fix", jobId: one.job_id }).catch(() => {});
+        if (one) chrome.runtime.sendMessage({ type: "open-fix", jobId: one.job_id,
+          screen: { left: screen.availLeft || 0, top: screen.availTop || 0, width: screen.availWidth, height: screen.availHeight } }).catch(() => {});
         else openPanel();
         told();
       };

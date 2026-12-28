@@ -183,19 +183,25 @@ async function failedTold() {
 // One small window per job, without the browser's menus; the same job again = its window comes to the front.
 let opening = Promise.resolve();
 // A failed job is asked for by its Cargora id, the job open in the ERP by its ERP number.
-const openFix = (jobId, erpJobNo) => (opening = opening.catch(() => {}).then(async () => {
+// It gets the screen's size in numbers: "maximized" came out one pixel wide on a Mac (29 Dec 2026), a window
+// that was there but could not be seen.
+const openFix = (jobId, erpJobNo, screen) => (opening = opening.catch(() => {}).then(async () => {
   const { fixWindows = {} } = await chrome.storage.session.get("fixWindows");
+  const { left, top, width, height } = screen || {};
+  const size = width > 400 && height > 300 ? { left, top, width, height } : { left: 0, top: 0, width: 1280, height: 800 };
+  const seen = async (w) => { if (w.width < 400 || w.height < 300) await chrome.windows.update(w.id, { ...size, state: "normal" }); };
   if (fixWindows[jobId]) {
     const there = await chrome.windows.update(fixWindows[jobId], { focused: true }).catch(() => null);
-    if (there) return { ok: true };
+    if (there) { if (there.state !== "minimized") await seen(there); return { ok: true }; }
   }
   const link = erpJobNo ? await api("POST", "/ext/open-link", { erp_job_no: erpJobNo, window: true })
     : await api("POST", "/ext/fix-link", { job_id: jobId });
   if (!String(link.path || "").startsWith("/api/v1/auth/open-job?")) throw new Error("Could not open this job.");
   // The whole job screen (papers beside the values), in a window of its own that fills the screen.
-  const w = await chrome.windows.create({ url: (await server()) + link.path, type: "popup", state: "maximized" });
+  const w = await chrome.windows.create({ url: (await server()) + link.path, type: "popup", focused: true, ...size });
   fixWindows[jobId] = w.id;
   await chrome.storage.session.set({ fixWindows });
+  await seen(await chrome.windows.get(w.id));
   return { ok: true };
 }));
 chrome.windows.onRemoved.addListener(async (id) => {
@@ -272,7 +278,7 @@ chrome.runtime.onMessage.addListener((msg, sender, reply) => {
     if (msg.type === "job-windows") return { open: (await jobWindows()).open };
     if (msg.type === "failed-told") return failedTold();
     if (msg.type === "failed-check") return checkFailed();
-    if (msg.type === "open-fix") return openFix(String(msg.jobId || ""), String(msg.jobNo || ""));
+    if (msg.type === "open-fix") return openFix(String(msg.jobId || ""), String(msg.jobNo || ""), msg.screen);
     if (msg.type === "status") {
       const s = await store.get(["user", "server", "count", "queue"]);
       return { user: s.user || "", server: s.server || "production", today: (s.count && s.count.day === new Date().toISOString().slice(0, 10)) ? s.count.n : 0,

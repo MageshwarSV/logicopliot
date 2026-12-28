@@ -12,6 +12,7 @@ const inPage = window.top !== window;
 // Sending the checklist to the client from the ERP is switched off for now (25 Dec 2026): people
 // still mail it themselves. true brings the button and its box back.
 const CHECKLIST_MAIL = false;
+const room = () => ({ left: screen.availLeft || 0, top: screen.availTop || 0, width: screen.availWidth, height: screen.availHeight });
 let tabId = null, jobNo = "", turn = 0;
 
 // Every value is put in as text, never as HTML: names and file names come from customers' documents.
@@ -98,7 +99,7 @@ function show(j) {
   fix.onclick = async () => {                       // the job in a window of its own, on its documents
     fix.disabled = true;
     fail("");
-    const r = await send({ type: "open-fix", jobId: j.job_id, jobNo: j.erp_job_no });
+    const r = await send({ type: "open-fix", jobId: j.job_id, jobNo: j.erp_job_no, screen: room() });
     fix.disabled = false;
     if (!r || !r.ok) fail((r && r.error) || "Could not open this job.");
   };
@@ -149,7 +150,7 @@ function failedCard(j) {
   b.onclick = async () => {
     b.disabled = true;
     fail("");
-    const r = await send({ type: "open-fix", jobId: j.job_id });
+    const r = await send({ type: "open-fix", jobId: j.job_id, screen: room() });
     b.disabled = false;
     if (!r || !r.ok) fail(`${j.reference}: ${(r && r.error) || "could not open."}`);
   };

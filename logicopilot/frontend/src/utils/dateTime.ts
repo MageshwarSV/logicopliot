@@ -39,3 +39,9 @@ export function formatDateTime(value: string | Date | null | undefined, opts: { 
   const d = toDate(value);
   return d ? `${formatDate(d, opts)}, ${formatTime(d)}` : "";
 }
+
+/** "12 Dec 26" - "" when missing or unreadable. */
+export function formatDayMonYy(value: string | Date | null | undefined): string {
+  const d = toDate(value);
+  return d ? `${DAY_MONTH.format(d)} ${String(d.getFullYear()).slice(-2)}` : "";
+}
