@@ -182,13 +182,15 @@ async function failedTold() {
 
 // One small window per job, without the browser's menus; the same job again = its window comes to the front.
 let opening = Promise.resolve();
-const openFix = (jobId) => (opening = opening.catch(() => {}).then(async () => {
+// A failed job is asked for by its Cargora id, the job open in the ERP by its ERP number.
+const openFix = (jobId, erpJobNo) => (opening = opening.catch(() => {}).then(async () => {
   const { fixWindows = {} } = await chrome.storage.session.get("fixWindows");
   if (fixWindows[jobId]) {
     const there = await chrome.windows.update(fixWindows[jobId], { focused: true }).catch(() => null);
     if (there) return { ok: true };
   }
-  const link = await api("POST", "/ext/fix-link", { job_id: jobId });
+  const link = erpJobNo ? await api("POST", "/ext/open-link", { erp_job_no: erpJobNo, window: true })
+    : await api("POST", "/ext/fix-link", { job_id: jobId });
   if (!String(link.path || "").startsWith("/api/v1/auth/open-job?")) throw new Error("Could not open this job.");
   // The whole job screen (papers beside the values), in a window of its own that fills the screen.
   const w = await chrome.windows.create({ url: (await server()) + link.path, type: "popup", state: "maximized" });
@@ -256,7 +258,6 @@ chrome.runtime.onMessage.addListener((msg, sender, reply) => {
     if (msg.type === "save" && sender.tab) return onSave(sender.tab.id, msg.page || "", msg.frame, msg.fields);
     if (msg.type === "widen" && sender.tab) return widen(sender.tab, msg);
     if (msg.type === "job") return { ok: true, job: await api("GET", `/ext/job?erp_job_no=${encodeURIComponent(msg.jobNo || "")}`) };
-    if (msg.type === "open-link") return api("POST", "/ext/open-link", { erp_job_no: msg.jobNo || "" });
     if (msg.type === "job-file") return jobFile(msg.jobNo || "", msg.key || "");
     if (msg.type === "approval-preview") return api("GET", `/ext/approval/preview?erp_job_no=${encodeURIComponent(msg.jobNo || "")}`);
     if (msg.type === "approval-send") {
@@ -271,7 +272,7 @@ chrome.runtime.onMessage.addListener((msg, sender, reply) => {
     if (msg.type === "job-windows") return { open: (await jobWindows()).open };
     if (msg.type === "failed-told") return failedTold();
     if (msg.type === "failed-check") return checkFailed();
-    if (msg.type === "open-fix") return openFix(String(msg.jobId || ""));
+    if (msg.type === "open-fix") return openFix(String(msg.jobId || ""), String(msg.jobNo || ""));
     if (msg.type === "status") {
       const s = await store.get(["user", "server", "count", "queue"]);
       return { user: s.user || "", server: s.server || "production", today: (s.count && s.count.day === new Date().toISOString().slice(0, 10)) ? s.count.n : 0,

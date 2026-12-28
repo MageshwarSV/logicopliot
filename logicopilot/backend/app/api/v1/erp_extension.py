@@ -154,6 +154,7 @@ def ext_job_file(erp_job_no: str = "", key: str = "", d: ExtDevice = Depends(_de
 
 class OpenLinkIn(BaseModel):
     erp_job_no: str = Field(min_length=3, max_length=100)
+    window: bool = False      # True: the job screen for a window of its own (/fix), without the menu
 
 
 @router.post("/open-link")
@@ -166,7 +167,7 @@ def ext_open_link(body: OpenLinkIn, d: ExtDevice = Depends(_device), db: Session
     job, _why = erp_panel.job_for_ext(db, d.tenant_id, user, ex.find_job_no(body.erp_job_no, {}, []))
     if job is None:
         raise HTTPException(status_code=404, detail="This job is not in your Cargora job list.")
-    return _one_time_link(db, user, job.id)
+    return _one_time_link(db, user, job.id, page="fix" if body.window else "jobs")
 
 
 def _one_time_link(db: Session, user: User, job_id: str, page: str = "jobs") -> dict:
