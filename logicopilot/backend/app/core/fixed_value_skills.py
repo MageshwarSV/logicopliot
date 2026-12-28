@@ -32,8 +32,8 @@ job that is not sent yet, gives the job back the value it replaced.
 
 CONDITIONS (28 Dec 2026, optional): [{"field": a job-level label, "contains": "MOOW|BONDED WAREHOUSE"}] -
 the skill covers a job only when every one holds: the job's value of that field contains the text (any
-case, spacing ignored; "|" = any of these words). With the same levels, a skill with conditions beats
-one without - so "always KANCHIPURAM 19" + "33 (33) when the Consignee Address says MOOWR" gives the
+case, spacing ignored; "|" = any of these words). With the same levels, the skill with more conditions
+wins - so "always KANCHIPURAM 19" + "33 (33) when the Consignee Address says MOOWR" gives the
 MOOWR jobs 33 and all the others 19 (Flextronics Chennai, Air Import). A condition on a value Auto ERP
 picks (the ERP importer name) holds once Auto ERP has picked it: auto_erp.maybe_auto_submit applies
 the skills again right after its picks, and the ERP Excel build applies them anyway.
@@ -141,13 +141,13 @@ def matches(skill, lv: dict) -> bool:
 
 def specificity(skill) -> tuple:
     """Bigger = more specific. The customer's own skill beats a trade one; then client > branch >
-    Shipment Type > import/export; with the same levels, one with conditions beats one without;
-    equal -> the latest approved."""
+    Shipment Type > import/export; with the same levels, the one with MORE conditions wins (it is the
+    narrower rule: "33 (33) when the name is X AND the address says MOOWR" beats "KANCHIPURAM 19 when
+    the name is X", whichever was approved first); equal -> the latest approved."""
     score = ((32 if skill.tenant_id else 0) + (16 if skill.client_key else 0) + (8 if skill.branch else 0)
-             + (4 if skill.group_id else 0) + (2 if skill.direction else 0)
-             + (1 if getattr(skill, "conditions", None) else 0))
+             + (4 if skill.group_id else 0) + (2 if skill.direction else 0))
     at = skill.approved_at or skill.created_at
-    return score, at.timestamp() if at else 0
+    return score, len(getattr(skill, "conditions", None) or []), at.timestamp() if at else 0
 
 
 def target_key(skill) -> tuple:
