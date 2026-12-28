@@ -213,9 +213,24 @@ _INVOICE_NUMBER_PATTERNS = {
 
 # The label a value is printed under, per doc_type, in the order they are tried - the
 # geometry equivalent of the patterns above (see invoice_number_from_tokens).
+#
+# "FUTURE REF. NO." is what Future Electronics call their invoice number, and it is the only
+# label their invoice gives it - the word "Invoice" appears on the page as a title and nothing
+# else. JOB-A83200 carried 40 invoices and the ERP refused the WHOLE entry over two of them:
+#
+#     INVOICES Invoice_No Invoice No. #39 : This field is mandatory
+#     INVOICES Invoice_No Invoice No. #40 : This field is mandatory
+#
+# Tried after "invoice", so a page carrying both is read exactly as it was. The head is
+# "future" and the next word must be "ref", which is why the company's own name on the same
+# page ("FUTURE ELECTRONICS INC.") cannot match it. Measured over 7,845 production documents:
+# TWO change, and both were reading 'FUTAFS044500' - a different code entirely - where the
+# page's own label says 497514 and 497515.
 _NUMBER_LABELS: dict[str, list[tuple[str, frozenset]]] = {
-    "Invoice": [("invoice", frozenset({"no", "number", "nr"}))],
+    "Invoice": [("invoice", frozenset({"no", "number", "nr"})),
+                ("future", frozenset({"ref"}))],
     "PackingList": [("invoice", frozenset({"no", "number", "nr"})),
+                    ("future", frozenset({"ref"})),
                     ("delivery", frozenset({"no", "number", "nr"}))],
 }
 

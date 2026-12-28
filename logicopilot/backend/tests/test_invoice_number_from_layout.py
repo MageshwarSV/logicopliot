@@ -181,3 +181,41 @@ def test_the_delivery_fallback_reads_off_flat_text_too():
         "PackingList", "PACKING LIST Delivery Number: 8667396 Date Shipped") == "8667396"
     assert doc_sets.extract_invoice_number_from_text(
         "Invoice", "PACKING LIST Delivery Number: 8667396") is None
+
+
+# "FUTURE REF. NO." is what Future Electronics call their invoice number - the word "Invoice"
+# appears on their page as a title and nowhere else. JOB-A83200 carried 40 invoices and the
+# ERP refused the whole entry because two of them had no number.
+def _w(text, x0, y0, x1=None, y1=None):
+    return {"text": text, "x0": x0, "y0": y0,
+            "x1": x1 if x1 is not None else x0 + 0.04,
+            "y1": y1 if y1 is not None else y0 + 0.01}
+
+
+def test_future_ref_no_is_read_as_the_invoice_number():
+    from app.core.doc_sets import invoice_number_from_tokens
+    words = [_w("FUTURE", 0.84, 0.07), _w("REF.", 0.89, 0.07), _w("NO.", 0.91, 0.07),
+             _w("497515", 0.85, 0.085)]
+    assert invoice_number_from_tokens("Invoice", words) == "497515"
+
+
+def test_the_companys_own_name_is_not_a_label():
+    from app.core.doc_sets import invoice_number_from_tokens
+    words = [_w("FUTURE", 0.07, 0.01), _w("ELECTRONICS", 0.12, 0.01), _w("INC.", 0.20, 0.01),
+             _w("8", 0.07, 0.03), _w("Changi", 0.09, 0.03)]
+    assert invoice_number_from_tokens("Invoice", words) is None
+
+
+def test_a_page_with_a_real_invoice_no_label_is_unchanged():
+    from app.core.doc_sets import invoice_number_from_tokens
+    words = [_w("Invoice", 0.10, 0.10), _w("No", 0.16, 0.10), _w("226931", 0.10, 0.115),
+             _w("FUTURE", 0.84, 0.07), _w("REF.", 0.89, 0.07), _w("497515", 0.85, 0.085)]
+    assert invoice_number_from_tokens("Invoice", words) == "226931"
+
+
+def test_a_packing_list_reads_it_too_but_invoice_no_still_wins():
+    from app.core.doc_sets import invoice_number_from_tokens
+    words = [_w("FUTURE", 0.84, 0.07), _w("REF.", 0.89, 0.07), _w("497515", 0.85, 0.085)]
+    assert invoice_number_from_tokens("PackingList", words) == "497515"
+    with_inv = [_w("Invoice", 0.10, 0.10), _w("No", 0.16, 0.10), _w("226931", 0.10, 0.115)] + words
+    assert invoice_number_from_tokens("PackingList", with_inv) == "226931"

@@ -459,6 +459,46 @@ def _write_branch(db: Session, job, branch_field: str, branch: str) -> None:
     db.flush()
 
 
+#: What an invoice row calls its own number and date, in the line-up the ERP is sent.
+_INVOICE_NO_LABELS = ("invoice no", "invoice number", "invoice_no", "invoice_number")
+_INVOICE_DATE_LABELS = ("invoice date", "invoice_date")
+
+
+def _invoices_missing_their_number(rows: dict) -> list[str]:
+    """Which invoices in the line-up the ERP is about to receive have no number or no date.
+
+    The ERP refuses the WHOLE entry over one of these, and nothing goes in:
+
+        INVOICES Invoice_No Invoice No. #39 : This field is mandatory
+        INVOICES Invoice_No Invoice No. #40 : This field is mandatory
+
+    JOB-A83200 (18 Dec 2026) carried 40 invoices and two of them were pages of invoices
+    already on the job - continuation pages the classifier made into invoices of their own.
+    Their number is printed bare on the page, under no caption at all ("Net Weight KG |
+    19.665716 | 497515 | 497515"), so the reader found it on two of the four documents and
+    not on the other two. invoice_copies cannot help: it pairs documents by their SHARED
+    invoice number, and a blank one matches nothing.
+
+    Holding is the only safe answer. Dropping the invoice would quietly lose a real one, and
+    sending it wastes a submission and leaves the operator reading an ERP error to find out
+    which line was at fault. Here the job waits and says exactly which.
+    """
+    from app.core.excel_entry import SET_VALUES_KEY
+
+    out: list[str] = []
+    for n, one in enumerate(rows.get(SET_VALUES_KEY) or [], start=1):
+        lowered = {str(k).strip().lower(): v for k, v in (one or {}).items()}
+        number = next((str(lowered[k] or "").strip() for k in _INVOICE_NO_LABELS
+                       if str(lowered.get(k) or "").strip()), "")
+        date = next((str(lowered[k] or "").strip() for k in _INVOICE_DATE_LABELS
+                     if str(lowered.get(k) or "").strip()), "")
+        if not number:
+            out.append(f"invoice #{n} has no invoice number")
+        elif not date:
+            out.append(f"invoice #{n} ({number}) has no invoice date")
+    return out
+
+
 def _hold(db: Session, job, reason: str) -> None:
     job.auto_erp_note = f"Auto ERP submission held for manual review: {reason}"
     db.commit()
@@ -514,6 +554,17 @@ def maybe_auto_submit(db: Session, job) -> bool:
                 return False
     if not branch_matches(rule, branch):
         return False            # another branch: the normal manual review
+    # Every invoice the ERP is about to receive must carry a number and a date, or the ERP
+    # refuses the whole entry and NOTHING goes in - see _invoices_missing_their_number.
+    _, _erp_rows = entry_values_and_rows(db, job)
+    _blank = _invoices_missing_their_number(_erp_rows)
+    if _blank:
+        _hold(db, job, "the ERP will not accept an invoice without a number or a date, and "
+                       "would refuse the whole entry: " + "; ".join(_blank[:6])
+                       + ("; ..." if len(_blank) > 6 else "")
+                       + ". Fill them in on the job, or remove the invoice if it is a page of "
+                         "another one, then submit.")
+        return False
     if missing:
         # A mandatory document has not come (2026-12-01, see the module docstring): the job
         # waits under Missing Documents (jobs._outer_status) - it is not sent without it.
