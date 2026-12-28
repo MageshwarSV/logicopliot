@@ -92,3 +92,68 @@ export function newFailures(jobs, told) {
   return (jobs || []).filter((j) => !known.has(`${j.job_id}|${j.failed_at}`));
 }
 export const failureKeys = (jobs) => (jobs || []).map((j) => `${j.job_id}|${j.failed_at}`);
+
+// ---------------------------------------------------------------- the values AI assumed on the open job
+// What the server says about how a value was chosen -> a few words for the person who checks it.
+const WHY = [
+  [/^learned from (\d+) job/i, (m) => `Same as in ${m[1]} earlier ${m[1] === "1" ? "job" : "jobs"}`],
+  [/^learned: went into the ERP with this branch (\d+)/i, (m) => `Used ${m[1]} ${m[1] === "1" ? "time" : "times"} before`],
+  [/most used on this template/i, () => "Not in the documents. The most used value"],
+  [/^address nearest/i, () => "Nearest address, not an exact match"],
+  [/document address matches/i, () => "The address in the documents matches"],
+  [/^first branch/i, () => "No address matched. The first branch"],
+  [/^nearest name to/i, () => "Nearest name, not an exact match"],
+  [/^(AI match|close match) for ("[^"]*")/i, (m) => `Matched by AI from ${m[2]}`],
+  [/not printed - the shipper's country/i, () => "Not in the documents. The shipper's country"],
+  [/not on the invoice/i, () => "Not written on the invoice"],
+  [/tariff's unit for CTH/i, () => "The unit in the customs tariff for this CTH"],
+];
+export function plainWhy(why) {
+  for (const [re, say] of WHY) { const m = re.exec(why || ""); if (m) return say(m); }
+  return String(why || "").replace(/ \([\d.]+\)$/, "");
+}
+
+// "invoice 11", "invoice 2" ... -> "all 15 invoices"; "line 1", "line 2" -> "line 1, 2".
+export function places(where, invoices) {
+  const all = [...new Set(where.filter(Boolean))];
+  for (const word of ["invoice", "line"]) {
+    const nos = all.map((w) => (new RegExp(`^${word} (\\d+)$`).exec(w) || [])[1]).filter(Boolean).map(Number).sort((a, b) => a - b);
+    if (!nos.length || nos.length !== all.length) continue;
+    if (word === "invoice" && nos.length > 1 && nos.length === invoices) return `all ${invoices} invoices`;
+    return `${word} ${nos.slice(0, 5).join(", ")}${nos.length > 5 ? ` and ${nos.length - 5} more` : ""}`;
+  }
+  return all.slice(0, 3).join(", ") + (all.length > 3 ? ` and ${all.length - 3} more` : "");
+}
+
+// [{label, value, why, where}] to check: the values waiting for a check, and those AI guessed that the server
+// lists apart (nearest tariff code, country of origin, matched party). Equal ones become one row. `rest` is
+// what Cargora worked out without a guess.
+export function assumed(job) {
+  const rows = [], rest = [], n = (job.invoices || []).length;
+  const add = (label, value, why, where) => {
+    const same = rows.find((r) => r.label === label && r.value === value && r.why === why);
+    if (same) same.at.push(where); else rows.push({ label, value, why, at: [where] });
+  };
+  for (const x of job.to_check || []) add(x.label, x.value, plainWhy(x.why), x.where);
+  for (const x of job.filled || []) {
+    const cth = /AI's nearest tariff code on ([^;]+?)(?:;| - |$)/.exec(x.why || "");
+    const none = /^No tariff CTH could be found on (.+?)(?: - |$)/.exec(x.why || "");
+    if (cth) add("CTH", "", "AI took the nearest tariff code", cth[1]);
+    else if (none) add("CTH", "", "No tariff code was found. Fill it in the ERP", none[1]);
+    else if (/^AI match|^close match|not printed - the shipper/i.test(x.why || "")) add(x.label, x.value, plainWhy(x.why), x.where);
+    else rest.push(x);
+  }
+  return { rows: rows.map(({ at, ...r }) => ({ ...r, where: places(at, n) })), rest };
+}
+
+// The documents by kind, with how many came: "Invoice 1" ... "Invoice 15" are 15 of "Invoice".
+export function documentCounts(files, missing) {
+  const kinds = [];
+  for (const f of (files || []).filter((x) => x.group !== "mail")) {
+    const name = (f.title || f.name).replace(/ \d+$/, "");
+    const kind = kinds.find((k) => k.name === name);
+    if (kind) kind.files.push(f); else kinds.push({ name, files: [f] });
+  }
+  for (const name of missing || []) if (!kinds.some((k) => k.name === name)) kinds.push({ name, files: [] });
+  return kinds;
+}

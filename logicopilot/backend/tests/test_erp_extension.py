@@ -129,7 +129,8 @@ def test_side_panel_shows_the_open_job_its_checks_and_files(client, db_session, 
     job = Job(tenant_id=t.id, group_id=g.id, reference="JOB-1", status="completed", erp_status="ok",
               erp_captured={"ERP_Job_No": {"value": f" {no} "}, "erp_success_screenshot": {"file": "x.png"}})
     td = TemplateDocument(tenant_id=t.id, group_id=g.id, name="Invoice")
-    db_session.add_all([job, td, CustomField(tenant_id=t.id, group_id=g.id, label_name="Port", display_label="Port of Entry")])
+    db_session.add_all([job, td, TemplateDocument(tenant_id=t.id, group_id=g.id, name="Packing List"),
+                        TemplateDocument(tenant_id=t.id, group_id=g.id, name="Insurance", is_required=False), CustomField(tenant_id=t.id, group_id=g.id, label_name="Port", display_label="Port of Entry")])
     db_session.commit()
     pdf = tmp_path / "inv.pdf"
     pdf.write_bytes(b"%PDF-1.4 test")
@@ -156,6 +157,7 @@ def test_side_panel_shows_the_open_job_its_checks_and_files(client, db_session, 
     assert [x["label"] for x in j["filled"]] == ["CTH"]
     # one file filling two documents shows once; screenshots of the robot never show
     assert [(f["title"], f["name"], f["group"]) for f in j["files"]] == [("Invoice", "INV 1.pdf", "documents")]
+    assert j["missing"] == ["Packing List"]                       # required and did not come; optional ones are not told
     got = client.get("/api/v1/ext/job/file", params={"erp_job_no": no, "key": j["files"][0]["key"]}, headers=h)
     assert got.status_code == 200 and got.content == b"%PDF-1.4 test" and "pdf" in got.headers["content-type"]
     for bad in ("erp:x/../../etc/passwd", "mail:../meta.json", "nope", "doc:other"):
