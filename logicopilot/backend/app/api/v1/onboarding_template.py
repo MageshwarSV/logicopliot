@@ -45,7 +45,7 @@ from app.models.user import SUPER_ADMIN, User
 router = APIRouter(prefix="/onboarding/template", tags=["onboarding: live template"])
 
 # Every per-column key app.core.excel_entry reads.
-RULE_KEYS = ("field", "value", "values", "pick_by", "from_document", "fallback_fields", "transform", "max_len",
+RULE_KEYS = ("field", "value", "values", "pick_by", "from_document", "fallback_fields", "fallback_unless_code", "transform", "max_len",
              "ai_map", "only_if", "required_if", "country_from", "default_by", "fill_from", "first_row_only")
 SCOPES = ("job", "line", "invoice", "fixed")
 
@@ -265,6 +265,8 @@ def _clean_rule(db: Session, group: TemplateGroup, rule: dict) -> dict:
             out[key] = [label_ok(str(v), "Fallback") for v in val if str(v).strip()]
         elif key == "ai_map":
             out[key] = _clean_ai_map(val)
+        elif key == "fallback_unless_code":
+            out[key] = bool(val)   # a value without a "(CODE)" in brackets counts as empty
         elif key == "first_row_only":
             out[key] = bool(val)   # the value on the sheet's first row only (freight on invoice 1)
         elif key == "only_if" and isinstance(val, dict) and val.get("filled"):

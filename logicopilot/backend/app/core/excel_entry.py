@@ -653,11 +653,24 @@ def _rows_for_plan(plan: dict, values: dict, rows: dict) -> list[list]:
                 #
                 # A column with a literal and NO field is untouched (the branch below) - that
                 # is every other literal column in every template.
+                #
+                # fallback_unless_code (4S Sea Export, 2026-12-28): a value with no "(CODE)" in
+                # brackets counts as missing too - the invoice's "North Carolina" carries no port
+                # code, so the column moves on to the job's own port-code box instead of sending
+                # a name the ERP rejects. A fallback that is itself empty keeps the value.
+                need_code = bool(col.get("fallback_unless_code"))
+
+                def _missing(v) -> bool:
+                    s = str(v or "").strip()
+                    return not s or (need_code and not re.search(r"\(([^()]+)\)\s*$", s))
+
                 val = _field_value(label)
                 for fb in (col.get("fallback_fields") or []):
-                    if str(val or "").strip():
+                    if not _missing(val):
                         break
-                    val = _field_value(fb)
+                    nxt = _field_value(fb)
+                    if str(nxt or "").strip() or not str(val or "").strip():
+                        val = nxt
                 if not str(val or "").strip() and lit is not None:
                     val = _literal_value(lit)
             elif lit is not None:
