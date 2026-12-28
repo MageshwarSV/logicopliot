@@ -18,8 +18,11 @@ that job and opens again with the next one. On the job list and other pages it o
 those other pages hide their character: only the one beside the job is on the screen.
 
 What it shows, from the top (1.4.4): the red strip "N jobs pending - Fix errors" (opens the failed list), the job with
-"Quick Fix in Cargora" (one-time link to the job), the documents by kind with how many came, "AI assumed these" and
+"Quick Fix in Cargora" (the job in a window of its own like a failed job, but on Document Capture), the documents by kind with how many came, "AI assumed these" and
 the folded job details.
+- **Quick Fix and the ERP:** a job already in the ERP can be sent again only where its entry script has the
+  `ERP_Job_No has a value` branch (`erp_resubmit.py`). On 28 Dec 2026 only 5WAY's script has it, none of 4S's. The
+  window says which it is.
 - **Documents:** "0 - missing" only for a kind that is **required** in the template and has no file (`erp_panel._missing`).
   Cargora does not know how many bills should have come, so it shows only how many did.
 - **AI assumed these** (`assumed` in `lib/core.js`): the values waiting for a check, plus AI's nearest tariff code, a

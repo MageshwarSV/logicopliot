@@ -1024,7 +1024,8 @@ export function JobRunPage({ popup = false }: { popup?: boolean } = {}) {
       setJob(j);
       if (!didInit.current) {
         didInit.current = true;
-        setActiveTab(popup && j.gk2_status === "failed" ? "submission" : tabFromStage(j, user?.role === "gk2"));
+        // In Job Buddy's window a failed job opens on its errors, any other job on its documents.
+        setActiveTab(popup ? (j.gk2_status === "failed" ? "submission" : "capture") : tabFromStage(j, user?.role === "gk2"));
       }
     } catch {
       setError("Failed to load the job.");
@@ -2984,6 +2985,13 @@ export function JobRunPage({ popup = false }: { popup?: boolean } = {}) {
         </div>
       }
     >
+      {popup && job.erp_status === "ok" && (
+        <p className="mb-3 rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-sm text-amber-900 dark:border-amber-500/30 dark:bg-amber-500/10 dark:text-amber-200">
+          {job.erp_resubmit_job_no
+            ? `This job is in the ERP as ${job.erp_resubmit_job_no}. After your changes, press Resubmit to ERP under Final Submit.`
+            : "This job is already in the ERP. A change here does not go to the ERP: change it in the ERP too."}
+        </p>
+      )}
       {popup && (
         <nav aria-label="Job progress" className="mb-4 space-y-2">
           <div className="flex flex-wrap gap-1.5">

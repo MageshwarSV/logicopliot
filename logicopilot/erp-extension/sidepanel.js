@@ -12,7 +12,7 @@ const inPage = window.top !== window;
 // Sending the checklist to the client from the ERP is switched off for now (25 Dec 2026): people
 // still mail it themselves. true brings the button and its box back.
 const CHECKLIST_MAIL = false;
-let tabId = null, jobNo = "", site = "", turn = 0;
+let tabId = null, jobNo = "", turn = 0;
 
 // Every value is put in as text, never as HTML: names and file names come from customers' documents.
 function el(tag, cls, ...kids) {
@@ -95,12 +95,12 @@ function show(j) {
   document.body.classList.add("jobshown");
   const { rows, rest } = assumed(j);
   const fix = el("button", "primary", "Quick Fix in Cargora ↗");
-  fix.onclick = async () => {                       // a one-time link, so Cargora does not ask for the login again
+  fix.onclick = async () => {                       // the job in a window of its own, on its documents
     fix.disabled = true;
-    const link = await chrome.runtime.sendMessage({ type: "open-link", jobNo: j.erp_job_no }).catch(() => null);
-    const path = link && String(link.path || "").startsWith("/api/v1/auth/open-job?") ? link.path : `/jobs/${encodeURIComponent(j.job_id)}`;
-    await chrome.tabs.create({ url: site + path });
+    fail("");
+    const r = await send({ type: "open-fix", jobId: j.job_id, jobNo: j.erp_job_no });
     fix.disabled = false;
+    if (!r || !r.ok) fail((r && r.error) || "Could not open this job.");
   };
   const head = el("section", "jobhead", el("div", "no", j.erp_job_no), el("div", "muted", j.customer),
     el("div", "muted", [j.shipment_type, j.branch, j.bl_no && `${billName(j)} ${j.bl_no}`].filter(Boolean).join(" · ")),
@@ -226,7 +226,6 @@ async function look(force) {
   $("logout").hidden = !signedIn;
   $("who").textContent = signedIn ? `${s.user}${s.server === "sit" ? " · SIT (testing)" : ""}` : "";
   $("foot").textContent = signedIn ? `Saves learned today: ${s.today}${s.waiting ? ` · waiting to send: ${s.waiting}` : ""}` : "";
-  site = (s && s.site) || "";
   if (!signedIn) { stacky("hi", "Hello! Sign in and I will help with your jobs."); jobNo = ""; $("job").replaceChildren(); return; }
   if (!s.cfg.enabled) { stacky("think", "I am not ready yet."); jobNo = ""; empty("Not ready", s.cfg.error || "Cargora AI is not switched on for your company."); return; }
 

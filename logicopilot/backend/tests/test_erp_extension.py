@@ -203,6 +203,8 @@ def test_open_in_cargora_signs_in_once_and_never_replaces_a_login(client, db_ses
     path = link()
     r = go(path)
     assert r.status_code == 303 and r.headers["location"] == f"/jobs/{job.id}" and me().json()["email"] == op.email
+    window = client.post("/api/v1/ext/open-link", json={"erp_job_no": no, "window": True}, headers=h).json()["path"]
+    assert go(window).headers["location"] == f"/fix/{job.id}"       # Quick Fix: a window without the menu
     # the same link a second time lets nobody in, and it is no login token of any other kind
     client.cookies.clear()
     assert go(path).status_code == 303 and me().status_code == 401
