@@ -15,6 +15,9 @@ class LoginRequest(BaseModel):
     # closed, so it has to hold the token itself and present it as a Bearer header (see
     # _bearer_token in app/core/deps.py).
     token_response: bool = False
+    # Axiora Sales opened from the phone's home screen (28 Dec 2026). Honoured for a sales login only: its
+    # httpOnly cookie then lives as long as the phone apps' session, instead of 60 idle minutes.
+    phone_app: bool = False
 
 
 class TokenPair(BaseModel):

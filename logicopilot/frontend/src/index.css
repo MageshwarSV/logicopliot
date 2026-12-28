@@ -255,6 +255,9 @@ body {
 .sb-mini nav a:not(:has(svg)), .sb-mini nav button:not(:has(svg)) { display: none; }
 .sb-mini nav .uppercase, .sb-mini nav .border-l { display: none; }
 
+/* Sales on a phone (salesPwa.ts): an iPhone zooms the page into any field with text under 16px. */
+@media (pointer: coarse) { .sales-app input, .sales-app select, .sales-app textarea { font-size: 16px; } }
+
 /* What's New (components/WhatsNew.tsx): the ring on a button an announcement points at
    (data-whatsnew="<key>"), until the user clicks it or the announcement ends. */
 @keyframes whatsnew-ring {

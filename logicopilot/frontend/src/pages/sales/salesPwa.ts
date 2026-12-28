@@ -28,7 +28,12 @@ export function setupSalesPwa(): void {
     document.head.appendChild(el);
   };
   add("link", { id: "sales-manifest", rel: "manifest", href: "/sales.webmanifest" });
+  // the site has its own icon for iPhone in index.html: the app needs this one, so replace it, not add a second
+  document.querySelectorAll('link[rel="apple-touch-icon"], meta[name="theme-color"]').forEach((el) => el.remove());
   add("link", { rel: "apple-touch-icon", href: "/sales-icons/apple-touch-icon.png" });
+  // room for the iPhone's bottom bar (env(safe-area-inset-bottom)), and the phone styles in index.css
+  document.querySelector('meta[name="viewport"]')?.setAttribute("content", "width=device-width, initial-scale=1.0, viewport-fit=cover");
+  document.documentElement.classList.add("sales-app");
   add("meta", { name: "theme-color", content: "#7c3aed" });
   add("meta", { name: "apple-mobile-web-app-capable", content: "yes" });
   add("meta", { name: "mobile-web-app-capable", content: "yes" });
@@ -43,6 +48,12 @@ export const isIos = () => /iphone|ipad|ipod/i.test(navigator.userAgent) || (nav
 export const isInstalled = () =>
   window.matchMedia?.("(display-mode: standalone)").matches || (navigator as Navigator & { standalone?: boolean }).standalone === true;
 export const canInstall = () => installEvent !== null;
+export const permission = () => ("Notification" in window ? Notification.permission : "default");
+export const BLOCKED = "Notifications are blocked on this phone. Open the phone's Settings > Notifications > Axiora Sales, allow them, then open this app again.";
+/** The person tapped Turn off on this phone: do not ask, and do not turn it on again by itself. */
+const OFF = "sales-push-off";
+export const turnedOffHere = () => { try { return localStorage.getItem(OFF) === "1"; } catch { return false; } };
+const setOff = (off: boolean) => { try { if (off) localStorage.setItem(OFF, "1"); else localStorage.removeItem(OFF); } catch { /* private window */ } };
 export const pushSupported = () => "serviceWorker" in navigator && "PushManager" in window && "Notification" in window;
 
 export async function install(): Promise<boolean> {
@@ -87,7 +98,7 @@ export async function currentSub(): Promise<PushSubscription | null> {
 export async function turnOn(publicKey: string): Promise<void> {
   if (!pushSupported()) throw new Error(isIos() ? "On iPhone, add the app to the Home Screen first and open it from there." : "This browser cannot show notifications.");
   const perm = await Notification.requestPermission();
-  if (perm !== "granted") throw new Error("Notifications are blocked. Allow them for this app in the phone's settings, then try again.");
+  if (perm !== "granted") throw new Error(perm === "denied" ? BLOCKED : "Tap Allow when the phone asks.");
   const reg = await worker();
   let sub = await reg.pushManager.getSubscription();
   const key = keyBytes(publicKey);
@@ -98,9 +109,11 @@ export async function turnOn(publicKey: string): Promise<void> {
   }
   sub = sub ?? await reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: key as BufferSource });
   await S.pushAction("subscribe", asSub(sub));
+  setOff(false);
 }
 
 export async function turnOff(): Promise<void> {
+  setOff(true);
   const sub = await currentSub();
   if (!sub) return;
   await S.pushAction("unsubscribe", asSub(sub)).catch(() => { /* still unsubscribe the phone */ });

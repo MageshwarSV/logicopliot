@@ -22,7 +22,7 @@ from app.core.security import (
     verify_password,
 )
 from app.models.refresh_token import RefreshToken
-from app.models.user import GK2, MANAGER, OPERATOR, SUPER_ADMIN, TENANT_ADMIN, User
+from app.models.user import GK2, MANAGER, OPERATOR, SALES, SUPER_ADMIN, TENANT_ADMIN, User
 from app.schemas.auth import (
     ChangePasswordRequest,
     LoginRequest,
@@ -49,7 +49,8 @@ settings = get_settings()
 AUTH_COOKIE_PATH = "/api/v1/auth"
 
 
-def _set_auth_cookies(response: Response, access_token: str, refresh_token: str) -> None:
+def _set_auth_cookies(response: Response, access_token: str, refresh_token: str, long: bool = False) -> None:
+    """long: the refresh cookie of Sales on a phone's home screen (LoginRequest.phone_app)."""
     response.set_cookie(
         ACCESS_TOKEN_COOKIE,
         access_token,
@@ -65,7 +66,7 @@ def _set_auth_cookies(response: Response, access_token: str, refresh_token: str)
         httponly=True,
         secure=settings.cookie_secure,
         samesite="lax",
-        max_age=settings.refresh_token_expire_minutes * 60,
+        max_age=settings.app_refresh_token_expire_days * 86400 if long else settings.refresh_token_expire_minutes * 60,
         path=AUTH_COOKIE_PATH,
     )
 
@@ -94,7 +95,8 @@ def _token_pair(access_token: str, raw_refresh: str, app: bool = False) -> Token
     )
 
 
-def _issue_tokens(db: Session, user: User, response: Response, app: bool = False) -> tuple[str, str]:
+def _issue_tokens(db: Session, user: User, response: Response, app: bool = False,
+                  long_cookie: bool = False) -> tuple[str, str]:
     """Mints a token pair, persists the refresh token, sets the cookies, and returns the raw
     pair so a caller can ALSO hand it back in the body. Cookies are still set either way -
     they cost a native client nothing (it ignores them) and leave the web untouched."""
@@ -109,7 +111,7 @@ def _issue_tokens(db: Session, user: User, response: Response, app: bool = False
         )
     )
     db.commit()
-    _set_auth_cookies(response, access_token, raw_refresh)
+    _set_auth_cookies(response, access_token, raw_refresh, long=long_cookie)
     return access_token, raw_refresh
 
 
@@ -150,7 +152,10 @@ def login(payload: LoginRequest, response: Response, db: Session = Depends(get_d
     db.add(user)
     # token_response is only ever sent by the phone apps, so it is also what earns the
     # long-lived app session (config.app_refresh_token_expire_days).
-    access_token, raw_refresh = _issue_tokens(db, user, response, app=payload.token_response)
+    # Sales on a phone's home screen earns it too, but in the cookie: page scripts still never see it.
+    home_screen = payload.phone_app and user.role == SALES and not payload.token_response
+    access_token, raw_refresh = _issue_tokens(db, user, response, app=payload.token_response or home_screen,
+                                              long_cookie=home_screen)
 
     return LoginResponse(
         user=_user_out(user),
@@ -273,7 +278,9 @@ def refresh(
     )
     db.commit()
 
-    _set_auth_cookies(response, new_access_token, new_raw_refresh)
+    # the same long cookie again for Sales on a home screen; the phone apps keep their token themselves
+    _set_auth_cookies(response, new_access_token, new_raw_refresh,
+                      long=app_session and user.role == SALES and not (body is not None and body.token_response))
     return LoginResponse(
         user=_user_out(user),
         tokens=(

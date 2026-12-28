@@ -8,6 +8,7 @@ import { Button } from "../../components/ui/Button";
 import { Input } from "../../components/ui/Input";
 import { Pill } from "../../components/ui/StatusBadge";
 import { ErrorText, Section, TextArea, apiError, istDateTime, useLoad } from "./crm";
+import { IphoneSteps } from "./PhoneApp";
 import * as Pwa from "./salesPwa";
 
 const IMPORT_COLS = ["company", "phone", "contact_name", "area", "address", "email", "website", "cb_license",
@@ -239,10 +240,7 @@ export function NotificationsPage() {
         {installed ? <p className="flex items-center gap-2 text-sm text-emerald-700"><CheckCircle2 className="h-5 w-5" />Installed - you are using the app.</p>
           : Pwa.canInstall() ? <Button isLoading={busy} onClick={() => void run(async () => { if (!(await Pwa.install())) throw new Error("Not installed."); }, "Installed. Open it from your home screen.")}>Install the app</Button>
           : ios ? (
-            <ol className="list-decimal space-y-1 pl-5 text-sm text-slate-700">
-              <li>Open this page in <b>Safari</b>.</li><li>Tap <b>Share</b> (square with an arrow).</li>
-              <li>Tap <b>Add to Home Screen</b>, then <b>Add</b>.</li><li>Open the app from the home screen and turn on notifications there.</li>
-            </ol>)
+            <IphoneSteps />)
           : <p className="text-sm text-slate-700">Open the browser menu (⋮) and tap <b>Install app</b> or <b>Add to Home screen</b>.</p>}
       </Section>
       <Section title="Notifications">

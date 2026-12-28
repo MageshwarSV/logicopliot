@@ -215,7 +215,7 @@ export function LeadActions({ lead }: { lead: Pick<S.Lead, "id" | "phone"> }) {
   const icon = "grid h-8 w-8 place-items-center rounded-lg hover:bg-slate-100";
   return (
     <div className="flex items-center gap-0.5" onClick={(e) => e.stopPropagation()}>
-      {lead.phone && <a href={telOf(lead.phone)} className={`${icon} text-emerald-600`} title="Call" aria-label="Call"><Phone className="h-4 w-4" /></a>}
+      {lead.phone && <a href={telOf(lead.phone)} data-lead={lead.id} className={`${icon} text-emerald-600`} title="Call" aria-label="Call"><Phone className="h-4 w-4" /></a>}
       {wa && <a href={wa} target="_blank" rel="noreferrer" className={`${icon} text-emerald-600`} title="WhatsApp" aria-label="WhatsApp"><MessageCircle className="h-4 w-4" /></a>}
       <Link to={`/sales/lead/${lead.id}`} className={`${icon} text-slate-500`} title="Open the lead" aria-label="Open the lead"><MoreHorizontal className="h-4 w-4" /></Link>
     </div>
