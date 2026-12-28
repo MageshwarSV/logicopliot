@@ -90,6 +90,24 @@ def test_moowr_jobs_get_33_and_the_others_19_only_for_the_india_privatelimited_n
     assert [_branch(db, j) for j in (moowr, dta, sez_name)] == ["33 (33)", "KANCHIPURAM 19", "33"]
 
 
+def test_the_skill_with_more_conditions_wins_whichever_was_approved_first(db_session):
+    """MOOWR rule approved BEFORE the "else 19" rule: still 33 (33) on a MOOWR job - the narrower rule wins,
+    not the latest one (both have the importer-name condition, so "has conditions" alone would tie)."""
+    db = db_session
+    tenant, group = _world(db)
+    first = _skill(db, tenant, group, "33 (33)", [ONLY_INDIA, {"field": "Consignee Address", "contains": "MOOW|BONDED WAREHOUSE"}])
+    later = _skill(db, tenant, group, "KANCHIPURAM 19", [ONLY_INDIA])
+    first.approved_at = datetime(2026, 12, 1, tzinfo=timezone.utc)
+    db.commit()
+    moowr = _job(db, tenant, group, "J1", MOOWR_ADDR)
+    dta = _job(db, tenant, group, "J2", DTA_ADDR)
+    for j in (moowr, dta):
+        fvs.apply_to_job(db, j)
+    db.commit()
+    assert fvs.specificity(first) > fvs.specificity(later)
+    assert [_branch(db, j) for j in (moowr, dta)] == ["33 (33)", "KANCHIPURAM 19"]
+
+
 def test_save_checks_a_condition_and_an_edit_without_conditions_keeps_them(client, db_session):
     db = db_session
     tenant, group = _world(db)
