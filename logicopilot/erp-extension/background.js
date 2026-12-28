@@ -2,6 +2,7 @@
 // panel, Cargora AI Job Buddy), its data and files, and sending what was saved (queued and retried when
 // the network or Cargora is down).
 import { SERVERS, collectFrame, failureKeys, findJobNo, mergeFrames, newFailures } from "./lib/core.js";
+import { UPDATE, askGitHub, managedByChrome, updateView } from "./lib/update-checker.js";
 
 const VERSION = chrome.runtime.getManifest().version;
 const CONFIG_TTL = 10 * 60 * 1000;
@@ -48,9 +49,48 @@ async function bumpCount() {
   const { count = { day, n: 0 } } = await store.get("count");
   const next = count.day === day ? { day, n: count.n + 1 } : { day, n: 1 };
   await store.set({ count: next });
-  chrome.action.setBadgeText({ text: String(next.n) });
-  chrome.action.setBadgeBackgroundColor({ color: "#3730a3" });
+  await paintBadge();
   return next.n;
+}
+
+// The toolbar icon carries one mark: a red "!" for a new version, else today's number of learned saves.
+async function paintBadge() {
+  const { count } = await store.get("count");
+  const today = count && count.day === new Date().toISOString().slice(0, 10) ? String(count.n) : "";
+  const { badge } = await updateState();
+  await chrome.action.setBadgeText({ text: badge ? "!" : today });
+  await chrome.action.setBadgeBackgroundColor({ color: badge ? "#FF0000" : "#3730a3" });
+}
+
+// ---- A newer version on GitHub Releases (lib/update-checker.js).
+const MANAGED = managedByChrome(chrome.runtime.getManifest());
+async function updateState() {
+  const { update = {} } = await store.get("update");
+  return { ...updateView(MANAGED ? {} : update, VERSION), managed: MANAGED };
+}
+let checking = null;                                            // two events at once: one question to GitHub
+const checkUpdate = (force) => (checking = checking || (async () => {
+  if (!MANAGED) {
+    const { update = {} } = await store.get("update");
+    const next = await askGitHub(update, { force });
+    const v = updateView(next, VERSION);
+    const tell = v.available && next.notified !== v.latest.version;
+    if (tell) next.notified = v.latest.version;                 // told once per version
+    // read again: "Later" may have been pressed while GitHub was answering
+    const { update: now = {} } = await store.get("update");
+    await store.set({ update: { ...next, acknowledged: now.acknowledged, restartedFrom: now.restartedFrom } });
+    if (tell) {
+      await chrome.notifications.create("update", { type: "basic", iconUrl: "icons/icon128.png", title: "New Job Buddy version",
+        message: `Version ${v.latest.version} is ready. Click the Cargora AI icon to see what is new and how to update.` }).catch(() => {});
+    }
+  }
+  await paintBadge();
+  return updateState();
+})().finally(() => { checking = null; }));
+async function noteUpdate(change) {
+  const { update = {} } = await store.get("update");
+  await store.set({ update: { ...update, ...change } });
+  await paintBadge();
 }
 
 async function send(payload) {
@@ -209,6 +249,10 @@ chrome.runtime.onMessage.addListener((msg, sender, reply) => {
       return api("POST", "/ext/approval/send", { erp_job_no: msg.jobNo, to: msg.to || "", cc: msg.cc || "",
         remember: !!msg.remember, filename: msg.filename || "", pdf_base64: msg.pdf || "" });
     }
+    if (msg.type === "update-state") return updateState();
+    if (msg.type === "update-check") return checkUpdate(true);
+    if (msg.type === "update-later") { await noteUpdate({ acknowledged: (await updateState()).latest?.version }); return updateState(); }
+    if (msg.type === "update-restart") { await noteUpdate({ restartedFrom: VERSION }); chrome.runtime.reload(); return { ok: true }; }
     if (msg.type === "failed-state") return failedState();
     if (msg.type === "failed-told") return failedTold();
     if (msg.type === "failed-check") return checkFailed();
@@ -243,5 +287,19 @@ chrome.tabs.onRemoved.addListener((tabId) => chrome.storage.session.remove([`f:$
 // The page itself moved on (another screen, signed out): no job is open until a form says so again.
 chrome.tabs.onUpdated.addListener((tabId, info) => { if (info.url) chrome.storage.session.remove(`j:${tabId}`); });
 chrome.alarms.create("flush", { periodInMinutes: 1 });
-chrome.alarms.onAlarm.addListener((a) => { if (a.name === "flush") { flushQueue(); checkFailed(); } });
+// Made once: this worker starts again all day, and a new alarm each time would never come to its 6 hours.
+chrome.alarms.get("update").then((a) => { if (!a) chrome.alarms.create("update", { periodInMinutes: UPDATE.everyMinutes }); });
+chrome.alarms.onAlarm.addListener((a) => {
+  if (a.name === "flush") { flushQueue(); checkFailed(); }
+  if (a.name === "update") checkUpdate();
+});
+chrome.runtime.onStartup.addListener(() => checkUpdate());
+chrome.runtime.onInstalled.addListener(() => checkUpdate(true));
+chrome.notifications.onClicked.addListener(async (id) => {
+  if (id !== "update") return;
+  chrome.notifications.clear(id);
+  const { latest } = await updateState();
+  if (latest) await chrome.tabs.create({ url: chrome.runtime.getURL("sidepanel.html") });
+});
+paintBadge();
 checkFailed();

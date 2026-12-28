@@ -154,6 +154,45 @@ async function showFailed() {
   $("failed").replaceChildren(box);
 }
 
+// A newer version is on GitHub: what is new, and the steps. A person replaces the files - Chrome does not let
+// an extension do that itself - and "Restart Job Buddy" then loads them.
+let stepsOpen = false;
+async function showUpdate(state) {
+  const u = state || await send({ type: "update-state" });
+  if (!u || !u.installed) return;
+  const line = $("version");
+  line.replaceChildren(`Version ${u.installed}`);
+  if (!u.managed) {
+    if (!u.available) line.append(u.error ? ` · ${u.error} ` : u.latest ? ` · Latest ${u.latest.version} · You are using the latest version. ` : " ");
+    const again = el("button", "link", "Check for updates");
+    again.onclick = async () => { again.disabled = true; again.textContent = "Checking…"; await showUpdate(await send({ type: "update-check" })); };
+    if (!u.available) line.append(again);
+  }
+  $("update").hidden = !u.available;
+  if (!u.available) return;
+  const { version, name, notes, published, url, zip } = u.latest;
+  const link = (text, href, cls) => { const a = el("a", cls, text); a.href = href; a.target = "_blank"; a.rel = "noopener noreferrer"; return a; };
+  const facts = el("dl", "", el("dt", "", "You have"), el("dd", "", u.installed), el("dt", "", "New version"), el("dd", "", version));
+  if (when(published)) facts.append(el("dt", "", "Released"), el("dd", "", when(published)));
+  const restart = el("button", "secondary", "Restart Job Buddy");
+  restart.onclick = async () => { restart.disabled = true; await send({ type: "update-restart" }); };
+  const steps = el("div", "steps",
+    el("ol", "",
+      el("li", "", zip ? link("Download the new version", zip) : link("Open the download page", url), zip ? el("span", "why", "Not working? ", link("Open the download page", url)) : null),
+      el("li", "", "Open the zip and copy the “Cargora AI” folder inside it."),
+      el("li", "", "Paste it where your “Cargora AI” folder is now, and choose Replace."),
+      el("li", "", "Press Restart Job Buddy, then reload the Live IMPEX page.")),
+    restart);
+  steps.hidden = !(stepsOpen || u.notReplaced);
+  const how = el("button", "primary", "Update steps");
+  how.onclick = () => { stepsOpen = steps.hidden; steps.hidden = !stepsOpen; };
+  const later = el("button", "link", "Later");
+  later.onclick = async () => { stepsOpen = false; await send({ type: "update-later" }); $("update").hidden = true; };
+  $("update").replaceChildren(el("h2", "", "Update available", el("span", "count red", version)), el("p", "value", name), facts,
+    ...(notes ? [el("p", "notes", notes)] : []), ...(u.notReplaced ? [el("p", "error", `Job Buddy started again but is still ${u.installed}. The files went to another folder: do step 3 again.`)] : []),
+    how, steps, later);
+}
+
 // Which job is in front: the active tab of this window, and the job number its page reported.
 async function refresh(force) { await look(force); await showFailed(); }
 async function look(force) {
@@ -164,7 +203,7 @@ async function look(force) {
   $("signin").hidden = signedIn;
   $("logout").hidden = !signedIn;
   $("who").textContent = signedIn ? `${s.user}${s.server === "sit" ? " · SIT (testing)" : ""}` : "";
-  $("foot").textContent = signedIn ? `Saves learned today: ${s.today}${s.waiting ? ` · waiting to send: ${s.waiting}` : ""} · Version ${s.version}` : "";
+  $("foot").textContent = signedIn ? `Saves learned today: ${s.today}${s.waiting ? ` · waiting to send: ${s.waiting}` : ""}` : "";
   site = (s && s.site) || "";
   if (!signedIn) { stacky("hi", "Hello! Sign in and I will help with your jobs."); jobNo = ""; $("job").replaceChildren(); return; }
   if (!s.cfg.enabled) { stacky("think", "I am not ready yet."); jobNo = ""; empty("Not ready", s.cfg.error || "Cargora AI is not switched on for your company."); return; }
@@ -206,7 +245,7 @@ $("signin").addEventListener("submit", async (e) => {
 });
 $("logout").addEventListener("click", async () => { await send({ type: "logout" }); await refresh(true); });
 chrome.storage.session.onChanged.addListener((c) => { if (c.failed) showFailed(); if (Object.keys(c).some((k) => k.startsWith("j:"))) refresh(); });
-chrome.storage.local.onChanged.addListener((c) => { if (c.token || c.count) refresh(); });
+chrome.storage.local.onChanged.addListener((c) => { if (c.token || c.count) refresh(); if (c.update && !$("update").contains(document.activeElement)) showUpdate(); });
 $("close").hidden = !inPage;
 $("close").addEventListener("click", async () => {
   const tab = await chrome.tabs.getCurrent();
@@ -214,4 +253,5 @@ $("close").addEventListener("click", async () => {
 });
 if (!inPage) document.body.classList.add("small");
 else send({ type: "failed-told" });                       // the list is on screen now: no message for these jobs
+showUpdate();
 refresh(true);

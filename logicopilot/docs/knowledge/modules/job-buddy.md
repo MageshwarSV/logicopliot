@@ -34,5 +34,7 @@ A failed job has no page in Live IMPEX, so the person working there never saw it
 "I already entered it in the ERP" (`POST /jobs/{id}/already-in-erp`, failed jobs only) sets **Job Already
 Exists**. The job leaves the list and is not sent again. Who said it is kept in the job's history.
 
-## Installing
-Until it is in the Chrome Web Store: Load unpacked, one folder per computer, and no automatic update.
+## Installing and updates (1.4.1)
+Load unpacked, once per computer, until it is in the Chrome Web Store. Job Buddy looks at GitHub Releases every
+6 hours: a new version gives a red "!" on the icon, one notification and a box with the notes and steps. The person
+replaces the folder; Chrome does not let the extension do it. Publishing: `erp-extension/README.md`.
