@@ -111,7 +111,7 @@ function Shell() {
             <CalendarDays className="h-4 w-4 text-brand-600" />{TODAY.format(new Date())}</span>
         </div>
       }>
-      <PhoneSetup />
+      {pathname.replace(/\/$/, "") === "/sales" && <PhoneSetup />}
       <Routes key={saved}>
         <Route index element={<HomePage />} />
         <Route path="demo" element={<DemoPage />} />

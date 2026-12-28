@@ -11,13 +11,20 @@ import { Card } from "../../components/ui/Card";
 import { DataTable } from "../../components/ui/DataTable";
 import { ErpPill, ErrorText, FIT_LABEL, Section, apiError, telOf, useLoad, waOf } from "./crm";
 import { LeadFormModal } from "./LeadsPage";
+import { OutreachCalls } from "./OutreachCalls";
+import { isPhone } from "./PhoneApp";
 import { lastContact } from "./leadParts";
 
 type Row = S.Lead & { pick_id?: string; cold_days?: number | null };
 const stop = (e: { stopPropagation: () => void }) => e.stopPropagation();
 const link = "inline-flex items-center gap-1 rounded-lg border border-slate-200 px-2.5 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-50";
 
+/** A phone gets the simple calling screen; a computer the full lists. */
 export function OutreachPage() {
+  return isPhone() ? <OutreachCalls /> : <OutreachLists />;
+}
+
+function OutreachLists() {
   const nav = useNavigate();
   const { data, error, setData } = useLoad(S.getToday);
   const [adding, setAdding] = useState(false);

@@ -101,6 +101,12 @@ the call go?** after a call started in the app (`frontend/src/pages/sales/PhoneA
 screen stays signed in (httpOnly cookie, a year from the last use); in a browser it still ends after 60 idle minutes.
 Reason: nobody shares a phone the way they share an office PC. No other role gets this.
 
+**Outreach on a phone** (28 Dec 2026) is made for 20-50 calls a day: the day's goal (20; each person picks 20-50 with
+*Change goal*), one lead at a time with a big Call button, and one tap for the result. Not picked / busy plan the next call
+for the next working day, 11 AM, and the next lead comes by itself; only *Spoke* asks for the next step. The order: my call-backs
+due by today, then today's New leads. A lead without a mobile or with a wrong number is not handed out. A computer keeps the
+full lists (`frontend/src/pages/sales/OutreachCalls.tsx`, `OutreachPage.tsx`).
+
 ## Where it lives
 | Part | File |
 |---|---|

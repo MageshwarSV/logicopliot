@@ -21,7 +21,7 @@ The level only guards the settings, here on every call - never only on the scree
                                           and today's batch of New leads to call (POST /sales/today/picks/{id}/skip)
   PUT  /sales/team/{id}/targets           the Sales admin sets a person's New leads a day
   POST /sales/leads/{id}/contacts         a person at the lead; PUT / DELETE /sales/contacts/{id}
-  GET  /sales/pipeline, /sales/me/week    the phone app's Pipeline and Me
+  GET  /sales/pipeline, /sales/me/week    the phone app's Pipeline and Me; PUT /sales/me/goal my own calls a day
   GET  /sales/lead-check                  Add lead: is this company / mobile already in the CRM
   POST /sales/leads/{id}/stage            move along the pipeline (not won / lost; Implementation Pending needs the hand-over)
   POST /sales/leads/{id}/handover         hand over to Support: the customer record, a Support ticket and a push
@@ -559,6 +559,22 @@ def set_targets(user_id: str, payload: TargetsIn, db: Session = Depends(get_db),
     db.add(t)
     db.commit()
     return team(db, ctx)
+
+
+class GoalIn(BaseModel):
+    daily_new: int
+
+
+@router.put("/me/goal")
+def set_my_goal(payload: GoalIn, db: Session = Depends(get_db), ctx: Ctx = Depends(_ctx)) -> dict:
+    """My own calls a day (1-50), from the phone's Outreach. The other targets stay the Sales admin's."""
+    if not 1 <= payload.daily_new <= 50:
+        raise HTTPException(status_code=400, detail="Calls a day is a number from 1 to 50.")
+    t = db.get(SalesTarget, ctx.user.id) or SalesTarget(user_id=ctx.user.id)
+    t.daily_new = payload.daily_new
+    db.add(t)
+    db.commit()
+    return {"daily_new": t.daily_new}
 
 
 class LevelIn(BaseModel):
@@ -2014,7 +2030,7 @@ def _ist_today(now: datetime) -> date:
 
 def _new_batch(db: Session, ctx: Ctx, now: datetime) -> tuple[list[tuple[SalesDailyPick, SalesLead]], int, int]:
     """Today's batch of never-called New leads for this person (2026-12-22): topped up to their daily_new
-    (SalesTarget, default 10) from their own and unassigned New leads nobody has called, best score first (so
+    (SalesTarget, default 20) from their own and unassigned New leads nobody has called, best score first (so
     Ready-ERP leads come first). A lead is held by one person a day (the partial unique index - two phones
     loading at once cannot both get it); one they skipped is not handed to them again that day. A pick whose
     lead was taken by someone else or moved on is let go (gone) and replaced. Returns (open picks with their
@@ -2036,7 +2052,8 @@ def _new_batch(db: Session, ctx: Ctx, now: datetime) -> tuple[list[tuple[SalesDa
         _, end = _day_bounds(now)
         cands = (_mine(db.query(SalesLead), ctx)
                  .filter(SalesLead.stage == "new", SalesLead.do_not_call.is_(False), SalesLead.last_contact_at.is_(None),
-                         SalesLead.no_answer_count == 0,
+                         SalesLead.no_answer_count == 0, SalesLead.phone != "",
+                         SalesLead.no_followup_reason == "",      # a wrong number is not handed out again
                          or_(SalesLead.next_action_at.is_(None), SalesLead.next_action_at >= end))   # not already due today
                  .all())
         cands = sorted((l for l in cands if l.id not in held), key=lambda l: (-call_score(l, now)[0], l.company.lower()))
