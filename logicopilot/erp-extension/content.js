@@ -84,7 +84,7 @@
     // from the company's mailbox and marks the job "Checklist sent".
     const C = { blue: "#0a5bf5", ink: "#0b1b3f", sub: "#5b6b85", line: "#e3e9f3", green: "#16a34a", red: "#dc2626" };
     const css = (el, st) => Object.assign(el.style, st);
-    let openJob = "";
+    let openJob = "", shownFor = "", jobElsewhere = false;
     const buddy = document.createElement("button");
     buddy.type = "button";
     buddy.id = "cargora-buddy-btn";
@@ -111,8 +111,8 @@
     document.documentElement.appendChild(buddy);
 
     // The panel: the extension's own page in a frame, docked on the right. Not Chrome's side panel, which
-    // does not exist in a pop-up window - and Live IMPEX always runs in one. Open or closed is remembered.
-    const PANEL = 360;
+    // does not exist in a pop-up window - and Live IMPEX always runs in one.
+    const PANEL = 300;
     let panel = null;
     let grown = 0, spacer = null;
     // How far the ERP's own content reaches under the panel (its job form has a fixed width).
@@ -196,12 +196,16 @@
     buddy.onclick = () => {
       if (dragged) { dragged = false; return; }
       openPanel();
-      chrome.storage.local.set({ panelOpen: true }).catch(() => {});
     };
     chrome.runtime.onMessage.addListener((msg) => {
-      if (msg.type === "close-panel") { closePanel(); chrome.storage.local.set({ panelOpen: false }).catch(() => {}); }
+      if (msg.type === "close-panel") closePanel();
+      if (msg.type === "job-windows") jobWindows(msg);
     });
-    const showBuddy = () => { buddy.style.display = panel ? "none" : "block"; place(); showNews(); };
+    // Hidden while its panel is open, and on a page without a job while a job is open in another window.
+    const away = () => !!panel || (jobElsewhere && !openJob);
+    const showBuddy = () => { buddy.style.display = away() ? "none" : "block"; place(); showNews(); };
+    const jobWindows = (s) => { if (s && !!s.open !== jobElsewhere) { jobElsewhere = !!s.open; showBuddy(); } };
+    chrome.runtime.sendMessage({ type: "job-windows" }).then(jobWindows).catch(() => {});
 
     // A job that just failed: a small message beside the character, on whatever page the person is. It takes
     // no focus and covers little; closed, or once the list is opened, it does not come back for these jobs.
@@ -214,7 +218,7 @@
       badge.style.display = count ? "block" : "none";
       buddy.title = count ? `Open Job Buddy - failed jobs: ${count}` : "Open Job Buddy";
       news?.remove(); news = null;
-      if (!fresh.length || panel) return;
+      if (!fresh.length || away()) return;
       const one = fresh.length === 1 ? fresh[0] : null;
       news = document.createElement("div");
       news.id = "cargora-failed-news";
@@ -267,9 +271,9 @@
       if (msg.type === "open-approval") { if (openJob && !document.getElementById("cargora-approval")) openApproval(); return; }
       if (msg.type !== "job-open" || !msg.jobNo) return;
       if (msg.jobNo !== openJob) { openJob = msg.jobNo; document.getElementById("cargora-approval")?.remove(); }
-      // Left open last time: open it again, but only in a window with a job in it - Live IMPEX opens each job
-      // in a window of its own, and the job list needs no panel.
-      chrome.storage.local.get("panelOpen").then((x) => { if (x.panelOpen) openPanel(); }).catch(() => {});
+      // A job was opened: the panel opens by itself, once for each job. Closed with the cross, it stays closed
+      // for this job and opens again with the next one. The job list and other pages get no panel by themselves.
+      if (shownFor !== openJob) { shownFor = openJob; openPanel(); }
       showBuddy();
     });
 

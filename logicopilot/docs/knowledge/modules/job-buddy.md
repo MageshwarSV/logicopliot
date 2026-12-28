@@ -12,6 +12,11 @@ summary: The Chrome extension beside Live IMPEX - the jobs that did not go into 
 The Chrome extension beside Live IMPEX (`logicopilot/erp-extension/`). It reads and shows; it never saves
 anything in the ERP. The backend is `app/api/v1/erp_extension.py`.
 
+## When a job is opened
+The panel opens by itself beside every job opened in Live IMPEX (1.4.3). Closed with the cross, it stays closed for
+that job and opens again with the next one. On the job list and other pages it opens only on a click. While a job is open in any window,
+those other pages hide their character: only the one beside the job is on the screen.
+
 ## Jobs that did not go into the ERP (1.4.0, 28 Dec 2026)
 A failed job has no page in Live IMPEX, so the person working there never saw it.
 
