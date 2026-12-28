@@ -52,7 +52,10 @@ form .primary{margin-top:14px} .error{background:var(--rose-50);color:var(--rose
 .count.red { background: var(--rose-50); color: var(--rose-700); }
 #failed .file b { overflow-wrap: anywhere; }
 #failed ul { max-height: 46vh; overflow-y: auto; }
+/* A Mac hides scroll bars, and three rows then look like the whole list. */
+#failed ul::-webkit-scrollbar { width: 8px; } #failed ul::-webkit-scrollbar-thumb { background: var(--sub); border-radius: 8px; }
 
 #update{border-color:var(--rose-700)} #update .value{margin:4px 0 0;font-weight:600} #update .primary{margin-top:10px}
 #update .notes{white-space:pre-wrap;overflow-wrap:anywhere;max-height:30vh;overflow-y:auto;margin:10px 0 0;padding-top:8px;border-top:1px solid var(--line)}
 #update ol{margin:10px 0;padding-left:20px} #update ol li{border:0;padding:3px 0} #update a{color:var(--brand-700);font-weight:600}
+.errhead{display:block;margin-top:5px;color:var(--rose-700);font-weight:600;font-size:12px} .err{display:block;margin-top:2px;padding-left:16px;text-indent:-16px;font-size:12.5px;overflow-wrap:anywhere}

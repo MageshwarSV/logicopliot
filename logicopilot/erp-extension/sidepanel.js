@@ -124,6 +124,12 @@ function approvalButton() {
 
 // Jobs that did not go into the ERP: they have no page in Live IMPEX, so they are listed here on every page.
 // A click opens the small window to correct the value and send the job again. Folded while a job is open.
+const errorLines = (j) => {
+  const errors = j.errors || [j.why], more = (j.error_count || 0) - errors.length;
+  return [el("span", "errhead", errors.length > 1 ? "Correct these errors:" : "Error:"),
+    ...errors.map((x, i) => el("span", "err", errors.length > 1 ? `${i + 1}. ${x}` : x)),
+    more > 0 ? el("span", "why", `and ${more} more`) : null].filter(Boolean);
+};
 let foldedByHand = null;
 async function showFailed() {
   const { failed } = await chrome.storage.session.get("failed");
@@ -135,7 +141,7 @@ async function showFailed() {
   for (const j of jobs) {
     const b = el("button", "file", el("b", "", j.reference), el("span", "value", j.customer),
       el("span", "why", [j.shipment_type, j.branch, j.invoice_no && `Inv ${j.invoice_no}`, when(j.failed_at)].filter(Boolean).join(" · ")),
-      el("span", "value", j.why));
+      ...errorLines(j));
     b.type = "button";
     b.onclick = async () => {
       b.disabled = true;
@@ -146,11 +152,12 @@ async function showFailed() {
     };
     list.append(el("li", "", b));
   }
-  const box = el("details", "", el("summary", "", "Not in the ERP ", el("span", "count red", String(failed.count))),
+  const box = el("details", "", el("summary", "", "Failed jobs ", el("span", "count red", String(failed.count))),
     el("p", "muted", "Open a job, correct it and submit it again."), list);
   box.open = foldedByHand === null ? !jobNo : !foldedByHand;
   box.querySelector("summary").onclick = () => { foldedByHand = box.open; };
   if (failed.count > jobs.length) box.append(el("p", "muted", `The newest ${jobs.length} are shown.`));
+  if (failed.by_hand) box.append(el("p", "muted", `${failed.by_hand} more failed but are in the ERP already, entered by hand. They are not listed.`));
   $("failed").replaceChildren(box);
 }
 

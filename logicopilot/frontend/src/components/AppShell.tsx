@@ -116,6 +116,7 @@ export function AppShell({
   portalLabel,
   children,
   categoryCountFilters,
+  bare = false,
 }: {
   title: string;
   /** Optional tile shown left of the title (e.g. ERP Master Data's database icon). */
@@ -141,6 +142,8 @@ export function AppShell({
    *  badge read 7 while its own filtered list, "Last 7 days" + assigned to "malar", showed 1).
    *  undefined on every other page, which keeps counting everything, unchanged. */
   categoryCountFilters?: jobsApi.JobCategoryCountFilters;
+  /** The page alone: no menu, no bell or app buttons (Job Buddy's window over the ERP). */
+  bare?: boolean;
 }) {
   const { user, logout } = useAuth();
   const location = useLocation();
@@ -458,6 +461,21 @@ export function AppShell({
   const compact = dark && isDesk && sb.mini && !peek;
   const asideW = compact ? SB_RAIL : sb.w;
   const crumb = saDark ? superAdminFeatures.find((f) => location.pathname === f.path || location.pathname.startsWith(f.path + "/")) : undefined;
+
+  if (bare) {
+    return (
+      <div className="h-svh overflow-y-auto bg-slate-50 dark:bg-slate-950">
+        <header className="sticky top-0 z-20 flex flex-wrap items-center justify-between gap-3 border-b border-slate-200 bg-white/95 px-4 py-3 backdrop-blur-sm dark:border-slate-800 dark:bg-slate-900/95">
+          <div className="min-w-0">
+            <h1 className="text-lg font-semibold tracking-tight text-slate-900 dark:text-slate-50">{title}</h1>
+            {subtitle && <div className="text-sm text-slate-500 dark:text-slate-400">{subtitle}</div>}
+          </div>
+          {actions}
+        </header>
+        <main className="p-4">{children}</main>
+      </div>
+    );
+  }
 
   return (
     <div className="flex h-svh overflow-hidden bg-slate-50 dark:bg-slate-950">

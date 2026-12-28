@@ -4,7 +4,7 @@ category: modules
 module: job-buddy
 owner: Senthil
 status: ready
-summary: The Chrome extension beside Live IMPEX - the jobs that did not go into the ERP, who sees them, and the small window that corrects and sends them again.
+summary: The Chrome extension beside Live IMPEX - the jobs that did not go into the ERP, who sees them, and the window that corrects and sends them again.
 ---
 
 # Job Buddy (ERP extension)
@@ -18,20 +18,24 @@ A failed job has no page in Live IMPEX, so the person working there never saw it
 1. The extension asks `GET /ext/failed` once a minute (`erp_panel.failed`).
 2. A red number stands on Job Buddy on every Live IMPEX page. A job that has just failed also gets one small
    message ("Correct it" / "Later"). It is shown once, and again only if the job fails again.
-3. The panel lists the jobs under "Not in the ERP".
-4. A click opens `/fix/<job id>` (`JobFixPage.tsx`) in a small window with no menu: a box for each refused
-   value, the documents, Submit. It signs in with a one-time link (`POST /ext/fix-link`).
-   A box that is hidden on the job screen (the export port codes) can be corrected here too.
-5. Submit saves the values and is the same Retry as on the job screen. The window then shows the result.
+3. The panel lists the jobs under "Failed jobs".
+   Under each job stand its errors, at most 3, one short line each (`erp_panel._errors`).
+4. A click opens `/fix/<job id>` in a window of its own that fills the screen: the full job screen
+   (`JobRunPage` with `popup`) without the app menu, the stages as a row on top. It signs in with a one-time
+   link (`POST /ext/fix-link`).
+5. The person corrects the values and presses Retry there. It is the same Retry as on the job screen: the job
+   goes to the ERP again.
 
 ## Who sees which job
 - The same jobs as the person's Jobs list: every job of their Shipment Types, whoever it is assigned to.
 - If branches are set for an operator (Job Owners / My work), only those branches. Clients set there do not
   narrow this list. A job whose branch is not known is always shown.
 - Failed in the last 7 days, newest 50.
+- Not listed: a failed job that someone has entered in the ERP by hand since (same invoice number, party and
+  import / export in the ERP job register, which is read twice a day). The panel says how many.
 
 ## Entered by hand
-"I already entered it in the ERP" (`POST /jobs/{id}/already-in-erp`, failed jobs only) sets **Job Already
+"Already in the ERP" (`POST /jobs/{id}/already-in-erp`, failed jobs only) sets **Job Already
 Exists**. The job leaves the list and is not sent again. Who said it is kept in the job's history.
 
 ## Installing and updates (1.4.1)

@@ -177,7 +177,8 @@ const openFix = (jobId) => (opening = opening.catch(() => {}).then(async () => {
   }
   const link = await api("POST", "/ext/fix-link", { job_id: jobId });
   if (!String(link.path || "").startsWith("/api/v1/auth/open-job?")) throw new Error("Could not open this job.");
-  const w = await chrome.windows.create({ url: (await server()) + link.path, type: "popup", width: 560, height: 720, focused: true });
+  // The whole job screen (papers beside the values), in a window of its own that fills the screen.
+  const w = await chrome.windows.create({ url: (await server()) + link.path, type: "popup", state: "maximized" });
   fixWindows[jobId] = w.id;
   await chrome.storage.session.set({ fixWindows });
   return { ok: true };

@@ -281,7 +281,7 @@ def test_failed_jobs_follow_shipment_type_and_branch_and_open_in_the_fix_window(
     # every Sea Export job, whoever it is assigned to; no other type, no job that is done, none too old
     got = client.get("/api/v1/ext/failed", headers=h).json()
     assert got["count"] == 3 and refs() == ["SE-CHN", "SE-BLR", "SE-NONE"]
-    assert got["jobs"][0]["why"] == "Please correct: Discharge Port, CTH and 1 more" and got["jobs"][0]["branch"] == "Chennai"
+    assert got["jobs"][0]["errors"] == ["Discharge Port", "CTH", "Unit"] and got["jobs"][0]["branch"] == "Chennai"
     assert got["jobs"][1]["why"] == "The ERP refused it"
     # branches set: only those (Chennai = MAA), whatever clients are set; an unknown branch is never hidden
     op.job_owner_rule = {"branches": ["MAA"], "clients": ["SOMEBODY ELSE"], "streams": []}
@@ -304,3 +304,33 @@ def test_failed_jobs_follow_shipment_type_and_branch_and_open_in_the_fix_window(
     assert client.post(f"/api/v1/jobs/{first.id}/already-in-erp").status_code == 409
     assert client.post(f"/api/v1/jobs/{first.id}/gk2/approve").status_code in (403, 409)
     assert client.post(f"/api/v1/jobs/{ai.id}/already-in-erp").status_code == 404
+
+
+def test_failed_job_reasons_are_plain_words():
+    from types import SimpleNamespace as N
+
+    from app.core.erp_panel import _errors
+
+    why = lambda text: _errors(N(erp_help=None, erp_reason=text, erp_diagnosis=None))[0]
+    assert "may be there already" in why("The marked success check ('txtJobNo | MAA/SE/1/26-27') never came through - not trusted as a genuine success.")
+    assert why("The web-entry got stuck and couldn't finish. Nothing on screen said why").startswith("The entry stopped halfway")
+    assert why("The ERP login for branch Hyderabad is not live (login stopped at step 6)") == "The ERP login for Hyderabad was not working. Submit it again."
+    assert why("Something new") == "Something new"
+    items = lambda *rows: _errors(N(erp_help={"items": [{"display": d, "needs": n} for d, n in rows]}, erp_reason="x", erp_diagnosis=None))
+    assert items(("CTH", "An 8 digit code."), ("Unit", "")) == ["CTH: An 8 digit code.", "Unit"]
+    assert items(("Sheet", "A description."), ("ITEMS", "An 8-place RITC.")) == ["An 8-place RITC."]
+
+
+def test_failed_jobs_entered_by_hand_are_left_out(db_session):
+    from app.core.erp_panel import _entered_by_hand
+    from app.models.erp_job_register import ErpJobRegister
+    from tests.conftest import make_tenant
+
+    t = make_tenant(db_session)
+    for no, inv, party, kind in (("A/1", "INV-1001", "SAMPLE PHARMA LTD", "Export"), ("A/2", "INV-1002", "OTHER LTD", "Export"),
+                                 ("A/3", "INV-1003", "SAMPLE PHARMA LTD", "Import"), ("A/4", "77", "SAMPLE PHARMA LTD", "Export")):
+        db_session.add(ErpJobRegister(tenant_id=t.id, erp_job_no=no, invoice_no=inv, party_name=party, job_type=kind))
+    db_session.commit()
+    row = lambda i, inv: {"job_id": i, "invoice_no": inv, "customer": "Sample Pharma Limited", "shipment_type": "Sea Export"}
+    rows = [row("same", "INV-1001"), row("party", "INV-1002"), row("direction", "INV-1003"), row("short", "77"), row("none", "")]
+    assert _entered_by_hand(db_session, t.id, rows) == {"same"}

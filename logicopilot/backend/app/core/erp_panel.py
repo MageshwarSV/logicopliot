@@ -10,16 +10,19 @@ screen; job_for_ext() finds the Cargora job behind it and applies the SAME acces
 
 A job that never reached the ERP has no ERP job number, so it cannot show in view(). Those come from
 failed() (28 Dec 2026): the jobs the ERP did not take, for the person signed in to the extension. Each opens
-in a small window of its own (/fix/<job id>, frontend JobFixPage.tsx) to correct the value and send it again.
+in a small window of its own (/fix/<job id>, the job screen without the menu: frontend JobRunPage.tsx, popup) to correct the value and send it again.
 """
 from __future__ import annotations
 
+import re
 from collections import Counter
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 from fastapi import HTTPException
 from sqlalchemy.orm import Session
+
+from app.core import failure_codes
 
 # The same two that count as open on the job screen (AutoErpChecklist.tsx); the rest are for information.
 TO_CHECK = ("confirm", "default")
@@ -170,27 +173,88 @@ def file(db: Session, tenant_id: str, user, erp_job_no: str, key: str):
 # ------------------------------------------------------------ jobs that did not go into the ERP
 FAILED_DAYS = 7
 FAILED_MAX = 50
+ERRORS_MAX = 3
 
 
-def _why(job) -> str:
-    """The failure in one short line: the values the ERP refused, else the run's own reason."""
+# A run that ended without the ERP naming a value: what the person does, not the robot's own words.
+_PLAIN = {
+    "not_confirmed": "It was sent, but the ERP gave no job number. Look in the ERP first: it may be there already.",
+    "robot_stuck": "The entry stopped halfway. Look in the ERP first, then submit it again.",
+    "popup": "An ERP message stopped the entry. Look in the ERP first, then submit it again.",
+    "timeout": "The ERP was too slow. Look in the ERP first, then submit it again.",
+    "interrupted": "The entry was cut off. Look in the ERP first, then submit it again.",
+    "login_dropped": "The ERP login dropped. Look in the ERP first, then submit it again.",
+}
+_LOGIN_DOWN = re.compile(r"ERP login for branch (.+?) is not live", re.I)
+
+
+_SHEETS = {"GENERAL", "ITEMS", "INVOICE", "INVOICES", "CONTAINER", "CONTAINERS", "SHIPMENT", "PRODUCT", "PRODUCTS"}
+
+
+def _short(text: str) -> str:
+    return text if len(text) <= 120 else text[:117].rstrip() + "..."
+
+
+def _errors(job) -> list[str]:
+    """What is wrong in this job, one short line for each error: the values the ERP refused and what it
+    needs, else the one reason the run ended."""
     help_ = job.erp_help if isinstance(job.erp_help, dict) else {}
-    names = list(dict.fromkeys(str(i.get("display") or "").strip() for i in help_.get("items") or []))
-    names = [n for n in names if n]
-    if names:
-        more = f" and {len(names) - 2} more" if len(names) > 2 else ""
-        return "Please correct: " + ", ".join(names[:2]) + more
+    out: list[str] = []
+    for i in help_.get("items") or []:
+        name = str(i.get("display") or "").strip()
+        needs = " ".join(str(i.get("needs") or "").split())
+        if not name or name == "Sheet":
+            continue
+        if name in _SHEETS:      # failed before 28 Dec 2026: the sheet's name stands where the value's name belongs
+            name = ""
+        line = _short(f"{name}: {needs}" if name and needs else name or needs)
+        if line and line not in out:
+            out.append(line)
+    if out:
+        return out
+    if help_.get("items"):
+        return ["The ERP refused some values. Open the job to see them."]
     why = " ".join(str(job.erp_reason or "").split())
-    return why if len(why) <= 160 else why[:157].rstrip() + "..."
+    down = _LOGIN_DOWN.search(why)
+    if down:
+        return [f"The ERP login for {down.group(1)} was not working. Submit it again."]
+    return [_PLAIN.get(failure_codes.classify(why, job.erp_diagnosis)) or _short(why) or "The ERP entry failed."]
+
+
+def _first_word(name: str) -> str:
+    return (re.findall(r"[a-z0-9]+", (name or "").lower().replace("m/s", " ")) or [""])[0]
+
+
+def _entered_by_hand(db: Session, tenant_id: str, rows: list[dict]) -> set[str]:
+    """Which of these failed jobs someone has entered in the ERP since: the ERP's own job register (read
+    twice a day) has the same invoice number, for the same party, in the same direction. Sent again they
+    would be in the ERP twice."""
+    from app.models.erp_job_register import ErpJobRegister as Reg
+
+    invoice = {r["job_id"]: (r["invoice_no"] or "").split(",")[0].strip() for r in rows}
+    wanted = {v for v in invoice.values() if len(v) >= 5}
+    if not wanted:
+        return set()
+    there: dict[str, list] = {}
+    for no, party, kind in db.query(Reg.invoice_no, Reg.party_name, Reg.job_type).filter(
+            Reg.tenant_id == tenant_id, Reg.invoice_no.in_(wanted)):
+        there.setdefault(no, []).append((_first_word(party), (kind or "").lower()))
+    out = set()
+    for r in rows:
+        party, stream = _first_word(r["customer"]), (r["shipment_type"] or "").lower()
+        if any(party and party == p and k and k in stream for p, k in there.get(invoice[r["job_id"]], [])):
+            out.add(r["job_id"])
+    return out
 
 
 def failed(db: Session, tenant_id: str, user, now: datetime | None = None) -> dict:
-    """{"count", "jobs"}: jobs the ERP did not take in the last FAILED_DAYS, newest first.
+    """{"count", "jobs", "by_hand"}: jobs the ERP did not take in the last FAILED_DAYS, newest first.
 
     Which jobs: exactly those the person's Jobs list shows (their Shipment Types / templates -
     jobs._jobs_visible_query), and, when branches are set for them (Job Owners / My work), only those
     branches. Every client of the branch shows. A job whose branch is not known yet is always shown:
-    a missing branch can be the very thing that failed."""
+    a missing branch can be the very thing that failed. Jobs entered in the ERP by hand since are left out
+    and only counted (by_hand)."""
     from sqlalchemy.orm import defer
 
     from app.api.v1.jobs import _erp_failed_when, _jobs_visible_query
@@ -211,13 +275,15 @@ def failed(db: Session, tenant_id: str, user, now: datetime | None = None) -> di
     if branches:
         jobs = [j for j in jobs if not facts[j.id]["branch"]
                 or any(_same_branch(b, facts[j.id]["branch"]) for b in branches)]
-    shown = jobs[:FAILED_MAX]
-    values = _values(db, [j.id for j in shown])
+    values = _values(db, [j.id for j in jobs])
     out = []
-    for j in shown:
+    for j in jobs:
         r = _row(db, j, {}, facts[j.id], values=values.get(j.id, []))
+        errors = _errors(j)
         at = j.erp_submitted_at or j.erp_failed_at or j.created_at
         out.append({"job_id": j.id, "reference": j.reference, "customer": r["client"], "shipment_type": r["stream"],
-                    "branch": r["branch"], "invoice_no": r["invoice_no"], "why": _why(j),
+                    "branch": r["branch"], "invoice_no": r["invoice_no"], "why": errors[0], "errors": errors[:ERRORS_MAX], "error_count": len(errors),
                     "failed_at": (at.replace(tzinfo=at.tzinfo or timezone.utc)).isoformat() if at else None})
-    return {"count": len(jobs), "jobs": out}
+    by_hand = _entered_by_hand(db, tenant_id, out)
+    out = [r for r in out if r["job_id"] not in by_hand]
+    return {"count": len(out), "jobs": out[:FAILED_MAX], "by_hand": len(by_hand)}
