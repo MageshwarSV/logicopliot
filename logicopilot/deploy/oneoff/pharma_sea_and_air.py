@@ -40,7 +40,8 @@ def new_config(config: dict, air: dict) -> dict:
     for head in ("CustomHouseCode", "Loading_Port"):
         theirs = [c for c in columns(air, head) if isinstance(c.get("ai_map"), dict)]
         for col, src in zip(columns(cfg, head), theirs):
-            col["by_mode"] = {"A": {"ai_map": copy.deepcopy(src["ai_map"])}}
+            # Air codes end in 4 (an ICD in 6): "Mumbai (INBOM1)" on an air job must become INBOM4.
+            col["by_mode"] = {"A": {"ai_map": {**copy.deepcopy(src["ai_map"]), "pattern": "IN[A-Z]{3}[46]"}}}
     return cfg
 
 

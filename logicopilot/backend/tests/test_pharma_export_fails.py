@@ -70,3 +70,26 @@ def test_an_import_is_left_alone(db_session):
     _lines(db_session, imp, [""])
     assert safe_fill_ports(db_session, imp, []) == []
     assert _units(db_session, imp) == [""]
+
+
+def test_an_air_job_does_not_take_the_sea_ports_first_choice(db_session):
+    from app.core.auto_erp_complete import _Fields
+    from app.models.field_mark import FieldMark
+    from app.models.template_document import TemplateDocument
+    from app.models.template_group import TemplateGroup
+
+    job = _job(db_session, disch="USNYC", dest="USNYC", printed="New York")
+    group = db_session.get(TemplateGroup, job.group_id)
+    group.excel_config = {"sheets": [_plan()]}
+    doc = TemplateDocument(group_id=group.id, tenant_id=job.tenant_id, name="Invoice")
+    db_session.add(doc)
+    db_session.flush()
+    db_session.add(FieldMark(tenant_id=job.tenant_id, document_id=doc.id, label_name="PORT OF LOADING", page_number=1,
+                             x=0, y=0, width=1, height=1, fixed_options=["Chennai (INMAA1)", "Mumbai (INBOM1)"]))
+    mode = JobFieldValue(tenant_id=job.tenant_id, job_id=job.id, label_name="Transport Mode Code", extracted_value="S")
+    db_session.add(mode)
+    db_session.commit()
+    assert "PORT OF LOADING" in _Fields(db_session, job).options
+    mode.extracted_value = "A"
+    db_session.commit()
+    assert "PORT OF LOADING" not in _Fields(db_session, job).options

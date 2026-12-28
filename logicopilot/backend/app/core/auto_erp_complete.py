@@ -114,6 +114,21 @@ def _numeric(label: str, past: list[str]) -> bool:
     return any(h in lo for h in _NUMBER_HINTS)
 
 
+def _other_mode_labels(db: Session, job) -> set[str]:
+    """The fields whose ERP column takes another list for the way this job travels (excel_entry._for_mode)."""
+    from app.models.template_group import TemplateGroup
+
+    group = db.get(TemplateGroup, job.group_id) if job.group_id else None
+    cols = [c for s in ((getattr(group, "excel_config", None) or {}).get("sheets") or [])
+            for c in s.get("columns") or [] if isinstance(c, dict) and c.get("by_mode") and c.get("field")]
+    if not cols:
+        return set()
+    from app.core.erp_script_pick import transport_code
+
+    mode = transport_code(db, job)
+    return {c["field"] for c in cols if "ai_map" in (c["by_mode"].get(mode) or {})}
+
+
 class _Fields:
     """What the template knows about each field label: its choices and whether it is required."""
 
@@ -135,6 +150,11 @@ class _Fields:
                 self.options[label] = opts
             if getattr(f, "ask_operator", False) and getattr(f, "ask_operator_required", False):
                 self.required.add(label)
+        for label in _other_mode_labels(db, job):
+            # The list is for the other way of travel (Pharma's sea ports, on an air job): "HYDERABAD"
+            # was sent as its first choice, Chennai sea. What was read stays; the column's own list maps it.
+            self.options.pop(label, None)
+            self.required.discard(label)
         self._past: dict[str, list[str]] = {}
 
     def past(self, label: str) -> list[str]:
