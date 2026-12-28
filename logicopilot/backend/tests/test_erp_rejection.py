@@ -97,3 +97,25 @@ def test_without_ai_the_erp_rule_is_shown(db_session):
     assert help_["items"][0]["needs"] == "Entry should be of 2 characters"
     assert len(help_["erp_rows"]) == 5 and help_["excel_edited"] is False
     assert er.build_help(db_session, job, "nothing here", use_ai=False) is None
+
+
+# The export import's table names a Type first, and counts products through the whole job.
+EXPORT = (
+    "Invalid Data Found.\n"
+    "Type\tSheet\tField\tDescription\n"
+    "Error\tITEMS\tCountry_of_Origin\tInvoice No. #2 Product No. #2 Entry should be of 2 characters\n"
+    "Error\tGENERAL\tDischarge_Port_Code\tEntry should be of 5 characters\n"
+    "Close\n"
+)
+
+
+def test_export_table_with_a_type_column(db_session):
+    for text in (EXPORT, EXPORT.replace("\t", " "), EXPORT.replace("\n", " | ")):
+        rows = er.parse_rows(text)
+        assert [(r["sheet"], r["column"], r["product"]) for r in rows] == [
+            ("ITEMS", "Country_of_Origin", 2), ("GENERAL", "Discharge_Port_Code", None)]
+    job = _job(db_session)
+    second = db_session.query(JobFieldValue).filter_by(label_name="country_of_origin", row_index=2).one()
+    coo = er.build_items(db_session, job, er.parse_rows(EXPORT))[0]
+    assert coo["display"] == "Country of origin" and coo["fixable"] is True
+    assert coo["field_value_ids"] == [second.id]

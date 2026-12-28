@@ -33,12 +33,16 @@ from sqlalchemy.orm import Session
 logger = logging.getLogger(__name__)
 
 _HEADING = "invalid data found"
-_NOISE = {"sheet field description", "sheet", "field", "description", "close",
+_NOISE = {"sheet field description", "type sheet field description", "type", "sheet", "field", "description", "close",
           "download error file", "close download error file", "ok", "x", "×"}
 _INVOICE = re.compile(r"invoice\s*no\.?\s*#?\s*(\d+)", re.I)
 _PRODUCT = re.compile(r"(?:product|item)\s*no\.?\s*#?\s*(\d+)", re.I)
 # "ITEMS  Country_of_Origin  Invoice No. #1 ..." when the cells come through without tabs.
 _LOOSE = re.compile(r"^([A-Z][A-Z0-9_]*)\s+(\S+)\s+(.+)$")
+# The EXPORT import's table has one more column in front: Type | Sheet | Field | Description,
+# "Error  ITEMS  RITC  Invoice No. #2 Product No. #2 ...". Its product number also runs on
+# through the whole job (invoice 2 starts at product 2), it does not start again per invoice.
+_TYPE = re.compile(r"^(?:error|warning)\s+(?=[A-Z][A-Z0-9_]*\s)", re.I)
 
 
 def _parse_headed_table(text: str) -> list[dict] | None:
@@ -115,6 +119,9 @@ def parse_rows(text: str) -> list[dict]:
         line = raw.strip().strip(":").strip()
         if not line or " ".join(line.lower().split()) in _NOISE:
             continue
+        typed = _TYPE.match(line)
+        if typed:
+            line = line[typed.end():]
         cells = [c.strip() for c in re.split(r"\t+|\s{3,}", line) if c.strip()]
         if len(cells) >= 3:
             sheet, column, desc = cells[0], cells[1], " ".join(cells[2:])
@@ -135,6 +142,7 @@ def parse_rows(text: str) -> list[dict]:
             "invoice": int(inv.group(1)) if inv else None,
             "product": int(prod.group(1)) if prod else None,
             "rule": rule or desc, "text": " ".join(line.split()),
+            **({"running": True} if typed else {}),
         })
     return out
 
@@ -143,7 +151,8 @@ def _norm(s) -> str:
     return re.sub(r"[\s_\-.]+", "", str(s or "")).lower()
 
 
-def _row_index(plan: dict, rows: dict, invoice: int | None, product: int | None) -> int:
+def _row_index(plan: dict, rows: dict, invoice: int | None, product: int | None,
+               running: bool = False) -> int:
     """Which data row of the sheet the ERP is talking about (0-based)."""
     from app.core.excel_entry import invoice_of
 
@@ -155,7 +164,7 @@ def _row_index(plan: dict, rows: dict, invoice: int | None, product: int | None)
     if scope == "line":
         depth = max((len(v) for k, v in (rows or {}).items()
                      if isinstance(v, list) and not k.startswith("__")), default=0)
-        if invoice:
+        if invoice and not running:
             mine = [i for i in range(depth) if invoice_of(i, {}, rows) == invoice]
             if product and 0 < product <= len(mine):
                 return mine[product - 1]
@@ -280,7 +289,7 @@ def build_items(db: Session, job, erp_rows: list[dict]) -> list[dict]:
                 kind = "field"
             elif _literals(col) is not None:
                 kind = "fixed"
-            idx = _row_index(plan, rows, r["invoice"], r["product"])
+            idx = _row_index(plan, rows, r["invoice"], r["product"], bool(r.get("running")))
             edited = _edited_cell(job.id, plan.get("sheet") or r["sheet"], plan["header_row"], r["column"], idx)
             if edited is not None:
                 sent = edited
@@ -299,7 +308,11 @@ def build_items(db: Session, job, erp_rows: list[dict]) -> list[dict]:
         fvs = fvs_by_label.get(label, []) if kind == "field" else []
         if kind == "field" and fvs:
             per_row = [f for f in fvs if f.row_index is not None]
-            if per_row and r["product"]:
+            if per_row and r["product"] and r.get("running"):
+                lines = sorted({(f.set_index or 1, f.row_index) for f in per_row})
+                at = lines[r["product"] - 1] if r["product"] <= len(lines) else None
+                ids = [f.id for f in per_row if (f.set_index or 1, f.row_index) == at]
+            elif per_row and r["product"]:
                 sets = sorted({f.set_index or 1 for f in per_row})
                 s = sets[(r["invoice"] or 1) - 1] if (r["invoice"] or 1) <= len(sets) else sets[0]
                 lines = sorted({f.row_index for f in per_row if (f.set_index or 1) == s})

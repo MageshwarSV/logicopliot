@@ -60,7 +60,8 @@ function boxesOf(job: JobDetail): Box[] {
   const byId = new Map(job.field_values.map((f) => [f.id, f]));
   const out: Box[] = [];
   (job.erp_help?.items ?? []).forEach((item, i) => {
-    if (!item.fixable) return;
+    // "excel" = the box is hidden on the job screen, but its value can be corrected here.
+    if (!item.fixable && item.support_action !== "excel") return;
     const groups = new Map<string, JobFieldValue[]>();
     for (const id of item.field_value_ids) {
       const fv = byId.get(id);
@@ -121,7 +122,7 @@ export function JobFixPage() {
   }
 
   const items = job.erp_help?.items ?? [];
-  const noBox = items.filter((i) => !i.fixable);
+  const noBox = items.filter((i) => !boxes.some((b) => b.item === i));
   const valueOf = (b: Box) => typed[b.key] ?? b.value;
   const changed = boxes.filter((b) => valueOf(b).trim() !== b.value.trim());
   const erpNo = (() => { const c = job.erp_captured?.ERP_Job_No; return (typeof c === "string" ? c : c?.value ?? "") || ""; })();
@@ -287,7 +288,7 @@ export function JobFixPage() {
           <section key={k} className="rounded-xl border border-amber-200 bg-amber-50 p-4 text-sm text-amber-900">
             <p className="font-semibold">{i.display}{i.where ? ` (${i.where})` : ""}</p>
             <p className="mt-0.5">{i.needs || i.rules.join(". ")}</p>
-            <p className="mt-1">{i.support_action === "excel" ? <>Correct it in the ERP Excel: {fullJob}.</> : `${i.support_reason ?? ""} Please contact Cargora support.`}</p>
+            <p className="mt-1">{i.fixable || i.support_action === "excel" ? <>Correct it on the full job: {fullJob}.</> : `${i.support_reason ?? ""} Please contact Cargora support.`}</p>
           </section>
         ))}
       </div>

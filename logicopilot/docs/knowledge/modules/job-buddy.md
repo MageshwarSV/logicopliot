@@ -21,6 +21,7 @@ A failed job has no page in Live IMPEX, so the person working there never saw it
 3. The panel lists the jobs under "Not in the ERP".
 4. A click opens `/fix/<job id>` (`JobFixPage.tsx`) in a small window with no menu: a box for each refused
    value, the documents, Submit. It signs in with a one-time link (`POST /ext/fix-link`).
+   A box that is hidden on the job screen (the export port codes) can be corrected here too.
 5. Submit saves the values and is the same Retry as on the job screen. The window then shows the result.
 
 ## Who sees which job
