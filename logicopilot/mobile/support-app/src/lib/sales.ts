@@ -22,12 +22,12 @@ export const KIND_LABEL: Record<string, string> = {
 };
 export const KIND_ICON = { call: "call", whatsapp: "logo-whatsapp", email: "mail", meeting: "people", note: "document-text" } as const;
 /** Quick outcomes after a talk (the note says the rest). */
-export const OUTCOMES = ["Interested", "Asked for a quote", "Call back later", "Not now", "No answer"];
+export const OUTCOMES = ["Interested", "Asked for a quote", "Call back later", "Not now", "Ringing – Not Picked"];
 
 /** After a call (2026-12-22): what happened, and the next step - a lead always has one (the server checks). */
 export type CallResult = "spoke" | "no_answer" | "busy" | "wrong_number" | "not_interested";
 export const RESULTS: { key: CallResult; label: string; icon: string }[] = [
-  { key: "spoke", label: "Spoke", icon: "chatbubbles" }, { key: "no_answer", label: "No answer", icon: "call-outline" },
+  { key: "spoke", label: "Spoke", icon: "chatbubbles" }, { key: "no_answer", label: "Ringing – Not Picked", icon: "call-outline" },
   { key: "busy", label: "Busy, call back", icon: "time-outline" }, { key: "wrong_number", label: "Wrong number", icon: "close-circle-outline" },
   { key: "not_interested", label: "Not interested", icon: "thumbs-down-outline" },
 ];

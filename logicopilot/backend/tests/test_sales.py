@@ -3,7 +3,7 @@ salesperson and warn on duplicates; levels are enforced by the API; a lead goes 
 demo, follow-up, proposal and Won (a customer record, never two), or Lost with a reason."""
 from datetime import datetime, timedelta, timezone
 
-from app.models.sales import SalesMember
+from app.models.sales import SalesLead, SalesMember
 from app.models.user import SALES, SUPER_ADMIN
 from tests.conftest import login, make_user
 
@@ -47,7 +47,7 @@ def test_add_lead_needs_mobile_warns_on_duplicates_and_plans_a_first_call(client
     assert client.post(f"{API}/leads", json={"company": "No Phone Co"}).status_code == 400
     a = client.post(f"{API}/leads", json={"company": "M/s. Sri Murugan Logistics Pvt. Ltd.", "phone": "+91 98400 12345",
                                          "source": "linkedin", "business_type": "cha", "streams": ["Air Import", "Sea Import"],
-                                         "owner_id": "someone-else"})
+                                         })
     assert a.status_code == 200, a.text
     a = a.json()
     assert a["owner_name"] == "Visha" and a["source"] == "linkedin" and a["streams"] == ["Air Import", "Sea Import"]
@@ -74,8 +74,14 @@ def test_levels_are_enforced_by_the_api(client, db_session):
     kept = client.get(f"{API}/leads/{mine['id']}").json()
     assert kept["owner_name"] == "Visha" and kept["stage"] == "on_hold"                  # its owner stays
     assert any(a["by"] == "Kavya" for a in kept["activities"])                      # the history says who did it
-    assert client.get(f"{API}/home").json()["tiles"]["total"] == 1                       # the numbers stay their own
-    assert client.patch(f"{API}/leads/{theirs['id']}", json={"owner_id": visha.id}).status_code == 403
+    assert client.get(f"{API}/home").json()["tiles"]["total"] == 2                       # the numbers are the team's, for everyone
+    assert client.get(f"{API}/dashboard").json()["kpis"]["total"] == 2
+    db_session.get(SalesLead, mine["id"]).stage = "implementation_pending"
+    db_session.commit()
+    assert client.get(f"{API}/home").json()["pipeline"]["implementation_pending"] == 1      # Visha's, on Kavya's dashboard
+    due = {f["lead_id"] for v in ("today", "overdue") for f in client.get(f"{API}/followups?view={v}").json()["followups"]}
+    assert mine["id"] in due and mine["id"] in {x["id"] for x in client.get(f"{API}/today").json()["due"]}     # the team's work
+    assert client.get(f"{API}/reports").status_code == 200 and client.get(f"{API}/me").json()["sees_all"] is True
     assert client.put(f"{API}/team/{visha.id}", json={"level": "manager"}).status_code == 403
 
     pandian = _sales(client, db_session, "pandian@axiora-sales.com", "Pandian", level="manager")

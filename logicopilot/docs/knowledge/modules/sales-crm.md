@@ -57,9 +57,12 @@ Every sales login has a level, set by an Admin on **Team**. A Super Admin is alw
 
 | Level | Sees | Can |
 |---|---|---|
-| Admin | Every lead | Everything, plus levels and linking a customer to its Cargora tenant |
-| Sales Manager | Every lead | Assign / reassign leads |
-| Sales Executive | Every lead (list, pipeline, map); their own numbers, follow-ups and customers | Change any lead and its stage, whoever owns it (the owner stays, the history says who did it); the first to act on an unassigned lead owns it |
+| Admin | Everything | Everything, plus the settings: levels, targets, ERP list, linking a customer to its Cargora tenant |
+| Sales Manager, Sales Executive | Everything: every lead, list, follow-up, customer, report and number of the team | Change and reassign any lead, whoever owns it (the history says who did it); the first to act on an unassigned lead owns it |
+
+**No walls between salespeople** (28 Dec 2026). Reason: it is a small team; a half view (5 Ways counted on
+Viswa's dashboard and not on Senthil's) only hides work. Two things stay personal, and hide nothing: the day's batch
+of New leads to call (so two people do not call the same one) and each person's own weekly target.
 
 The API enforces the levels (`backend/app/api/v1/sales.py`); the screens only hide what a level
 cannot use.

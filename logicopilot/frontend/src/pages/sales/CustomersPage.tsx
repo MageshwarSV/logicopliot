@@ -201,8 +201,8 @@ export function TeamPage() {
   return (
     <div className="space-y-5">
       <p className="text-sm text-slate-600">
-        <b>Admin</b>: everything, and sets levels. <b>Sales Manager</b>: sees every lead, assigns and reassigns. <b>Sales Executive</b>: their own
-        leads and unassigned ones (the first to act on an unassigned lead owns it). New sales logins are made in Super Admin &gt; Platform Users &gt; Sales Users.
+        Everyone sees and works every lead and every number, whoever owns it. Only an <b>Admin</b> changes the settings: levels, targets and
+        the ERP list. The first to act on an unassigned lead owns it. New sales logins are made in Super Admin &gt; Platform Users &gt; Sales Users.
       </p>
       <ErrorText msg={msg} />
       <Card>

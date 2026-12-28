@@ -3,10 +3,10 @@ customs brokers to win as Cargora customers. Not customer data: no tenant. Only 
 the Super Admin reach it, and each sales user has a level (SalesMember):
 
   admin      everything, sets the team's levels (a Super Admin is always admin)
-  manager    sees every lead, assigns and reassigns them, the team's numbers
-  executive  sees their own leads AND unassigned ones (the first to act on an unassigned lead owns it)
+  manager / executive   the same work as an admin, without the settings
 
-Levels are enforced here, on every call - never only on the screen.
+Everyone sees and changes every lead, list and number, whoever owns it (a small team - Senthil, 28 Dec 2026).
+The level only guards the settings, here on every call - never only on the screen.
 
   GET  /sales/me                          who am I, my level
   GET  /sales/erps, POST|PUT|DELETE /sales/erps/{id}   the ERP list (admin changes; leads are re-filed); leads have erp_fit
@@ -144,7 +144,7 @@ def call_score(lead: SalesLead, now: datetime | None = None) -> tuple[int, list[
         why.append("Referral")
     if (lead.no_answer_count or 0) >= 3:
         pts -= 10
-        why.append(f"{lead.no_answer_count} no answers")
+        why.append(f"{lead.no_answer_count} calls not picked")
     return max(0, min(pts, 100)), why
 
 
@@ -207,8 +207,9 @@ class Ctx:
     level: str
 
     @property
-    def sees_all(self) -> bool:
-        return self.level in ("admin", "manager")
+    def takes_leads(self) -> bool:
+        """A salesperson who works an unassigned lead becomes its owner (a super admin does not)."""
+        return self.user.role == SALES
 
     @property
     def name(self) -> str:
@@ -226,29 +227,17 @@ def _ctx(db: Session = Depends(get_db), user: User = Depends(_team)) -> Ctx:
     return Ctx(user=user, level=level_of(db, user))
 
 
-def _scoped(q, ctx: Ctx):
-    """The numbers and work lists (home, dashboard, demos, reports): an executive's own leads and unassigned ones; a
-    manager / admin all of them. The lead list, the pipeline, the map and a lead's page show every lead to everyone
-    (Senthil, 27 Dec 2026)."""
-    if ctx.sees_all:
-        return q
-    return q.filter(or_(SalesLead.owner_id == ctx.user.id, SalesLead.owner_id.is_(None)))
-
-
-def _on_my_list(lead: SalesLead, ctx: Ctx) -> bool:
-    """For a person's own work lists (follow-ups, today). It never stops anyone from seeing or changing a lead."""
-    return ctx.sees_all or lead.owner_id in (None, ctx.user.id)
-
-
 def _lead_for(db: Session, lead_id: str, ctx: Ctx, write: bool = False) -> SalesLead:
-    """Everyone in the team sees and changes every lead, whoever owns it (Senthil, 27 Dec 2026); the history says
-    who did it. Writing on an unassigned lead makes an executive its owner; someone else's lead keeps its owner."""
+    """A small team, no walls: everyone sees and changes every lead, whoever owns it, and every list and number (home,
+    Today, follow-ups, demos, customers, reports) is the whole team's (Senthil, 28 Dec 2026); the history says who did
+    it. Writing on an unassigned lead makes the salesperson its owner; someone else's lead keeps its owner. Only the
+    settings (levels, targets, ERP list, the linked customer account) are the Sales admin's."""
     lead = db.get(SalesLead, lead_id)
     if lead is None:
         raise HTTPException(status_code=404, detail="No such lead")
     if write:
         lead.updated_by_name = ctx.name
-        if lead.owner_id is None and ctx.user.role == SALES and not ctx.sees_all:
+        if lead.owner_id is None and ctx.takes_leads:
             lead.owner_id, lead.owner_name = ctx.user.id, ctx.name
             _log(db, lead, ctx.user, "assign", f"{ctx.name} took this lead")
     return lead
@@ -523,7 +512,7 @@ def delete_erp(erp_id: str, db: Session = Depends(get_db), ctx: Ctx = Depends(_c
 
 @router.get("/me")
 def me(ctx: Ctx = Depends(_ctx)) -> dict:
-    return {"id": ctx.user.id, "name": ctx.name, "role": ctx.user.role, "level": ctx.level, "sees_all": ctx.sees_all}
+    return {"id": ctx.user.id, "name": ctx.name, "role": ctx.user.role, "level": ctx.level, "sees_all": True}
 
 
 @router.get("/team")
@@ -597,10 +586,10 @@ def set_level(user_id: str, payload: LevelIn, db: Session = Depends(get_db), ctx
 
 @router.get("/dashboard")
 def dashboard(db: Session = Depends(get_db), ctx: Ctx = Depends(_ctx)) -> dict:
-    """Every number from the records. An executive's dashboard counts their own (and unassigned) leads."""
+    """Every number from the records. The whole team's, for everyone."""
     now = datetime.now(timezone.utc)
     start, end = _day_bounds(now)
-    leads = _scoped(db.query(SalesLead), ctx).all()
+    leads = db.query(SalesLead).all()
     ids = [r.id for r in leads]
     by_id = {r.id: r for r in leads}
     demos = db.query(SalesAppointment).filter(SalesAppointment.lead_id.in_(ids)).all() if ids else []
@@ -609,8 +598,6 @@ def dashboard(db: Session = Depends(get_db), ctx: Ctx = Depends(_ctx)) -> dict:
                  "monthly_value": round(sum(monthly_value(r) for r in leads if r.stage == s), 2)} for s in STAGES]
 
     fq = db.query(SalesFollowUp).filter(SalesFollowUp.status == "open", SalesFollowUp.due_at < end)
-    if not ctx.sees_all:
-        fq = fq.filter(or_(SalesFollowUp.owner_id == ctx.user.id, SalesFollowUp.owner_id.is_(None)))
     open_due = [f for f in fq.order_by(SalesFollowUp.due_at).all() if f.lead_id in by_id]
     overdue = [f for f in open_due if _aware(f.due_at) < start]
     today_fu = [f for f in open_due if _aware(f.due_at) >= start]
@@ -729,18 +716,15 @@ def _new_lead(db: Session, data: LeadIn, user: User, source: str, owner: User | 
 def add_lead(payload: LeadIn, db: Session = Depends(get_db), ctx: Ctx = Depends(_ctx)) -> dict:
     """Company and mobile are needed. A company or mobile we already have is a 409 with that lead -
     the screen warns, and sends force=true if the person still wants a new lead. Every lead gets a
-    salesperson (an executive's own leads are theirs) and a first call today."""
+    salesperson (the one picked, or whoever adds it) and a first call today."""
     if not payload.company.strip():
         raise HTTPException(status_code=400, detail="Give the company name.")
     if len(phone_key(payload.phone)) < 10:
         raise HTTPException(status_code=400, detail="Give a 10-digit mobile number.")
     source = payload.source if payload.source in SOURCES else "other"
-    if ctx.sees_all:
-        owner = _member(db, payload.owner_id) if payload.owner_id else ctx.user
-        if owner is None:
-            raise HTTPException(status_code=400, detail="Pick a salesperson from the team.")
-    else:
-        owner = ctx.user
+    owner = _member(db, payload.owner_id) if payload.owner_id else ctx.user
+    if owner is None:
+        raise HTTPException(status_code=400, detail="Pick a salesperson from the team.")
     dup = _duplicate(db, payload.company, payload.phone)
     if dup is not None and not payload.force:
         raise HTTPException(status_code=409, detail={
@@ -915,8 +899,8 @@ def _spread(n: int, start: str, per_day: int, at: str) -> list[datetime]:
 
 @router.post("/leads/bulk")
 def bulk_leads(payload: BulkIn, background: BackgroundTasks, db: Session = Depends(get_db), ctx: Ctx = Depends(_ctx)) -> dict:
-    """The website's bulk bar and Home's "Plan first calls" (2026-12-22), on up to 500 leads: give them a salesperson
-    (manager / admin), set one next step (the open ones are replaced - a lead has ONE next step; with start +
+    """The website's bulk bar and Home's "Plan first calls" (2026-12-22), on up to 500 leads: give them a salesperson,
+    set one next step (the open ones are replaced - a lead has ONE next step; with start +
     per_day the calls are spread over the working days), move them to an open stage, or put them on my Today list
     in the phone app. Closed leads keep their stage and plans. Returns what changed."""
     ids = list(dict.fromkeys(payload.ids))[:500]
@@ -924,8 +908,6 @@ def bulk_leads(payload: BulkIn, background: BackgroundTasks, db: Session = Depen
         raise HTTPException(status_code=400, detail="Pick at least one lead.")
     owner = None
     if payload.owner_id:
-        if not ctx.sees_all:
-            raise HTTPException(status_code=403, detail="Only a manager or admin can reassign leads.")
         owner = _member(db, payload.owner_id)
         if owner is None:
             raise HTTPException(status_code=400, detail="Pick someone from the team.")
@@ -957,7 +939,7 @@ def bulk_leads(payload: BulkIn, background: BackgroundTasks, db: Session = Depen
                 f.owner_id, f.owner_name = owner.id, _name(owner)
             _log(db, lead, ctx.user, "assign", f"Assigned to {_name(owner)}")
             out["assigned"] += 1
-        elif lead.owner_id is None and not ctx.sees_all:
+        elif lead.owner_id is None and ctx.takes_leads:
             lead.owner_id, lead.owner_name = ctx.user.id, ctx.name
     for i, lead in enumerate(open_leads):
         if payload.stage and payload.stage != lead.stage:
@@ -1071,8 +1053,6 @@ def patch_lead(lead_id: str, payload: LeadPatch, background: BackgroundTasks, db
     if "owner_id" in data:
         new_id = data.pop("owner_id")
         if new_id != lead.owner_id:
-            if not ctx.sees_all:
-                raise HTTPException(status_code=403, detail="Only a manager or admin can reassign a lead.")
             owner = _member(db, new_id)
             if owner is None:
                 raise HTTPException(status_code=400, detail="Every lead needs a salesperson from the team.")
@@ -1163,9 +1143,11 @@ def add_activity(lead_id: str, payload: ActivityIn, db: Session = Depends(get_db
 
 STEP_LABEL = {"call": "Call", "demo": "Demo", "meeting": "Meeting", "send_details": "Send details", "wait": "Wait for them",
               "proposal": "Send proposal"}
-RESULT_LABEL = {"spoke": "Spoke", "no_answer": "No answer", "busy": "Busy, call back", "wrong_number": "Wrong number",
+RESULT_LABEL = {"spoke": "Spoke", "no_answer": "Ringing – Not Picked", "busy": "Busy, call back", "wrong_number": "Wrong number",
                 "not_interested": "Not interested"}
 KIND_LABEL_DONE = {"whatsapp": "WhatsApp sent", "email": "Email sent", "meeting": "Met", "note": "Note"}
+# A call that did not connect, as its activity says it. "no answer": the name before 28 Dec 2026, on older calls.
+MISSED_CALL = ("ringing – not picked", "no answer", "busy", "wrong number")
 NO_ANSWER_WHATSAPP = 3                   # this many calls in a row with no answer: suggest WhatsApp instead
 
 
@@ -1248,7 +1230,7 @@ def after_call(lead_id: str, payload: AfterCallIn, background: BackgroundTasks, 
             lead.jobs_month = payload.jobs_month
             _log(db, lead, ctx.user, "edit", "Changed: Jobs a month")
     picked = _pick_called(db, lead, ctx.user, now)
-    if lead.owner_id is None and (picked or not ctx.sees_all):     # calling a lead from my batch makes it mine
+    if lead.owner_id is None and (picked or ctx.takes_leads):     # calling a lead from my batch makes it mine
         lead.owner_id, lead.owner_name = ctx.user.id, ctx.name
     outcome = " - ".join(x for x in (said or KIND_LABEL_DONE.get(payload.kind, ""), payload.note.strip()) if x)
     q = db.query(SalesFollowUp).filter(SalesFollowUp.lead_id == lead.id, SalesFollowUp.status == "open")
@@ -1626,10 +1608,8 @@ def schedule_demo(lead_id: str, payload: DemoIn, background: BackgroundTasks, db
 @router.get("/demos")
 def list_demos(view: str = "upcoming", db: Session = Depends(get_db), ctx: Ctx = Depends(_ctx)) -> dict:
     """upcoming (planned, soonest first), completed (done / no show, latest first), cancelled, all."""
-    leads = {r.id: r for r in _scoped(db.query(SalesLead), ctx).all()}
+    leads = {r.id: r for r in db.query(SalesLead).all()}
     q = db.query(SalesAppointment)
-    if not ctx.sees_all:
-        q = q.filter(or_(SalesAppointment.lead_id.in_(list(leads)), SalesAppointment.with_id == ctx.user.id))
     if view == "upcoming":
         rows = q.filter(SalesAppointment.status == "planned").order_by(SalesAppointment.at).all()
     elif view == "completed":
@@ -1756,8 +1736,6 @@ def plan_followup(lead_id: str, payload: FollowUpIn, background: BackgroundTasks
         raise HTTPException(status_code=400, detail="This lead is closed.")
     owner = None
     if payload.owner_id and payload.owner_id != ctx.user.id:
-        if not ctx.sees_all:
-            raise HTTPException(status_code=403, detail="Only a manager or admin can give a follow-up to someone else.")
         owner = _member(db, payload.owner_id)
         if owner is None:
             raise HTTPException(status_code=400, detail="Pick someone from the team.")
@@ -1778,10 +1756,10 @@ def plan_followup(lead_id: str, payload: FollowUpIn, background: BackgroundTasks
 @router.get("/followups")
 def list_followups(view: str = "today", owner: str = "", db: Session = Depends(get_db), ctx: Ctx = Depends(_ctx)) -> dict:
     """today (due today), overdue (before today, still open), upcoming (after today), completed (done /
-    cancelled, latest first). An executive sees their own; a manager / admin everyone's (owner=me / an id)."""
+    cancelled, latest first). Everyone's, or one person's (owner=me / an id)."""
     start, end = _day_bounds(datetime.now(timezone.utc))
     q = db.query(SalesFollowUp)
-    if not ctx.sees_all or owner == "me":
+    if owner == "me":
         q = q.filter(or_(SalesFollowUp.owner_id == ctx.user.id, SalesFollowUp.owner_id.is_(None)))
     elif owner:
         q = q.filter(SalesFollowUp.owner_id == owner)
@@ -1794,7 +1772,7 @@ def list_followups(view: str = "today", owner: str = "", db: Session = Depends(g
         raise HTTPException(status_code=400, detail="View is today, overdue, upcoming or completed.")
     rows = views[view].limit(500).all()
     leads = {r.id: r for r in db.query(SalesLead).filter(SalesLead.id.in_({f.lead_id for f in rows})).all()} if rows else {}
-    rows = [f for f in rows if f.lead_id in leads and (_on_my_list(leads[f.lead_id], ctx) or f.owner_id == ctx.user.id)]
+    rows = [f for f in rows if f.lead_id in leads]
     return {"followups": [followup_out(f, leads[f.lead_id]) for f in rows],
             "counts": {k: (v.count() if k != "completed" else None) for k, v in views.items()}}
 
@@ -1902,7 +1880,7 @@ def _week_hint(db: Session, ctx: Ctx, prog: dict, now: datetime) -> dict | None:
     for k in behind:
         if k == "demos":
             planned = {r[0] for r in db.query(SalesAppointment.lead_id).filter(SalesAppointment.status == "planned").all()}
-            rows = [l for l in _mine(db.query(SalesLead), ctx).filter(SalesLead.stage == "discussion").all() if l.id not in planned]
+            rows = [l for l in db.query(SalesLead).filter(SalesLead.stage == "discussion").all() if l.id not in planned]
             if rows:
                 rows.sort(key=lambda l: (l.next_step_type != "send_details", -call_score(l, now)[0]))
                 asked = sum(1 for l in rows if l.next_step_type == "send_details")
@@ -1931,8 +1909,7 @@ def my_week(db: Session = Depends(get_db), ctx: Ctx = Depends(_ctx)) -> dict:
     start = today0 - timedelta(days=today0.weekday())
     acts = db.query(SalesActivity).filter(SalesActivity.by_id == ctx.user.id, SalesActivity.created_at >= start).all()
     calls = [a for a in acts if a.kind == "call"]
-    missed = ("no answer", "busy", "wrong number")
-    connected = [a for a in calls if not a.outcome.lower().startswith(missed)]
+    connected = [a for a in calls if not a.outcome.lower().startswith(MISSED_CALL)]
     order = {STAGE_LABEL[st]: i for i, st in enumerate(STAGES)}
     forward = 0
     for a in acts:
@@ -1955,20 +1932,18 @@ def home(db: Session = Depends(get_db), ctx: Ctx = Depends(_ctx)) -> dict:
     """The website's Home (2026-12-22, replaces the dashboard): five numbers, leads with no next step (and how
     many of those are Ready-ERP leads never called - "Plan first calls"), the best leads to work first
     (call_score), the pipeline and ERP fit of the open leads, meetings today and this week, past demos still
-    marked Scheduled (ask how they went), and one line for this month. A manager / admin sees the team."""
+    marked Scheduled (ask how they went), and one line for this month. The whole
+    team's numbers, for everyone."""
     now = datetime.now(timezone.utc)
     today0, today1 = _day_bounds(now)
     week0 = today0 - timedelta(days=today0.weekday())
     ist = now.astimezone(IST)
     month0 = datetime(ist.year, ist.month, 1, tzinfo=IST)
-    leads = _scoped(db.query(SalesLead), ctx).all()
+    leads = db.query(SalesLead).all()
     open_ = [r for r in leads if r.stage in OPEN_STAGES]
     customers = [r for r in leads if r.stage in ("won", "implementation_pending")]
     acts = db.query(SalesActivity).filter(SalesActivity.created_at >= week0, SalesActivity.kind == "call")
-    if not ctx.sees_all:
-        acts = acts.filter(SalesActivity.by_id == ctx.user.id)
     calls = acts.all()
-    missed = ("no answer", "busy", "wrong number")
     ids = {r.id for r in leads}
     appts = [a for a in db.query(SalesAppointment).filter(SalesAppointment.lead_id.in_(ids)).all()] if ids else []
     by_id = {r.id: r for r in leads}
@@ -1995,13 +1970,13 @@ def home(db: Session = Depends(get_db), ctx: Ctx = Depends(_ctx)) -> dict:
     fits = Counter((r.erp_fit or "unknown") for r in open_)
     won_month = [r for r in leads if r.won_at is not None and _aware(r.won_at) >= month0]
     return {
-        "name": ctx.name, "team": ctx.sees_all,
+        "name": ctx.name, "team": True,
         "tiles": {
             "customers": len(customers),
             "customers_month": sum(1 for r in customers if (r.won_at is not None and _aware(r.won_at) >= month0)
                                    or (r.stage == "implementation_pending" and r.stage_at is not None and _aware(r.stage_at) >= month0)),
             "ready": sum(1 for r in open_ if r.erp_fit == "ready"), "open": len(open_), "total": len(leads),
-            "calls": len(calls), "connected": sum(1 for a in calls if not (a.outcome or "").lower().startswith(missed)),
+            "calls": len(calls), "connected": sum(1 for a in calls if not (a.outcome or "").lower().startswith(MISSED_CALL)),
             "demos": sum(1 for a in appts if a.status != "cancelled" and week0 <= _aware(a.at) < week0 + timedelta(days=7)),
             "demos_booked_today": sum(1 for a in appts if a.created_at is not None and _aware(a.created_at) >= today0),
             "no_next": len(no_next),
@@ -2029,7 +2004,7 @@ TALK_KINDS = ("call", "meeting", "whatsapp", "email", "note")
 
 
 def _mine(q, ctx: Ctx):
-    """My leads for the phone's Today: my own and unassigned ones (a manager / admin too - not the whole team)."""
+    """For my batch of New leads to call: my own and unassigned ones, so two people never call the same new lead."""
     return q.filter(or_(SalesLead.owner_id == ctx.user.id, SalesLead.owner_id.is_(None)))
 
 
@@ -2095,12 +2070,10 @@ DEMO_RESULT_AFTER = timedelta(hours=1)    # a demo still "planned" this long aft
 
 
 def _demos_no_result(db: Session, ctx: Ctx, now: datetime) -> list[dict]:
-    """My booked demos whose time has passed with no result yet (2026-12-22) - Today asks "How did it go?".
-    Mine = I conduct it, or the lead is mine."""
+    """The team's booked demos whose time has passed with no result yet (2026-12-22) - Today asks "How did it go?"."""
     rows = (db.query(SalesAppointment, SalesLead).join(SalesLead, SalesLead.id == SalesAppointment.lead_id)
             .filter(SalesAppointment.status == "planned", SalesAppointment.at <= now - DEMO_RESULT_AFTER,
-                    SalesLead.stage.in_(OPEN_STAGES),
-                    or_(SalesAppointment.with_id == ctx.user.id, SalesLead.owner_id == ctx.user.id))
+                    SalesLead.stage.in_(OPEN_STAGES))
             .order_by(SalesAppointment.at).all())
     return [{**demo_out(a, l), "erp": l.erp, "erp_fit": l.erp_fit or "unknown", "decision_maker": l.decision_maker}
             for a, l in rows]
@@ -2128,19 +2101,17 @@ def today(db: Session = Depends(get_db), ctx: Ctx = Depends(_ctx)) -> dict:
     now = datetime.now(timezone.utc)
     start, end = _day_bounds(now)
     fus = (db.query(SalesFollowUp)
-           .filter(SalesFollowUp.status == "open", SalesFollowUp.due_at < end,
-                   or_(SalesFollowUp.owner_id == ctx.user.id, SalesFollowUp.owner_id.is_(None)))
+           .filter(SalesFollowUp.status == "open", SalesFollowUp.due_at < end)
            .order_by(SalesFollowUp.due_at).limit(800).all())
     appts = (db.query(SalesAppointment)
-             .filter(SalesAppointment.status == "planned", SalesAppointment.at >= start, SalesAppointment.at < end,
-                     or_(SalesAppointment.with_id == ctx.user.id, SalesAppointment.with_id.is_(None)))
+             .filter(SalesAppointment.status == "planned", SalesAppointment.at >= start, SalesAppointment.at < end)
              .order_by(SalesAppointment.at).all())
     ids = {f.lead_id for f in fus} | {a.lead_id for a in appts}
     leads = {l.id: l for l in db.query(SalesLead).filter(SalesLead.id.in_(ids)).all()} if ids else {}
     first: dict[str, SalesFollowUp] = {}
     for f in fus:
         l = leads.get(f.lead_id)
-        if l is not None and l.stage in OPEN_STAGES and (_on_my_list(l, ctx) or f.owner_id == ctx.user.id):
+        if l is not None and l.stage in OPEN_STAGES:
             first.setdefault(l.id, f)
     meetings, met = [], set()
     for a in appts:
@@ -2171,7 +2142,7 @@ def today(db: Session = Depends(get_db), ctx: Ctx = Depends(_ctx)) -> dict:
     rows = [{**lead_out(leads[lid], first[lid]), "last_note": notes.get(lid, "")} for lid in due]
     rows.sort(key=lambda r: (-r["score"], r["next_followup"]["due_at"] or ""))
     cutoff = now - timedelta(days=COLD_DAYS)
-    cold_q = (_mine(_scoped(db.query(SalesLead), ctx), ctx)
+    cold_q = (db.query(SalesLead)
               .filter(SalesLead.stage.in_([st for st in OPEN_STAGES if st != "on_hold"]),
                       SalesLead.interest.in_(("hot", "warm")), SalesLead.do_not_call.is_(False),
                       or_(SalesLead.last_contact_at < cutoff,
@@ -2187,7 +2158,7 @@ def today(db: Session = Depends(get_db), ctx: Ctx = Depends(_ctx)) -> dict:
     no_result_ids = {d["id"] for d in results}
     meetings = [m for m in meetings if m.get("demo_id") not in no_result_ids]
     in_due = {r["id"] for r in rows}
-    disc = [l for l in _mine(db.query(SalesLead), ctx).filter(SalesLead.stage == "discussion").all() if l.id not in in_due]
+    disc = [l for l in db.query(SalesLead).filter(SalesLead.stage == "discussion").all() if l.id not in in_due]
     dd = _planned_demos(db, [l.id for l in disc])
     stuck = []
     for l in disc:
@@ -2243,8 +2214,6 @@ def edit_followup(followup_id: str, payload: FollowUpPatch, db: Session = Depend
     if "kind" in data and data["kind"] not in FOLLOWUP_KINDS:
         raise HTTPException(status_code=400, detail="A follow-up is a call, WhatsApp, email or meeting.")
     if "owner_id" in data and data["owner_id"] != f.owner_id:
-        if not ctx.sees_all:
-            raise HTTPException(status_code=403, detail="Only a manager or admin can give a follow-up to someone else.")
         o = _member(db, data["owner_id"])
         if o is None:
             raise HTTPException(status_code=400, detail="Pick someone from the team.")
@@ -2295,7 +2264,7 @@ def complete_followup(followup_id: str, payload: FollowUpDone, db: Session = Dep
         raise HTTPException(status_code=400, detail="Plan the next follow-up, or say why nothing more is planned.")
     now = datetime.now(timezone.utc)
     f.status, f.outcome, f.done_at, f.done_by_name = "done", payload.outcome.strip(), now, ctx.name
-    if lead.owner_id is None and not ctx.sees_all:
+    if lead.owner_id is None and ctx.takes_leads:
         lead.owner_id, lead.owner_name = ctx.user.id, ctx.name
     _log(db, lead, ctx.user, f.kind, payload.outcome.strip(), "done")
     lead.last_contact_at, lead.no_answer_count = now, 0
@@ -2303,8 +2272,6 @@ def complete_followup(followup_id: str, payload: FollowUpDone, db: Session = Dep
     if payload.next is not None and lead.stage in OPEN_STAGES:
         owner = None
         if payload.next.owner_id and payload.next.owner_id != ctx.user.id:
-            if not ctx.sees_all:
-                raise HTTPException(status_code=403, detail="Only a manager or admin can give a follow-up to someone else.")
             owner = _member(db, payload.next.owner_id)
         nf = add_followup(db, lead, ctx.user, payload.next.kind, payload.next.due_at, payload.next.note, owner or ctx.user)
         f.next_action = f"{nf.kind} on {_when(nf.due_at)}"
@@ -2404,8 +2371,6 @@ def edit_proposal(proposal_id: str, payload: ProposalPatch, db: Session = Depend
 @router.get("/customers")
 def list_customers(db: Session = Depends(get_db), ctx: Ctx = Depends(_ctx)) -> dict:
     q = db.query(SalesCustomer)
-    if not ctx.sees_all:
-        q = q.filter(SalesCustomer.salesperson_id == ctx.user.id)
     rows = q.order_by(SalesCustomer.won_at.desc()).all()
     leads = {r.id: r for r in db.query(SalesLead).filter(SalesLead.id.in_({c.lead_id for c in rows})).all()} if rows else {}
     tenants: list[dict] = []
@@ -2425,7 +2390,7 @@ class CustomerPatch(BaseModel):
 @router.patch("/customers/{customer_id}")
 def edit_customer(customer_id: str, payload: CustomerPatch, db: Session = Depends(get_db), ctx: Ctx = Depends(_ctx)) -> dict:
     c = db.get(SalesCustomer, customer_id)
-    if c is None or not (ctx.sees_all or c.salesperson_id == ctx.user.id):
+    if c is None:
         raise HTTPException(status_code=404, detail="No such customer")
     data = payload.model_dump(exclude_unset=True)
     lead = db.get(SalesLead, c.lead_id)
@@ -2459,7 +2424,7 @@ def edit_customer(customer_id: str, payload: CustomerPatch, db: Session = Depend
 @router.get("/reports")
 def reports(date_from: str = "", date_to: str = "", db: Session = Depends(get_db), ctx: Ctx = Depends(_ctx)) -> dict:
     """Leads counted by the day they were added; wins by the day they were won; demos by their date.
-    An executive's reports are their own leads."""
+    The whole team's leads, for everyone."""
     start, end = _range(date_from, date_to)
 
     def inside(d: datetime | None) -> bool:
@@ -2468,7 +2433,7 @@ def reports(date_from: str = "", date_to: str = "", db: Session = Depends(get_db
         d = _aware(d)
         return (start is None or d >= start) and (end is None or d < end)
 
-    all_leads = _scoped(db.query(SalesLead), ctx).all()
+    all_leads = db.query(SalesLead).all()
     leads = [r for r in all_leads if inside(r.created_at)]
     ids = [r.id for r in all_leads]
     by_id = {r.id: r for r in all_leads}

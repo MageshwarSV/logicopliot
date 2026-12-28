@@ -19,7 +19,7 @@ def test_score_follows_the_spec_and_says_why():
     assert call_score(l, now) == (100, ["ERP ready", "Hot", "Decision", "Late", "100+ jobs", "Referral"])
     assert call_score(l)[0] == 100                               # stored: without the due part (115 capped)
     l2 = SalesLead(company="B", erp_fit="other", interest="cold", stage="new", source="import", no_answer_count=3)
-    assert call_score(l2, now) == (0, ["3 no answers"])
+    assert call_score(l2, now) == (0, ["3 calls not picked"])
     l3 = SalesLead(company="C", erp_fit="unknown", interest="warm", stage="discussion", data_entry_staff=12, source="other")
     assert call_score(l3, now) == (35, ["Ask the ERP", "Warm", "10+ staff"])
     assert call_score(SalesLead(company="D", erp_fit="ready", stage="on_hold"), now) == (0, [])
