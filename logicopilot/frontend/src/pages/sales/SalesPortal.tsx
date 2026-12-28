@@ -21,6 +21,7 @@ import { ImportPage, NotificationsPage } from "./ImportPage";
 import { ErpsPage } from "./ErpsPage";
 import { OnboardingPage } from "./OnboardingPage";
 import { getAccess } from "../../api/salesOnboarding";
+import { AfterCall, PhoneSetup, PhoneTabs } from "./PhoneApp";
 import * as Pwa from "./salesPwa";
 
 const LeadMap = lazy(() => import("./LeadMap"));       // the map library loads only when the map is opened
@@ -70,6 +71,7 @@ function Shell() {
   const { pathname } = useLocation();
   const nav = useNavigate();
   const [q, setQ] = useState("");
+  const [saved, setSaved] = useState(0);       // a call was logged: the open page loads again
   const [onboarding, setOnboarding] = useState<boolean | null>(null);
   useEffect(() => { getAccess().then(setOnboarding).catch(() => setOnboarding(false)); }, []);
   const all = [...PAGES, ...(onboarding ? [ONBOARDING] : []), ...WORK, ...MORE];
@@ -109,7 +111,8 @@ function Shell() {
             <CalendarDays className="h-4 w-4 text-brand-600" />{TODAY.format(new Date())}</span>
         </div>
       }>
-      <Routes>
+      <PhoneSetup />
+      <Routes key={saved}>
         <Route index element={<HomePage />} />
         <Route path="demo" element={<DemoPage />} />
         <Route path="followup" element={<FollowUpPage />} />
@@ -130,6 +133,8 @@ function Shell() {
         <Route path="notifications" element={<Navigate to="/sales/alerts" replace />} />
         <Route path="*" element={<Navigate to="/sales" replace />} />
       </Routes>
+      <PhoneTabs tabs={PAGES} />
+      <AfterCall onSaved={() => setSaved((n) => n + 1)} />
     </AppShell>
   );
 }

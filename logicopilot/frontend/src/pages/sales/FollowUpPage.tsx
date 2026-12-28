@@ -44,7 +44,7 @@ function LeadTable({ rows, action, empty }: { rows: S.PipeLead[]; action: "hando
         { header: "Owner", render: (l) => l.owner_name || "-" },
         { header: "", className: "text-right", render: (l) => (
           <span className="inline-flex gap-2" onClick={stop}>
-            {l.phone && <a href={telOf(l.phone)} className="inline-flex items-center gap-1 rounded-lg border border-slate-200 px-2.5 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-50"><Phone className="h-3.5 w-3.5" />Call</a>}
+            {l.phone && <a href={telOf(l.phone)} data-lead={l.id} className="inline-flex items-center gap-1 rounded-lg border border-slate-200 px-2.5 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-50"><Phone className="h-3.5 w-3.5" />Call</a>}
             {action === "handover"
               ? <Button size="sm" onClick={() => nav(`/sales/lead/${l.id}?do=handover`)}><span className="inline-flex items-center gap-1"><Rocket className="h-3.5 w-3.5" />Agreed - hand over</span></Button>
               : <Button size="sm" onClick={() => nav(`/sales/lead/${l.id}?do=demo`)}><span className="inline-flex items-center gap-1"><CalendarPlus className="h-3.5 w-3.5" />Book demo</span></Button>}

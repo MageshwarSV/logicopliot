@@ -139,6 +139,13 @@ export const DEMO_NEEDS: { key: string; label: string }[] = [
   { key: "reference", label: "Talk to a customer" }, { key: "md_approval", label: "MD approval" },
 ];
 export type NextStep = (typeof NEXT_STEPS)[number];
+export type CallResult = "spoke" | "no_answer" | "busy" | "wrong_number" | "not_interested";
+/** What happened on a call + the next step, in one save (the same call as the phone app's after-call sheet). */
+export interface AfterCallIn {
+  kind: "call"; result: CallResult; next_step: NextStep | ""; when: string | null; note: string; erp: string; no_next_reason: string;
+  demo: DemoIn | null; jobs_month: number | null;
+}
+export const afterCall = (id: string, body: AfterCallIn) => d(apiClient.post<LeadFull>(`${base}/leads/${id}/after-call`, body));
 export interface LeadFilters { q?: string; stage?: string; owner?: string; city?: string; source?: string; stream?: string; erp?: string; fit?: string; created_from?: string; created_to?: string;
   interest?: string; area?: string; contact?: string; sort?: string; due?: string }
 export type ViewCounts = Record<"best" | "due" | "never" | "mine" | "parrys" | "all", number>;

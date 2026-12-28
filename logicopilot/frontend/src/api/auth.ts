@@ -2,7 +2,11 @@ import { apiClient } from "./client";
 import type { User } from "../types/auth";
 
 export async function login(email: string, password: string): Promise<User> {
-  const response = await apiClient.post<{ user: User }>("/auth/login", { email, password });
+  const response = await apiClient.post<{ user: User }>("/auth/login", {
+    email, password,
+    // opened from the phone's home screen: the server keeps a sales login signed in there
+    phone_app: window.matchMedia?.("(display-mode: standalone)").matches || (navigator as Navigator & { standalone?: boolean }).standalone === true,
+  });
   return response.data.user;
 }
 

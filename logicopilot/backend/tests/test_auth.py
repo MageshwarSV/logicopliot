@@ -165,3 +165,29 @@ def test_logout_invalidates_session(client, db_session):
 
     refresh_response = client.post("/api/v1/auth/refresh")
     assert refresh_response.status_code == 401
+
+
+def test_sales_on_a_phone_home_screen_stays_signed_in(client, db_session):
+    """28 Dec 2026: the installed Axiora Sales app keeps its login (httpOnly cookie, a year, sliding). Only for a
+    sales login, only when opened from the home screen; everybody else keeps the 60 idle minutes."""
+    from app.models.user import SALES, SUPER_ADMIN
+
+    make_user(db_session, role=SALES, email="phone@axiora-sales.com")
+    make_user(db_session, role=SUPER_ADMIN, email="boss@axiora.com")
+
+    def age(response) -> int:
+        cookie = next(c for c in response.headers.get_list("set-cookie") if c.startswith("refresh_token="))
+        assert "httponly" in cookie.lower()
+        return int(cookie.lower().split("max-age=")[1].split(";")[0])
+
+    def sign_in(email, **extra):
+        client.cookies.clear()
+        r = client.post("/api/v1/auth/login", json={"email": email, "password": "TestPass123", **extra})
+        assert r.status_code == 200 and r.json()["tokens"] is None
+        return r
+
+    assert age(sign_in("phone@axiora-sales.com")) == 3600
+    assert age(sign_in("boss@axiora.com", phone_app=True)) == 3600
+    assert age(sign_in("phone@axiora-sales.com", phone_app=True)) == 365 * 86400
+    renewed = client.post("/api/v1/auth/refresh")
+    assert renewed.status_code == 200 and age(renewed) == 365 * 86400

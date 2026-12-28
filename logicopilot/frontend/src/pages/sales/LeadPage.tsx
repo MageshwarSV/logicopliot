@@ -111,7 +111,7 @@ export function LeadPage() {
         {lead.stage === "on_hold" && <p className="mt-2 text-sm text-slate-600">On hold - any next step moves it again.</p>}
 
         <div className="mt-4 flex flex-wrap gap-2">
-          {lead.phone && <a href={telOf(lead.phone)} className="inline-flex items-center gap-1.5 rounded-lg bg-brand-600 px-3 py-1.5 text-sm font-semibold text-white hover:bg-brand-700"><Phone className="h-4 w-4" />Call</a>}
+          {lead.phone && <a href={telOf(lead.phone)} data-lead={lead.id} className="inline-flex items-center gap-1.5 rounded-lg bg-brand-600 px-3 py-1.5 text-sm font-semibold text-white hover:bg-brand-700"><Phone className="h-4 w-4" />Call</a>}
           {wa && <QuickLink href={wa} external icon={<MessageCircle className="h-4 w-4" />}>WhatsApp</QuickLink>}
           {lead.email && <QuickLink href={`mailto:${lead.email}`} icon={<Mail className="h-4 w-4" />}>Email</QuickLink>}
           {open && <Button size="sm" variant="secondary" onClick={() => setDialog({ k: "demo" })}><span className="inline-flex items-center gap-1.5"><Presentation className="h-4 w-4" />Book demo / meeting</span></Button>}
@@ -228,7 +228,7 @@ function People({ lead, onAdd, onEdit }: { lead: S.LeadFull; onAdd: () => void; 
                   </div>
                   <div className="text-sm text-slate-500">{[p.role, p.phone, p.email].filter(Boolean).join(" · ")}</div>
                 </button>
-                {p.phone && <a href={telOf(p.phone)} className={icon} aria-label={`Call ${p.name}`}><Phone className="h-4 w-4" /></a>}
+                {p.phone && <a href={telOf(p.phone)} data-lead={p.lead_id} className={icon} aria-label={`Call ${p.name}`}><Phone className="h-4 w-4" /></a>}
                 {w && <a href={w} target="_blank" rel="noreferrer" className={icon} aria-label={`WhatsApp ${p.name}`}><MessageCircle className="h-4 w-4" /></a>}
                 {p.email && <a href={`mailto:${p.email}`} className={icon} aria-label={`Email ${p.name}`}><Mail className="h-4 w-4" /></a>}
               </li>

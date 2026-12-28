@@ -36,7 +36,7 @@ export function OutreachPage() {
   const erp = (l: Row) => (l.erp ? <ErpPill erp={`${l.erp}${l.erp_fit !== "unknown" ? ` · ${FIT_LABEL[l.erp_fit]}` : ""}`} fit={l.erp_fit} /> : <span className="text-slate-400">Ask</span>);
   const reach = (l: Row) => (
     <>
-      {l.phone && <a href={telOf(l.phone)} className={link}><Phone className="h-3.5 w-3.5" />Call</a>}
+      {l.phone && <a href={telOf(l.phone)} data-lead={l.id} className={link}><Phone className="h-3.5 w-3.5" />Call</a>}
       {waOf(l.phone) && <a href={waOf(l.phone)} target="_blank" rel="noreferrer" className={link}><MessageCircle className="h-3.5 w-3.5" />WhatsApp</a>}
     </>
   );

@@ -91,6 +91,16 @@ The phone app (installable from the portal) sends a 9:00 summary (demos and foll
 reminder 30 minutes before a demo, a reminder when a follow-up is due, and a note when a lead,
 demo or follow-up is given to you. It needs the push keys set on the server.
 
+### On an iPhone (28 Dec 2026)
+There is no store app for iPhone: Sales is the website on the home screen (iOS 16.4 or newer).
+1. In **Safari** open `/sales` and sign in. 2. **Share > Add to Home Screen > Add**. 3. Open **Axiora Sales** from the
+home screen and sign in once more (it keeps its own login). 4. Tap **Turn on notifications**, then **Allow**.
+
+On a phone the portal also has the five main pages at the bottom, a card for what is still to be set up, and **How did
+the call go?** after a call started in the app (`frontend/src/pages/sales/PhoneApp.tsx`). A sales login opened from the home
+screen stays signed in (httpOnly cookie, a year from the last use); in a browser it still ends after 60 idle minutes.
+Reason: nobody shares a phone the way they share an office PC. No other role gets this.
+
 ## Where it lives
 | Part | File |
 |---|---|
