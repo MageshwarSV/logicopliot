@@ -88,6 +88,18 @@ def _checks(db: Session, job) -> tuple[list[dict], list[dict]]:
     return todo, filled
 
 
+def _missing(db: Session, job) -> list[str]:
+    """The required documents of the job's template of which no file came."""
+    from app.models.job import JobDocument
+    from app.models.template_document import TemplateDocument
+
+    came = db.query(JobDocument.template_document_id).filter(
+        JobDocument.job_id == job.id, JobDocument.file_path.isnot(None))
+    return [n for (n,) in db.query(TemplateDocument.name).filter(
+        TemplateDocument.group_id == job.group_id, TemplateDocument.is_required.is_(True),
+        TemplateDocument.id.notin_(came)).order_by(TemplateDocument.order_index)]
+
+
 def _files(db: Session, job) -> list[dict]:
     """[{key, name, title, group}]: the job's documents, the mail's own attachments, files from the ERP."""
     from app.core.job_email import read_email_meta
@@ -145,7 +157,7 @@ def view(db: Session, tenant_id: str, user, erp_job_no: str) -> dict:
             "customer": r["client"], "shipment_type": r["stream"], "branch": r["branch"],
             "invoices": _invoices(values), "bl_no": r["bl_no"], "bl_label": r["bl_label"],
             "received_at": r["created_at"], "in_erp_at": r["in_erp_at"], "checklist_sent_at": r["checklist_sent_at"],
-            "to_check": todo, "filled": filled, "files": _files(db, job)}
+            "to_check": todo, "filled": filled, "files": _files(db, job), "missing": _missing(db, job)}
 
 
 def file(db: Session, tenant_id: str, user, erp_job_no: str, key: str):

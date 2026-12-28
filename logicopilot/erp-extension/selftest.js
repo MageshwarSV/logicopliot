@@ -1,6 +1,6 @@
 // Self-test without Chrome: node selftest.js
 import assert from "node:assert/strict";
-import { collectFrame, failureKeys, findJobNo, isSaveTarget, mergeFrames, newFailures, opensInTab, when } from "./lib/core.js";
+import { assumed, collectFrame, documentCounts, failureKeys, findJobNo, isSaveTarget, mergeFrames, newFailures, opensInTab, places, when } from "./lib/core.js";
 
 // a tiny fake DOM for collectFrame
 const el = (tag, props) => ({ tagName: tag, ...props });
@@ -83,5 +83,19 @@ assert.deepEqual(newFailures(undefined, undefined), []);
   assert.equal((await askGitHub(s, { cfg, now: 2e6, get: answer(404, {}) })).latest, null);
   const pre = await askGitHub({}, { cfg: { ...cfg, includePrereleases: true }, now: 1, force: true, get: answer(200, [rel("v1.1.0-beta", { prerelease: true }), rel("v1.0.9")]) });
   assert.equal(pre.latest.version, "1.1.0-beta");
+}
+{
+  const j = { invoices: ["a", "b", "c"], to_check: [3, 1, 2].map((n) => ({ label: "Terms of Invoice", value: "FOB", why: "Terms of Invoice not on the invoice", where: `invoice ${n}` }))
+    .concat({ label: "Party Branch", value: "B4", why: "address nearest to the consignee address (0.29)", where: "" }),
+    filled: [{ label: "Customs tariff", value: "", why: "CTH from the Indian Customs Tariff: AI's nearest tariff code on lines 2, 3; document CTH (in the tariff) on line 1 - please double check", where: "" },
+      { label: "Customs tariff", value: "", why: "CTH from the Indian Customs Tariff: document CTH (in the tariff) on line 1 - please double check", where: "" },
+      { label: "Unit", value: "NOS", why: "same as the other lines", where: "line 2" }] };
+  const { rows, rest } = assumed(j);
+  assert.deepEqual(rows.map((r) => [r.label, r.where, r.why]), [["Terms of Invoice", "all 3 invoices", "Not written on the invoice"],
+    ["Party Branch", "", "Nearest address, not an exact match"], ["CTH", "lines 2, 3", "AI took the nearest tariff code"]]);
+  assert.equal(rest.length, 2);
+  assert.equal(places(["line 2", "line 1"], 5), "line 1, 2");
+  const kinds = documentCounts([{ group: "documents", title: "Invoice 1", name: "x" }, { group: "documents", title: "Invoice 2", name: "x" }, { group: "mail", title: "", name: "m" }], ["Packing List"]);
+  assert.deepEqual(kinds.map((k) => [k.name, k.files.length]), [["Invoice", 2], ["Packing List", 0]]);
 }
 console.log("selftest ok");

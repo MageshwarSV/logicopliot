@@ -6,7 +6,7 @@
 body{margin:0;font:13px/1.45 Inter,system-ui,-apple-system,"Segoe UI",sans-serif;color:var(--ink);background:#f8fafc;min-height:100vh;display:flex;flex-direction:column}
 body.small{width:340px;min-height:0}
 header{display:flex;align-items:center;gap:8px;background:var(--ink);color:#fff;padding:10px 12px;position:sticky;top:0;z-index:1}
-header img{height:28px;width:28px;background:#fff;border-radius:7px;padding:2px}
+header img{height:32px;width:32px;background:#fff;border-radius:8px;padding:3px}
 header div{flex:1;min-width:0} header b{display:block;font-size:13px;white-space:nowrap}
 header span{display:block;font-size:12px;opacity:.75;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 main{flex:1;padding:12px;display:flex;flex-direction:column;gap:10px}
@@ -47,8 +47,6 @@ form .primary{margin-top:14px} .error{background:var(--rose-50);color:var(--rose
 @keyframes wave { from { transform: rotate(8deg); } to { transform: rotate(-20deg); } }
 @keyframes hop { 50% { transform: translateY(-50px); } }
 @media (prefers-reduced-motion: reduce) { #stacky * { animation: none !important; } }
-.open { margin-top: 6px; padding: 5px 11px; border: 1px solid #a0baf6; border-radius: 999px; background: #fff; color: #2555c8; font-weight: 700; font-size: 12px; cursor: pointer; }
-.open:hover { background: #f4f7fe; }
 .count.red { background: var(--rose-50); color: var(--rose-700); }
 .onlyfailed #stacky, .onlyfailed #job { display: none; }
 #failed h1 { font-size: 17px; margin: 2px 0 10px; display: flex; align-items: center; gap: 8px; }
@@ -63,3 +61,21 @@ form .primary{margin-top:14px} .error{background:var(--rose-50);color:var(--rose
 #update{border-color:var(--rose-700)} #update .value{margin:4px 0 0;font-weight:600} #update .primary{margin-top:10px}
 #update .notes{white-space:pre-wrap;overflow-wrap:anywhere;max-height:30vh;overflow-y:auto;margin:10px 0 0;padding-top:8px;border-top:1px solid var(--line)}
 #update ol{margin:10px 0;padding-left:20px} #update ol li{border:0;padding:3px 0} #update a{color:var(--brand-700);font-weight:600}
+
+/* A job is open: the red strip on top, then the job, its documents, and what AI assumed. */
+.jobshown #stacky { display: none; }
+#failed:has(.strip) { order: -1; margin: -12px -12px 0; }
+.strip > summary { display: flex; align-items: center; gap: 8px; padding: 9px 12px; background: var(--rose-700); color: #fff; list-style: none; }
+.strip > summary::-webkit-details-marker { display: none; } .strip > summary b { flex: 1; }
+.fixit { background: #fff; color: var(--rose-700); border-radius: 6px; padding: 3px 9px; font-size: 12px; }
+.strip > div { padding: 12px; border-bottom: 1px solid var(--line); background: var(--rose-50); } .strip .fjobs { margin: 0; }
+.jobhead .primary { margin-top: 9px; } .jobhead .muted { margin-top: 2px; }
+h2 .side { margin-left: auto; color: var(--sub); font-weight: 400; font-size: 12px; }
+.kinds > li { padding: 0; }
+.kind { width: 100%; display: flex; justify-content: space-between; align-items: center; gap: 8px; padding: 7px 0; border: 0; background: none; text-align: left; color: var(--brand-700); }
+.kind:not(.none):hover b { text-decoration: underline; } .kind.none { color: var(--rose-700); } .kind .count { font-weight: 700; padding: 1px 9px; }
+.count.miss { background: var(--rose-700); color: #fff; } .kinds ul { margin: 0 0 6px 10px; } .kinds ul li { padding: 5px 0; } .file { color: var(--brand-700); overflow-wrap: anywhere; } .file:hover { text-decoration: underline; }
+.ai { border: 2px solid #f59e0b; border-radius: 12px; overflow: hidden; background: #fff; }
+.aihead { background: #ffb020; color: #3b2300; padding: 9px 12px; } .aihead h2 { font-size: 15px; justify-content: space-between; } .aihead p { margin: 2px 0 0; font-size: 12px; }
+.aihead .count { background: #fff; color: #633806; font-size: 14px; } .ai ul { margin: 0; } .ai li { padding: 8px 12px; } .ai .value { font-size: 15px; font-weight: 700; }
+.allok { background: var(--green-50); color: var(--green-700); } .allok b, .allok span { display: block; }

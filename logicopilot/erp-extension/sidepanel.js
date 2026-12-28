@@ -2,7 +2,7 @@
 // open on that page and follows it when another job is opened. The same page opens small from Chrome's
 // toolbar, only to sign in. Read only: it changes nothing in Cargora or the ERP (a job that did not go in is
 // corrected in Cargora's own small window, which it opens).
-import { opensInTab, when } from "./lib/core.js";
+import { assumed, documentCounts, opensInTab, when } from "./lib/core.js";
 
 const $ = (id) => document.getElementById(id);
 const send = async (msg) => {
@@ -23,7 +23,7 @@ function el(tag, cls, ...kids) {
 }
 const fail = (text) => { $("error").textContent = text || ""; $("error").hidden = !text; };
 // Stacky, the Cargora AI character, shows where the job stands. It moves only when that changes.
-const stacky = (mood, text) => { $("stacky").dataset.mood = mood; $("says").textContent = text; $("open").hidden = true; };
+const stacky = (mood, text) => { $("stacky").dataset.mood = mood; $("says").textContent = text; document.body.classList.remove("jobshown"); };
 const empty = (title, text) => $("job").replaceChildren(el("div", "card empty", el("b", "", title), el("span", "muted", text)));
 
 async function openFile(f, no, btn) {
@@ -41,25 +41,38 @@ async function openFile(f, no, btn) {
   setTimeout(() => URL.revokeObjectURL(url), 60000);
 }
 
-const checkRow = (x) => el("li", "", el("b", "", x.where ? `${x.label} (${x.where})` : x.label),
-  el("span", "value", x.value), el("span", "why", x.why));
+const checkRow = (x) => el("li", "", el("span", "why", x.where ? `${x.label} · ${x.where}` : x.label),
+  el("span", "value", x.value || "Check it in the ERP"), el("span", "why", x.why));
 
+// How many of each document came, so a missing bill is seen at once. A kind with one file opens it; with
+// more, its files are listed below it.
 function filesCard(j) {
-  const card = el("section", "card", el("h2", "", "Documents", el("span", "count", String(j.files.length))));
-  if (!j.files.length) card.append(el("p", "muted", "No files on this job."));
-  for (const [group, title] of [["documents", ""], ["erp", "From the ERP"], ["mail", "As they came in the mail"]]) {
-    const files = j.files.filter((f) => f.group === group);
-    if (!files.length) continue;
-    const list = el("ul");
-    for (const f of files) {
-      const b = el("button", "file", el("b", "", f.title || f.name), f.title && f.title !== f.name ? el("span", "why", f.name) : null);
-      b.type = "button";
-      b.onclick = () => openFile(f, j.erp_job_no, b);
-      list.append(el("li", "", b));
-    }
-    if (group === "mail") card.append(el("details", "", el("summary", "muted", `${title} (${files.length})`), list));
-    else card.append(title ? el("h3", "", title) : "", list);
+  const mail = j.files.filter((f) => f.group === "mail");
+  const card = el("section", "card", el("h2", "", "Documents",
+    mail.length ? el("span", "side", `${mail.length} ${mail.length === 1 ? "file" : "files"} in the mail`) : null));
+  const fileRow = (f) => {
+    const b = el("button", "file", f.name);
+    b.type = "button";
+    b.onclick = () => openFile(f, j.erp_job_no, b);
+    return el("li", "", b);
+  };
+  const kinds = documentCounts(j.files, j.missing), list = el("ul", "kinds");
+  for (const k of kinds) {
+    const row = [el("b", "", k.name), el("span", k.files.length ? "count" : "count miss", k.files.length ? String(k.files.length) : "0 · missing")];
+    if (!k.files.length) { list.append(el("li", "", el("div", "kind none", ...row))); continue; }
+    const b = el("button", "kind", ...row), more = el("ul", "", ...k.files.map(fileRow));
+    b.type = "button";
+    more.hidden = true;
+    if (k.files.length > 1) b.setAttribute("aria-expanded", "false");
+    b.onclick = () => {
+      if (k.files.length === 1) { openFile(k.files[0], j.erp_job_no, b); return; }
+      more.hidden = !more.hidden;
+      b.setAttribute("aria-expanded", String(!more.hidden));
+    };
+    list.append(el("li", "", b, more));
   }
+  card.append(kinds.length ? list : el("p", "muted", "No files on this job."));
+  if (mail.length) card.append(el("details", "", el("summary", "muted", "As they came in the mail"), el("ul", "", ...mail.map(fileRow))));
   return card;
 }
 
@@ -78,38 +91,34 @@ function show(j) {
     if (CHECKLIST_MAIL) $("job").append(approvalButton());
     return;
   }
-  const facts = el("dl");
-  for (const [k, v] of [[billName(j), j.bl_no],
-    [j.invoices.length > 1 ? `Invoices (${j.invoices.length})` : "Invoice", j.invoices.join(", ")],
-    ["Customer", j.customer], ["Shipment Type", j.shipment_type], ["Branch", j.branch], ["Received", when(j.received_at)], ["Into the ERP", when(j.in_erp_at)],
-    ["Checklist sent", when(j.checklist_sent_at)]]) if (v) facts.append(el("dt", "", k), el("dd", "", v));
-  const n = j.to_check.length;
-  if (n) stacky("check", `Please check ${n} ${n === 1 ? "value" : "values"} on this job.`);
-  else stacky("done", "Nothing is waiting for a check.");
-  const head = el("section", "card", el("div", "no", j.erp_job_no),
-    el("span", `pill ${n ? "amber" : "green"}`, n ? `${n} to check` : "Nothing to check"), facts);
-
-  const work = el("section", "card", el("h2", "", "To check", n ? el("span", "count amber", String(n)) : null));
-  if (n) {
-    const list = el("ul");
-    j.to_check.forEach((x) => list.append(checkRow(x)));
-    work.append(el("p", "muted", "Cargora chose these values itself. Compare them with the documents."), list);
-  } else work.append(el("p", "muted", "No value is waiting for a check."));
-  if (j.filled.length) {
-    const list = el("ul");
-    j.filled.forEach((x) => list.append(checkRow(x)));
-    work.append(el("details", "", el("summary", "muted", `Also worked out by Cargora (${j.filled.length})`), list));
-  }
-
-  $("open").hidden = false;
-  $("open").onclick = async () => {                 // a one-time link, so Cargora does not ask for the login again
-    $("open").disabled = true;
+  // The mascot makes room: what to do comes first.
+  document.body.classList.add("jobshown");
+  const { rows, rest } = assumed(j);
+  const fix = el("button", "primary", "Quick Fix in Cargora ↗");
+  fix.onclick = async () => {                       // a one-time link, so Cargora does not ask for the login again
+    fix.disabled = true;
     const link = await chrome.runtime.sendMessage({ type: "open-link", jobNo: j.erp_job_no }).catch(() => null);
     const path = link && String(link.path || "").startsWith("/api/v1/auth/open-job?") ? link.path : `/jobs/${encodeURIComponent(j.job_id)}`;
     await chrome.tabs.create({ url: site + path });
-    $("open").disabled = false;
+    fix.disabled = false;
   };
-  $("job").replaceChildren(head, work, filesCard(j), ...(CHECKLIST_MAIL ? [approvalButton()] : []));
+  const head = el("section", "jobhead", el("div", "no", j.erp_job_no), el("div", "muted", j.customer),
+    el("div", "muted", [j.shipment_type, j.branch, j.bl_no && `${billName(j)} ${j.bl_no}`].filter(Boolean).join(" · ")),
+    fix, el("p", "muted", "Document missing or value wrong? Fix it there."));
+
+  const ai = rows.length
+    ? el("section", "ai", el("div", "aihead", el("h2", "", "AI assumed these", el("span", "count", String(rows.length))),
+      el("p", "", "Please double check with the documents")), el("ul", "", ...rows.map(checkRow)))
+    : el("section", "card allok", el("b", "", "AI assumed nothing on this job"), el("span", "", "No value is waiting for a check."));
+
+  const facts = el("dl");
+  for (const [k, v] of [[j.invoices.length > 1 ? `Invoices (${j.invoices.length})` : "Invoice", j.invoices.join(", ")],
+    ["Received", when(j.received_at)], ["Into the ERP", when(j.in_erp_at)], ["Checklist sent", when(j.checklist_sent_at)]]) {
+    if (v) facts.append(el("dt", "", k), el("dd", "", v));
+  }
+  const more = el("details", "card", el("summary", "", "Job details"), facts,
+    rest.length ? el("h3", "", "Also worked out by Cargora") : null, rest.length ? el("ul", "", ...rest.map(checkRow)) : null);
+  $("job").replaceChildren(head, filesCard(j), ai, more, ...(CHECKLIST_MAIL ? [approvalButton()] : []));
 }
 
 function approvalButton() {
@@ -159,7 +168,8 @@ async function showFailed() {
   const list = el("ul", "fjobs", ...jobs.map(failedCard));
   const rest = failed.count > jobs.length ? el("p", "muted", `The newest ${jobs.length} are shown.`) : "";
   if (noJobOpen) { $("failed").replaceChildren(el("h1", "", ...title), list, rest); return; }
-  const box = el("details", "card", el("summary", "", ...title), list, rest);
+  const box = el("details", "strip", el("summary", "", el("b", "", `${failed.count} ${failed.count === 1 ? "job" : "jobs"} pending`), el("span", "fixit", "Fix errors")),
+    el("div", "", list, rest));
   box.open = foldedByHand === false;
   box.querySelector("summary").onclick = () => { foldedByHand = box.open; };
   $("failed").replaceChildren(box);
