@@ -61,7 +61,8 @@ def _out(s: FixedValueSkill, groups: dict, uses: dict, last: dict | None = None)
         "shipment_type": (g.mode or "") if g else "", "branch": s.branch, "client": s.client,
         "target": s.target, "field": s.field, "field_display": s.field_display,
         "excel_sheet": s.excel_sheet, "excel_column": s.excel_column,
-        "value": s.value, "mode": s.mode, "note": s.note, "status": s.status, "review": s.review,
+        "value": s.value, "mode": s.mode, "conditions": s.conditions or [], "note": s.note,
+        "status": s.status, "review": s.review,
         "created_by": s.created_by_name, "approved_by": s.approved_by_name,
         "approved_at": s.approved_at.isoformat() if s.approved_at else None,
         "reviewed_by": s.reviewed_by_name, "reviewed_at": s.reviewed_at.isoformat() if s.reviewed_at else None,
@@ -155,6 +156,10 @@ class SkillBody(BaseModel):
     excel_column: str = ""
     value: str = ""
     mode: str = "always"
+    # Optional: [{"field": "Consignee Address", "contains": "MOOW|BONDED WAREHOUSE"}] - the skill covers a
+    # job only when every one holds (app/core/fixed_value_skills.py, CONDITIONS). Left out on an edit =
+    # kept as it is (the screen does not send them).
+    conditions: list[dict] | None = None
     note: str = ""
     approve: bool = False
 
@@ -209,7 +214,8 @@ def edit(skill_id: str, body: SkillBody, db: Session = Depends(get_db), user: Us
     if s.review == "stopped" and user.role != SUPER_ADMIN:
         raise HTTPException(status_code=400, detail="Cargora stopped this skill - ask Cargora to look at it again.")
     try:
-        data = fvs.clean({k: v for k, v in body.model_dump().items() if k not in ("tenant_id", "approve")})
+        data = fvs.clean({k: v for k, v in body.model_dump().items() if k not in ("tenant_id", "approve")
+                          and (k != "conditions" or "conditions" in body.model_fields_set)})
     except ValueError as e:
         raise HTTPException(status_code=400, detail=str(e)) from e
     _check(db, user, data, s.tenant_id)
@@ -478,7 +484,8 @@ async def import_sheet(file: UploadFile = File(...), approve: bool = Form(False)
             errors.append({"row": n, "error": getattr(e, "detail", None) or str(e)})
             continue
         probe = FixedValueSkill(**data)
-        same = next((s for s in existing if s.status != "stopped" and fvs.target_key(s) == fvs.target_key(probe)
+        same = next((s for s in existing if s.status != "stopped" and not s.conditions  # a sheet row has none
+                     and fvs.target_key(s) == fvs.target_key(probe)
                      and (s.group_id, fvs._key(s.direction), fvs._key(s.branch), s.client_key)
                      == (probe.group_id, fvs._key(probe.direction), fvs._key(probe.branch), probe.client_key)), None)
         if same is not None:

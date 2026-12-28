@@ -528,6 +528,23 @@ def maybe_auto_submit(db: Session, job) -> bool:
     items: list = []            # the job screen's checklist (app/core/auto_erp_items.py)
     unsure: list = []           # (label, why) - an importer branch the papers do not decide
     filled = fill_operator_defaults(db, job, branch, items=items, unsure=unsure)
+    # Fixed value skills once more, now the importer is picked: a skill whose condition reads the ERP
+    # importer name covers the job only from here (Flextronics (INDIA) PRIVATELIMITED, Chennai: MOOWR on
+    # the papers -> branch 33 (33), else KANCHIPURAM 19 - 28 Dec 2026). What it sets wins over the pick
+    # above, and a branch it sets is no longer one left for the operator (fixed_value_skills.py).
+    from app.core.fixed_value_skills import SOURCE as _SKILL_SOURCE, safe_apply_to_job as _fixed_values
+    from app.models.job import JobFieldValue
+
+    db.flush()
+    skill_changes = _fixed_values(db, job)
+    if skill_changes:
+        by_skill = {fv.label_name for fv in db.query(JobFieldValue).filter(
+            JobFieldValue.job_id == job.id, JobFieldValue.row_index.is_(None),
+            JobFieldValue.value_source == _SKILL_SOURCE)}
+        unsure[:] = [(lb, why) for lb, why in unsure if lb not in by_skill]
+        filled = [f for f in filled if f.split(" = ", 1)[0] not in by_skill]
+        items[:] = [i for i in items if i.get("label") not in by_skill]
+        filled += [f"{c} (fixed value skill)" for c in skill_changes]
     if branch_note:
         # The branch was not on the documents; say so in the job's note with everything else
         # that was filled in for it.
