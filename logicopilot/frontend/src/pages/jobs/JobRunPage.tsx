@@ -799,7 +799,9 @@ function formatEtaSeconds(seconds: number): string {
   return rest ? `${minutes}m ${rest}s` : `${minutes}m`;
 }
 
-export function JobRunPage() {
+/** popup: the same screen in Job Buddy's own window (/fix/<job id>), opened over the ERP for a job that did
+ *  not go in: no app menu, the stages as a row on top, and every way "back" closes the window. */
+export function JobRunPage({ popup = false }: { popup?: boolean } = {}) {
   const { jobId = "" } = useParams();
   const navigate = useNavigate();
   // Opened in its own tab (window.open, not client-side routing - see JobsPage.tsx's
@@ -813,6 +815,7 @@ export function JobRunPage() {
   const [searchParams] = useSearchParams();
   const fromCategory = searchParams.get("from");
   const backToJobsPath = fromCategory ? `/jobs?category=${fromCategory}` : "/jobs";
+  const leave = () => { if (popup) window.close(); else navigate(backToJobsPath); };
   const { user } = useAuth();
   // Production Support works any customer's job as its operator would (2026-12-22): every
   // button the operator has, except deleting the job. The server writes each change into the
@@ -875,14 +878,14 @@ export function JobRunPage() {
   // dashboard; null = popup closed. See leaveWhileErpRuns.
   const [erpLeaveIn, setErpLeaveIn] = useState<number | null>(null);
   useEffect(() => {
-    if (erpLeaveIn === null) return;
+    if (erpLeaveIn === null || popup) return;    // Job Buddy's window stays until the person closes it
     if (erpLeaveIn <= 0) {
       navigate(backToJobsPath);
       return;
     }
     const t = setTimeout(() => setErpLeaveIn((s) => (s === null ? s : s - 1)), 1000);
     return () => clearTimeout(t);
-  }, [erpLeaveIn, navigate, backToJobsPath]);
+  }, [erpLeaveIn, navigate, backToJobsPath, popup]);
   // GK2's own "Approve & Proceed" press on IRN Processing - a dummy stand-in gate, like Data
   // Validation's "Approved and Proceed", since nothing real runs here yet for GK2. Kept
   // client-side (not persisted): this step has no real backend state of its own for GK2, and
@@ -1021,7 +1024,7 @@ export function JobRunPage() {
       setJob(j);
       if (!didInit.current) {
         didInit.current = true;
-        setActiveTab(tabFromStage(j, user?.role === "gk2"));
+        setActiveTab(popup && j.gk2_status === "failed" ? "submission" : tabFromStage(j, user?.role === "gk2"));
       }
     } catch {
       setError("Failed to load the job.");
@@ -2432,7 +2435,7 @@ export function JobRunPage() {
 
   if (!job) {
     return (
-      <AppShell title="Job">{error ? <Alert>{error}</Alert> : <p className="text-sm text-slate-400">Loading…</p>}</AppShell>
+      <AppShell title="Job" bare={popup}>{error ? <Alert>{error}</Alert> : <p className="text-sm text-slate-400">Loading…</p>}</AppShell>
     );
   }
 
@@ -2609,7 +2612,8 @@ export function JobRunPage() {
     setDupError(null);
     try {
       await jobsApi.deleteJob(jobId);
-      navigate("/jobs");
+      if (popup) window.close();
+      else navigate("/jobs");
     } catch {
       setDupError("Could not delete the job — try again.");
       setDupBusy(false);
@@ -2852,8 +2856,19 @@ export function JobRunPage() {
     }
   }
 
+  const markInErp = async () => {
+    if (!window.confirm(`Is ${job.reference} already in the ERP? Cargora will not send it again.`)) return;
+    setError(null);
+    try {
+      setJob(await jobsApi.markAlreadyInErp(jobId));
+    } catch (err) {
+      setError((axios.isAxiosError(err) && err.response?.data?.detail) || "Could not save this. Try again.");
+    }
+  };
+
   return (
     <AppShell
+      bare={popup}
       title={`Job · ${job.reference}`}
       subtitle={
         <span className="flex items-center gap-2">
@@ -2951,15 +2966,59 @@ export function JobRunPage() {
               <p className="mt-0.5 text-[11px] text-slate-400">since {lastMoved}</p>
             )}
           </div>
+          {popup ? (
+            <>
+              {!readOnly && job.gk2_status === "failed" && (
+                <Button variant="secondary" size="sm" onClick={() => void markInErp()}>Already in the ERP</Button>
+              )}
+              <Button variant="secondary" size="sm" onClick={leave}>Close window</Button>
+            </>
+          ) : (
           <Link
             to={isSupport ? "/support" : backToJobsPath}
             className="rounded-lg border border-slate-200 px-3 py-1.5 text-sm font-medium text-slate-600 transition-colors hover:bg-slate-50 dark:border-slate-700 dark:text-slate-300 dark:hover:bg-slate-800"
           >
             Back to dashboard
           </Link>
+          )}
         </div>
       }
     >
+      {popup && (
+        <nav aria-label="Job progress" className="mb-4 space-y-2">
+          <div className="flex flex-wrap gap-1.5">
+            {steps.map((step, i) => {
+              const done = step.built && finishedThrough(step.key);
+              const current = activeTab === step.key;
+              return (
+                <button key={step.key} type="button" aria-current={current ? "step" : undefined} onClick={() => setActiveTab(step.key)}
+                  className={`inline-flex items-center gap-1.5 rounded-lg border px-3 py-1.5 text-sm font-medium ${
+                    current ? "border-brand-600 bg-brand-50 text-brand-700" : "border-slate-200 bg-white text-slate-700 hover:bg-slate-50"}`}>
+                  <span className={done ? "font-semibold text-emerald-600" : "text-slate-400"}>{done ? "✓" : i + 1}</span>
+                  {step.key === "submission" ? "Final Submit" : displayLabelFor(step.key)}
+                </button>
+              );
+            })}
+          </div>
+          {activeTab === "extraction" && (
+            <div className="flex max-h-24 flex-wrap gap-1 overflow-y-auto">
+              {reviewFiles.map((f) => {
+                const same = reviewFiles.filter((x) => x.name === f.name);
+                return (
+                  <button key={f.id} type="button" onClick={() => setActiveFileId(f.id)} title={f.original_name ?? undefined}
+                    className={`rounded-md px-2 py-1 text-xs ${activeFile?.id === f.id ? "bg-brand-600 font-medium text-white" : "bg-slate-100 text-slate-700 hover:bg-slate-200"}`}>
+                    {isFileApproved(f) ? "✓ " : ""}{f.name}{same.length > 1 ? ` ${same.indexOf(f) + 1}` : ""}
+                  </button>
+                );
+              })}
+              <button type="button" onClick={() => setActiveFileId(ADDITIONAL_DETAILS_ID)}
+                className={`rounded-md px-2 py-1 text-xs ${isAdditionalDetailsActive ? "bg-brand-600 font-medium text-white" : "bg-slate-100 text-slate-700 hover:bg-slate-200"}`}>
+                Additional Details
+              </button>
+            </div>
+          )}
+        </nav>
+      )}
       {isSupport && (
         <div className="mb-4 flex flex-wrap items-center justify-between gap-3 rounded-lg border border-orange-200 bg-orange-50 px-4 py-3 text-sm text-orange-900 dark:border-orange-500/30 dark:bg-orange-500/10 dark:text-orange-200">
           <span>
@@ -3071,7 +3130,7 @@ export function JobRunPage() {
         );
       })()}
       <div className="mb-4 flex items-center justify-between">
-        <Link to={backToJobsPath} className="inline-block text-sm text-brand-600 hover:underline">← All jobs</Link>
+        {popup ? <span /> : <Link to={backToJobsPath} className="inline-block text-sm text-brand-600 hover:underline">← All jobs</Link>}
         {(job.status === "failed" || completedWithoutJobNo) && (
           <Button
             size="sm"
@@ -4421,7 +4480,7 @@ export function JobRunPage() {
                     </a>
                   );
                 })()}
-                <Link to={backToJobsPath} className="text-sm text-brand-600 hover:underline">← Back to all jobs</Link>
+                {!popup && <Link to={backToJobsPath} className="text-sm text-brand-600 hover:underline">← Back to all jobs</Link>}
               </Card>
             );
           })()}
@@ -5202,7 +5261,7 @@ export function JobRunPage() {
           user on a screen with nothing left to do but wait. */}
       <Modal
         open={erpLeaveIn !== null}
-        onClose={() => navigate(backToJobsPath)}
+        onClose={leave}
         title="Submitting to the ERP"
         dismissible={false}
       >
@@ -5213,13 +5272,15 @@ export function JobRunPage() {
             this screen.
           </p>
           <p>
-            You'll get a notification in the bell when it has been submitted, or if it fails.
+            {popup
+              ? "You can close this window. If the ERP does not take it, the job comes back in your Failed jobs."
+              : "You'll get a notification in the bell when it has been submitted, or if it fails."}
           </p>
           <div className="flex items-center justify-between gap-3 pt-2">
             <span className="text-xs text-slate-400">
-              Taking you to the dashboard in {Math.max(erpLeaveIn ?? 0, 0)}s…
+              {popup ? "" : `Taking you to the dashboard in ${Math.max(erpLeaveIn ?? 0, 0)}s…`}
             </span>
-            <Button onClick={() => navigate(backToJobsPath)}>Go to dashboard now</Button>
+            <Button onClick={leave}>{popup ? "Close window" : "Go to dashboard now"}</Button>
           </div>
         </div>
       </Modal>
