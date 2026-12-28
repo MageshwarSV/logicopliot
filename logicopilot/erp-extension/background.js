@@ -1,7 +1,7 @@
 // Cargora AI - background worker: sign-in token, config, which ERP job each tab has open (for the side
 // panel, Cargora AI Job Buddy), its data and files, and sending what was saved (queued and retried when
 // the network or Cargora is down).
-import { SERVERS, collectFrame, findJobNo, mergeFrames } from "./lib/core.js";
+import { SERVERS, collectFrame, failureKeys, findJobNo, mergeFrames, newFailures } from "./lib/core.js";
 
 const VERSION = chrome.runtime.getManifest().version;
 const CONFIG_TTL = 10 * 60 * 1000;
@@ -97,6 +97,60 @@ async function jobOpen(tabId, frame, frames) {
   chrome.tabs.sendMessage(tabId, { type: "job-open", jobNo }, { frameId: 0 }).catch(() => {});
 }
 
+// ---- Jobs the ERP did not take (for this person: their Shipment Types and branches, decided by Cargora).
+// Looked at once a minute; kept in session storage for the panel, and told to every open Live IMPEX page.
+async function checkFailed() {
+  const cfg = await config();
+  let list = { count: 0, jobs: [] };
+  if (cfg.enabled) {
+    try { list = await api("GET", "/ext/failed"); } catch (e) {
+      if ((await store.get("token")).token) return;            // offline: keep what was known
+    }
+  }
+  const { failed: before } = await chrome.storage.session.get("failed");
+  if (JSON.stringify(before) !== JSON.stringify(list)) await chrome.storage.session.set({ failed: list });
+  const tabs = await chrome.tabs.query({ url: "https://*.liveimpex.pro/*" });
+  const state = await failedState();
+  for (const t of tabs) chrome.tabs.sendMessage(t.id, { type: "failed", ...state }, { frameId: 0 }).catch(() => {});
+}
+
+async function failedState() {
+  const { failed = { count: 0, jobs: [] } } = await chrome.storage.session.get("failed");
+  const { told = [] } = await store.get("told");
+  return { count: failed.count || 0, fresh: newFailures(failed.jobs, told) };
+}
+
+// The message was read (closed, or the list opened): not shown again for these jobs.
+async function failedTold() {
+  const { failed = { jobs: [] } } = await chrome.storage.session.get("failed");
+  await store.set({ told: failureKeys(failed.jobs) });
+  await checkFailed();
+}
+
+// One small window per job, without the browser's menus; the same job again = its window comes to the front.
+let opening = Promise.resolve();
+const openFix = (jobId) => (opening = opening.catch(() => {}).then(async () => {
+  const { fixWindows = {} } = await chrome.storage.session.get("fixWindows");
+  if (fixWindows[jobId]) {
+    const there = await chrome.windows.update(fixWindows[jobId], { focused: true }).catch(() => null);
+    if (there) return { ok: true };
+  }
+  const link = await api("POST", "/ext/fix-link", { job_id: jobId });
+  if (!String(link.path || "").startsWith("/api/v1/auth/open-job?")) throw new Error("Could not open this job.");
+  const w = await chrome.windows.create({ url: (await server()) + link.path, type: "popup", width: 560, height: 720, focused: true });
+  fixWindows[jobId] = w.id;
+  await chrome.storage.session.set({ fixWindows });
+  return { ok: true };
+}));
+chrome.windows.onRemoved.addListener(async (id) => {
+  const { fixWindows = {} } = await chrome.storage.session.get("fixWindows");
+  const job = Object.keys(fixWindows).find((k) => fixWindows[k] === id);
+  if (!job) return;
+  delete fixWindows[job];
+  await chrome.storage.session.set({ fixWindows });
+  checkFailed();                                                // corrected and sent: off the list at once
+});
+
 // One file of the open job, for the panel (data URL: messages carry text only).
 async function jobFile(jobNo, key) {
   const { token } = await store.get("token");
@@ -155,6 +209,10 @@ chrome.runtime.onMessage.addListener((msg, sender, reply) => {
       return api("POST", "/ext/approval/send", { erp_job_no: msg.jobNo, to: msg.to || "", cc: msg.cc || "",
         remember: !!msg.remember, filename: msg.filename || "", pdf_base64: msg.pdf || "" });
     }
+    if (msg.type === "failed-state") return failedState();
+    if (msg.type === "failed-told") return failedTold();
+    if (msg.type === "failed-check") return checkFailed();
+    if (msg.type === "open-fix") return openFix(String(msg.jobId || ""));
     if (msg.type === "status") {
       const s = await store.get(["user", "server", "count", "queue"]);
       return { user: s.user || "", server: s.server || "production", today: (s.count && s.count.day === new Date().toISOString().slice(0, 10)) ? s.count.n : 0,
@@ -165,12 +223,15 @@ chrome.runtime.onMessage.addListener((msg, sender, reply) => {
       const r = await api("POST", "/ext/login", { email: msg.email, password: msg.password, label: "Chrome", version: VERSION });
       await store.set({ token: r.token, user: r.user });
       cache = { at: 0, cfg: null };
+      await store.set({ told: [] });
+      checkFailed();
       return { ok: true, user: r.user };
     }
     if (msg.type === "logout") {
       try { await api("POST", "/ext/logout"); } catch (e) { /* already gone */ }
       await store.set({ token: "", user: "" });
       cache = { at: 0, cfg: null };
+      await checkFailed();
       return { ok: true };
     }
     return null;
@@ -182,4 +243,5 @@ chrome.tabs.onRemoved.addListener((tabId) => chrome.storage.session.remove([`f:$
 // The page itself moved on (another screen, signed out): no job is open until a form says so again.
 chrome.tabs.onUpdated.addListener((tabId, info) => { if (info.url) chrome.storage.session.remove(`j:${tabId}`); });
 chrome.alarms.create("flush", { periodInMinutes: 1 });
-chrome.alarms.onAlarm.addListener((a) => { if (a.name === "flush") flushQueue(); });
+chrome.alarms.onAlarm.addListener((a) => { if (a.name === "flush") { flushQueue(); checkFailed(); } });
+checkFailed();

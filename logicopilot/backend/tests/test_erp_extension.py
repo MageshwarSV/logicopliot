@@ -238,3 +238,69 @@ def test_open_in_cargora_signs_in_once_and_never_replaces_a_login(client, db_ses
     assert client.post("/api/v1/ext/open-link", json={"erp_job_no": no}, headers=h).status_code == 404
     assert client.post("/api/v1/ext/open-link", json={"erp_job_no": no}).status_code == 401
     assert db_session.query(RefreshToken).filter(RefreshToken.user_id == op.id).count() >= 3
+
+
+def test_failed_jobs_follow_shipment_type_and_branch_and_open_in_the_fix_window(client, db_session):
+    from datetime import datetime, timedelta, timezone
+
+    t, air, op = _setup(client, db_session)
+    ex.set_enabled(db_session, t.id, True)
+    make_user(db_session, role="tenant_admin", tenant=t, email=f"ta-{uuid.uuid4().hex[:6]}@x.com")
+    air.mode = "Air Import"
+    sea = TemplateGroup(tenant_id=t.id, name="Sea export", status="approved", mode="Sea Export")
+    db_session.add(sea)
+    db_session.commit()
+    script = db_session.query(ErpScript).filter(ErpScript.tenant_id == t.id).one()
+    script.template_ids, script.branch_field = [air.id, sea.id], "Destination"
+    other = make_user(db_session, role=OPERATOR, tenant=t, email=f"o-{uuid.uuid4().hex[:6]}@x.com")
+    now = datetime.now(timezone.utc)
+
+    def job(ref, group, branch="", st="failed", days=0, **kw):
+        j = Job(tenant_id=t.id, group_id=group.id, reference=ref, status="extracted", gk2_status=st, gk2_skipped=True,
+                assigned_operator_id=other.id, erp_status="failed", erp_submitted_at=now - timedelta(days=days), **kw)
+        db_session.add(j)
+        db_session.commit()
+        if branch:
+            db_session.add(JobFieldValue(tenant_id=t.id, job_id=j.id, label_name="Destination", extracted_value=branch))
+            db_session.commit()
+        return j
+
+    first = job("SE-CHN", sea, "Chennai", erp_help={"items": [{"display": "Discharge Port"}, {"display": "CTH"}, {"display": "Unit"}]})
+    job("SE-BLR", sea, "Bangalore", days=1, erp_reason="The ERP refused it")
+    job("SE-NONE", sea, days=2)
+    job("AI-CHN", air, "Chennai")
+    job("SE-OK", sea, "Chennai", st="submitted")
+    job("SE-HAND", sea, "Chennai", st="already_submitted")
+    job("SE-OLD", sea, "Chennai", days=9)
+    op.assigned_modes = ["Sea Export"]
+    db_session.commit()
+    _d, tok = ex.new_device(db_session, op, "Chrome", "1.4.0")
+    h = {"X-Cargora-Ext-Token": tok}
+    refs = lambda: [x["reference"] for x in client.get("/api/v1/ext/failed", headers=h).json()["jobs"]]
+
+    # every Sea Export job, whoever it is assigned to; no other type, no job that is done, none too old
+    got = client.get("/api/v1/ext/failed", headers=h).json()
+    assert got["count"] == 3 and refs() == ["SE-CHN", "SE-BLR", "SE-NONE"]
+    assert got["jobs"][0]["why"] == "Please correct: Discharge Port, CTH and 1 more" and got["jobs"][0]["branch"] == "Chennai"
+    assert got["jobs"][1]["why"] == "The ERP refused it"
+    # branches set: only those (Chennai = MAA), whatever clients are set; an unknown branch is never hidden
+    op.job_owner_rule = {"branches": ["MAA"], "clients": ["SOMEBODY ELSE"], "streams": []}
+    db_session.commit()
+    assert refs() == ["SE-CHN", "SE-NONE"]
+    assert client.get("/api/v1/ext/failed").status_code == 401
+
+    # the link signs in once, onto the small window - never for a job of another Shipment Type
+    client.cookies.clear()
+    path = client.post("/api/v1/ext/fix-link", json={"job_id": first.id}, headers=h).json()["path"]
+    r = client.get(path, follow_redirects=False)
+    assert r.status_code == 303 and r.headers["location"] == f"/fix/{first.id}"
+    assert client.get("/api/v1/auth/me").json()["email"] == op.email
+    ai = db_session.query(Job).filter(Job.reference == "AI-CHN").one()
+    assert client.post("/api/v1/ext/fix-link", json={"job_id": ai.id}, headers=h).status_code == 404
+
+    # "it is already in the ERP": off the list, never sent again; not for a job that did not fail or is not theirs
+    assert client.post(f"/api/v1/jobs/{first.id}/already-in-erp").json()["gk2_status"] == "already_submitted"
+    assert refs() == ["SE-NONE"]
+    assert client.post(f"/api/v1/jobs/{first.id}/already-in-erp").status_code == 409
+    assert client.post(f"/api/v1/jobs/{first.id}/gk2/approve").status_code in (403, 409)
+    assert client.post(f"/api/v1/jobs/{ai.id}/already-in-erp").status_code == 404

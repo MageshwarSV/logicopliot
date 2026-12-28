@@ -84,3 +84,11 @@ export function when(iso) {
 export function opensInTab(type) {
   return ["application/pdf", "image/png", "image/jpeg"].includes(String(type || "").toLowerCase());
 }
+
+// Which failed jobs have not been told to the person yet. `told` = job ids shown before; a job that left the
+// list is forgotten, so it is told again if it fails once more.
+export function newFailures(jobs, told) {
+  const known = new Set(told || []);
+  return (jobs || []).filter((j) => !known.has(`${j.job_id}|${j.failed_at}`));
+}
+export const failureKeys = (jobs) => (jobs || []).map((j) => `${j.job_id}|${j.failed_at}`);

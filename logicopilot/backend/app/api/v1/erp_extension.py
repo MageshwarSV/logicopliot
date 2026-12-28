@@ -9,6 +9,8 @@ user session):
   GET  /ext/job        side panel (Cargora AI Job Buddy): the Cargora job open in the ERP - app/core/erp_panel.py
   GET  /ext/job/file   one file of that job
   POST /ext/open-link  "Open in Cargora": a one-time link that opens that job without a second login
+  GET  /ext/failed     the jobs the ERP did not take, for this person (their Shipment Types and branches)
+  POST /ext/fix-link   a one-time link that opens one of them in the small fix window (/fix/<job id>)
   GET  /ext/approval/preview   the job open in the ERP: client, To / CC, subject for the checklist mail
   POST /ext/approval/send      Send for approval: the checklist PDF (base64) to the client - app/core/checklist_approval.py
 
@@ -159,17 +161,44 @@ def ext_open_link(body: OpenLinkIn, d: ExtDevice = Depends(_device), db: Session
     """"Open in Cargora": a path that opens this job on the website without asking for the login again.
     Works once, within a minute, and only for a job this person may see (GET /auth/open-job)."""
     from app.core import erp_panel
-    from app.core.security import create_open_job_token, hash_token
-    from app.models.refresh_token import RefreshToken
 
     user = _ext_user(db, d)
     job, _why = erp_panel.job_for_ext(db, d.tenant_id, user, ex.find_job_no(body.erp_job_no, {}, []))
     if job is None:
         raise HTTPException(status_code=404, detail="This job is not in your Cargora job list.")
-    raw, jti, expires_at = create_open_job_token(user_id=user.id, job_id=job.id)
+    return _one_time_link(db, user, job.id)
+
+
+def _one_time_link(db: Session, user: User, job_id: str, page: str = "jobs") -> dict:
+    from app.core.security import create_open_job_token, hash_token
+    from app.models.refresh_token import RefreshToken
+
+    raw, jti, expires_at = create_open_job_token(user_id=user.id, job_id=job_id, page=page)
     db.add(RefreshToken(user_id=user.id, jti=jti, token_hash=hash_token(raw), expires_at=expires_at))
     db.commit()
     return {"path": f"/api/v1/auth/open-job?t={raw}"}
+
+
+@router.get("/failed")
+def ext_failed(d: ExtDevice = Depends(_device), db: Session = Depends(get_db)) -> dict:
+    """The jobs that did not go into the ERP, for the person signed in to this extension."""
+    from app.core import erp_panel
+
+    return erp_panel.failed(db, d.tenant_id, _ext_user(db, d))
+
+
+class FixLinkIn(BaseModel):
+    job_id: str = Field(min_length=3, max_length=36)
+
+
+@router.post("/fix-link")
+def ext_fix_link(body: FixLinkIn, d: ExtDevice = Depends(_device), db: Session = Depends(get_db)) -> dict:
+    """A path that opens this job's small fix window, signed in, once - only for a job this person may open."""
+    from app.api.v1.jobs import _load_job
+
+    user = _ext_user(db, d)
+    job = _load_job(db, body.job_id, TenantScope(tenant_id=d.tenant_id, is_super_admin=False), user)
+    return _one_time_link(db, user, job.id, page="fix")
 
 
 @router.get("/approval/preview")

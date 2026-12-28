@@ -3955,6 +3955,33 @@ def mark_erp_submitted(
     return _build_detail(db, job)
 
 
+@router.post("/jobs/{job_id}/already-in-erp", response_model=JobDetailOut)
+def already_in_erp(
+    job_id: str,
+    db: Session = Depends(get_db),
+    scope: TenantScope = Depends(get_tenant_scope),
+    user: User = Depends(require_write_access(OPERATOR, MANAGER, TENANT_ADMIN, GK2, SUPER_ADMIN)),
+) -> JobDetailOut:
+    """A person entered this failed job in the ERP themselves: "Job Already Exists", so it leaves the
+    failed list and nobody sends it a second time (28 Dec 2026: 14 of 18 failed export jobs were already
+    in the ERP by hand). The same outcome the robot records when the ERP says so. Failed jobs only."""
+    job = _load_job(db, job_id, scope, user)
+    if job.gk2_status != "failed":
+        raise HTTPException(status_code=status.HTTP_409_CONFLICT,
+                            detail="Only a job that failed to go into the ERP can be marked like this.")
+    who = user.full_name or user.email
+    job.status = "extracted"
+    job.gk2_status = "already_submitted"
+    job.stage_override = None
+    job.erp_status = "already_submitted"
+    job.erp_reason = f"{who} said this job is already in the ERP (entered by hand)."
+    db.add(JobEvent(tenant_id=job.tenant_id, job_id=job.id, status=job.status, stage="ERP Submission",
+                    note=f"Marked as already in the ERP by {who}"))
+    db.commit()
+    db.refresh(job)
+    return _build_detail(db, job)
+
+
 def _kick_off_real_erp_submission(db: Session, job: Job) -> None:
     """The background kickoff gk2_approve's own real-submission path uses - factored out so
     the IRN-signing completion path (app/api/v1/public_irn.py's sign endpoint, once every

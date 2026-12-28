@@ -318,7 +318,8 @@ def open_job(request: Request, t: str = "", db: Session = Depends(get_db)) -> Re
         return RedirectResponse("/login", status_code=303)
     if payload.get("type") != TokenType.OPEN_JOB.value:
         return RedirectResponse("/login", status_code=303)
-    to_job = RedirectResponse(f"/jobs/{payload.get('job')}", status_code=303)
+    page = "fix" if payload.get("page") == "fix" else "jobs"
+    to_job = RedirectResponse(f"/{page}/{payload.get('job')}", status_code=303)
     to_job.headers["Referrer-Policy"] = "no-referrer"
     to_job.headers["Cache-Control"] = "no-store"
     # One UPDATE, so two requests with the same link can never both get in.

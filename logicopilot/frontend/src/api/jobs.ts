@@ -1072,6 +1072,18 @@ export async function erpResubmit(jobId: string): Promise<JobDetail> {
   return data;
 }
 
+/** A failed job that a person already entered in the ERP by hand: "Job Already Exists", never sent again. */
+export async function markAlreadyInErp(jobId: string): Promise<JobDetail> {
+  const { data } = await apiClient.post<JobDetail>(`/jobs/${jobId}/already-in-erp`);
+  return data;
+}
+
+/** One uploaded document as a link the browser can show, with its type. */
+export async function documentFileBlob(jobId: string, documentId: string): Promise<Blob> {
+  const { data } = await apiClient.get<Blob>(`/jobs/${jobId}/documents/${documentId}/file`, { responseType: "blob" });
+  return data;
+}
+
 export async function gk2Approve(jobId: string): Promise<JobDetail> {
   const { data } = await apiClient.post<JobDetail>(`/jobs/${jobId}/gk2/approve`);
   return data;
