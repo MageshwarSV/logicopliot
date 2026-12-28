@@ -29,6 +29,14 @@ SUGGESTIONS (suggestions()): a value the checklist comparisons show the team kee
 offered as a ready-made skill.
 A value an operator typed (corrected_value) always wins. A skill that stops, or no longer covers a
 job that is not sent yet, gives the job back the value it replaced.
+
+CONDITIONS (28 Dec 2026, optional): [{"field": a job-level label, "contains": "MOOW|BONDED WAREHOUSE"}] -
+the skill covers a job only when every one holds: the job's value of that field contains the text (any
+case, spacing ignored; "|" = any of these words). With the same levels, a skill with conditions beats
+one without - so "always KANCHIPURAM 19" + "33 (33) when the Consignee Address says MOOWR" gives the
+MOOWR jobs 33 and all the others 19 (Flextronics Chennai, Air Import). A condition on a value Auto ERP
+picks (the ERP importer name) holds once Auto ERP has picked it: auto_erp.maybe_auto_submit applies
+the skills again right after its picks, and the ERP Excel build applies them anyway.
 """
 from __future__ import annotations
 
@@ -47,7 +55,7 @@ TARGETS = ("field", "excel", "erp")
 VALUE_TARGETS = ("field", "erp")   # both write the job's own value of a label
 REFRESH_JOBS = 500               # newest unsent jobs a saved skill is re-applied to
 EDITABLE = ("direction", "group_id", "branch", "client", "target", "field", "field_display",
-            "excel_sheet", "excel_column", "value", "mode", "note")
+            "excel_sheet", "excel_column", "value", "mode", "conditions", "note")
 
 
 def _key(v) -> str:
@@ -87,7 +95,31 @@ def job_levels(db: Session, job) -> dict:
     keys.discard("")
     return {"tenant_id": job.tenant_id, "direction": direction, "group_id": job.group_id,
             "branch": branch, "client_key": skill_party.client_key(client) if client else "",
-            "client_keys": keys}
+            "client_keys": keys, "values": _job_values(db, job)}
+
+
+def _job_values(db: Session, job) -> dict:
+    """{label: value} of the job's own job-level values - what a skill's conditions read."""
+    from app.models.job import JobFieldValue
+
+    return {fv.label_name: fv.value or "" for fv in db.query(JobFieldValue).filter(
+        JobFieldValue.job_id == job.id, JobFieldValue.row_index.is_(None)).all()}
+
+
+def _flat(v) -> str:
+    """Letters and digits only, upper case: "Private Bonded Warehouse (MOOW" -> "PRIVATEBONDEDWAREHOUSEMOOW"."""
+    return re.sub(r"[^A-Z0-9]+", "", str(v or "").upper())
+
+
+def conditions_hold(skill, values: dict | None) -> bool:
+    """Every condition of the skill holds on these job values (no conditions = holds). "contains":
+    the text appears in the value, any case, spaces and punctuation ignored; "A|B" = A or B."""
+    for c in (getattr(skill, "conditions", None) or []):
+        have = _flat((values or {}).get(c.get("field") or "", ""))
+        words = [_flat(w) for w in str(c.get("contains") or "").split("|")]
+        if not any(w and w in have for w in words):
+            return False
+    return True
 
 
 def matches(skill, lv: dict) -> bool:
@@ -102,14 +134,18 @@ def matches(skill, lv: dict) -> bool:
     if skill.client_key and skill.client_key != lv["client_key"] \
             and skill.client_key not in (lv.get("client_keys") or ()):
         return False
+    if getattr(skill, "conditions", None) and not conditions_hold(skill, lv.get("values")):
+        return False
     return True
 
 
 def specificity(skill) -> tuple:
     """Bigger = more specific. The customer's own skill beats a trade one; then client > branch >
-    Shipment Type > import/export; equal -> the latest approved."""
+    Shipment Type > import/export; with the same levels, one with conditions beats one without;
+    equal -> the latest approved."""
     score = ((32 if skill.tenant_id else 0) + (16 if skill.client_key else 0) + (8 if skill.branch else 0)
-             + (4 if skill.group_id else 0) + (2 if skill.direction else 0))
+             + (4 if skill.group_id else 0) + (2 if skill.direction else 0)
+             + (1 if getattr(skill, "conditions", None) else 0))
     at = skill.approved_at or skill.created_at
     return score, at.timestamp() if at else 0
 
@@ -320,6 +356,7 @@ def refresh_open_jobs(db: Session, skill) -> int:
 def describe(s) -> str:
     """'Nokia · Bangalore · 4S - Air Import' - who the skill is for, in words."""
     parts = [s.client or "", s.branch or ""]
+    parts += [f"when {c.get('field')} contains {c.get('contains')}" for c in (getattr(s, "conditions", None) or [])]
     return " · ".join(p for p in parts if p) or "everyone in scope"
 
 
@@ -363,6 +400,15 @@ def clean(data: dict) -> dict:
         out["client_key"] = client_key(out["client"]) if out["client"] else ""
     if "group_id" in out:
         out["group_id"] = out["group_id"] or None
+    if "conditions" in out:
+        conds = []
+        for c in out["conditions"] or []:
+            field = str((c or {}).get("field") or "").strip()
+            contains = str((c or {}).get("contains") or "").strip()
+            if not field or not contains:
+                raise ValueError("A condition needs a field and the text it must contain.")
+            conds.append({"field": field[:150], "contains": contains[:500]})
+        out["conditions"] = conds or None
     return out
 
 

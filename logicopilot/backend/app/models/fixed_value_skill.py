@@ -42,6 +42,9 @@ class FixedValueSkill(Base, UUIDPrimaryKeyMixin, TimestampMixin):
     excel_column: Mapped[str] = mapped_column(String(150), nullable=False, default="")
     value: Mapped[str] = mapped_column(Text, nullable=False, default="")
     mode: Mapped[str] = mapped_column(String(10), nullable=False, default="always")        # always | if_empty
+    # Only when the job's own values say so (28 Dec 2026): [{"field": label, "contains": "MOOW|BONDED
+    # WAREHOUSE"}] - every one must hold; "|" = any of these words. None = no condition.
+    conditions: Mapped[list | None] = mapped_column(JSON, nullable=True)
     note: Mapped[str] = mapped_column(Text, nullable=False, default="")                    # why, in the customer's words
     status: Mapped[str] = mapped_column(String(10), nullable=False, default="draft", index=True)  # draft | live | stopped
     review: Mapped[str] = mapped_column(String(10), nullable=False, default="")            # "" | pending | confirmed | stopped
