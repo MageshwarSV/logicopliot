@@ -25,6 +25,7 @@ from __future__ import annotations
 
 import logging
 import re
+from collections.abc import Sequence
 
 from sqlalchemy.orm import Session
 
@@ -55,7 +56,13 @@ def is_returnable_row(row: dict) -> bool:
     field holding it is called something different in every template.
     """
     want = RETURNABLE_ROW_DESCRIPTION.casefold()
-    return any(str(v or "").strip().casefold() == want for v in row.values())
+    # STARTS WITH, not equals. The prompt asks for the marker exactly and the reader mostly
+    # obliges, but JOB-57B893 came back as "RETURNABLE PACKAGING CRATES" and others as
+    # "RETURNABLE PACKAGING CRATES 29537318" - one extra word, and the line became invisible
+    # to both the rules and the removal. Across production every value that merely CONTAINS
+    # the marker is a crate line (39 rows, 10 jobs, all of this shape) and none is a real
+    # product, so widening this cannot pull an ordinary line in.
+    return any(str(v or "").strip().casefold().startswith(want) for v in row.values())
 
 
 def fill_pattern(pattern: str, row: dict) -> str:
@@ -296,7 +303,8 @@ def rules_for(rules: list, consignee: str, branch: str = "") -> list:
     return list(chosen.values())
 
 
-def skips_crates(rules: list, consignee: str, branch: str) -> bool:
+def skips_crates(rules: list, consignee: str, branch: str,
+                 also: Sequence[str] = ()) -> bool:
     """Does this customer, at this branch, declare NO returnable packaging at all?
 
     Allison's Chennai plant (ORAGADAM) does not; their Bangalore one does, under the same ERP
@@ -304,7 +312,23 @@ def skips_crates(rules: list, consignee: str, branch: str) -> bool:
     and the invoice itself names neither city - so the crate lines are read and then removed
     here, once the branch is known. See jobs.run_extraction's own note on why narrowing the
     read was tried and silently switched the whole feature off.
+
+    `also` is every OTHER name the job carries for its customer, and it matters: apply_to_job
+    has always tried them all, and this did not. The job is filed under a name the rule was
+    not written against ("ALLISON TRANSMISSION INDIA (EOU)" where the rule says "ALLISON
+    TRANSMISSION INDIA PVT LTD"), so this returned False, the rules then matched on the other
+    name and RENAMED the crate lines to the customer's wording - and a renamed line no longer
+    carries the marker, so it could never be removed afterwards. MAA/AI/39137 kept 14 crate
+    lines that way and MAA/AI/39140 one. The two tests have to agree on who the customer is.
     """
+    for name in (consignee, *also):
+        if _skips_crates_as(rules, name, branch):
+            return True
+    return False
+
+
+def _skips_crates_as(rules: list, consignee: str, branch: str) -> bool:
+    """skips_crates under ONE spelling of the customer's name."""
     key = consignee_match_key(consignee)
     for rule in rules:
         if not getattr(rule, "skip_rows", False) or not getattr(rule, "is_active", True):
@@ -318,7 +342,8 @@ def skips_crates(rules: list, consignee: str, branch: str) -> bool:
     return False
 
 
-def may_skip_once_branch_known(rules: list, consignee: str) -> bool:
+def may_skip_once_branch_known(rules: list, consignee: str,
+                               also: Sequence[str] = ()) -> bool:
     """Could this customer turn out to declare no crates, once we know WHICH SITE it is?
 
     True when a skip rule names this customer (or every customer) at some branch. The caller
@@ -327,12 +352,12 @@ def may_skip_once_branch_known(rules: list, consignee: str) -> bool:
     marker and nothing else), so renaming first and deciding later would mean the lines could
     never be removed.
     """
-    key = consignee_match_key(consignee)
+    keys = {consignee_match_key(n) for n in (consignee, *also)}
     for rule in rules:
         if not getattr(rule, "skip_rows", False) or not getattr(rule, "is_active", True):
             continue
         rule_key = consignee_match_key(getattr(rule, "consignee_key", "") or "")
-        if not rule_key or rule_key == key:
+        if not rule_key or rule_key in keys:
             return True
     return False
 

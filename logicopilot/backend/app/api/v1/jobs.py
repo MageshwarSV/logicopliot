@@ -13196,13 +13196,19 @@ def run_extraction(
         # (branch ORAGADAM) under one name. Known by now - it is a computed field, which is
         # exactly why the crate READ upstream cannot narrow on it.
         where = returnable_defaults.job_branch(db, job.id)
-        if returnable_defaults.skips_crates(_returnable_rules, who, where):
+        # Every OTHER name this job carries for the customer. apply_to_job below has always
+        # tried them all; the two tests above had not, so a job filed under a name the rule
+        # was not written against was renamed instead of cleared - and a renamed line cannot
+        # be recognised again. See returnable_defaults.skips_crates.
+        _also = returnable_defaults.consignee_candidates(db, job.id)
+        if returnable_defaults.skips_crates(_returnable_rules, who, where, _also):
             gone = returnable_defaults.remove_crate_rows(db, job.id)
             logger.warning("job %s: %s at %r declares no returnable packaging - %d crate "
                            "line(s) removed", job.reference, who or "(this customer)",
                            where or "(no branch)", gone)
             return 0
-        if not where and returnable_defaults.may_skip_once_branch_known(_returnable_rules, who):
+        if not where and returnable_defaults.may_skip_once_branch_known(
+                _returnable_rules, who, _also):
             # The branch is not known yet and this customer has a site that declares none.
             # Leave the lines carrying the reader's marker: once the rules rename them
             # ("DURABLE CONTAINERS...") is_returnable_row no longer recognises them and they
@@ -13889,7 +13895,8 @@ def _apply_returnable_defaults_late(db: Session, job: Job) -> None:
         # declares no crates is caught even when the earlier pass ran before the branch was
         # known. Removing them twice is harmless: the second time there is nothing left.
         where = returnable_defaults.job_branch(db, job.id)
-        if returnable_defaults.skips_crates(rules, who, where):
+        if returnable_defaults.skips_crates(
+                rules, who, where, returnable_defaults.consignee_candidates(db, job.id)):
             gone = returnable_defaults.remove_crate_rows(db, job.id)
             if gone:
                 rebuild_party_composites(db, job)
