@@ -176,49 +176,79 @@ FAILED_MAX = 50
 ERRORS_MAX = 3
 
 
-# A run that ended without the ERP naming a value: what the person does, not the robot's own words.
+# A run that ended without the ERP naming a value: a few words, not the robot's own.
 _PLAIN = {
-    "not_confirmed": "It was sent, but the ERP gave no job number. Look in the ERP first: it may be there already.",
-    "robot_stuck": "The entry stopped halfway. Look in the ERP first, then submit it again.",
-    "popup": "An ERP message stopped the entry. Look in the ERP first, then submit it again.",
-    "timeout": "The ERP was too slow. Look in the ERP first, then submit it again.",
-    "interrupted": "The entry was cut off. Look in the ERP first, then submit it again.",
-    "login_dropped": "The ERP login dropped. Look in the ERP first, then submit it again.",
+    "not_confirmed": "No job number came from the ERP",
+    "robot_stuck": "The entry stopped halfway",
+    "popup": "A message in the ERP stopped the entry",
+    "timeout": "The ERP was too slow",
+    "interrupted": "The entry was cut off",
+    "login_dropped": "The ERP login dropped",
+    "no_login_setup": "No ERP login is set up for this branch",
+    "duplicate_shipment": "The same shipment is already in the ERP",
+    "record_exists": "It is already in the ERP",
 }
+# The run ended after data may have gone in: the person looks in the ERP before sending it again.
+CHECK_ERP = {"not_confirmed", "robot_stuck", "popup", "timeout", "interrupted", "login_dropped", "duplicate_shipment",
+             "record_exists", "stopped_by_hand"}
 _LOGIN_DOWN = re.compile(r"ERP login for branch (.+?) is not live", re.I)
+_CODES = {"RITC", "SQC", "CTH", "HSN", "BE", "BL", "AWB", "IEC", "GST", "UQC", "FOB", "CIF", "ERP", "ID", "AD"}
 
 
-_SHEETS = {"GENERAL", "ITEMS", "INVOICE", "INVOICES", "CONTAINER", "CONTAINERS", "SHIPMENT", "PRODUCT", "PRODUCTS"}
+def _short(text: str, most: int = 80) -> str:
+    return text if len(text) <= most else text[:most - 3].rstrip() + "..."
 
 
-def _short(text: str) -> str:
-    return text if len(text) <= 120 else text[:117].rstrip() + "..."
+def _words(name: str) -> str:
+    """The ERP's column name as words: Destination_Port_Code -> Destination port code."""
+    parts = re.sub(r"(?<=[a-z])(?=[A-Z])", " ", (name or "").replace("_", " ")).split()
+    out = [w if w.upper() in _CODES or (w.isupper() and len(w) <= 4) else w.lower() for w in parts]
+    return " ".join([out[0][:1].upper() + out[0][1:], *out[1:]]) if out else ""
 
 
-def _errors(job) -> list[str]:
-    """What is wrong in this job, one short line for each error: the values the ERP refused and what it
-    needs, else the one reason the run ended."""
+def _bullet(name: str, rule: str) -> str:
+    """One refused value in a few words, from the ERP's own rule: "CTH is missing"."""
+    name, low = _words(name), rule.lower()
+    size = re.search(r"(\d+) characters?", low)
+    if "mandatory" in low or "required" in low:
+        return f"{name} is missing"
+    if size:
+        return f"{name}: at most {size.group(1)} characters" if "maximum" in low else f"{name} must have {size.group(1)} characters"
+    if "2-letter" in low:
+        return f"{name} must be a 2-letter code"
+    if "not available" in low:
+        return f"{name} is not available in the ERP"
+    if "not present in" in low:
+        return f"{name} is not in the ERP's list"
+    return f"{name} is wrong"
+
+
+def _errors(job) -> tuple[list[str], bool]:
+    """(what is wrong in this job, a few words for each error; whether to look in the ERP first)."""
     help_ = job.erp_help if isinstance(job.erp_help, dict) else {}
     out: list[str] = []
     for i in help_.get("items") or []:
         name = str(i.get("display") or "").strip()
-        needs = " ".join(str(i.get("needs") or "").split())
-        if not name or name == "Sheet":
+        rules = [" ".join(str(r).split()) for r in i.get("rules") or []]
+        # An export job that failed before 28 Dec 2026 was read one column off: "Error" as the sheet, the
+        # sheet as the value's name, and the name in front of the rule. "Sheet" is the table's heading.
+        if name == "Sheet":
             continue
-        if name in _SHEETS:      # failed before 28 Dec 2026: the sheet's name stands where the value's name belongs
-            name = ""
-        line = _short(f"{name}: {needs}" if name and needs else name or needs)
-        if line and line not in out:
-            out.append(line)
+        if i.get("sheet") == "Error":
+            lines = [_bullet(*r.split(" ", 1)) for r in rules if " " in r]
+        else:
+            lines = [_bullet(name, rules[0] if rules else "")] if name else []
+        out += [x for x in (_short(x) for x in lines) if x not in out]
     if out:
-        return out
+        return out, False
     if help_.get("items"):
-        return ["The ERP refused some values. Open the job to see them."]
+        return ["The ERP refused some values"], False
     why = " ".join(str(job.erp_reason or "").split())
     down = _LOGIN_DOWN.search(why)
     if down:
-        return [f"The ERP login for {down.group(1)} was not working. Submit it again."]
-    return [_PLAIN.get(failure_codes.classify(why, job.erp_diagnosis)) or _short(why) or "The ERP entry failed."]
+        return [f"The ERP login for {down.group(1)} was not working"], False
+    code = failure_codes.classify(why, job.erp_diagnosis)
+    return [_PLAIN.get(code) or _short(why) or "The ERP entry failed"], code in CHECK_ERP
 
 
 def _first_word(name: str) -> str:
@@ -279,10 +309,10 @@ def failed(db: Session, tenant_id: str, user, now: datetime | None = None) -> di
     out = []
     for j in jobs:
         r = _row(db, j, {}, facts[j.id], values=values.get(j.id, []))
-        errors = _errors(j)
+        errors, check_erp = _errors(j)
         at = j.erp_submitted_at or j.erp_failed_at or j.created_at
         out.append({"job_id": j.id, "reference": j.reference, "customer": r["client"], "shipment_type": r["stream"],
-                    "branch": r["branch"], "invoice_no": r["invoice_no"], "why": errors[0], "errors": errors[:ERRORS_MAX], "error_count": len(errors),
+                    "branch": r["branch"], "invoice_no": r["invoice_no"], "why": errors[0], "errors": errors[:ERRORS_MAX], "error_count": len(errors), "check_erp": check_erp,
                     "failed_at": (at.replace(tzinfo=at.tzinfo or timezone.utc)).isoformat() if at else None})
     by_hand = _entered_by_hand(db, tenant_id, out)
     out = [r for r in out if r["job_id"] not in by_hand]
