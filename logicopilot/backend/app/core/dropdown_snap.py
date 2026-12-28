@@ -89,6 +89,11 @@ def snap(value: str | None, fixed_options: list, style: str | None, *, use_ai: b
     hits = [s for s, _, label in opts if key in names(label)]
     if len(hits) == 1:
         return hits[0]
+    # 3a. the same name spaced another way: "RANGAREDDY" -> "518 - RANGA REDDY"
+    tight = key.replace(" ", "")
+    hits = [s for s, _, label in opts if len(tight) >= 5 and tight in {n.replace(" ", "") for n in names(label)}]
+    if len(hits) == 1:
+        return hits[0]
     # 3b. the value starts or ends with one option's whole name: "CHENNAI AIR CARGO" -> Chennai
     words = f" {key} "
     hits = [s for s, _, label in opts
@@ -117,7 +122,7 @@ def snap(value: str | None, fixed_options: list, style: str | None, *, use_ai: b
     return value
 
 
-def snap_job(db, job) -> int:
+def snap_job(db, job, *, use_ai: bool = True) -> int:
     """Snap every value of this job whose field has a dropdown. Returns how many changed.
     Never raises - a failure here must not fail the extraction."""
     try:
@@ -142,7 +147,8 @@ def snap_job(db, job) -> int:
             owner = marks.get(fv.mark_id) if fv.mark_id else cfs.get(fv.custom_field_id)
             new = fv.extracted_value
             if owner is not None and getattr(owner, "fixed_options", None):
-                new = snap(fv.extracted_value, owner.fixed_options, getattr(owner, "dropdown_style", None))
+                new = snap(fv.extracted_value, owner.fixed_options, getattr(owner, "dropdown_style", None),
+                           use_ai=use_ai)
             elif fv.label_name in masters:
                 try:
                     new = code_for_saving(masters[fv.label_name], fv.extracted_value)

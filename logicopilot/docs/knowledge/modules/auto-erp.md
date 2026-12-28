@@ -99,6 +99,18 @@ one port, that port is sent. Either way the job **goes in**, and the port is lis
 job and in the browser extension. A person's value or a fixed value skill is never changed. It works on
 templates whose port columns read a box holding the bare code (4S - Sea Export).
 
+### Pharma exports (28 Dec 2026)
+13 jobs of "Sea/Air Export Pharma" were refused in one day. What fills those boxes now:
+- **CTH**: an export line's words come from its `description` box, so a line with no code on the invoice
+  gets the tariff AI's code, to check (`customs_tariff_jobs._words_of`). It used to go as 0.
+- **District**: a name spaced another way still finds its code (RANGAREDDY = 518 RANGA REDDY,
+  `dropdown_snap.snap`); a Retry turns names left on the job into codes too.
+- **Line unit**: an export line with a quantity and no unit takes the other lines' unit, else the
+  template's usual one, else NOS, to check (`export_ports.fill_units`).
+- **Sea and air on one template**: an Excel column can carry `by_mode` (`{"A": {...}}`), used when the
+  job's Transport Mode Code starts with that letter (`excel_entry._for_mode`). Pharma's TransportMode and
+  port columns are set by `deploy/oneoff/pharma_sea_and_air.py`, run once per server.
+
 ## Business rules
 - **Default OFF everywhere.** A tenant or template nobody configured keeps the manual flow.
 - **Nothing in Cargora blocks an auto job** (agreed 2026-11-25): cross-document rule failures,

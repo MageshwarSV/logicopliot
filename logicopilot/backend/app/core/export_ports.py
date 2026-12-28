@@ -29,6 +29,7 @@ from sqlalchemy.orm import Session
 logger = logging.getLogger(__name__)
 
 SOURCE = "erp_history"          # JobFieldValue.value_source of a port taken from the exporter's ERP jobs
+UNIT = "Quantity Unit"         # a product line's own quantity unit, on the export templates
 MIN_JOBS = 3
 MIN_SHARE = 0.8
 _HEADERS = ("discharge_port_code", "destination_port_code")
@@ -96,6 +97,11 @@ def fill_ports(db: Session, job, items: list | None = None) -> list[str]:
     exporter = next(((fv.value or "").strip() for fv in by_label.get("ERP Consignee Name", [])
                      if (fv.value or "").strip()), "")
     stream = "Air" if "air" in mode else "Sea"
+    if any(c.get("by_mode") for s in (group.excel_config or {}).get("sheets") or [] for c in s.get("columns") or []):
+        from app.core.erp_script_pick import transport_code
+
+        # One template for sea and air (excel_entry._for_mode): the job says which.
+        stream = {"A": "Air", "S": "Sea"}.get(transport_code(db, job), stream)
     register = db.query(ErpJobRegister.dest_port, ErpJobRegister.party_name).filter(
         ErpJobRegister.tenant_id == job.tenant_id, ErpJobRegister.job_type == "Export",
         ErpJobRegister.trans_mode == stream, ErpJobRegister.dest_port != "").all()
@@ -157,14 +163,57 @@ def fill_ports(db: Session, job, items: list | None = None) -> list[str]:
     return notes
 
 
-def safe_fill_ports(db: Session, job, items: list | None = None) -> list[str]:
-    """fill_ports that can never stop an ERP entry: on a problem the codes stay as they were."""
-    try:
-        with db.begin_nested():
-            return fill_ports(db, job, items)
-    except Exception:  # noqa: BLE001
-        logger.exception("job %s: port codes not checked", getattr(job, "reference", ""))
+def fill_units(db: Session, job, items: list | None = None) -> list[str]:
+    """An export line whose quantity has no unit on the invoice ("Quantity Unit" empty - MTAR,
+    28 Dec 2026: Quantity_Unit_Code refused): the job's other lines' unit, else the template's
+    usual one, else NOS - always "to check". A unit read or typed is never touched."""
+    from app.core.auto_erp_complete import _Fields
+    from app.core.auto_erp_items import field_item
+    from app.models.job import JobFieldValue
+    from app.models.template_group import TemplateGroup
+
+    group = db.get(TemplateGroup, job.group_id) if job.group_id else None
+    if group is None or "export" not in (group.mode or "").lower():
         return []
+    lines = db.query(JobFieldValue).filter(JobFieldValue.job_id == job.id, JobFieldValue.row_index.isnot(None),
+                                           JobFieldValue.label_name.in_([UNIT, "quantity"])).all()
+    # Only a line that has a quantity: an empty trailing row is not a product line.
+    counted = {(fv.set_index or 1, fv.row_index) for fv in lines
+               if fv.label_name == "quantity" and (fv.value or "").strip()}
+    units = [fv for fv in lines if fv.label_name == UNIT]
+    empty = [fv for fv in units if fv.corrected_value is None and not (fv.value or "").strip()
+             and (fv.set_index or 1, fv.row_index) in counted]
+    if not empty:
+        return []
+    read = Counter((fv.value or "").strip() for fv in units if (fv.value or "").strip())
+    if read:
+        unit, why = read.most_common(1)[0][0], "no unit on this line; same as the other lines - please check"
+    else:
+        unit = _Fields(db, job).most_used(UNIT, None)
+        why = ("no unit on the invoice; the usual unit of this template's jobs - please check" if unit
+               else "no unit on the invoice; sent as numbers - please check")
+        unit = unit or "NOS"
+    for fv in empty:
+        fv.extracted_value = unit
+    if items is not None:
+        row = field_item(UNIT, unit, why, empty)
+        row["status"] = "confirm"
+        items.append(row)
+    db.flush()
+    return [f"{UNIT} = {unit} ({len(empty)} line{'s' if len(empty) > 1 else ''}, {why})"]
+
+
+def safe_fill_ports(db: Session, job, items: list | None = None) -> list[str]:
+    """fill_ports and fill_units, which can never stop an ERP entry: on a problem the values stay as
+    they were."""
+    notes: list[str] = []
+    for name, step in (("port codes", fill_ports), ("line units", fill_units)):
+        try:
+            with db.begin_nested():
+                notes += step(db, job, items)
+        except Exception:  # noqa: BLE001
+            logger.exception("job %s: %s not checked", getattr(job, "reference", ""), name)
+    return notes
 
 
 def refresh_for_retry(db: Session, job) -> list[str]:

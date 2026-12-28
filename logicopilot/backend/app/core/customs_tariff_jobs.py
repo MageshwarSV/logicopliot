@@ -138,7 +138,7 @@ def _apply(db: Session, job, group, only_empty: bool = False) -> dict:
         t = text.get(k, {})
         label = key_labels.get(dump_fv.custom_field_id) or ""
         part = (t.get(label) if label else "") or t.get("item_material_code", "")
-        need.setdefault(k, Line(k, doc_cth.get(k, ""), part, t.get("product_description", "")))
+        need.setdefault(k, Line(k, doc_cth.get(k, ""), part, _words_of(t)))
         targets.append(target)
 
     if need:
@@ -216,6 +216,16 @@ def tariff_labels(db: Session, job) -> set[str]:
     if not tariff_on(db, group):
         return set()
     return {c.label_name for c in tariff_fields(db, group.id)}
+
+
+# What a line says the goods are, best first. The export templates have no "product_description" box
+# (their line is "description"): without it a line with no code on the invoice had nothing for the AI
+# to go on and went to the ERP as CTH 0 (Annora's pharma exports, 28 Dec 2026).
+_DESCRIPTIONS = ("product_description", "description", "Combined Product Description")
+
+
+def _words_of(line: dict[str, str]) -> str:
+    return next((line[label] for label in _DESCRIPTIONS if line.get(label)), "")
 
 
 def _where(keys) -> str:
