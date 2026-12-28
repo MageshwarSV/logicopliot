@@ -37,6 +37,7 @@ import { ManagerDashboard } from "../pages/manager/DashboardShell";
 import { JobsPage } from "../pages/jobs/JobsPage";
 import { DuplicateEmailsPage } from "../pages/jobs/DuplicateEmailsPage";
 import { ExbondJobsPage } from "../pages/jobs/ExbondJobsPage";
+import { JobFixPage } from "../pages/jobs/JobFixPage";
 import { JobRunPage } from "../pages/jobs/JobRunPage";
 import { EDocketPage } from "../pages/jobs/EDocketPage";
 import { BondDocumentsPage } from "../pages/jobs/BondDocumentsPage";
@@ -724,6 +725,15 @@ export function AppRoutes() {
         element={
           <ProtectedRoute allowedRoles={["operator", "super_admin", "admin", "gk2", "manager", "tenant_admin", "support"]}>
             <JobRunPage />
+          </ProtectedRoute>
+        }
+      />
+      {/* The small window Job Buddy (the ERP extension) opens for a job that did not go into the ERP */}
+      <Route
+        path="/fix/:jobId"
+        element={
+          <ProtectedRoute allowedRoles={["operator", "super_admin", "gk2", "manager", "tenant_admin"]}>
+            <JobFixPage />
           </ProtectedRoute>
         }
       />

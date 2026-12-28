@@ -184,7 +184,7 @@ const FIELD_HINTS: Record<string, string> = {
 // A fixed, short set of valid values reads better as a dropdown than free text. `label` is
 // what the operator sees; `value` is what actually gets saved as the field's corrected value
 // (and so what the ERP export reads) - e.g. picking "Transaction" saves "T", not the word.
-type FieldSelectOption = { value: string; label: string };
+export type FieldSelectOption = { value: string; label: string };
 // CustomField.fixed_options (admin-typed in the Wizard's Custom Tag modal) is a plain string
 // list - "Chennai" saves and displays as "Chennai", value and label the same, which is right
 // for almost every admin-typed list. Some fields need a short saved CODE with a longer label
@@ -192,7 +192,7 @@ type FieldSelectOption = { value: string; label: string };
 // single-letter code, same as this field's existing hand-coded FIELD_SELECT_OPTIONS entry
 // below). An admin can type "P:Prior" for one of these instead of a plain choice - anything
 // without a colon keeps behaving exactly as before.
-function parseFixedOption(raw: string): FieldSelectOption {
+export function parseFixedOption(raw: string): FieldSelectOption {
   const i = raw.indexOf(":");
   return i === -1 ? { value: raw, label: raw } : { value: raw.slice(0, i).trim(), label: raw.slice(i + 1).trim() };
 }
@@ -221,7 +221,7 @@ function fixedChoiceProps(fv: {
   }
   return { options };
 }
-const FIELD_SELECT_OPTIONS: Record<string, FieldSelectOption[]> = {
+export const FIELD_SELECT_OPTIONS: Record<string, FieldSelectOption[]> = {
   TransportModeCode: [
     { value: "S", label: "S" },
     { value: "A", label: "A" },
@@ -303,7 +303,7 @@ const FIELD_SELECT_OPTIONS: Record<string, FieldSelectOption[]> = {
 type DynamicDropdownFilterConfig =
   | { kind: "match-column"; filterByLabel: string; matchSlot?: number }
   | { kind: "value-suffix"; filterByLabel: string; suffixesByValue: Record<string, string[]> };
-const DYNAMIC_REFERENCE_DROPDOWN_FILTER_BY: Record<string, DynamicDropdownFilterConfig> = {
+export const DYNAMIC_REFERENCE_DROPDOWN_FILTER_BY: Record<string, DynamicDropdownFilterConfig> = {
   // A forwarder's own branch list only ever matters once you know WHICH forwarder (ERP
   // Quotation Name / Erp Entry Name) - AIT's own branches, not Kuehne+Nagel's. Reference table
   // seeded from the Super Admin's own "Billing customers" sheet (Organization -> branch code,
@@ -331,7 +331,7 @@ const DYNAMIC_REFERENCE_DROPDOWN_SHOW_ALL = new Set<string>([]);
  *  liveOverrides carries a value some caller already has in hand BEFORE it's saved to
  *  job.field_values (e.g. Erp Entry Name's own live, not-yet-saved pick) - only ever read when
  *  present; everything else (today: TransportModeCode) falls back to the saved value below. */
-function narrowDynamicDropdownOptions(
+export function narrowDynamicDropdownOptions(
   label: string,
   rows: jobsApi.CustomFieldReferenceOption[],
   job: JobDetail,
@@ -370,7 +370,7 @@ function narrowDynamicDropdownOptions(
 // CustomsHouseCode moved here by request: it used to render as a forced <select> PLUS a
 // separate "search the full list" box underneath it (SEARCHABLE_REFERENCE_FIELD_LABELS) - two
 // stacked controls for one field. One typeable, searchable box replaces both.
-const COMBOBOX_REFERENCE_FIELD_LABELS = new Set(["Erp Entry Name", "insurance_percentage", "CustomsHouseCode"]);
+export const COMBOBOX_REFERENCE_FIELD_LABELS = new Set(["Erp Entry Name", "insurance_percentage", "CustomsHouseCode"]);
 // "ERP Quotation Address" - 4S Logistics only, UI-only (no JobFieldValue, no export mapping,
 // no ERP script reads it - see check_jfv_exists.py). A read-only wide box shown right after
 // "ERP Quotation Branch" in the "ERP Reference Mapping" card, resolved two-key (ERP Quotation

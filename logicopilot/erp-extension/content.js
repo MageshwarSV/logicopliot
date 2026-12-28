@@ -1,7 +1,8 @@
 // Cargora AI - content script (every frame of the Live IMPEX site only).
 // Keeps this frame's latest job-form values ready (Live IMPEX reloads its frames right after Save),
 // and on a click on the ERP's own Save button tells the background at once. Never clicks Save and
-// never types into the ERP: it only adds the "Job Buddy" button with its panel on the right,
+// never types into the ERP: it only adds the "Job Buddy" button with its panel on the right, a
+// message when a job did not go into the ERP,
 // and the box to send the checklist to the client (opened from the panel).
 (async () => {
   const cfg = await chrome.runtime.sendMessage({ type: "config" }).catch(() => null);
@@ -87,19 +88,24 @@
     const buddy = document.createElement("button");
     buddy.type = "button";
     buddy.id = "cargora-buddy-btn";
-    buddy.title = "Open Cargora AI Job Buddy";
+    buddy.title = "Open Job Buddy";
     // Stacky stands on the page with the name under the feet. A click opens the panel; dragging moves it.
     const stand = document.createElement("img");
     const pose = (p) => { const u = chrome.runtime.getURL("icons/stacky-stand.svg") + p; if (stand.src !== u) stand.src = u; };
     pose("");
     stand.alt = "";
     stand.draggable = false;
-    css(stand, { display: "block", width: "118px", height: "102px", margin: "0 auto -3px" });
+    css(stand, { display: "block", width: "72px", height: "62px", margin: "0 auto -2px" });
     const name = document.createElement("span");
-    name.textContent = "Cargora AI Job Buddy";
-    css(name, { display: "block", background: "#09153a", color: "#fff", borderRadius: "999px", padding: "7px 14px",
-      font: "700 12px/1 system-ui, sans-serif", boxShadow: "0 4px 12px rgba(9,21,58,.3)" });
-    buddy.append(stand, name);
+    name.textContent = "Job Buddy";           // the character itself carries the Cargora AI name
+    css(name, { display: "block", background: "#09153a", color: "#fff", borderRadius: "999px", padding: "5px 10px",
+      font: "700 11px/1 system-ui, sans-serif", boxShadow: "0 4px 12px rgba(9,21,58,.3)" });
+    // How many jobs did not go into the ERP: a red number on the character, on every page.
+    const badge = document.createElement("span");
+    css(badge, { display: "none", position: "absolute", top: "-6px", right: "2px", minWidth: "20px", boxSizing: "border-box",
+      padding: "4px 5px", borderRadius: "999px", background: "#dc2626", color: "#fff", border: "2px solid #fff",
+      font: "700 11px/1 system-ui, sans-serif", textAlign: "center" });
+    buddy.append(stand, name, badge);
     css(buddy, { position: "fixed", right: "88px", bottom: "48px", zIndex: 2147483646, display: "block", cursor: "pointer",
       background: "none", border: "0", padding: "0", margin: "0", touchAction: "none" });
     document.documentElement.appendChild(buddy);
@@ -159,6 +165,7 @@
       const keep = (v, room) => `${Math.max(0, Math.min(v, room))}px`;
       buddy.style.right = keep(at.right, window.innerWidth - buddy.offsetWidth);
       buddy.style.bottom = keep(at.bottom, window.innerHeight - buddy.offsetHeight);
+      placeNews();
     };
     chrome.storage.local.get("buddySpots").then((x) => { spots = x.buddySpots || {}; place(); }).catch(() => {});
     window.addEventListener("resize", place);
@@ -194,7 +201,61 @@
     chrome.runtime.onMessage.addListener((msg) => {
       if (msg.type === "close-panel") { closePanel(); chrome.storage.local.set({ panelOpen: false }).catch(() => {}); }
     });
-    const showBuddy = () => { buddy.style.display = panel ? "none" : "block"; place(); };
+    const showBuddy = () => { buddy.style.display = panel ? "none" : "block"; place(); showNews(); };
+
+    // A job that just failed: a small message beside the character, on whatever page the person is. It takes
+    // no focus and covers little; closed, or once the list is opened, it does not come back for these jobs.
+    let failedNow = { count: 0, fresh: [] };
+    let news = null;
+    const told = () => { failedNow = { ...failedNow, fresh: [] }; showNews(); chrome.runtime.sendMessage({ type: "failed-told" }).catch(() => {}); };
+    const showNews = () => {
+      const { count, fresh } = failedNow;
+      badge.textContent = count > 99 ? "99+" : String(count);
+      badge.style.display = count ? "block" : "none";
+      buddy.title = count ? `Open Job Buddy - ${count} ${count === 1 ? "job" : "jobs"} not in the ERP` : "Open Job Buddy";
+      news?.remove(); news = null;
+      if (!fresh.length || panel) return;
+      const one = fresh.length === 1 ? fresh[0] : null;
+      const text = (tag, t, st) => { const e = document.createElement(tag); e.textContent = t; css(e, st); return e; };
+      news = document.createElement("div");
+      news.id = "cargora-failed-news";
+      news.setAttribute("role", "status");
+      css(news, { position: "fixed", zIndex: 2147483646, width: "270px", boxSizing: "border-box", background: "#fff", color: C.ink,
+        border: `1px solid ${C.line}`, borderRadius: "12px", padding: "12px", boxShadow: "0 8px 24px rgba(11,27,63,.22)",
+        font: "13px/1.4 system-ui, sans-serif", textAlign: "left" });
+      const button = (t, main) => { const b = text("button", t, { border: main ? "0" : `1px solid ${C.line}`, borderRadius: "8px", padding: "7px 12px",
+        cursor: "pointer", font: "700 12px/1 system-ui, sans-serif", background: main ? "#2c65eb" : "#fff", color: main ? "#fff" : C.ink }); b.type = "button"; return b; };
+      const go = button(one ? "Correct it" : "Show them", true);
+      const later = button("Later", false);
+      go.onclick = () => {
+        if (one) chrome.runtime.sendMessage({ type: "open-fix", jobId: one.job_id }).catch(() => {});
+        else openPanel();
+        told();
+      };
+      later.onclick = told;
+      const row = document.createElement("div");
+      css(row, { display: "flex", gap: "8px", marginTop: "10px" });
+      row.append(go, later);
+      news.append(text("div", one ? `${one.reference} did not go into the ERP` : `${fresh.length} jobs did not go into the ERP`, { fontWeight: "700", overflowWrap: "anywhere" }),
+        text("div", one ? [one.customer, one.why].filter(Boolean).join(". ") : "Correct them here, without leaving this page.", { color: C.sub, marginTop: "3px", overflowWrap: "anywhere" }), row);
+      document.documentElement.appendChild(news);
+      placeNews();
+    };
+    const placeNews = () => {
+      if (!news) return;
+      const b = buddy.getBoundingClientRect();
+      const left = Math.max(8, Math.min(b.right - news.offsetWidth, window.innerWidth - news.offsetWidth - 8));
+      const above = b.top - news.offsetHeight - 12;
+      css(news, { left: `${left}px`, top: `${above >= 8 ? above : Math.min(b.bottom + 12, window.innerHeight - news.offsetHeight - 8)}px` });
+    };
+    chrome.runtime.onMessage.addListener((msg) => {
+      if (msg.type !== "failed") return;
+      const next = { count: msg.count || 0, fresh: msg.fresh || [] };
+      if (JSON.stringify(next) === JSON.stringify(failedNow)) return;
+      failedNow = next;
+      showNews();
+    });
+    chrome.runtime.sendMessage({ type: "failed-state" }).then((s) => { if (s && s.fresh) { failedNow = s; showNews(); } }).catch(() => {});
     chrome.runtime.onMessage.addListener((msg) => {
       if (msg.type === "open-approval") { if (openJob && !document.getElementById("cargora-approval")) openApproval(); return; }
       if (msg.type !== "job-open" || !msg.jobNo) return;

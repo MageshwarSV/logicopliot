@@ -76,12 +76,13 @@ def create_refresh_token(*, user_id: str, app: bool = False) -> tuple[str, str, 
     return raw_token, jti, expires_at
 
 
-def create_open_job_token(*, user_id: str, job_id: str) -> tuple[str, str, datetime]:
-    """(raw_token, jti, expires_at): lets a browser in once as this user, onto this job. Good for a minute;
+def create_open_job_token(*, user_id: str, job_id: str, page: str = "jobs") -> tuple[str, str, datetime]:
+    """(raw_token, jti, expires_at): lets a browser in once as this user, onto this job ("jobs" = its full
+    page, "fix" = the small window for a job the ERP did not take). Good for a minute;
     the caller keeps the jti in refresh_tokens, which is how it can be used only once."""
     now = datetime.now(timezone.utc)
     jti, expires_at = str(uuid.uuid4()), now + timedelta(seconds=60)
-    payload = {"sub": user_id, "job": job_id, "jti": jti, "type": TokenType.OPEN_JOB.value, "iat": now, "exp": expires_at}
+    payload = {"sub": user_id, "job": job_id, "page": page, "jti": jti, "type": TokenType.OPEN_JOB.value, "iat": now, "exp": expires_at}
     return jwt.encode(payload, settings.jwt_secret_key, algorithm=settings.jwt_algorithm), jti, expires_at
 
 

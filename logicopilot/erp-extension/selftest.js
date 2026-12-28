@@ -1,6 +1,6 @@
 // Self-test without Chrome: node selftest.js
 import assert from "node:assert/strict";
-import { collectFrame, findJobNo, isSaveTarget, mergeFrames, opensInTab, when } from "./lib/core.js";
+import { collectFrame, failureKeys, findJobNo, isSaveTarget, mergeFrames, newFailures, opensInTab, when } from "./lib/core.js";
 
 // a tiny fake DOM for collectFrame
 const el = (tag, props) => ({ tagName: tag, ...props });
@@ -41,4 +41,10 @@ assert.equal(when(null), "");
 assert.equal(when("nonsense"), "");
 assert.ok(opensInTab("application/pdf") && opensInTab("image/PNG"));
 assert.ok(!opensInTab("text/html") && !opensInTab("image/svg+xml") && !opensInTab(""));
+// a failed job is told once - and again only when it fails again
+const f1 = { job_id: "a", failed_at: "1" }, f2 = { job_id: "b", failed_at: "1" };
+assert.deepEqual(newFailures([f1, f2], failureKeys([f1])), [f2]);
+assert.deepEqual(newFailures([f1], []), [f1]);
+assert.deepEqual(newFailures([{ ...f1, failed_at: "2" }], failureKeys([f1])).length, 1);
+assert.deepEqual(newFailures(undefined, undefined), []);
 console.log("selftest ok");

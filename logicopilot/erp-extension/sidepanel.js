@@ -1,6 +1,7 @@
 // Cargora AI Job Buddy - the panel inside the Live IMPEX page (content.js puts it there). Shows the job
 // open on that page and follows it when another job is opened. The same page opens small from Chrome's
-// toolbar, only to sign in. Read only: it changes nothing in Cargora or the ERP.
+// toolbar, only to sign in. Read only: it changes nothing in Cargora or the ERP (a job that did not go in is
+// corrected in Cargora's own small window, which it opens).
 import { opensInTab, when } from "./lib/core.js";
 
 const $ = (id) => document.getElementById(id);
@@ -121,8 +122,41 @@ function approvalButton() {
   return b;
 }
 
+// Jobs that did not go into the ERP: they have no page in Live IMPEX, so they are listed here on every page.
+// A click opens the small window to correct the value and send the job again. Folded while a job is open.
+let foldedByHand = null;
+async function showFailed() {
+  const { failed } = await chrome.storage.session.get("failed");
+  const jobs = (failed && failed.jobs) || [];
+  const signedIn = !$("logout").hidden;
+  $("failed").hidden = !inPage || !signedIn || !jobs.length;
+  if ($("failed").hidden) return;
+  const list = el("ul");
+  for (const j of jobs) {
+    const b = el("button", "file", el("b", "", j.reference), el("span", "value", j.customer),
+      el("span", "why", [j.shipment_type, j.branch, j.invoice_no && `Inv ${j.invoice_no}`, when(j.failed_at)].filter(Boolean).join(" · ")),
+      el("span", "value", j.why));
+    b.type = "button";
+    b.onclick = async () => {
+      b.disabled = true;
+      fail("");
+      const r = await send({ type: "open-fix", jobId: j.job_id });
+      b.disabled = false;
+      if (!r || !r.ok) fail(`${j.reference}: ${(r && r.error) || "could not open."}`);
+    };
+    list.append(el("li", "", b));
+  }
+  const box = el("details", "", el("summary", "", "Not in the ERP ", el("span", "count red", String(failed.count))),
+    el("p", "muted", "Open a job, correct it and submit it again."), list);
+  box.open = foldedByHand === null ? !jobNo : !foldedByHand;
+  box.querySelector("summary").onclick = () => { foldedByHand = box.open; };
+  if (failed.count > jobs.length) box.append(el("p", "muted", `The newest ${jobs.length} are shown.`));
+  $("failed").replaceChildren(box);
+}
+
 // Which job is in front: the active tab of this window, and the job number its page reported.
-async function refresh(force) {
+async function refresh(force) { await look(force); await showFailed(); }
+async function look(force) {
   const mine = ++turn;                                   // a slower, older answer never replaces a newer one
   const s = await send({ type: "status" });
   if (mine !== turn) return;
@@ -171,7 +205,7 @@ $("signin").addEventListener("submit", async (e) => {
   await refresh(true);
 });
 $("logout").addEventListener("click", async () => { await send({ type: "logout" }); await refresh(true); });
-chrome.storage.session.onChanged.addListener((c) => { if (Object.keys(c).some((k) => k.startsWith("j:"))) refresh(); });
+chrome.storage.session.onChanged.addListener((c) => { if (c.failed) showFailed(); if (Object.keys(c).some((k) => k.startsWith("j:"))) refresh(); });
 chrome.storage.local.onChanged.addListener((c) => { if (c.token || c.count) refresh(); });
 $("close").hidden = !inPage;
 $("close").addEventListener("click", async () => {
@@ -179,4 +213,5 @@ $("close").addEventListener("click", async () => {
   if (tab) chrome.tabs.sendMessage(tab.id, { type: "close-panel" }, { frameId: 0 }).catch(() => {});
 });
 if (!inPage) document.body.classList.add("small");
+else send({ type: "failed-told" });                       // the list is on screen now: no message for these jobs
 refresh(true);

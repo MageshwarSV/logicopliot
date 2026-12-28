@@ -9,12 +9,12 @@
 import { useMemo, useState } from "react";
 import type { ErpHelp, ErpHelpItem, JobFieldValue } from "../../types/jobs";
 
-function currentValue(fv: JobFieldValue | undefined): string {
+export function currentValue(fv: JobFieldValue | undefined): string {
   return ((fv?.corrected_value ?? fv?.extracted_value ?? fv?.value) || "").trim();
 }
 
 /** Changed since the failed run: every box of the item now holds a value that was not sent. */
-function isFixed(item: ErpHelpItem, byId: Map<string, JobFieldValue>): boolean {
+export function isFixed(item: ErpHelpItem, byId: Map<string, JobFieldValue>): boolean {
   if (!item.fixable || item.field_value_ids.length === 0) return false;
   const sent = new Set(item.sent.map((s) => s.trim()));
   return item.field_value_ids.every((id) => {

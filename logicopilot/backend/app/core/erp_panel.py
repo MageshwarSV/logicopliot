@@ -8,11 +8,14 @@ screen; job_for_ext() finds the Cargora job behind it and applies the SAME acces
          ERP, the values to check (the Auto ERP checklist, app/core/auto_erp_items.py) and the files.
   file   one of those files, by the key the view gave. Served by the website's own file endpoints.
 
-A job that never reached the ERP has no ERP job number, so it cannot show here (designed later).
+A job that never reached the ERP has no ERP job number, so it cannot show in view(). Those come from
+failed() (28 Dec 2026): the jobs the ERP did not take, for the person signed in to the extension. Each opens
+in a small window of its own (/fix/<job id>, frontend JobFixPage.tsx) to correct the value and send it again.
 """
 from __future__ import annotations
 
 from collections import Counter
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 from fastapi import HTTPException
@@ -162,3 +165,59 @@ def file(db: Session, tenant_id: str, user, erp_job_no: str, key: str):
     if kind == "erp":
         return api.get_captured_file(job.id, rest, db=db, scope=scope, user=user)
     raise HTTPException(status_code=404, detail="File not found")
+
+
+# ------------------------------------------------------------ jobs that did not go into the ERP
+FAILED_DAYS = 7
+FAILED_MAX = 50
+
+
+def _why(job) -> str:
+    """The failure in one short line: the values the ERP refused, else the run's own reason."""
+    help_ = job.erp_help if isinstance(job.erp_help, dict) else {}
+    names = list(dict.fromkeys(str(i.get("display") or "").strip() for i in help_.get("items") or []))
+    names = [n for n in names if n]
+    if names:
+        more = f" and {len(names) - 2} more" if len(names) > 2 else ""
+        return "Please correct: " + ", ".join(names[:2]) + more
+    why = " ".join(str(job.erp_reason or "").split())
+    return why if len(why) <= 160 else why[:157].rstrip() + "..."
+
+
+def failed(db: Session, tenant_id: str, user, now: datetime | None = None) -> dict:
+    """{"count", "jobs"}: jobs the ERP did not take in the last FAILED_DAYS, newest first.
+
+    Which jobs: exactly those the person's Jobs list shows (their Shipment Types / templates -
+    jobs._jobs_visible_query), and, when branches are set for them (Job Owners / My work), only those
+    branches. Every client of the branch shows. A job whose branch is not known yet is always shown:
+    a missing branch can be the very thing that failed."""
+    from sqlalchemy.orm import defer
+
+    from app.api.v1.jobs import _erp_failed_when, _jobs_visible_query
+    from app.core.deps import TenantScope
+    from app.core.job_owner import _same_branch, clean_rule, facts_many
+    from app.core.operator_todo import _HEAVY, _row, _values
+    from app.models.job import Job
+
+    since = (now or datetime.now(timezone.utc)) - timedelta(days=FAILED_DAYS)
+    when = _erp_failed_when()
+    ids = [i for (i,) in _jobs_visible_query(db, TenantScope(tenant_id=tenant_id, is_super_admin=False), user)
+           .filter(Job.gk2_status == "failed", when >= since).order_by(when.desc()).limit(500).with_entities(Job.id)]
+    # The large columns stay in the database (asked every minute by every open browser), but for the reason.
+    jobs = (db.query(Job).filter(Job.id.in_(ids)).order_by(when.desc())
+            .options(*[defer(getattr(Job, c)) for c in _HEAVY if hasattr(Job, c) and c != "erp_help"]).all())
+    facts = facts_many(db, jobs)
+    branches = clean_rule(user.job_owner_rule)["branches"] if user.role == "operator" else []
+    if branches:
+        jobs = [j for j in jobs if not facts[j.id]["branch"]
+                or any(_same_branch(b, facts[j.id]["branch"]) for b in branches)]
+    shown = jobs[:FAILED_MAX]
+    values = _values(db, [j.id for j in shown])
+    out = []
+    for j in shown:
+        r = _row(db, j, {}, facts[j.id], values=values.get(j.id, []))
+        at = j.erp_submitted_at or j.erp_failed_at or j.created_at
+        out.append({"job_id": j.id, "reference": j.reference, "customer": r["client"], "shipment_type": r["stream"],
+                    "branch": r["branch"], "invoice_no": r["invoice_no"], "why": _why(j),
+                    "failed_at": (at.replace(tzinfo=at.tzinfo or timezone.utc)).isoformat() if at else None})
+    return {"count": len(jobs), "jobs": out}
