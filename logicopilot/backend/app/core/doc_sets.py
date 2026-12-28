@@ -539,6 +539,31 @@ def _value_beside_bare_label(words: list[dict], head: str) -> str | None:
     return None
 
 
+# "<Somebody>'s Invoice No ..." names ANOTHER party's paperwork, never the number of the page
+# it is printed on. JOB-2969BD's third page is the totals page of a 3-page invoice and ends
+# with
+#
+#     Remarks :Sansera's Invoice
+#     No 491487995, 4914225207, 4914177077, 4914160311, 4914789748, 4914248278, 4914872157.
+#
+# - the customer's own seven invoice numbers, quoted in a remark. The reader took the first of
+# them as the page's number, split_claim_pages_by_invoice_number then saw a NEW number partway
+# through the claim and cut the invoice in two, and the totals page arrived on the job as a
+# second Invoice carrying the same document name and the same invoice.
+#
+# Only the possessive is refused, not a list. A caption CAN legitimately name several numbers:
+# BLR/AE/1927's packing list prints 'INVOICE NO : 26U2-07082,26U2-07083,26U2-CN00160' and
+# covers all three, and refusing that would leave it paired with no invoice at all. Measured
+# over 5,449 production documents: this changes 4, every one of them the quoted remark above.
+_SOMEBODY_ELSES = re.compile(r"[A-Za-z0-9][\u2019']s\s*$")
+
+
+def _is_another_partys_invoice(text: str, start: int) -> bool:
+    """True when the caption just matched is introduced as somebody else's - the possessive
+    immediately before it ("Sansera's Invoice No")."""
+    return bool(_SOMEBODY_ELSES.search(text[max(0, start - 40):start]))
+
+
 def extract_invoice_number_from_text(doc_type: str, text: str) -> str | None:
     """The invoice number a claim's own pages carry, read directly off their raw OCR text -
     used to decide whether two claims (from the same file or different ones) belong in the
@@ -555,6 +580,10 @@ def extract_invoice_number_from_text(doc_type: str, text: str) -> str | None:
         # looking; still returns None when none of them can be, exactly as before.
         for m in re.finditer(pattern, text or "", re.IGNORECASE):
             if not looks_like_invoice_number(m.group(1)):
+                continue
+            # Somebody else's number, quoted in a remark - see above. Keep looking rather
+            # than giving up: the page may print its own number elsewhere.
+            if _is_another_partys_invoice(text or "", m.start()):
                 continue
             key = normalise_key(m.group(1))
             if len(key) >= MIN_KEY_LEN:

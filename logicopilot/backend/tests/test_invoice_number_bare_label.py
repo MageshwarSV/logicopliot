@@ -104,3 +104,48 @@ def test_the_packing_list_side_reads_the_same_number():
     assert invoice_number_from_tokens("PackingList", page) == "94286287"
     assert same_number(invoice_number_from_tokens("Invoice", page),
                        invoice_number_from_tokens("PackingList", page))
+
+
+# JOB-2969BD: a 3-page invoice whose totals page ends with
+#   "Remarks :Sansera's Invoice\nNo 491487995, 4914225207, 4914177077, ..."
+# - the CUSTOMER's seven invoice numbers quoted in a remark. The reader took the first as the
+# page's own number, split_claim_pages_by_invoice_number saw a new number partway through the
+# claim and cut the invoice in two, and the totals page landed on the job as a second Invoice
+# with the same name and the same invoice.
+def test_another_partys_invoice_number_in_a_remark_is_not_this_pages_number():
+    from app.core.doc_sets import extract_invoice_number_from_text
+    page = ("SUB TOTAL :\n8715.90\nTOTAL:\nUS$ 8715.90\n"
+            "Remarks :Sansera's Invoice\nNo 491487995, 4914225207, 4914177077.\n")
+    assert extract_invoice_number_from_text("Invoice", page) is None
+
+
+def test_the_pages_own_number_still_wins_over_a_quoted_one():
+    from app.core.doc_sets import extract_invoice_number_from_text
+    page = ("INVOICE NO\nM-2612002348\n"
+            "Remarks :Sansera's Invoice No 491487995, 4914225207.\n")
+    assert extract_invoice_number_from_text("Invoice", page) == "M2612002348"
+
+
+def test_a_caption_naming_several_of_its_OWN_invoices_is_untouched():
+    # BLR/AE/1927's packing list covers three invoices and prints all three. Refusing this
+    # would leave it paired with no invoice at all.
+    from app.core.doc_sets import extract_invoice_number_from_text
+    page = "TO:\n\nINVOICE NO\n\n: 26U2-07082,26U2-07083,26U2-CN00160\n\nLam Research Corp.\n"
+    assert extract_invoice_number_from_text("PackingList", page) == "26U207082"
+
+
+def test_the_three_page_invoice_stays_one_document():
+    from app.core.doc_sets import split_claim_pages_by_invoice_number
+    pages = {
+        1: "INVOICE NO\nM-2612002348\nRichport Technology SDN BHD\n",
+        2: "line items continue\n",
+        3: ("SUB TOTAL :\n8715.90\nTOTAL:\nUS$ 8715.90\n"
+            "Remarks :Sansera's Invoice\nNo 491487995, 4914225207, 4914177077.\n"),
+    }
+    assert split_claim_pages_by_invoice_number("Invoice", pages) == [[1, 2, 3]]
+
+
+def test_a_curly_apostrophe_counts_too():
+    from app.core.doc_sets import extract_invoice_number_from_text
+    page = "Remarks: Sansera\u2019s Invoice No 491487995.\n"
+    assert extract_invoice_number_from_text("Invoice", page) is None
