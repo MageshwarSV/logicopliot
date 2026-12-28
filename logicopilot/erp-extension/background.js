@@ -137,6 +137,19 @@ async function jobOpen(tabId, frame, frames) {
   chrome.tabs.sendMessage(tabId, { type: "job-open", jobNo }, { frameId: 0 }).catch(() => {});
 }
 
+// Is a job open in any Live IMPEX window? Then the pages without a job (the job list behind it) hide their
+// character: one Job Buddy on the screen, the one beside the job.
+async function jobWindows() {
+  const tabs = await chrome.tabs.query({ url: "https://*.liveimpex.pro/*" });
+  const held = await chrome.storage.session.get(tabs.map((t) => `j:${t.id}`));
+  return { tabs, open: Object.keys(held).length > 0 };
+}
+chrome.storage.session.onChanged.addListener(async (c) => {
+  if (!Object.keys(c).some((k) => k.startsWith("j:"))) return;
+  const { tabs, open } = await jobWindows();
+  for (const t of tabs) chrome.tabs.sendMessage(t.id, { type: "job-windows", open }, { frameId: 0 }).catch(() => {});
+});
+
 // ---- Jobs the ERP did not take (for this person: their Shipment Types and branches, decided by Cargora).
 // Looked at once a minute; kept in session storage for the panel, and told to every open Live IMPEX page.
 async function checkFailed() {
@@ -255,6 +268,7 @@ chrome.runtime.onMessage.addListener((msg, sender, reply) => {
     if (msg.type === "update-later") { await noteUpdate({ acknowledged: (await updateState()).latest?.version }); return updateState(); }
     if (msg.type === "update-restart") { await noteUpdate({ restartedFrom: VERSION }); chrome.runtime.reload(); return { ok: true }; }
     if (msg.type === "failed-state") return failedState();
+    if (msg.type === "job-windows") return { open: (await jobWindows()).open };
     if (msg.type === "failed-told") return failedTold();
     if (msg.type === "failed-check") return checkFailed();
     if (msg.type === "open-fix") return openFix(String(msg.jobId || ""));

@@ -73,7 +73,7 @@ function billName(j) {
 function show(j) {
   if (!j.linked) {
     stacky("think", "I have no details for this job.");
-    empty(j.erp_job_no, j.reason === "no_access" ? "This job is not in your Cargora job list."
+    empty(j.erp_job_no, j.reason === "no_access" ? "Cargora entered this job, but your login is not set for its Shipment Type or branch."
       : "This job is not linked to Cargora. It may have been made by hand in the ERP.");
     if (CHECKLIST_MAIL) $("job").append(approvalButton());
     return;
