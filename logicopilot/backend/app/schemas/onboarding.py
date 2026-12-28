@@ -321,6 +321,7 @@ class TemplateGroupOut(BaseModel):
     large_doc_count: int = 30
     use_customs_tariff: bool = False
     charges_need_certificate: bool = False
+    charges_certificate_exempt_importers: list[str] | None = None
     # See TemplateGroup.docket_format (None = no docket).
     docket_format: str | None = None
     # See TemplateGroup.unread_page_titles (None = every page read as before).
