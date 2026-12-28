@@ -479,6 +479,24 @@ def _literals(col: dict) -> list | None:
     return None
 
 
+def _for_mode(plan: dict, values: dict) -> dict:
+    """The plan with each column's settings for the way THIS job travels.
+
+        "by_mode": {"A": {"value": "A"}}         TransportMode, else the column's own "S"
+        "by_mode": {"A": {"ai_map": {...}}}      the airports' list instead of the sea ports'
+
+    For a template that serves both sea and air (4S "Sea/Air Export Pharma"): the key is the first
+    letter of the job's "Transport Mode Code" - the same box that picks its ERP script
+    (erp_script_pick.py). No by_mode, or no setting for the job's mode: the column as it is.
+    """
+    if not any(isinstance(c, dict) and isinstance(c.get("by_mode"), dict) for c in plan["columns"]):
+        return plan
+    mode = str(values.get("Transport Mode Code") or "").strip().upper()[:1]
+    return {**plan, "columns": [
+        {**c, **((c.get("by_mode") or {}).get(mode) or {})} if isinstance(c, dict) else c
+        for c in plan["columns"]]}
+
+
 def _picked_field(col: dict, values: dict) -> str:
     """The field label a column reads - normally its own "field", but a column may instead let
     ANOTHER field choose it:
@@ -528,6 +546,7 @@ def _rows_for_plan(plan: dict, values: dict, rows: dict) -> list[list]:
     """
     if plan.get("no_rows"):
         return []                   # an exchange-rate sheet: headers only (erp_never_sent)
+    plan = _for_mode(plan, values)
     cols = plan["columns"]
     labels = [_picked_field(c, values) for c in cols]
     lits = [_literals(c) for c in cols]

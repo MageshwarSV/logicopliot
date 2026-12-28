@@ -3785,6 +3785,9 @@ def _finalize_job_approval(db: Session, job: Job) -> None:
         try:
             from app.core.customs_tariff_jobs import auto_apply as _tariff_auto, fill_empty as _tariff_fill
 
+            from app.core.dropdown_snap import snap_job as _snap_job
+
+            _snap_job(db, job, use_ai=False)   # a name still where the ERP takes the list's code (district)
             _tariff_fill(db, job)           # a line still without a CTH: the AI is asked again
             with db.begin_nested():
                 _tariff_auto(db, job)       # each line's tariff code into the CTH box - no AI
