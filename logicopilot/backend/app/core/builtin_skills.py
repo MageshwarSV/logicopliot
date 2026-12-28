@@ -268,11 +268,9 @@ def template_rules(db: Session, skills_by_key: dict[str, dict]) -> list[dict]:
                                      rule_type="mapping", job_field=field, where=at, **common))
                 if col.get("fallback_fields"):
                     fb = ", then ".join(str(x) for x in col["fallback_fields"])
-                    when = ("is empty or has no code in brackets" if col.get("fallback_unless_code")
-                            else "is empty")
                     out.append(_item(id_=base + ":fallback", skill=skills_by_key.get("field_mapping"),
-                                     title=f"{header}: if {when.replace('is ', '', 1)}, use {fb}",
-                                     plain=f"When {field or header} {when}, the {header} column takes {fb}.",
+                                     title=f"{header}: if empty, use {fb}",
+                                     plain=f"When {field or header} is empty, the {header} column takes {fb}.",
                                      rule_type="mapping", job_field=field, where=at, **common))
                 if col.get("from_document"):
                     out.append(_item(id_=base + ":from_document", skill=excel,
