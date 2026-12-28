@@ -20,6 +20,7 @@ those other pages hide their character: only the one beside the job is on the sc
 What it shows, from the top (1.4.4): the red strip "N jobs pending - Fix errors" (opens the failed list), the job with
 "Quick Fix in Cargora" (the job in a window of its own like a failed job, but on Document Capture), the documents by kind with how many came, "AI assumed these" and
 the folded job details.
+- **ERP login page:** no character and no message there (1.4.5); failed jobs are told on the first page after the login.
 - **Quick Fix and the ERP:** a job already in the ERP can be sent again only where its entry script has the
   `ERP_Job_No has a value` branch (`erp_resubmit.py`). On 28 Dec 2026 only 5WAY's script has it, none of 4S's. The
   window says which it is.

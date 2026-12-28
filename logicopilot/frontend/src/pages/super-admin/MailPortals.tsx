@@ -13,6 +13,7 @@ import { DataTable, type Column } from "../../components/ui/DataTable";
 import * as api from "../../api/portalIntake";
 import type { IntakeDestination } from "../../api/mailIntake";
 import type { Tenant } from "../../types/tenant";
+import { formatDayMonYy, formatTime } from "../../utils/dateTime";
 
 /** Super Admin > Mail intake > Portals (26 Dec 2026): customers that put their pre-alerts on their own web portal.
  *  Cargora fills the saved user and password; a person types the picture code and the mailed code here. New requests
@@ -26,7 +27,11 @@ const DECISION: Record<api.ShipmentDecision, { label: string; tone: Tone }> = {
   old: { label: "Too old", tone: "slate" }, error: { label: "Failed", tone: "rose" },
 };
 
-const when = (iso: string | null) => (iso ? new Date(iso).toLocaleString() : "—");
+/** "28 Dec 26, 02:46 PM" */
+const when = (iso: string | null) => (iso ? `${formatDayMonYy(iso)}, ${formatTime(iso)}` : "—");
+type Show = "all" | "sent" | "not_sent";
+const SHOW: Record<Show, string> = { all: "All", sent: "Sent", not_sent: "Not sent" };
+const shownIn = (s: api.PortalShipment, show: Show) => show === "all" || (s.decision === "sent") === (show === "sent");
 const toLocal = (iso: string) => { const d = new Date(iso); return new Date(d.getTime() - d.getTimezoneOffset() * 60000).toISOString().slice(0, 16); };
 
 function errText(e: unknown): string {
@@ -58,6 +63,7 @@ export function MailPortals({ tenants, destinations, initialTenantId }: {
   const [portals, setPortals] = useState<api.Portal[] | null>(null);
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [shipments, setShipments] = useState<api.PortalShipment[]>([]);
+  const [show, setShow] = useState<Show>("all");
   const [error, setError] = useState<string | null>(null);
   const [formError, setFormError] = useState<string | null>(null);
   const [busy, setBusy] = useState<string | null>(null);
@@ -124,31 +130,20 @@ export function MailPortals({ tenants, destinations, initialTenantId }: {
   const set = (k: keyof typeof EMPTY) => (e: { target: { value: string } }) => setForm((f) => ({ ...f, [k]: e.target.value }));
 
   const columns: Column<api.PortalShipment>[] = [
-    { header: "Request", render: (s) => <div><p className="font-medium text-slate-800">{s.request_no}</p><p className="text-xs text-slate-500">{when(s.applied_at)}</p></div> },
-    { header: "Type", render: (s) => <div><p>{s.shipment_type}</p><p className="text-xs text-slate-500">{s.custom_house}</p></div> },
-    { header: "HBL", render: (s) => s.house_bill || "—" },
-    { header: "Supplier / buyer", render: (s) => s.supplier || "—" },
+    { header: "Request / HBL", render: (s) => (
+      <div><p className="font-medium text-slate-800">{s.house_bill || "No HBL"}</p>
+        <p className="text-xs text-slate-500">{s.request_no}{selected && selected.routes.length > 1 && ` · ${s.shipment_type} ${s.custom_house}`}</p></div>) },
+    { header: "Supplier / buyer", className: "min-w-[14rem] !whitespace-normal", render: (s) => s.supplier || "—" },
+    { header: "On the portal", render: (s) => (s.applied_at ? <div><p>{formatDayMonYy(s.applied_at)}</p><p className="text-xs text-slate-500">{formatTime(s.applied_at)}</p></div> : "—") },
     { header: "Files", render: (s) => (s.files.length ? <span title={s.files.join("\n")}>{s.files.length}</span> : "—") },
-    { header: "Result", render: (s) => (
-      <div><Pill tone={DECISION[s.decision].tone}>{DECISION[s.decision].label}</Pill>
-        {(s.note || s.sent_at) && <p className="mt-1 text-xs text-slate-500">{s.decision === "sent" ? when(s.sent_at) : s.note}</p>}</div>) },
-    { header: "", render: (s) => (selected && ["watch", "by_hand", "error", "no_files"].includes(s.decision) ? (
-      <Button size="sm" variant="secondary" isLoading={busy === s.id} disabled={selected.status !== "live"}
-        onClick={() => void run(s.id, async () => { await api.sendShipment(selected.id, s.id); setShipments(await api.listShipments(selected.id)); })}>
-        <Send className="h-3.5 w-3.5" /> Send
-      </Button>) : null) },
-  ];
-
-  const routeColumns: Column<api.PortalRoute>[] = [
-    { header: "Shipment type", render: (r) => <span className="font-medium text-slate-800">{r.shipment_type}</span> },
-    { header: "Custom house", render: (r) => r.custom_house },
-    { header: "Sends to", render: (r) => r.destination_email ?? "—" },
-    { header: "Start from", render: (r) => when(r.start_from) },
-    { header: "", render: (r) => (
-      <Select label="Mode" id={`mode-${r.id}`} value={r.mode} disabled={busy === r.id}
-        onChange={(e) => { const mode = e.target.value as api.PortalMode; if (selected) void run(r.id, () => api.setRouteMode(selected.id, r.id, mode)); }}>
-        {(Object.keys(MODE) as api.PortalMode[]).map((m) => <option key={m} value={m}>{MODE[m]}</option>)}
-      </Select>) },
+    { header: "Result", className: "!whitespace-normal", render: (s) => (
+      <div className="min-w-[10rem]"><Pill tone={DECISION[s.decision].tone}>{DECISION[s.decision].label}</Pill>
+        {(s.note || s.sent_at) && <p className="mt-1 text-xs text-slate-500">{s.decision === "sent" ? when(s.sent_at) : s.note}</p>}
+        {selected && ["watch", "by_hand", "error", "no_files"].includes(s.decision) && (
+          <Button className="mt-2" size="sm" variant="secondary" isLoading={busy === s.id} disabled={selected.status !== "live"}
+            onClick={() => void run(s.id, async () => { await api.sendShipment(selected.id, s.id); setShipments(await api.listShipments(selected.id)); })}>
+            <Send className="h-3.5 w-3.5" /> Send
+          </Button>)}</div>) },
   ];
 
   return (
@@ -221,16 +216,38 @@ export function MailPortals({ tenants, destinations, initialTenantId }: {
               </div>
             </form>)}
 
-          <div className="mt-5">
-            <DataTable columns={routeColumns} rows={selected.routes} keyFor={(r) => r.id} emptyMessage="No shipment type yet. Press Edit to add one." />
-            <p className="mt-2 text-xs text-slate-500">Watch only: new ones are listed below and nothing is sent. Send sends that one.</p>
+          <div className="mt-5 space-y-3">
+            {selected.routes.length === 0 && <p className="text-sm text-slate-500">No shipment type yet. Press Edit to add one.</p>}
+            {selected.routes.map((r) => (
+              <div key={r.id} className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-slate-200 p-4">
+                <div>
+                  <p className="font-semibold text-slate-800">{r.shipment_type} <span className="text-sm font-normal text-slate-500">{r.custom_house}</span></p>
+                  <p className="mt-1 text-sm text-slate-600">Sends to {r.destination_email ?? "—"}</p>
+                  <p className="text-sm text-slate-600">Takes requests from {when(r.start_from)}</p>
+                  {r.mode === "watch" && <p className="mt-1 text-xs text-slate-500">New ones are listed below and nothing is sent. Send sends that one.</p>}
+                </div>
+                <div className="w-40">
+                  <Select label="Mode" id={`mode-${r.id}`} value={r.mode} disabled={busy === r.id}
+                    onChange={(e) => { const mode = e.target.value as api.PortalMode; void run(r.id, () => api.setRouteMode(selected.id, r.id, mode)); }}>
+                    {(Object.keys(MODE) as api.PortalMode[]).map((m) => <option key={m} value={m}>{MODE[m]}</option>)}
+                  </Select>
+                </div>
+              </div>))}
             {selected.routes.some((r) => r.shipment_type.endsWith("Export") && r.mode !== "paused") && (
-              <InfoNote className="mt-3">Export: this portal may not show which ones your team has already done. Check before you press Send or switch it On.</InfoNote>)}
+              <InfoNote>Export: this portal may not show which ones your team has already done. Check before you press Send or switch it On.</InfoNote>)}
           </div>
 
           <div className="mt-5">
-            <DataTable columns={columns} rows={shipments} keyFor={(s) => s.id}
-              emptyMessage={selected.status !== "live" ? "Log in to start checking." : selected.last_check_at ? "Nothing new since the start time." : "Checking…"} />
+            {shipments.length > 0 && (
+              <div className="mb-3 flex flex-wrap gap-2">
+                {(Object.keys(SHOW) as Show[]).map((k) => (
+                  <button key={k} type="button" aria-pressed={show === k} onClick={() => setShow(k)}
+                    className={`rounded-lg border px-3 py-1.5 text-sm ${show === k ? "border-brand-500 bg-brand-50 font-medium text-brand-700" : "border-slate-200 text-slate-600 hover:bg-slate-50"}`}>
+                    {SHOW[k]} {shipments.filter((s) => shownIn(s, k)).length}
+                  </button>))}
+              </div>)}
+            <DataTable columns={columns} rows={shipments.filter((s) => shownIn(s, show))} keyFor={(s) => s.id}
+              emptyMessage={shipments.length ? `${SHOW[show]}: none.` : selected.status !== "live" ? "Log in to start checking." : selected.last_check_at ? "Nothing new since the start time." : "Checking…"} />
           </div>
         </Card>)}
 
