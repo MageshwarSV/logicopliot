@@ -122,6 +122,39 @@ def _nearest_importer_branch(db: Session, group_id, name: str, country: str, opt
     return by_key[pick], f"address nearest to the consignee address ({score:.2f})"
 
 
+def _paper_importer_branch(db: Session, group_id, name: str, country: str, opts: list, doc_address: str,
+                           gstin_texts: list[str]) -> tuple[str | None, str]:
+    """(branch, how) when the papers themselves clearly name ONE of the importer's branches: a
+    GSTIN printed on them that only that branch carries, else the importer address on them clearly
+    matching that branch's ERP address and well ahead of the next (importer_suggest.evidence_branch,
+    the same test the job screen's suggestion uses). (None, why not) otherwise.
+
+    Asked before history (28 Dec 2026): 42 Air Import bills (10-25 Dec) went into the ERP under
+    the branch the importer's history said while their own papers named another - Vestas 9 for
+    the Nellikuppam plant (branch 4), Nokia ORAGADAM for Navalur (53), Juniper BRANCH 5 for Hoskote
+    (BRANCH 1), SFO Bangalore for Kakkanad (KERALA), Flowserve WHITEFIELD for Coimbatore."""
+    from app.core.erp_ui_fields import master_of
+    from app.core.importer_suggest import (branch_addresses, branch_gstins, evidence_branch, gstins_in,
+                                           split_addresses)
+    from app.core.reference_cache import normalize_key
+    from app.models.custom_field import CustomField
+
+    doc_addresses = split_addresses(doc_address)
+    doc_gstins = gstins_in(gstin_texts)
+    if not doc_addresses and not doc_gstins:
+        return None, "no importer address or GSTIN on the papers"
+    addr_cf = next((c for c in db.query(CustomField).filter(CustomField.group_id == group_id).all()
+                    if (master_of(c.label_name) or {}).get("source") == "importer_master"
+                    and (master_of(c.label_name) or {}).get("level") == "address"), None)
+    if addr_cf is None:
+        return None, "no ERP branch address table on this template"
+    by_key = {normalize_key(str(o["value"])): str(o["value"]).strip() for o in opts if o.get("value")}
+    addresses = {k: a for k, a in branch_addresses(db, addr_cf.id, name, country).items() if k in by_key}
+    gstin_of = {k: g for k, g in branch_gstins(db, addr_cf.id, name, country).items() if k in by_key}
+    pick, how = evidence_branch(addresses, gstin_of, doc_addresses, doc_gstins, name)
+    return (by_key[pick], how) if pick else (None, how)
+
+
 def _mail_subject(db: Session, job) -> str:
     """The subject of the mail the job was made from ("" when it came another way)."""
     from app.models.email_seen import EmailSeen
@@ -159,13 +192,19 @@ def _nearest_importer(db: Session, grp, branch_cf, opts: list, country: str,
 
 
 def fill_operator_defaults(db: Session, job, branch: str | None = None,
-                           items: list | None = None) -> list[str]:
+                           items: list | None = None, unsure: list | None = None) -> list[str]:
     """Give every required operator-pick field that is still empty (or holds only a junk value
     like ".") a value, the way an operator would pick it (app/core/auto_erp_match.py):
       * Importer name: the Document Importer Name matched against the Importer master;
       * a master's branch: among the picked name's own branches - the one naming the job's
         branch, else the AI from the consignee address, else the first;
       * anything else: the first option its list or fixed choices offer.
+    The IMPORTER's branch on an import template (28 Dec 2026): what the papers clearly say comes
+    first (_paper_importer_branch), then history, the nearest address, the job's branch and the
+    AI as before - and when none of them can tell, it is NOT guessed: the field is left empty and
+    (label, why) is added to `unsure`, so maybe_auto_submit holds the job as Failed for the
+    operator instead of sending the first branch of the list (Flextronics went in under its
+    Bangalore branch "12" on four Chennai jobs, 18-23 Dec). Export templates are unchanged.
     Written as the field's extracted value, never as a correction, so the screen still shows it
     was not a person's choice. Returns "Label = value (how)" for each one filled."""
     from app.api.v1.jobs import (ERP_ENTRY_LABEL, _quotation_master_names, _quotation_name_key,
@@ -209,6 +248,13 @@ def fill_operator_defaults(db: Session, job, branch: str | None = None,
         return out
 
     country = val(_COUNTRY_LABELS)
+    # The template's own mode (jobs._is_export_template): on an export template the master is the
+    # exporter, whose address the papers do not carry - its branch is picked as before.
+    export = "export" in ((getattr(grp, "mode", None) or "").lower())
+    # Where a GSTIN of the importer may be printed: the document's importer address and any field
+    # named for a GSTIN. Only a GSTIN that belongs to one of the importer's branches counts.
+    gstin_texts = [val(_DOC_ADDRESS_LABELS)] + [
+        fv.value for label, fv in current.items() if "gst" in (label or "").lower() and (fv.value or "").strip()]
     filled: list[str] = []
     quotation_branch = ""       # the branch of a learned quotation (used for the quotation branch)
     touched: list = []          # (label, value, how, fv) - the checklist items (auto_erp_items.py)
@@ -241,14 +287,23 @@ def fill_operator_defaults(db: Session, job, branch: str | None = None,
                     or (party_learning.in_options(lb[0], opts) if lb else None)
                 if hit:
                     value, how = hit, "learned: the quotation branch people chose for this quotation"
+            importer_branch = importer and master.get("level") == "branch" and not export
             if opts and importer and len(opts) > 1 and master.get("level") == "branch":
-                # History first (app/core/party_learning.py): the branch this importer clearly went
-                # into the ERP with - then the address nearest to the document's Consignee Address.
+                # Import templates: the papers first (_paper_importer_branch - a GSTIN on them, or
+                # their importer address clearly matching one branch). Then history
+                # (app/core/party_learning.py): the branch this importer clearly went into the ERP
+                # with - then the address nearest to the document's Consignee Address.
                 from app.core import party_learning
 
-                lb = party_learning.learned_branch(db, job.tenant_id, key)
+                paper, paper_how = (None, "")
+                if importer_branch:
+                    paper, paper_how = _paper_importer_branch(db, job.group_id, key, country, opts,
+                                                              val(_DOC_ADDRESS_LABELS), gstin_texts)
+                lb = None if paper else party_learning.learned_branch(db, job.tenant_id, key)
                 hit = party_learning.in_options(lb[0], opts) if lb else None
-                if hit:
+                if paper:
+                    value, how = paper, f"the papers: {paper_how}"
+                elif hit:
                     value, how = hit, f"learned: went into the ERP with this branch {lb[1]} time(s)"
                 else:
                     value, how = _nearest_importer_branch(db, job.group_id, key, country, opts,
@@ -258,6 +313,16 @@ def fill_operator_defaults(db: Session, job, branch: str | None = None,
                     [str(o["value"]).strip() for o in opts], job_branch=branch,
                     address=val(_DOC_ADDRESS_LABELS) if importer else None, company=key,
                     tenant_id=job.tenant_id)
+                if importer_branch and how == "first branch":
+                    # Nothing on the papers, no history, no address near any branch, the AI could not
+                    # tell: not guessed. Left empty; maybe_auto_submit holds the job as Failed.
+                    if unsure is not None:
+                        addr = " ".join(val(_DOC_ADDRESS_LABELS).split())
+                        unsure.append((cf.label_name, (
+                            f"{key} has {len([o for o in opts if not is_junk(o.get('value'))])} branches in the "
+                            f"ERP and the papers do not show which one (importer address on the papers: "
+                            f"{addr[:120] or 'none'})")))
+                    continue
         else:
             opts = _reference_options_payload(db, cf.id, country=country, gstin=gst)["options"]
             if (cf.label_name or "").strip().lower() == ERP_ENTRY_LABEL:
@@ -461,7 +526,8 @@ def maybe_auto_submit(db: Session, job) -> bool:
         return False
 
     items: list = []            # the job screen's checklist (app/core/auto_erp_items.py)
-    filled = fill_operator_defaults(db, job, branch, items=items)
+    unsure: list = []           # (label, why) - an importer branch the papers do not decide
+    filled = fill_operator_defaults(db, job, branch, items=items, unsure=unsure)
     if branch_note:
         # The branch was not on the documents; say so in the job's note with everything else
         # that was filled in for it.
@@ -497,16 +563,42 @@ def maybe_auto_submit(db: Session, job) -> bool:
             rebuild_party_composites(db, job)
     except Exception:  # noqa: BLE001
         logger.exception("job %s: rebuilding the Combined Description failed", job.reference)
+    if unsure:
+        # An importer branch left for the operator stays EMPTY: the "fill every dropdown" step
+        # above (fill_job_values) may have put its most used / first choice there - take it out
+        # again, with its checklist row, so the operator never sees a guess to press Retry on.
+        from app.models.job import JobFieldValue
+
+        held = {lb for lb, _w in unsure}
+        for fv in db.query(JobFieldValue).filter(JobFieldValue.job_id == job.id,
+                                                 JobFieldValue.row_index.is_(None),
+                                                 JobFieldValue.label_name.in_(held)).all():
+            if fv.corrected_value is None:
+                fv.extracted_value = None
+        filled = [f for f in filled if f.split(" = ", 1)[0] not in held]
+        items[:] = [i for i in items if i.get("label") not in held]
     job.auto_erp_submitted = True
     job.gk2_skipped = True      # no GK2 review - and lets a failed run be retried (gk2_approve)
     job.erp_submitted_by_id = None
-    note = "Sent to the ERP automatically after extraction (Auto ERP Submission)."
+    # An importer branch the papers do not decide (fill_operator_defaults, 28 Dec 2026): the job is
+    # NOT sent. It is held as Failed with the reason - exactly like the same-shipment gate in
+    # jobs._run_gk2_submission - so the operator picks the branch and presses Retry (gk2_approve
+    # takes a failed job). Code 105 in app/core/failure_codes.py; never retried by itself.
+    reason = ""
+    if unsure:
+        reason = ("Importer branch not found on the papers - not sent to the ERP. "
+                  + "; ".join(f"{lb}: {why}" for lb, why in unsure)
+                  + ". Choose the branch on the job, then press Retry.")
+    note = ("Held before the ERP (Auto ERP Submission)." if unsure
+            else "Sent to the ERP automatically after extraction (Auto ERP Submission).")
     if branch:
         note += f" Branch: {branch}."
     if filled:
         note += " Picked automatically: " + "; ".join(filled) + "."
     if tariff_notes:
         note += " " + ". ".join(tariff_notes) + "."
+    if reason:
+        note += " " + reason
     job.auto_erp_note = note
     from app.core.auto_erp_items import note_item
 
@@ -514,6 +606,16 @@ def maybe_auto_submit(db: Session, job) -> bool:
     job.auto_erp_items = {"items": items}
     db.add(JobEvent(tenant_id=job.tenant_id, job_id=job.id, status="extracted",
                     stage="ERP Entry", note=note[:2000]))
+    if reason:
+        from datetime import datetime, timezone
+
+        job.gk2_status = "failed"
+        job.erp_status = "error"
+        job.erp_reason = reason
+        job.erp_failed_at = datetime.now(timezone.utc)
+        db.commit()
+        logger.warning("job %s: auto ERP submission held - %s", job.reference, reason)
+        return False
     db.commit()
     logger.info("job %s: auto ERP submission%s", job.reference, f" ({branch})" if branch else "")
     _kick_off_real_erp_submission(db, job)

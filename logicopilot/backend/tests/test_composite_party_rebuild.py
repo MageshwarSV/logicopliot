@@ -128,7 +128,7 @@ def test_a_re_read_auto_erp_job_gets_the_party_format_back(db_session, monkeypat
 
 def _fake_auto_erp_picker(calls):
     """Stands in for auto_erp.fill_operator_defaults: fills ERP Consignee Name only when empty."""
-    def fake(db, job, branch=None, items=None):
+    def fake(db, job, branch=None, items=None, unsure=None):
         calls.append(job.id)
         fv = (db.query(JobFieldValue)
               .filter(JobFieldValue.job_id == job.id, JobFieldValue.label_name == "ERP Consignee Name",
