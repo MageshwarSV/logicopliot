@@ -52,13 +52,13 @@ def test_owner_stage_and_send_to_my_phone(client, db_session):
     assert boss.id
 
 
-def test_an_executive_cannot_reassign(client, db_session):
+def test_everyone_can_reassign(client, db_session):
     _sales(client, db_session)
     ids = _leads(client, 1)
     other = _sales(client, db_session, email="o@x.com", name="O")
     from tests.test_sales import _as
     _as(client, "visha@axiora-sales.com")
-    assert client.post(f"{BASE}/leads/bulk", json={"ids": ids, "owner_id": other.id}).status_code == 403
+    assert client.post(f"{BASE}/leads/bulk", json={"ids": ids, "owner_id": other.id}).json()["assigned"] == 1
 
 
 def test_due_today_and_no_next_step_views(client, db_session):

@@ -98,3 +98,20 @@ def test_other_kinds_log_with_the_same_next_step_rule(client, db_session):
     assert {"note", "whatsapp"} <= kinds
     assert client.post(url, json={"kind": "fax", "next_step": "call", "when": _soon()}).status_code == 400
     assert client.post(url, json={"kind": "meeting"}).status_code == 400
+
+
+def test_ringing_not_picked_and_the_old_no_answer_are_both_not_connected(client, db_session):
+    """28 Dec 2026: "No answer" is called "Ringing – Not Picked"; older calls keep the old name and count the same."""
+    from app.models.sales import SalesActivity
+    _sales(client, db_session)
+    lead = _lead(client)
+    url = f"{BASE}/leads/{lead['id']}/after-call"
+    r = client.post(url, json={"result": "no_answer", "next_step": "call", "when": _soon(), "seconds": 655})
+    assert any(a["outcome"] == "Ringing – Not Picked (10m 55s)" for a in r.json()["activities"])
+    client.post(url, json={"result": "no_answer", "next_step": "call", "when": _soon()})
+    old = db_session.query(SalesActivity).filter(SalesActivity.outcome == "Ringing – Not Picked").one()
+    old.outcome = "No answer"
+    db_session.commit()
+    client.post(url, json={"result": "spoke", "next_step": "call", "when": _soon()})
+    week, tiles = client.get(f"{BASE}/me/week").json(), client.get(f"{BASE}/home").json()["tiles"]
+    assert (week["calls"], week["connected"]) == (3, 1) and (tiles["calls"], tiles["connected"]) == (3, 1)

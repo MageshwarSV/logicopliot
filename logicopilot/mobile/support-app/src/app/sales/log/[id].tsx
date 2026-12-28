@@ -137,7 +137,7 @@ export default function AfterCall() {
           <Card tone="amber">
             <View style={s.row}>
               <Icon name="logo-whatsapp" size={20} color={c.green} />
-              <Text style={{ color: c.text, fontSize: T.body, fontWeight: "700", flex: 1 }}>{misses} calls with no answer</Text>
+              <Text style={{ color: c.text, fontSize: T.body, fontWeight: "700", flex: 1 }}>{misses} calls not picked</Text>
             </View>
             <Text style={{ color: c.sub, fontSize: T.body, marginTop: 4 }}>Send a WhatsApp instead - many reply there first.</Text>
             <View style={[s.row, { marginTop: 12 }]}>
