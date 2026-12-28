@@ -205,3 +205,91 @@ def test_a_shorter_numberless_read_never_replaces_a_longer_one():
     short_read = [{"product_description": "A"}]
     assert better_rows(short_read, long_read, labels) is long_read
     assert better_rows(long_read, short_read, labels) is long_read
+
+
+# ---------------------------------------------------------------------------------------
+# Allison Chennai (ORAGADAM) declares no returnable packaging, and 3 of 17 jobs since the
+# rule went in kept their crate lines anyway. Two separate holes, both below.
+# ---------------------------------------------------------------------------------------
+
+class _Rule:
+    def __init__(self, consignee_key="", branch_key="", skip_rows=True, is_active=True,
+                 label_name="", value_pattern="", always_apply=False):
+        self.consignee_key = consignee_key
+        self.branch_key = branch_key
+        self.skip_rows = skip_rows
+        self.is_active = is_active
+        self.label_name = label_name
+        self.value_pattern = value_pattern
+        self.always_apply = always_apply
+
+
+_ALLISON = "ALLISON TRANSMISSION INDIA PVT LTD"
+
+
+def test_a_marker_with_an_extra_word_is_still_a_crate_row():
+    # JOB-57B893, 28 Dec: the reader wrote "RETURNABLE PACKAGING CRATES" and the line became
+    # invisible to both the rules and the removal.
+    from app.core.returnable_defaults import is_returnable_row
+    assert is_returnable_row({"product_description": "RETURNABLE PACKAGING"})
+    assert is_returnable_row({"product_description": "RETURNABLE PACKAGING CRATES"})
+    assert is_returnable_row({"product_description": "RETURNABLE PACKAGING CRATES 29537318"})
+    assert is_returnable_row({"product_description": "  returnable packaging crates  "})
+
+
+def test_an_ordinary_product_line_is_still_not_a_crate_row():
+    from app.core.returnable_defaults import is_returnable_row
+    assert not is_returnable_row({"product_description": "ZSFP+ STACKED 2X12 RCPT ASSY"})
+    assert not is_returnable_row({"product_description": "CRATES"})
+    assert not is_returnable_row({"product_description": "PACKAGING"})
+    assert not is_returnable_row({"product_description": ""})
+    assert not is_returnable_row({})
+    # the marker must START the value - not be buried in a sentence about something else
+    assert not is_returnable_row(
+        {"product_description": "STEEL PARTS SHIPPED IN RETURNABLE PACKAGING CRATES"})
+
+
+def test_the_skip_test_tries_every_name_the_job_carries():
+    # MAA/AI/39137 kept 14 crate lines and MAA/AI/39140 one: the job was filed under a name
+    # the rule was not written against, so skips_crates said no - and apply_to_job, which HAS
+    # always tried every name, then matched and renamed the lines beyond recognition.
+    from app.core.returnable_defaults import skips_crates
+    rules = [_Rule(consignee_key=_ALLISON, branch_key="ORAGADAM")]
+    assert not skips_crates(rules, "ALLISON TRANSMISSION INDIA (EOU)", "ORAGADAM")
+    assert skips_crates(rules, "ALLISON TRANSMISSION INDIA (EOU)", "ORAGADAM",
+                        ["Allison Transmission India (EOU)", _ALLISON])
+    # and with no name at all, the other names still answer
+    assert skips_crates(rules, "", "ORAGADAM", [_ALLISON])
+
+
+def test_the_branch_still_decides_it():
+    from app.core.returnable_defaults import skips_crates
+    rules = [_Rule(consignee_key=_ALLISON, branch_key="ORAGADAM")]
+    # Bangalore DOES declare crates - no other name may talk it into skipping
+    assert not skips_crates(rules, _ALLISON, "BANGALORE", [_ALLISON, "Allison (EOU)"])
+    assert not skips_crates(rules, _ALLISON, "", [_ALLISON])
+
+
+def test_another_customer_is_never_dragged_in():
+    from app.core.returnable_defaults import skips_crates
+    rules = [_Rule(consignee_key=_ALLISON, branch_key="ORAGADAM")]
+    assert not skips_crates(rules, "FLEXTRONICS TECHNOLOGIES INDIA", "ORAGADAM",
+                            ["Flextronics Technologies (India) Pvt Ltd"])
+
+
+def test_an_inactive_or_non_skip_rule_still_does_nothing():
+    from app.core.returnable_defaults import skips_crates
+    assert not skips_crates([_Rule(consignee_key=_ALLISON, branch_key="ORAGADAM",
+                                   is_active=False)], _ALLISON, "ORAGADAM", [_ALLISON])
+    assert not skips_crates([_Rule(consignee_key=_ALLISON, branch_key="ORAGADAM",
+                                   skip_rows=False)], _ALLISON, "ORAGADAM", [_ALLISON])
+
+
+def test_the_hold_back_test_tries_every_name_too():
+    from app.core.returnable_defaults import may_skip_once_branch_known
+    rules = [_Rule(consignee_key=_ALLISON, branch_key="ORAGADAM")]
+    assert not may_skip_once_branch_known(rules, "ALLISON TRANSMISSION INDIA (EOU)")
+    assert may_skip_once_branch_known(rules, "ALLISON TRANSMISSION INDIA (EOU)", [_ALLISON])
+    assert not may_skip_once_branch_known(rules, "SOMEBODY ELSE", ["ANOTHER NAME"])
+    # a rule for EVERY customer still answers yes, whatever the names are
+    assert may_skip_once_branch_known([_Rule(consignee_key="")], "ANYONE", [])
