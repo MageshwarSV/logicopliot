@@ -97,8 +97,8 @@
     stand.draggable = false;
     css(stand, { display: "block", width: "72px", height: "62px", margin: "0 auto -2px" });
     const name = document.createElement("span");
-    name.textContent = "Job Buddy";           // the character itself carries the Cargora AI name
-    css(name, { display: "block", background: "#09153a", color: "#fff", borderRadius: "999px", padding: "5px 10px",
+    name.textContent = "Your Job Buddy";           // the character itself carries the Cargora AI name
+    css(name, { display: "block", whiteSpace: "nowrap", background: "#09153a", color: "#fff", borderRadius: "999px", padding: "5px 10px",
       font: "700 11px/1 system-ui, sans-serif", boxShadow: "0 4px 12px rgba(9,21,58,.3)" });
     // How many jobs did not go into the ERP: a red number on the character, on every page.
     const badge = document.createElement("span");
@@ -106,7 +106,7 @@
       padding: "4px 5px", borderRadius: "999px", background: "#dc2626", color: "#fff", border: "2px solid #fff",
       font: "700 11px/1 system-ui, sans-serif", textAlign: "center" });
     buddy.append(stand, name, badge);
-    css(buddy, { position: "fixed", right: "88px", bottom: "48px", zIndex: 2147483646, display: "block", cursor: "pointer",
+    css(buddy, { position: "fixed", right: "88px", bottom: "48px", zIndex: 2147483646, display: "block", cursor: "pointer", width: "auto",
       background: "none", border: "0", padding: "0", margin: "0", touchAction: "none" });
     document.documentElement.appendChild(buddy);
 
@@ -212,20 +212,27 @@
       const { count, fresh } = failedNow;
       badge.textContent = count > 99 ? "99+" : String(count);
       badge.style.display = count ? "block" : "none";
-      buddy.title = count ? `Open Job Buddy - ${count} ${count === 1 ? "job" : "jobs"} not in the ERP` : "Open Job Buddy";
+      buddy.title = count ? `Open Job Buddy - failed jobs: ${count}` : "Open Job Buddy";
       news?.remove(); news = null;
       if (!fresh.length || panel) return;
       const one = fresh.length === 1 ? fresh[0] : null;
-      const text = (tag, t, st) => { const e = document.createElement(tag); e.textContent = t; css(e, st); return e; };
       news = document.createElement("div");
       news.id = "cargora-failed-news";
       news.setAttribute("role", "status");
-      css(news, { position: "fixed", zIndex: 2147483646, width: "270px", boxSizing: "border-box", background: "#fff", color: C.ink,
-        border: `1px solid ${C.line}`, borderRadius: "12px", padding: "12px", boxShadow: "0 8px 24px rgba(11,27,63,.22)",
-        font: "13px/1.4 system-ui, sans-serif", textAlign: "left" });
-      const button = (t, main) => { const b = text("button", t, { border: main ? "0" : `1px solid ${C.line}`, borderRadius: "8px", padding: "7px 12px",
-        cursor: "pointer", font: "700 12px/1 system-ui, sans-serif", background: main ? "#2c65eb" : "#fff", color: main ? "#fff" : C.ink }); b.type = "button"; return b; };
-      const go = button(one ? "Correct it" : "Show them", true);
+      css(news, { all: "initial", display: "block", position: "fixed", zIndex: 2147483646, width: "300px" });
+      // Its own shadow root: the ERP's style sheet (which ran the heading and the text together) stays outside.
+      const root = news.attachShadow({ mode: "open" });
+      const style = document.createElement("style");
+      style.textContent = `*{box-sizing:border-box;margin:0;padding:0}
+        .box{background:#fff;color:${C.ink};border-radius:14px;overflow:hidden;box-shadow:0 8px 24px rgba(11,27,63,.3);font:14px/1.45 system-ui,sans-serif;text-align:left}
+        .head{background:#be123c;color:#fff;padding:12px 16px;font-size:17px;font-weight:700} .body{padding:14px 16px 8px}
+        button{display:block;width:100%;font:700 13px/1 system-ui,sans-serif;border-radius:9px;padding:11px;cursor:pointer;border:0}
+        .main{margin-top:12px;background:#be123c;color:#fff} .main:hover{background:#9f1239} .later{margin-top:2px;background:none;color:${C.sub};font-weight:500;font-size:12px}
+        button:focus-visible{outline:2px solid #2c65eb;outline-offset:2px}`;
+      const text = (tag, cls, t) => { const e = document.createElement(tag); e.className = cls; e.textContent = t; return e; };
+      const head = text("div", "head", `⚠ ${one ? "1 job" : `${fresh.length} jobs`} failed`);
+      const button = (t, main) => { const b = text("button", main ? "main" : "later", t); b.type = "button"; return b; };
+      const go = button("Correct now", true);
       const later = button("Later", false);
       go.onclick = () => {
         if (one) chrome.runtime.sendMessage({ type: "open-fix", jobId: one.job_id }).catch(() => {});
@@ -233,11 +240,11 @@
         told();
       };
       later.onclick = told;
-      const row = document.createElement("div");
-      css(row, { display: "flex", gap: "8px", marginTop: "10px" });
-      row.append(go, later);
-      news.append(text("div", one ? `${one.reference} did not go into the ERP` : `${fresh.length} jobs did not go into the ERP`, { fontWeight: "700", overflowWrap: "anywhere" }),
-        text("div", one ? [one.customer, one.why].filter(Boolean).join(". ") : "Correct them here, without leaving this page.", { color: C.sub, marginTop: "3px", overflowWrap: "anywhere" }), row);
+      const box = text("div", "box", "");
+      const body = text("div", "body", "");
+      body.append(text("div", "", `Correct ${one ? "it" : "them"} now. Just click here.`), go, later);
+      box.append(head, body);
+      root.append(style, box);
       document.documentElement.appendChild(news);
       placeNews();
     };

@@ -281,7 +281,7 @@ def test_failed_jobs_follow_shipment_type_and_branch_and_open_in_the_fix_window(
     # every Sea Export job, whoever it is assigned to; no other type, no job that is done, none too old
     got = client.get("/api/v1/ext/failed", headers=h).json()
     assert got["count"] == 3 and refs() == ["SE-CHN", "SE-BLR", "SE-NONE"]
-    assert got["jobs"][0]["errors"] == ["Discharge Port", "CTH", "Unit"] and got["jobs"][0]["branch"] == "Chennai"
+    assert got["jobs"][0]["errors"] == ["Discharge port is wrong", "CTH is wrong", "Unit is wrong"] and got["jobs"][0]["branch"] == "Chennai"
     assert got["jobs"][1]["why"] == "The ERP refused it"
     # branches set: only those (Chennai = MAA), whatever clients are set; an unknown branch is never hidden
     op.job_owner_rule = {"branches": ["MAA"], "clients": ["SOMEBODY ELSE"], "streams": []}
@@ -306,19 +306,27 @@ def test_failed_jobs_follow_shipment_type_and_branch_and_open_in_the_fix_window(
     assert client.post(f"/api/v1/jobs/{ai.id}/already-in-erp").status_code == 404
 
 
-def test_failed_job_reasons_are_plain_words():
+def test_failed_job_reasons_are_a_few_words():
     from types import SimpleNamespace as N
 
     from app.core.erp_panel import _errors
 
-    why = lambda text: _errors(N(erp_help=None, erp_reason=text, erp_diagnosis=None))[0]
-    assert "may be there already" in why("The marked success check ('txtJobNo | MAA/SE/1/26-27') never came through - not trusted as a genuine success.")
-    assert why("The web-entry got stuck and couldn't finish. Nothing on screen said why").startswith("The entry stopped halfway")
-    assert why("The ERP login for branch Hyderabad is not live (login stopped at step 6)") == "The ERP login for Hyderabad was not working. Submit it again."
-    assert why("Something new") == "Something new"
-    items = lambda *rows: _errors(N(erp_help={"items": [{"display": d, "needs": n} for d, n in rows]}, erp_reason="x", erp_diagnosis=None))
-    assert items(("CTH", "An 8 digit code."), ("Unit", "")) == ["CTH: An 8 digit code.", "Unit"]
-    assert items(("Sheet", "A description."), ("ITEMS", "An 8-place RITC.")) == ["An 8-place RITC."]
+    why = lambda text: _errors(N(erp_help=None, erp_reason=text, erp_diagnosis=None))
+    assert why("The marked success check ('txtJobNo | MAA/SE/1/26-27') never came through - not trusted as a genuine success.") \
+        == (["No job number came from the ERP"], True)
+    assert why("The web-entry got stuck and couldn't finish. Nothing on screen said why") == (["The entry stopped halfway"], True)
+    assert why("The ERP login for branch Hyderabad is not live (login stopped at step 6)") == (["The ERP login for Hyderabad was not working"], False)
+    assert why("Something new") == (["Something new"], False)
+    items = lambda *rows: _errors(N(erp_help={"items": [{"display": d, "sheet": s, "rules": r} for d, s, r in rows]}, erp_reason="x", erp_diagnosis=None))[0]
+    assert items(("CTH", "ITEMS", ["This field is mandatory"]), ("Shipment Port Code", "GENERAL", ["Exactly 5 characters when Sea"]),
+                 ("Party", "GENERAL", ["is not present in organization master"])) \
+        == ["CTH is missing", "Shipment port code must have 5 characters", "Party is not in the ERP's list"]
+    # read one column off (export jobs that failed before 28 Dec 2026)
+    assert items(("Sheet", "Type", ["Field Description"]),
+                 ("GENERAL", "Error", ["CustomHouseCode The selected custom house is not available", "Destination_Port_Code This field is mandatory"]),
+                 ("ITEMS", "Error", ["RITC   Entry should be of 8 characters", "Origin_District_Code   Entry should be maximum of 4 characters"])) \
+        == ["Custom house code is not available in the ERP", "Destination port code is missing", "RITC must have 8 characters",
+            "Origin district code: at most 4 characters"]
 
 
 def test_failed_jobs_entered_by_hand_are_left_out(db_session):

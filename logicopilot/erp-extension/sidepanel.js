@@ -122,42 +122,46 @@ function approvalButton() {
   return b;
 }
 
-// Jobs that did not go into the ERP: they have no page in Live IMPEX, so they are listed here on every page.
-// A click opens the small window to correct the value and send the job again. Folded while a job is open.
-const errorLines = (j) => {
-  const errors = j.errors || [j.why], more = (j.error_count || 0) - errors.length;
-  return [el("span", "errhead", errors.length > 1 ? "Correct these errors:" : "Error:"),
-    ...errors.map((x, i) => el("span", "err", errors.length > 1 ? `${i + 1}. ${x}` : x)),
-    more > 0 ? el("span", "why", `and ${more} more`) : null].filter(Boolean);
-};
-let foldedByHand = null;
+// Failed jobs: they have no page in Live IMPEX, so they are listed here on every page. The button opens the
+// job in its own window to correct it and send it again. While a job is open the list is folded; with none
+// open it is all the panel shows.
+function failedCard(j) {
+  const errors = j.errors || [j.why], n = j.error_count || errors.length;
+  const card = el("li", "card fjob",
+    el("div", "ftop", el("b", "", j.customer || j.reference),
+      el("span", `pill ${j.check_erp ? "amber" : "red"}`, j.check_erp ? "Check ERP first" : `${n} ${n === 1 ? "error" : "errors"}`)),
+    el("span", "why", [j.customer && j.reference, j.invoice_no && `Inv ${j.invoice_no}`].filter(Boolean).join(" · ")),
+    el("span", "why", [j.shipment_type, j.branch, when(j.failed_at)].filter(Boolean).join(" · ")),
+    el("ul", j.check_erp ? "errs amber" : "errs", ...errors.map((x) => el("li", "", x)),
+      n > errors.length ? el("li", "more", `${n - errors.length} more in the job`) : null));
+  const b = el("button", "primary", j.check_erp ? "Open job" : "Correct and submit");
+  b.type = "button";
+  b.setAttribute("aria-label", `${b.textContent}: ${j.reference}`);
+  b.onclick = async () => {
+    b.disabled = true;
+    fail("");
+    const r = await send({ type: "open-fix", jobId: j.job_id });
+    b.disabled = false;
+    if (!r || !r.ok) fail(`${j.reference}: ${(r && r.error) || "could not open."}`);
+  };
+  card.append(b);
+  return card;
+}
+let noJobOpen = false, foldedByHand = null;
 async function showFailed() {
   const { failed } = await chrome.storage.session.get("failed");
   const jobs = (failed && failed.jobs) || [];
-  const signedIn = !$("logout").hidden;
-  $("failed").hidden = !inPage || !signedIn || !jobs.length;
-  if ($("failed").hidden) return;
-  const list = el("ul");
-  for (const j of jobs) {
-    const b = el("button", "file", el("b", "", j.reference), el("span", "value", j.customer),
-      el("span", "why", [j.shipment_type, j.branch, j.invoice_no && `Inv ${j.invoice_no}`, when(j.failed_at)].filter(Boolean).join(" · ")),
-      ...errorLines(j));
-    b.type = "button";
-    b.onclick = async () => {
-      b.disabled = true;
-      fail("");
-      const r = await send({ type: "open-fix", jobId: j.job_id });
-      b.disabled = false;
-      if (!r || !r.ok) fail(`${j.reference}: ${(r && r.error) || "could not open."}`);
-    };
-    list.append(el("li", "", b));
-  }
-  const box = el("details", "", el("summary", "", "Failed jobs ", el("span", "count red", String(failed.count))),
-    el("p", "muted", "Open a job, correct it and submit it again."), list);
-  box.open = foldedByHand === null ? !jobNo : !foldedByHand;
+  const shown = inPage && !$("logout").hidden && jobs.length > 0;
+  $("failed").hidden = !shown;
+  document.body.classList.toggle("onlyfailed", shown && noJobOpen);
+  if (!shown) return;
+  const title = ["Failed jobs", el("span", "count red", String(failed.count))];
+  const list = el("ul", "fjobs", ...jobs.map(failedCard));
+  const rest = failed.count > jobs.length ? el("p", "muted", `The newest ${jobs.length} are shown.`) : "";
+  if (noJobOpen) { $("failed").replaceChildren(el("h1", "", ...title), list, rest); return; }
+  const box = el("details", "card", el("summary", "", ...title), list, rest);
+  box.open = foldedByHand === false;
   box.querySelector("summary").onclick = () => { foldedByHand = box.open; };
-  if (failed.count > jobs.length) box.append(el("p", "muted", `The newest ${jobs.length} are shown.`));
-  if (failed.by_hand) box.append(el("p", "muted", `${failed.by_hand} more failed but are in the ERP already, entered by hand. They are not listed.`));
   $("failed").replaceChildren(box);
 }
 
@@ -207,6 +211,7 @@ async function look(force) {
   const s = await send({ type: "status" });
   if (mine !== turn) return;
   const signedIn = !!(s && s.user && s.cfg && s.cfg.signedIn);
+  if (!signedIn || !s.cfg.enabled) noJobOpen = false;
   $("signin").hidden = signedIn;
   $("logout").hidden = !signedIn;
   $("who").textContent = signedIn ? `${s.user}${s.server === "sit" ? " · SIT (testing)" : ""}` : "";
@@ -224,7 +229,9 @@ async function look(force) {
   if (!force && id === tabId && no && no === jobNo) return;
   tabId = id;
   jobNo = no;
+  noJobOpen = !no;
   fail("");
+  showFailed();
   if (!no) { stacky("hi", "Hello! Open a job and I will look at it."); empty("No job open", "Open a job in Live IMPEX and it shows here by itself."); return; }
   stacky("think", "Reading this job…");
   empty(no, "Loading…");

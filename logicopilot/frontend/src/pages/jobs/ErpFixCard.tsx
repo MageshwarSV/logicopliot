@@ -84,7 +84,7 @@ export function ErpFixCard({
         <div>
           <p className="text-base font-semibold text-slate-900 dark:text-slate-50">
             {preCheck
-              ? "Not sent to ERP - ERP would refuse these values"
+              ? "Failed job - the ERP would refuse these values"
               : fieldRejected
                 ? "The ERP would not accept one of the values"
                 : "ERP did not accept this job"}

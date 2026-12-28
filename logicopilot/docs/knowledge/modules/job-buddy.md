@@ -17,9 +17,11 @@ A failed job has no page in Live IMPEX, so the person working there never saw it
 
 1. The extension asks `GET /ext/failed` once a minute (`erp_panel.failed`).
 2. A red number stands on Job Buddy on every Live IMPEX page. A job that has just failed also gets one small
-   message ("Correct it" / "Later"). It is shown once, and again only if the job fails again.
+   message ("4 jobs failed" in red, "Correct now" / "Later"). It is shown once, and again only if the job fails again.
 3. The panel lists the jobs under "Failed jobs".
-   Under each job stand its errors, at most 3, one short line each (`erp_panel._errors`).
+   Each job is a card: customer, job number, its errors in a few words ("Destination port code is missing", at most
+   3 - `erp_panel._errors`, from the ERP's own rules) and one button. "Check ERP first" means the run ended after
+   data may have gone in, so the job can be in the ERP already.
 4. A click opens `/fix/<job id>` in a window of its own that fills the screen: the full job screen
    (`JobRunPage` with `popup`) without the app menu, the stages as a row on top. It signs in with a one-time
    link (`POST /ext/fix-link`).
