@@ -90,6 +90,15 @@ shows they were not a person's choice. A person's correction is always kept.
 lines and the ERP refused the whole import. Since nobody reviews an auto job, Cargora fills it and
 lists what it filled so the customer can check it in the ERP.
 
+### Port codes of an export (28 Dec 2026)
+Invoices often print a town or only a country under Port of Discharge ("SANFORD", "USA"). The AI's
+port code is then a guess, and the ERP refuses it or takes a wrong port. `app/core/export_ports.py`
+runs before the first send and before a Retry of an Auto ERP job: a code whose port the papers name
+is left alone; otherwise, when at least 3 ERP jobs of this exporter to that country exist and 80% use
+one port, that port is sent. Either way the job **goes in**, and the port is listed to check on the
+job and in the browser extension. A person's value or a fixed value skill is never changed. It works on
+templates whose port columns read a box holding the bare code (4S - Sea Export).
+
 ## Business rules
 - **Default OFF everywhere.** A tenant or template nobody configured keeps the manual flow.
 - **Nothing in Cargora blocks an auto job** (agreed 2026-11-25): cross-document rule failures,

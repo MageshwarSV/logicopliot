@@ -89,10 +89,11 @@ and has an `--undo`. Run it **per server** - these rows carry ids that mean noth
 box.
 
 ## Where it can still go wrong
-- **`IsGRWaived` is written as `YES` / `NO`.** Every other boolean column in the same workbook
-  (`IsBuyerOtherThanConsignee`, `Is_Reward_Item`) uses `Y` / `N`. Nothing has filed a 99 job
-  through Cargora yet, so which one SOFTLINK accepts is unconfirmed. It is a template setting,
-  so changing it is an edit, not a release.
+- **The ERP takes `Y` / `N` and `01`-`08`, not `YES` / `NO` and `FTS`** (first refused on JOB-3610F2,
+  28 Dec 2026). The job boxes keep YES / NO and FTS; the Excel columns translate them (`value_map`).
+  The customs codes (ICES message format): 01 Free Trade Sample, 02 Diplomatic Goods, 03 Warranty
+  Replacement, 04 Currency Chest, 05 Tourist Goods, 06 Defence Goods, 07 Gift Parcel, 08 Others. Cargora
+  always sends 01. Set per template and server: `deploy/oneoff/sea_export_fails_28dec.py`.
 - **A waiver reference is almost never printed.** 574 pages of real export documents on
   production, zero hits. The AI reads one correctly when it IS there (proved on the model
   production uses, against a real NFEI checklist: scheme 99, `EDF/41138/2026/T`, `19-Sep-2026`,

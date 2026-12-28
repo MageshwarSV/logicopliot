@@ -631,6 +631,10 @@ def maybe_auto_submit(db: Session, job) -> bool:
             rebuild_party_composites(db, job)
     except Exception:  # noqa: BLE001
         logger.exception("job %s: rebuilding the Combined Description failed", job.reference)
+    # An export's port codes the papers do not settle: the exporter's usual port, shown to check.
+    from app.core.export_ports import safe_fill_ports
+
+    filled += safe_fill_ports(db, job, items)
     if unsure:
         # An importer branch left for the operator stays EMPTY: the "fill every dropdown" step
         # above (fill_job_values) may have put its most used / first choice there - take it out
