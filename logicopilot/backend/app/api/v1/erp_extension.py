@@ -11,6 +11,9 @@ user session):
   POST /ext/open-link  "Open in Cargora": a one-time link that opens that job without a second login
   GET  /ext/failed     the jobs the ERP did not take, for this person (their Shipment Types and branches)
   POST /ext/fix-link   a one-time link that opens one of them in the small fix window (/fix/<job id>)
+  GET  /ext/failed/fix     one of them: the values to correct in the panel itself - app/core/erp_panel_fix.py
+  GET  /ext/failed/page    the document page one of those values comes from, as a picture
+  POST /ext/failed/submit  the corrected values: saved, and the job sent to the ERP again
   GET  /ext/approval/preview   the job open in the ERP: client, To / CC, subject for the checklist mail
   POST /ext/approval/send      Send for approval: the checklist PDF (base64) to the client - app/core/checklist_approval.py
 
@@ -21,13 +24,13 @@ SaaS Admin (any customer, ?tenant_id=) / Tenant Admin (own):
 """
 from __future__ import annotations
 
-from fastapi import APIRouter, Depends, Header, HTTPException
+from fastapi import APIRouter, Depends, Header, HTTPException, Request
 from sqlalchemy import func
 from pydantic import BaseModel, Field
 from sqlalchemy.orm import Session
 
 from app.core import erp_extension as ex
-from app.core.deps import TenantScope, get_db, get_tenant_scope, require_role
+from app.core.deps import TenantScope, get_db, get_tenant_scope, require_role, require_write_access
 from app.core.security import verify_password
 from app.models.erp_extension import ExtDevice
 from app.models.tenant import Tenant
@@ -200,6 +203,44 @@ def ext_fix_link(body: FixLinkIn, d: ExtDevice = Depends(_device), db: Session =
     user = _ext_user(db, d)
     job = _load_job(db, body.job_id, TenantScope(tenant_id=d.tenant_id, is_super_admin=False), user)
     return _one_time_link(db, user, job.id, page="fix")
+
+
+@router.get("/failed/fix")
+def ext_failed_fix(job_id: str, d: ExtDevice = Depends(_device), db: Session = Depends(get_db)) -> dict:
+    """The values of a failed job to correct in the side panel, and where the job stands after it was sent."""
+    from app.core import erp_panel_fix
+
+    return erp_panel_fix.view(db, d.tenant_id, _ext_user(db, d), job_id)
+
+
+@router.get("/failed/page")
+def ext_failed_page(job_id: str, document_id: str, page: int = 1, d: ExtDevice = Depends(_device),
+                    db: Session = Depends(get_db)):
+    """One page of one of the job's documents, as a picture."""
+    from app.core import erp_panel_fix
+
+    return erp_panel_fix.page(db, d.tenant_id, _ext_user(db, d), job_id, document_id, page)
+
+
+class FixValue(BaseModel):
+    id: str = Field(min_length=3, max_length=36)
+    value: str = Field(default="", max_length=4000)
+
+
+class FixSubmitIn(BaseModel):
+    job_id: str = Field(min_length=3, max_length=36)
+    values: list[FixValue] = Field(min_length=1, max_length=50)
+
+
+@router.post("/failed/submit")
+def ext_failed_submit(body: FixSubmitIn, request: Request, d: ExtDevice = Depends(_device),
+                      db: Session = Depends(get_db)) -> dict:
+    """Save the corrected values and send the job to the ERP again, as the signed-in person. Not for someone
+    whose login may only read (the company's Read / Write setting), as on the job screen."""
+    from app.core import erp_panel_fix
+
+    user = require_write_access(*WORKERS)(request, _ext_user(db, d), db)
+    return erp_panel_fix.submit(db, d.tenant_id, user, body.job_id, {v.id: v.value for v in body.values})
 
 
 @router.get("/approval/preview")

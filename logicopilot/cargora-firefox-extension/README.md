@@ -1,7 +1,8 @@
 # Cargora AI Job Buddy for Firefox
 
-Version 1.4.5 - **test version**. Job Buddy stands beside Live IMPEX and shows the Cargora job, its documents, the
-values to check and the jobs that did not go into the ERP. It never saves anything in the ERP by itself. When you
+Version 1.5.0 - **test version**. Job Buddy stands beside Live IMPEX and shows the Cargora job, its documents, the
+values to check and the jobs that did not go into the ERP. For a job that did not go in, you can type the
+correct values in the panel and press Submit to ERP. It never sends anything to the ERP by itself. When you
 press Save in Live IMPEX, it sends the values of that form to Cargora. Passwords are not sent.
 
 ## What you need

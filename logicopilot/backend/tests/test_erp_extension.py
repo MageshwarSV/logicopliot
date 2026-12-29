@@ -396,3 +396,129 @@ def test_a_job_window_opens_as_the_extensions_person_beside_another_login(client
     op.is_active = False
     db_session.commit()
     assert client.post("/api/v1/auth/window", json={"t": once}).status_code == 401
+
+
+def test_a_failed_job_is_corrected_in_the_panel_and_sent_again(client, db_session, monkeypatch, tmp_path):
+    from app.api.v1 import jobs as api
+    from app.models.custom_field import CustomField
+    from app.models.job import JobDocument
+    from app.models.template_document import TemplateDocument
+
+    t, g, op = _setup(client, db_session)
+    ex.set_enabled(db_session, t.id, True)
+    _d, tok = ex.new_device(db_session, op, "Chrome", "1.5.0")
+    h = {"X-Cargora-Ext-Token": tok}
+    monkeypatch.setattr(api, "_job_doc_dir", lambda i: tmp_path / i)
+    sent = []
+    monkeypatch.setattr(api, "_finalize_job_approval",
+                        lambda db, j: (sent.append(j.id), setattr(j, "gk2_status", "preparing_erp"), db.commit()))
+    inv, pl = (TemplateDocument(tenant_id=t.id, group_id=g.id, name=n) for n in ("Invoice", "Packing List"))
+    db_session.add_all([inv, pl])
+    db_session.commit()
+    f = {n: CustomField(tenant_id=t.id, group_id=g.id, label_name=n, display_label=n, **kw) for n, kw in {
+        "Invoice Date": dict(date_picker=True, date_format="DD-MMM-YYYY"), "District": dict(fixed_options=["1:CHENNAI", "2:MADURAI"]),
+        "CTH No": {}, "Net": dict(source_document_ids=[pl.id])}.items()}
+    db_session.add_all(f.values())
+    job = Job(tenant_id=t.id, group_id=g.id, reference="JOB-F", status="extracted", gk2_status="failed", gk2_skipped=True,
+              erp_status="failed", erp_reason="ERP refused the Excel")
+    db_session.add(job)
+    db_session.commit()
+    doc = JobDocument(tenant_id=t.id, job_id=job.id, template_document_id=inv.id, file_path="x.pdf", page_count=2)
+    db_session.add(doc)
+    db_session.commit()
+    (tmp_path / doc.id / "pages").mkdir(parents=True)
+    for n in (1, 2):
+        (tmp_path / doc.id / "pages" / f"page_{n}.png").write_bytes(b"PNG%d" % n)
+    fv = lambda n, v="", **kw: JobFieldValue(tenant_id=t.id, job_id=job.id, label_name=n, custom_field_id=f[n].id if n in f else None, extracted_value=v, **kw)
+    date = fv("Invoice Date", "24-Dec-2026", job_document_id=doc.id, found_page=2, found_x=.1, found_y=.2, found_width=.3, found_height=.04)
+    district, cth, net = fv("District"), fv("CTH No", row_index=3), fv("Net")
+    line = fv("Product Description", "Ceramic capacitor", row_index=3, job_document_id=doc.id, found_page=2)
+    db_session.add_all([date, district, cth, net, line])
+    db_session.commit()
+
+    def item(name, *fvs, sent_=("",), **kw):
+        return {"display": name, "sent": list(sent_), "rules": ["is mandatory"], "fixable": True, "needs": "", "field_value_ids": [x.id for x in fvs], **kw}
+    help_ = lambda *items, **kw: {"kind": "pre_check", "items": list(items), "excel_edited": False, **kw}
+    four = [item("Invoice Date", date, sent_=["24-Dec-2026"]), item("District", district), item("CTH No", cth, suggest="85322400"), item("Net", net)]
+    job.erp_help = help_(*four)
+    db_session.commit()
+    look = lambda: client.get("/api/v1/ext/failed/fix", params={"job_id": job.id}, headers=h).json()
+
+    got = look()
+    assert got["can_fix"] and got["state"] == "failed" and [x["label"] for x in got["fields"]] == ["Invoice Date", "District", "CTH No", "Net"]
+    a, b, c, d = got["fields"]
+    assert (a["type"], a["value"]) == ("date", "2026-12-24")
+    assert a["source"]["page"] == 2 and a["source"]["title"] == "Invoice" and a["source"]["box"] == [.1, .2, .3, .04]
+    assert b["options"] == [{"value": "1", "label": "CHENNAI"}, {"value": "2", "label": "MADURAI"}] and b["only_options"] and b["source"] is None
+    # an empty value of a line: the page the rest of that line came from, without a mark on it
+    assert c["where"] == "line 3, Ceramic capacitor" and c["suggest"] == "85322400" and (c["source"]["page"], c["source"]["box"]) == (2, None)
+    assert d["source"] is None and d["missing_document"] == "Packing List"
+    pic = lambda n, hh=h: client.get("/api/v1/ext/failed/page", params={"job_id": job.id, "document_id": doc.id, "page": n}, headers=hh)
+    assert pic(2).content == b"PNG2" and pic(3).status_code == 404
+
+    # nothing is saved or sent until every value is good
+    good = {date.id: "2026-12-22", district.id: "2", cth.id: " 85322400 ", net.id: "38"}
+    def put(change=None, hh=h):
+        return client.post("/api/v1/ext/failed/submit", headers=hh, json={"job_id": job.id, "values": [{"id": k, "value": v} for k, v in {**good, **(change or {})}.items()]})
+    for change, words in (({net.id: " "}, "Enter Net"), ({date.id: "2026-12-24"}, "refused this value"), ({date.id: "tomorrow"}, "not a date"), ({district.id: "SALEM"}, "from the list")):
+        r = put(change)
+        assert r.status_code == 422 and words in r.json()["detail"]
+    db_session.refresh(cth)
+    assert cth.corrected_value is None and not sent
+
+    # another company, no sign-in, or a login that may only read
+    t2, _g2, op2 = _setup(client, db_session)
+    ex.set_enabled(db_session, t2.id, True)
+    other = {"X-Cargora-Ext-Token": ex.new_device(db_session, op2, "Chrome", "1.5.0")[1]}
+    assert put(hh=other).status_code == 404 and pic(1, other).status_code == 404 and put(hh={}).status_code == 401
+    t.role_write_enabled = {OPERATOR: False}
+    db_session.commit()
+    assert put().status_code == 403
+    t.role_write_enabled = None
+    db_session.commit()
+
+    assert put().json() == {"ok": True, "state": "sending"} and sent == [job.id]
+    for x, v in ((date, "22-Dec-2026"), (district, "2"), (cth, "85322400"), (net, "38")):
+        db_session.refresh(x)
+        assert x.corrected_value == v
+    assert look()["state"] == "sending" and put().status_code == 409 and len(sent) == 1      # pressed twice: sent once
+    job.gk2_status, job.erp_captured = "submitted", {"ERP_Job_No": {"value": "MAA/AI/1/26-27"}}
+    db_session.commit()
+    assert look()["state"] == "in_erp" and look()["erp_job_no"] == "MAA/AI/1/26-27"
+
+    # what the panel leaves to the job's own window
+    job.gk2_status, job.erp_captured = "failed", None
+    for h_, reason, words in (
+            (help_(*[item(f"F{i}", net) for i in range(7)]), "ERP refused the Excel", "Many values"),
+            (help_({**four[0], "fixable": False}), "ERP refused the Excel", "cannot be typed here"),
+            (help_(four[0], excel_edited=True), "ERP refused the Excel", "edited by hand"),
+            (None, "The entry failed", "Open the job")):
+        job.erp_help, job.erp_reason = {**h_} if h_ else None, reason
+        db_session.commit()
+        got = look()
+        assert not got["can_fix"] and words in got["reason"] and put().status_code == 409
+    # a box whose list only the job screen has is not typed blind; the importer's own branches are offered
+    ref = lambda n, **kw: CustomField(tenant_id=t.id, group_id=g.id, label_name=n, display_label=n, **kw)
+    party, branch = ref("ERP Consignee Name"), ref("ERP Importer Address / Branch Code")
+    db_session.add_all([party, branch])
+    db_session.commit()
+    from app.models.custom_field_reference import CustomFieldReferenceValue as Ref
+    from app.core.party_master import party_owner
+    def own(cf):
+        o = party_owner(db_session, cf.id)
+        return dict(owner_tenant_id=o[0], party_kind=o[1], party_roles=o[2]) if o else dict(custom_field_id=cf.id)
+    db_session.add_all([Ref(**own(party), match_value_1="ACME", resolved_value="ACME"),
+                        Ref(**own(branch), match_value_1="ACME", resolved_value="GUINDY (1)"),
+                        Ref(**own(branch), match_value_1="OTHER", resolved_value="DELHI (4)")])
+    pv = JobFieldValue(tenant_id=t.id, job_id=job.id, label_name=party.label_name, custom_field_id=party.id, extracted_value="ACME")
+    bv = JobFieldValue(tenant_id=t.id, job_id=job.id, label_name=branch.label_name, custom_field_id=branch.id)
+    db_session.add_all([pv, bv])
+    db_session.commit()
+    job.erp_help, job.erp_reason = help_(item("ERP Branch", bv)), "ERP refused the Excel"
+    db_session.commit()
+    assert look()["reason"] == ""
+    assert look()["fields"][0]["options"] == [{"value": "GUINDY (1)", "label": "GUINDY (1)"}]
+    job.erp_help = help_(item("ERP Consignee", pv, sent_=["ACME"]))
+    db_session.commit()
+    assert "chosen from a list" in look()["reason"]
+    assert len(sent) == 1

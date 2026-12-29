@@ -79,3 +79,12 @@ h2 .side { margin-left: auto; color: var(--sub); font-weight: 400; font-size: 12
 .aihead { background: #ffb020; color: #3b2300; padding: 9px 12px; } .aihead h2 { font-size: 15px; justify-content: space-between; } .aihead p { margin: 2px 0 0; font-size: 12px; }
 .aihead .count { background: #fff; color: #633806; font-size: 14px; } .ai ul { margin: 0; } .ai li { padding: 8px 12px; } .ai .value { font-size: 15px; font-weight: 700; }
 .allok { background: var(--green-50); color: var(--green-700); } .allok b, .allok span { display: block; }
+
+/* A failed job corrected in its card: one box per value, with the document it comes from. */
+.fix { border: 0; padding: 0; } .ask { margin-top: 12px; } .asktop { display: flex; justify-content: space-between; align-items: center; gap: 8px; }
+.asktop label { margin: 0 0 3px; font-size: 13px; } .ask .why { margin-bottom: 3px; }
+.paper { flex: none; display: inline-flex; align-items: center; gap: 4px; padding: 2px 7px; margin-bottom: 3px; border: 1px solid var(--brand-100); border-radius: 6px; background: var(--brand-50); color: var(--brand-700); font-size: 12px; font-weight: 600; }
+.paper:hover { background: var(--brand-100); } .paper svg { width: 14px; height: 14px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linejoin: round; stroke-linecap: round; }
+.lost { flex: none; color: var(--rose-700); font-size: 12px; font-weight: 600; } .need { margin: 4px 0 0; color: var(--rose-700); font-size: 12px; } .tip { margin: 4px 0 0; font-size: 12px; } .tip b { display: inline; font-size: 12px; } .tip .link { color: var(--brand-700); font-weight: 600; }
+.fix .error { margin-top: 10px; } .fix > .link { display: block; margin: 6px auto 0; color: var(--brand-700); } .fbody .secondary { margin-top: 10px; }
+.sent { margin: 10px 0 0; font-size: 15px; font-weight: 700; color: var(--green-700); overflow-wrap: anywhere; }
