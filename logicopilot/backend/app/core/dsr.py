@@ -10,6 +10,7 @@ Where each value comes from, the first that has one:
   * the ERP job register (erp_job_register): job number + date, importer, BE number + date, MBL / HBL, stage;
   * the linked Cargora job (what was read from its papers): supplier, vessel name + voyage, containers;
   * OOC Copy Automation (ooc_copies): the OOC date, else the Tracking / Icegate tab's;
+  * the LDB container site (app/core/container_places.py): the CFS or DPD, and the port in / out + CFS dates;
   * rules: SIMS / NFMIMS from the CTH chapter, the liner from the MBL's carrier prefix, "MOOWR-<warehouse code>";
   * the sheet's and the column's fixed values.
 A heading without a sure source (ETA, ETD, forwarder, checklist date ...) stays empty until it is typed.
@@ -38,7 +39,7 @@ MAINTENANCE = ("00:30", "01:30")            # Live IMPEX is down for maintenance
 DONE_STAGES = ("DELIVERY", "DOCKET CLOSED", "DELIVERED", "COMPLETED")
 RUN_TIME = re.compile(r"^([01]\d|2[0-3]):[0-5]\d$")
 
-EXTRA_COLUMNS = {"cntr_in_out"}             # only on a sheet whose rule lists it in "extra" (JUSDA: YT)
+EXTRA_COLUMNS = {"cntr_in_out"}             # a DSR with a sheet that lists it in "extra" shows it only there (JUSDA: YT)
 RUN_LIMIT_S = 110 * 60                      # the night turn stops by itself; what is left is read first next time
 
 # The carrier code at the start of a container line's MBL number (the BIC / SCAC prefix)
@@ -433,10 +434,11 @@ def _joined(*parts, by: str = " / ") -> str:
     return by.join(str(x) for x in parts if x not in (None, ""))
 
 
-def job_row(reg, data: dict, ooc: date | None, sheet: dict, cleared: bool, linked: dict | None = None) -> dict:
-    """One DSR row (column key -> value) from the register row, the job's screen values, the linked Cargora job's and
-    the OOC date."""
-    linked = linked or {}
+def job_row(reg, data: dict, ooc: date | None, sheet: dict, cleared: bool, linked: dict | None = None,
+            place_of: dict | None = None) -> dict:
+    """One DSR row (column key -> value) from the register row, the job's screen values, the linked Cargora job's, the
+    OOC date and where its containers are (container_places.values)."""
+    linked, place_of = linked or {}, place_of or {}
     boxes = linked.get("container_no") or []
     n_boxes, n20, n40 = container_sizes(boxes, linked.get("container_type") or [])
     invs = data.get("invoices") or []
@@ -473,7 +475,8 @@ def job_row(reg, data: dict, ooc: date | None, sheet: dict, cleared: bool, linke
         "be_no": be_no,
         "be_date": dmy(be_date),
         "boe_type": boe_type(heading, data.get("warehouse_code", ""), data.get("be_type", "")),
-        "cfs": data.get("cfs", ""),
+        "cfs": data.get("cfs") or place_of.get("cfs", ""),
+        "cntr_in_out": place_of.get("cntr_in_out", ""),
         "ooc_date": dmy(ooc),
         "status": status_text(be_no, be_date, data.get("gld"), ooc, cleared),
         "job_date": dmy(reg.job_date),
@@ -496,6 +499,7 @@ def job_row(reg, data: dict, ooc: date | None, sheet: dict, cleared: bool, linke
         "inward_date": dmy(data.get("gld") or stone(data, "cfs_arrival_date")),
         "duty_came": f"DUTY CAME ON : {dmy(stone(data, 'assessed_date'))}" if stone(data, "assessed_date") else "",
         **{k: dmy(stone(data, k)) for k in STONES if k != "ooc_milestone"},
+        "cfs_arrival_date": dmy(stone(data, "cfs_arrival_date") or place_of.get("cfs_arrival_date")),
         "gate_pass_date": dmy(data.get("gate_pass")),
         "cleared_date": dmy(stone(data, "delivery_date") or ooc) if cleared else "",
         "erp_remarks": data.get("remarks", ""), "customer_remark": data.get("customer_remark", ""),
@@ -507,7 +511,8 @@ def sheet_columns(p, rule: dict | None, cleared: bool = False) -> list[dict]:
     """The columns of one sheet: its own, else the DSR's (the cleared sheet can have its own list)."""
     cols = (rule or {}).get("columns") or (p.cleared_columns if cleared else None) or columns_of(p)
     extra = set((rule or {}).get("extra") or [])
-    return [c for c in cols if c["key"] not in EXTRA_COLUMNS or c["key"] in extra]
+    elsewhere = {k for s in p.sheets or JUSDA_SHEETS for k in s.get("extra") or []} & EXTRA_COLUMNS
+    return [c for c in cols if c["key"] not in elsewhere or c["key"] in extra]
 
 
 def editable_keys(p) -> set[str]:
@@ -519,10 +524,13 @@ def editable_keys(p) -> set[str]:
 def build(db: Session, p) -> dict:
     """The whole DSR: {"sheets": [{"name", "columns": [keys], "heads": {key: heading}, "rows": [row dicts]}],
     "jobs": [...] for the screen, "typed": {job: {key: value}}}."""
+    from app.core import container_places
+
     rows = scope_rows(db, p)
     det = details(db, p.tenant_id, [r.erp_job_no for r in rows])
     ooc = all_ooc_dates(db, p.tenant_id, rows, det)
     linked = linked_values(db, p.tenant_id, rows)
+    places = container_places.values(db, p.tenant_id, rows, linked, ooc)
     hand = typed(db, p)
     sheets = p.sheets or JUSDA_SHEETS
     own = [s for s in sheets if not s.get("every_job")]
@@ -542,7 +550,7 @@ def build(db: Session, p) -> dict:
             when = o or r.job_date            # no OOC date (cleared by stage): the job's own date
             if p.cleared_from and when and when < p.cleared_from:
                 continue
-        row = job_row(r, data, o, s, cleared, linked.get(r.erp_job_no))
+        row = job_row(r, data, o, s, cleared, linked.get(r.erp_job_no), places.get(r.erp_job_no))
         mine = hand.get(r.erp_job_no) or {}
         name = cleared_name if cleared and cleared_name else s["name"]
         for sheet_name in [name] + [x["name"] for x in sheets if x.get("every_job")]:

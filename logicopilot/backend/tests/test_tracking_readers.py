@@ -100,3 +100,23 @@ def test_cfs_matching():
     assert match_cfs("AGL1")[0] == "INMAA1AGL1"
     assert match_cfs("BALMER LAWRIE")[0] == "INMAA1BLC1"
     assert match_cfs("ZZZZZZ") is None
+
+
+def test_ldb_two_statuses_in_one_block_and_where_it_goes():
+    """The page as it is (29 Dec 2026): port out and port in in one block, each followed by its own time."""
+    page = ["Inland Transit Information", "29-12-2026", "Chennai/Continental Warehousing Corporation CFS (Nhava Seva), Chennai",
+            "CFS IN", "29-12-2026 10:35:15 \xa0 IST", "29-12-2026", "CPT, Chennai", "Chennai/Chennai Port Zero Gate",
+            "GATE CROSSED", "29-12-2026 09:39:45 \xa0 IST", "29-12-2026",
+            "Chennai/Chennai Container Terminal Pvt. Ltd. (CCTL) - Import", "15Hr.39Min.", "TN04BB5230", "PORT OUT",
+            "29-12-2026 05:57:52 \xa0 IST", "PORT IN", "28-12-2026 14:18:05 \xa0 IST", "28-12-2026", "Received as", "Laden",
+            "Non-DPD", "Next Delivery to", "CONTINENTAL WAREHOUSING CORPN", "Disclaimer"]
+    r = ldb.to_result(page)
+    at = {e.event_type: e.event_at for e in r.events}
+    assert at["PORT_IN"].replace(second=0) == utc(2026, 12, 28, 14, 18)
+    assert at["PORT_OUT"].replace(second=0) == utc(2026, 12, 29, 5, 57)
+    assert at["CFS_IN"].replace(second=0) == utc(2026, 12, 29, 10, 35)
+    assert r.raw == {"dpd": False, "next_cfs": "CONTINENTAL WAREHOUSING CORPN"}
+    port = ["Inland Transit Information", "28-12-2026", "Chennai/CCTL - Import", "PORT IN", "28-12-2026 14:18:05 IST", "Laden"]
+    assert ldb.to_result(port + ["DPD", "Next Delivery to", "DPD"]).raw == {"dpd": True, "next_cfs": ""}
+    assert ldb.to_result(port + ["Non-DPD", "Next Delivery to", "DPD DPD(DIRECT PORT DELIVERY)"]).raw["dpd"] is True
+    assert ldb.to_result(port + ["Non-DPD"]).raw == {"dpd": False, "next_cfs": ""}

@@ -5,7 +5,7 @@ from __future__ import annotations
 
 import re
 
-from tracking.readers.base import ReaderResult, ReadEvent, parse_dt
+from tracking.readers.base import ReaderResult, ReadEvent, clean, parse_dt
 from tracking.readers.cfs import match_cfs
 
 SITE = "ldb"
@@ -60,8 +60,23 @@ def _when(e: dict):
     return parse_dt(t) if re.match(r"\d{2}-\d{2}-\d{4}", t) else parse_dt(f"{e['date']} {t}".strip()) or parse_dt(e["date"])
 
 
+def _time_after(s: list[str], word: str):
+    """The time printed right after a status ("PORT OUT", "29-12-2026 05:57:52 IST", "PORT IN", "28-12-2026 14:18:05
+    IST"): one block can hold two statuses, each with its own time. None when the page has the time before it."""
+    for x, nxt in zip(s, s[1:]):
+        if x.upper() == word and TIME.search(nxt):
+            return parse_dt(nxt)
+    return None
+
+
+def _next_delivery(s: list[str]) -> str:
+    return next((clean(b) for a, b in zip(s, s[1:]) if a.lower().startswith("next delivery to") and "<" not in b), "")
+
+
 def to_result(strings: list[str]) -> ReaderResult:
+    """raw: next_cfs = the CFS the port sends it to (known before it leaves the port); dpd = direct port delivery."""
     evs = parse_events(strings)
+    s = _slice(strings)
     found: list[ReadEvent] = []
     for word, etype in (("PORT IN", "PORT_IN"), ("PORT OUT", "PORT_OUT"), ("CFS IN", "CFS_IN"), ("CFS OUT", "CFS_OUT")):
         e = next((e for e in evs if any(word in d.upper() for d in e["details"])), None)
@@ -70,10 +85,12 @@ def to_result(strings: list[str]) -> ReaderResult:
             if etype.startswith("CFS"):
                 m = match_cfs(e["location"])
                 code = m[0] if m else ""
-            found.append(ReadEvent(etype, event_at=_when(e), terminal=e["location"], cfs_code=code))
+            found.append(ReadEvent(etype, event_at=_time_after(s, word) or _when(e), terminal=e["location"], cfs_code=code))
     if not found:
         return ReaderResult(site=SITE, status="not_yet")
-    return ReaderResult(site=SITE, status="found", events=found)
+    to = _next_delivery(s)
+    dpd = "DPD" in to.upper() or (not to and any(x.upper() == "DPD" for x in s))
+    return ReaderResult(site=SITE, status="found", events=found, raw={"dpd": dpd, "next_cfs": "" if dpd else to})
 
 
 def read(context, *, container_no: str, **_) -> ReaderResult:
