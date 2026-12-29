@@ -13,6 +13,7 @@ copy_kind                  "ooc" (import, the default) or "leo" (export): its ow
                            the customer email(s) set for it; PUT sets / clears one pair.
 """
 from datetime import date, datetime, timezone
+from typing import Literal
 
 from fastapi import APIRouter, Depends, HTTPException, Query, status
 from pydantic import BaseModel, Field
@@ -34,6 +35,16 @@ def _iso(t: datetime | None) -> str | None:
     return t.isoformat() if t else None
 
 
+def _branches(db: Session, m: OocMailbox) -> list[str]:
+    """The branches a LEO mailbox can be set for: the customer's export branches in the ERP job register."""
+    from app.models.erp_job_register import ErpJobRegister as R
+
+    if m.copy_kind != "leo":
+        return []
+    got = {b for (b,) in db.query(R.branch).filter(R.tenant_id == m.tenant_id, R.job_type == "Export", R.branch != "").distinct()}
+    return sorted(got | set(m.branch_how or {}))
+
+
 def _mailbox_out(db: Session, m: OocMailbox) -> dict:
     tenant = db.get(Tenant, m.tenant_id)
     counts = dict(db.query(OocCopy.status, func.count(OocCopy.id)).filter(OocCopy.mailbox_id == m.id)
@@ -43,7 +54,8 @@ def _mailbox_out(db: Session, m: OocMailbox) -> dict:
             "live_from": _iso(m.live_from),
             "check_every_minutes": m.check_every_minutes, "last_check_at": _iso(m.last_check_at),
             "last_error": m.last_error, "test_email": m.test_email, "changed_by": m.changed_by, "updated_at": _iso(m.updated_at),
-            "send_from": m.send_from or "own", "send_how": m.send_how or "emails", "reply_to": m.reply_to or "", "cargora_sender_ready": oc.cargora_sender_ready(),
+            "send_from": m.send_from or "own", "send_how": m.send_how or "emails", "branch_how": m.branch_how or {},
+            "branches": _branches(db, m), "reply_to": m.reply_to or "", "cargora_sender_ready": oc.cargora_sender_ready(),
             "footer_on": bool(m.footer_on), "footer_text": m.footer_text or "", "footer_default": oc.footer_default(m.copy_kind),
             "footer_preview": oc.footer_for(m), "counts": counts}
 
@@ -104,7 +116,7 @@ def add_mailbox(body: MailboxIn, db: Session = Depends(get_db), user: User = Dep
         provider, host = _detect_and_verify_mailbox(email, pw)
     m = OocMailbox(tenant_id=body.tenant_id, copy_kind=body.copy_kind, email=email, name=" ".join(body.name.split()), provider=provider,
                    host=host, folder="INBOX", app_password_encrypted=encrypt_secret(pw), mode=body.mode,
-                   send_how="reply" if body.copy_kind == "leo" else "emails",
+                   send_how="off" if body.copy_kind == "leo" else "emails",   # LEO: each branch is chosen first
                    start_from=body.start_from, check_every_minutes=body.check_every_minutes,
                    test_email=", ".join(oc.split_emails(body.test_email)), changed_by=_who(user))
     db.add(m)
@@ -123,7 +135,7 @@ class MailboxUpdate(BaseModel):
     app_password: str | None = Field(default=None, max_length=200)
     test_email: str | None = Field(default=None, max_length=320)
     send_from: str | None = None
-    send_how: str | None = Field(default=None, pattern="^(emails|reply)$")
+    branch_how: dict[str, Literal["reply", "emails", "off"]] | None = None     # only the branches that change
     reply_to: str | None = Field(default=None, max_length=320)
     footer_on: bool | None = None
     footer_text: str | None = Field(default=None, max_length=500)
@@ -158,8 +170,11 @@ def update_mailbox(mailbox_id: str, body: MailboxUpdate, db: Session = Depends(g
     if data.get("footer_text") is not None:
         t = " ".join(data["footer_text"].split())
         m.footer_text = "" if t == oc.footer_default(m.copy_kind) else t
-    if data.get("send_how"):
-        m.send_how = data["send_how"]
+    if data.get("branch_how"):
+        unknown = set(data["branch_how"]) - set(_branches(db, m))
+        if unknown:
+            raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=f"Not an export branch: {', '.join(sorted(unknown))}")
+        m.branch_how = {**(m.branch_how or {}), **data["branch_how"]}
     if data.get("send_from"):
         if data["send_from"] not in SEND_FROM:
             raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Send from must be own or cargora")
