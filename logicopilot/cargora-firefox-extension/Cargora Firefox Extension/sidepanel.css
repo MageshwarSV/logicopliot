@@ -69,12 +69,11 @@ form .primary{margin-top:14px} .error{background:var(--rose-50);color:var(--rose
 .strip > summary::-webkit-details-marker { display: none; } .strip > summary b { flex: 1; }
 .fixit { background: #fff; color: var(--rose-700); border-radius: 6px; padding: 3px 9px; font-size: 12px; }
 .strip > div { padding: 12px; border-bottom: 1px solid var(--line); background: var(--rose-50); } .strip .fjobs { margin: 0; }
-.jobhead .primary { margin-top: 9px; } .jobhead .muted { margin-top: 2px; }
+.jobhead .muted { margin-top: 2px; }
 h2 .side { margin-left: auto; color: var(--sub); font-weight: 400; font-size: 12px; }
-.kinds > li { padding: 0; }
-.kind { width: 100%; display: flex; justify-content: space-between; align-items: center; gap: 8px; padding: 7px 0; border: 0; background: none; text-align: left; color: var(--brand-700); }
-.kind:not(.none):hover b { text-decoration: underline; } .kind.none { color: var(--rose-700); } .kind .count { font-weight: 700; padding: 1px 9px; }
-.count.miss { background: var(--rose-700); color: #fff; } .kinds ul { margin: 0 0 6px 10px; } .kinds ul li { padding: 5px 0; } .file { color: var(--brand-700); overflow-wrap: anywhere; } .file:hover { text-decoration: underline; }
+.docline { display: flex; flex-wrap: wrap; gap: 4px; } .docfiles { margin: 6px 0 0; } .docfiles li { padding: 5px 0; }
+.doc { padding: 3px 6px; border: 1px solid var(--brand-100); border-radius: 6px; background: var(--brand-50); color: var(--brand-700); font-size: 12px; font-weight: 600; } button.doc:hover, .doc[aria-expanded="true"] { background: var(--brand-100); }
+.doc.miss { background: var(--rose-50); border-color: var(--rose-50); color: var(--rose-700); } .file { color: var(--brand-700); overflow-wrap: anywhere; } .file:hover { text-decoration: underline; }
 .ai { border: 2px solid #f59e0b; border-radius: 12px; overflow: hidden; background: #fff; }
 .aihead { background: #ffb020; color: #3b2300; padding: 9px 12px; } .aihead h2 { font-size: 15px; justify-content: space-between; } .aihead p { margin: 2px 0 0; font-size: 12px; }
 .aihead .count { background: #fff; color: #633806; font-size: 14px; } .ai ul { margin: 0; } .ai li { padding: 8px 12px; } .ai .value { font-size: 15px; font-weight: 700; }
@@ -88,3 +87,10 @@ h2 .side { margin-left: auto; color: var(--sub); font-weight: 400; font-size: 12
 .lost { flex: none; color: var(--rose-700); font-size: 12px; font-weight: 600; } .need { margin: 4px 0 0; color: var(--rose-700); font-size: 12px; } .tip { margin: 4px 0 0; font-size: 12px; } .tip b { display: inline; font-size: 12px; } .tip .link { color: var(--brand-700); font-weight: 600; }
 .fix .error { margin-top: 10px; } .fix > .link { display: block; margin: 6px auto 0; color: var(--brand-700); } .fbody .secondary { margin-top: 10px; }
 .sent { margin: 10px 0 0; font-size: 15px; font-weight: 700; color: var(--green-700); overflow-wrap: anywhere; }
+/* Many lines of one value: one value for all, then the lines. */
+.glabel { font-size: 13px; } .allrow { display: flex; gap: 6px; margin-top: 4px; } .allrow .secondary, .fbody .allrow .secondary { width: auto; flex: none; margin: 0; padding: 6px 10px; }
+.lrow { display: flex; align-items: center; gap: 8px; margin-top: 6px; } .lrow label { flex: 1; min-width: 0; margin: 0; font-weight: 400; color: var(--sub); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; } .lrow input, .lrow select { width: 128px; flex: none; padding: 6px 8px; }
+.ask > .link { color: var(--brand-700); } .need:empty { display: none; } .ai .ask { margin-top: 0; } .ai .ask + .why, .ai .asktop + .value { margin-top: 3px; } .another .ask { margin-top: 12px; } .another input[type="search"] { margin-top: 8px; }
+.find { margin-top: 12px; } .find summary { font-size: 12px; color: var(--brand-700); } .asked { margin: 10px 0; font-weight: 700; } .note { margin: 0; } #job > section > .error { margin-top: 8px; } #job .sent { font-size: 13px; }
+.sure { width: calc(100% - 24px); max-width: 360px; border: 0; border-radius: 12px; padding: 16px; color: var(--ink); } .sure::backdrop { background: rgb(9 21 58 / .55); } .sure h2 { font-size: 15px; } .sure .no { margin: 6px 0 0; } .sure .secondary { margin-top: 8px; }
+.sure ul { max-height: 40vh; overflow-y: auto; } .sure .value { font-weight: 700; } .warn { margin: 10px 0; padding: 8px 10px; border-radius: 8px; background: var(--amber-50); color: var(--amber-800); font-size: 12px; font-weight: 600; }

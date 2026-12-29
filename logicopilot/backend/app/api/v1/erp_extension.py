@@ -14,6 +14,9 @@ user session):
   GET  /ext/failed/fix     one of them: the values to correct in the panel itself - app/core/erp_panel_fix.py
   GET  /ext/failed/page    the document page one of those values comes from, as a picture
   POST /ext/failed/submit  the corrected values: saved, and the job sent to the ERP again
+  POST /ext/failed/in-erp  the person looked: it is in the ERP already
+  GET  /ext/values, /ext/choices   any value of a job by its name; the entries of a long list
+  POST /ext/job/update     a job in the ERP: only the corrected values, in that same job - app/core/erp_cell_update.py
   GET  /ext/approval/preview   the job open in the ERP: client, To / CC, subject for the checklist mail
   POST /ext/approval/send      Send for approval: the checklist PDF (base64) to the client - app/core/checklist_approval.py
 
@@ -229,7 +232,12 @@ class FixValue(BaseModel):
 
 class FixSubmitIn(BaseModel):
     job_id: str = Field(min_length=3, max_length=36)
-    values: list[FixValue] = Field(min_length=1, max_length=50)
+    values: list[FixValue] = Field(default=[], max_length=500)
+    not_in_erp: bool = False             # the person looked in the ERP: the job is not there
+
+
+class FixJobIn(BaseModel):
+    job_id: str = Field(min_length=3, max_length=36)
 
 
 @router.post("/failed/submit")
@@ -240,7 +248,48 @@ def ext_failed_submit(body: FixSubmitIn, request: Request, d: ExtDevice = Depend
     from app.core import erp_panel_fix
 
     user = require_write_access(*WORKERS)(request, _ext_user(db, d), db)
-    return erp_panel_fix.submit(db, d.tenant_id, user, body.job_id, {v.id: v.value for v in body.values})
+    return erp_panel_fix.submit(db, d.tenant_id, user, body.job_id, {v.id: v.value for v in body.values}, body.not_in_erp)
+
+
+@router.post("/failed/in-erp")
+def ext_failed_in_erp(body: FixJobIn, request: Request, d: ExtDevice = Depends(_device), db: Session = Depends(get_db)) -> dict:
+    """The person looked in the ERP: this failed job is there. It leaves the failed list and is not sent again."""
+    from app.core import erp_panel_fix
+
+    user = require_write_access(*WORKERS)(request, _ext_user(db, d), db)
+    return erp_panel_fix.in_erp(db, d.tenant_id, user, body.job_id)
+
+
+@router.get("/values")
+def ext_values(job_id: str, q: str = "", d: ExtDevice = Depends(_device), db: Session = Depends(get_db)) -> dict:
+    """Any value of the job, found by its name, to correct in the side panel."""
+    from app.core import erp_panel_fix
+
+    return erp_panel_fix.values(db, d.tenant_id, _ext_user(db, d), job_id, q)
+
+
+@router.get("/choices")
+def ext_choices(job_id: str, id: str, q: str = "", d: ExtDevice = Depends(_device), db: Session = Depends(get_db)) -> dict:
+    """The entries of a long list (a party, a port) that match what is typed."""
+    from app.core import erp_panel_fix
+
+    return erp_panel_fix.choices(db, d.tenant_id, _ext_user(db, d), job_id, id, q)
+
+
+@router.post("/job/update")
+def ext_job_update(body: FixSubmitIn, request: Request, d: ExtDevice = Depends(_device), db: Session = Depends(get_db)) -> dict:
+    """Correct a job that is in the ERP: only these values change, in that same ERP job."""
+    from app.core import erp_panel_fix
+
+    user = require_write_access(*WORKERS)(request, _ext_user(db, d), db)
+    return erp_panel_fix.update(db, d.tenant_id, user, body.job_id, {v.id: v.value for v in body.values})
+
+
+@router.get("/job/update")
+def ext_job_update_state(job_id: str, d: ExtDevice = Depends(_device), db: Session = Depends(get_db)) -> dict:
+    from app.core import erp_panel_fix
+
+    return erp_panel_fix.update_state(db, d.tenant_id, _ext_user(db, d), job_id)
 
 
 @router.get("/approval/preview")

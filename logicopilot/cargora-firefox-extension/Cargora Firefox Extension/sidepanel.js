@@ -1,7 +1,7 @@
 // Cargora AI Job Buddy - the panel inside the Live IMPEX page (content.js puts it there). Shows the job
 // open on that page and follows it when another job is opened. The same page opens small from Chrome's
-// toolbar, only to sign in (this is the Firefox copy). It changes one thing only: the values a
-// person corrects on a job that did not go into the ERP, sent with Submit to ERP.
+// toolbar, only to sign in (this is the Firefox copy). It changes only the values a person
+// corrects: Submit to ERP sends a failed job again, Update in ERP changes the job that is open.
 import { assumed, documentCounts, opensInTab, when } from "./lib/core.js";
 
 const $ = (id) => document.getElementById(id);
@@ -45,39 +45,39 @@ async function openFile(f, no, btn) {
   setTimeout(() => URL.revokeObjectURL(url), 60000);
 }
 
-const checkRow = (x) => el("li", "", el("span", "why", x.where ? `${x.label} · ${x.where}` : x.label),
+const checkRow = (x, j) => el("li", "", el("div", "asktop", el("span", "why", x.where ? `${x.label} · ${x.where}` : x.label),
+  x.fields && x.fields.length ? paperOf(j, x.fields.find((f) => f.source) || x.fields[0]) : null),
   el("span", "value", x.value || "Check it in the ERP"), el("span", "why", x.why));
 
-// How many of each document came, so a missing bill is seen at once. A kind with one file opens it; with
-// more, its files are listed below it.
-function filesCard(j) {
+// The documents on one line: how many of each kind came, so a missing one is seen at once. A kind with one
+// file opens it; with more, its files are listed below the line.
+function filesLine(j) {
   const mail = j.files.filter((f) => f.group === "mail");
-  const card = el("section", "card", el("h2", "", "Documents",
-    mail.length ? el("span", "side", `${mail.length} ${mail.length === 1 ? "file" : "files"} in the mail`) : null));
+  const box = el("section", "docs"), line = el("div", "docline"), below = el("ul", "docfiles");
+  below.hidden = true;
+  let open = null;
   const fileRow = (f) => {
     const b = el("button", "file", f.name);
     b.type = "button";
     b.onclick = () => openFile(f, j.erp_job_no, b);
     return el("li", "", b);
   };
-  const kinds = documentCounts(j.files, j.missing), list = el("ul", "kinds");
-  for (const k of kinds) {
-    const row = [el("b", "", k.name), el("span", k.files.length ? "count" : "count miss", k.files.length ? String(k.files.length) : "0 · missing")];
-    if (!k.files.length) { list.append(el("li", "", el("div", "kind none", ...row))); continue; }
-    const b = el("button", "kind", ...row), more = el("ul", "", ...k.files.map(fileRow));
+  for (const k of [...documentCounts(j.files, j.missing), ...(mail.length ? [{ name: "Mail", files: mail, list: true }] : [])]) {
+    if (!k.files.length) { line.append(el("span", "doc miss", `${k.name} 0`)); continue; }
+    const b = el("button", "doc", `${k.name} ${k.files.length}`), many = k.list || k.files.length > 1;
     b.type = "button";
-    more.hidden = true;
-    if (k.files.length > 1) b.setAttribute("aria-expanded", "false");
+    if (many) b.setAttribute("aria-expanded", "false");
     b.onclick = () => {
-      if (k.files.length === 1) { openFile(k.files[0], j.erp_job_no, b); return; }
-      more.hidden = !more.hidden;
-      b.setAttribute("aria-expanded", String(!more.hidden));
+      if (!many) { openFile(k.files[0], j.erp_job_no, b); return; }
+      if (open) open.setAttribute("aria-expanded", "false");
+      open = open === b ? null : b;
+      if (open) { b.setAttribute("aria-expanded", "true"); below.replaceChildren(...k.files.map(fileRow)); }
+      below.hidden = !open;
     };
-    list.append(el("li", "", b, more));
+    line.append(b);
   }
-  card.append(kinds.length ? list : el("p", "muted", "No files on this job."));
-  if (mail.length) card.append(el("details", "", el("summary", "muted", "As they came in the mail"), el("ul", "", ...mail.map(fileRow))));
-  return card;
+  box.append(line.childNodes.length ? line : el("p", "muted", "No files on this job."), below);
+  return box;
 }
 
 // Air shipments have air waybills (HAWB / MAWB), sea shipments bills of lading (HBL / MBL), whatever the
@@ -97,22 +97,17 @@ function show(j) {
   }
   // The mascot makes room: what to do comes first.
   document.body.classList.add("jobshown");
-  const { rows, rest } = assumed(j);
-  const fix = el("button", "primary", "Quick Fix in Cargora ↗");
-  fix.onclick = async () => {                       // the job in a window of its own, on its documents
-    fix.disabled = true;
-    fail("");
-    const r = await send({ type: "open-fix", jobId: j.job_id, jobNo: j.erp_job_no, screen: room() });
-    fix.disabled = false;
-    if (!r || !r.ok) fail((r && r.error) || "Could not open this job.");
-  };
+  const { rows, rest } = assumed(j), edits = new Map(), can = !j.no_update;
   const head = el("section", "jobhead", el("div", "no", j.erp_job_no), el("div", "muted", j.customer),
-    el("div", "muted", [j.shipment_type, j.branch, j.bl_no && `${billName(j)} ${j.bl_no}`].filter(Boolean).join(" · ")),
-    fix, el("p", "muted", "Document missing or value wrong? Fix it there."));
+    el("div", "muted", [j.shipment_type, j.branch, j.bl_no && `${billName(j)} ${j.bl_no}`].filter(Boolean).join(" · ")));
 
+  // Each value has its box right here; one that is no value of the job (a document not received) is only told.
+  const row = (x) => (can && x.fields && x.fields.length
+    ? el("li", "", ...groups(x.fields).map((g) => group(j, g, edits)), el("span", "why", x.why))
+    : checkRow(x, j));
   const ai = rows.length
     ? el("section", "ai", el("div", "aihead", el("h2", "", "AI assumed these", el("span", "count", String(rows.length))),
-      el("p", "", "Please double check with the documents")), el("ul", "", ...rows.map(checkRow)))
+      el("p", "", can ? "Wrong? Correct it here." : "Please double check with the documents")), el("ul", "", ...rows.map(row)))
     : el("section", "card allok", el("b", "", "AI assumed nothing on this job"), el("span", "", "No value is waiting for a check."));
 
   const facts = el("dl");
@@ -121,8 +116,58 @@ function show(j) {
     if (v) facts.append(el("dt", "", k), el("dd", "", v));
   }
   const more = el("details", "card", el("summary", "", "Job details"), facts,
-    rest.length ? el("h3", "", "Also worked out by Cargora") : null, rest.length ? el("ul", "", ...rest.map(checkRow)) : null);
-  $("job").replaceChildren(head, filesCard(j), ai, more, ...(CHECKLIST_MAIL ? [approvalButton()] : []));
+    rest.length ? el("h3", "", "Also worked out by Cargora") : null, rest.length ? el("ul", "", ...rest.map((x) => checkRow(x, j))) : null);
+  const fix = can ? [el("section", "card", el("h2", "", "Correct another value"), another(j, edits)), updateBar(j, edits)]
+    : [el("p", "muted note", j.no_update)];
+  $("job").replaceChildren(head, filesLine(j), ai, ...fix, more, ...(CHECKLIST_MAIL ? [approvalButton()] : []));
+}
+
+// The corrected values go into this same ERP job, after a clear yes; what people changed there stays.
+function updateBar(j, edits) {
+  const go = el("button", "primary", "Update in ERP"), said = el("div"), bar = el("section", "", go, said);
+  said.setAttribute("role", "status");
+  const say = (cls, text) => said.replaceChildren(text ? el("p", cls, text) : "");
+  const watch = async () => {
+    const r = await send({ type: "job-update-state", jobId: j.job_id });
+    if (!bar.isConnected && bar.dataset.shown) return;
+    bar.dataset.shown = "1";
+    const s = (r && r.ok && r.update) || {};
+    go.disabled = s.state === "sending";
+    if (s.state === "sending") { say("muted", "Cargora is updating this ERP job. It takes a few minutes. Keep this job closed until then."); setTimeout(watch, 10000); }
+    if (s.state === "failed") say("error", `Not updated in the ERP. ${s.error}`);
+    if (s.state === "done") say("sent", `Updated in the ERP${when(s.at) ? `, ${when(s.at)}` : ""}.`);
+  };
+  go.onclick = async () => {
+    const changes = [...edits.values()];
+    if (!changes.length) { say("error", "Correct a value first."); return; }
+    if (changes.some((c) => !c.value.trim())) { say("error", "A value is empty. Enter it first."); return; }
+    if (!await sure(j, changes)) return;
+    go.disabled = true;
+    say("muted", "Saving…");
+    const r = await send({ type: "job-update", jobId: j.job_id, values: changes.map((c) => ({ id: c.id, value: c.value })) });
+    if (!r || !r.ok) { go.disabled = false; say("error", (r && r.error) || "Could not send. Try again."); return; }
+    edits.clear();
+    watch();
+  };
+  watch();
+  return bar;
+}
+function sure(j, changes) {
+  return new Promise((answer) => {
+    const yes = el("button", "primary", "Yes, update"), no = el("button", "secondary", "No");
+    const list = el("ul", "", ...changes.slice(0, 8).map((c) => el("li", "", el("span", "why", [c.label, c.where].filter(Boolean).join(", ")),
+      el("span", "value", `${c.wasShown || "empty"} → ${c.shown || c.value}`))), changes.length > 8 ? el("li", "muted", `and ${changes.length - 8} more`) : null);
+    const box = el("dialog", "sure", el("h2", "", "Update this ERP job?"), el("p", "no", j.erp_job_no), list,
+      el("p", "muted", "Only these values change. No new job is made."),
+      el("p", "warn", "First save your own changes in the ERP. After you press Yes, close this job there."), yes, no);
+    box.setAttribute("aria-label", "Update this ERP job?");
+    yes.onclick = () => box.close("yes");
+    no.onclick = () => box.close("");
+    box.onclose = () => { box.remove(); answer(box.returnValue === "yes"); };
+    document.body.append(box);
+    box.showModal();
+    no.focus();
+  });
 }
 
 function approvalButton() {
@@ -136,46 +181,55 @@ function approvalButton() {
 }
 
 // Failed jobs: they have no page in Live IMPEX, so they are listed here on every page. The card asks for the
-// values the ERP refused and sends the job again; what cannot be asked here opens in the job's own window.
+// values the ERP refused and sends the job again; any other value is found by its name.
 // While a job is open the list is folded; with none open it is all the panel shows.
-function openFull(j, text, cls) {
-  const b = el("button", cls, text);
-  b.type = "button";
-  b.setAttribute("aria-label", `${text}: ${j.reference}`);
-  b.onclick = async () => {
-    b.disabled = true;
-    fail("");
-    const r = await send({ type: "open-fix", jobId: j.job_id, screen: room() });
-    b.disabled = false;
-    if (!r || !r.ok) fail(`${j.reference}: ${(r && r.error) || "could not open."}`);
-  };
-  return b;
-}
 function failedCard(j) {
   const errors = j.errors || [j.why], n = j.error_count || errors.length;
   const pill = el("span", `pill ${j.check_erp ? "amber" : "red"}`, j.check_erp ? "Check ERP first" : `${n} ${n === 1 ? "error" : "errors"}`);
-  const body = el("div", "fbody",
-    el("ul", j.check_erp ? "errs amber" : "errs", ...errors.map((x) => el("li", "", x)),
-      n > errors.length ? el("li", "more", `${n - errors.length} more in the job`) : null),
-    openFull(j, j.check_erp ? "Open job" : "Open full job", "primary"));
+  const body = el("div", "fbody", errorList(errors, j.check_erp));
   const card = el("li", "card fjob",
     el("div", "ftop", el("b", "", j.customer || j.reference), pill),
     el("span", "why", [j.customer && j.reference, j.invoice_no && `Inv ${j.invoice_no}`].filter(Boolean).join(" · ")),
     el("span", "why", [j.shipment_type, j.branch, when(j.failed_at)].filter(Boolean).join(" · ")), body);
-  if (!j.check_erp) onSight(card, async () => {
+  const load = async () => {
     const r = await send({ type: "fix-view", jobId: j.job_id });
     const f = r && r.ok && r.fix;
-    if (f && f.can_fix) body.replaceChildren(fixForm(j, f, card, pill, body));
-    else if (f && f.reason) body.insertBefore(el("p", "muted", f.reason), body.lastChild);
-  });
+    if (f && f.state === "failed") { body.replaceChildren(f.check_erp ? askErp(j, f, card, pill, body) : fixForm(j, f, card, pill, body)); return; }
+    if (f) return;
+    const again = el("button", "secondary", "Try again");
+    again.type = "button";
+    again.onclick = () => { again.disabled = true; load(); };
+    body.replaceChildren(errorList(errors, j.check_erp), el("p", "muted", (r && r.error) || "Could not read this job."), again);
+  };
+  onSight(card, load);
   return card;
 }
+const errorList = (errors, amber) => el("ul", amber ? "errs amber" : "errs", ...errors.map((x) => el("li", "", x)));
 // Asked for when the card is seen, not for the whole list at once.
 const sights = new Map();
 const watcher = new IntersectionObserver((seen) => {
   for (const x of seen) if (x.isIntersecting && sights.has(x.target)) { const go = sights.get(x.target); sights.delete(x.target); watcher.unobserve(x.target); go(); }
 });
 const onSight = (card, go) => { sights.set(card, go); watcher.observe(card); };
+
+// The entry stopped halfway: the person looks in the ERP, so the job never goes in twice.
+function askErp(j, f, card, pill, body) {
+  const yes = el("button", "primary", "Yes, it is in the ERP"), no = el("button", "secondary", "No, send it again"), wrong = el("p", "error");
+  yes.type = no.type = "button";
+  wrong.hidden = true;
+  const box = el("div", "", errorList(f.errors && f.errors.length ? f.errors : j.errors || [j.why], true),
+    el("p", "asked", "Look in the ERP. Is this job there?"), yes, no, wrong);
+  yes.onclick = async () => {
+    yes.disabled = no.disabled = true;
+    const r = await send({ type: "fix-in-erp", jobId: j.job_id });
+    if (r && r.ok) return;                                  // it leaves the list by itself
+    yes.disabled = no.disabled = false;
+    wrong.textContent = (r && r.error) || "Could not save. Try again.";
+    wrong.hidden = false;
+  };
+  no.onclick = () => body.replaceChildren(fixForm(j, { ...f, errors: [] }, card, pill, body, true));
+  return box;
+}
 
 function pageIcon() {
   const svg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
@@ -185,70 +239,165 @@ function pageIcon() {
   svg.append(path);
   return svg;
 }
-function fixField(j, x) {
-  const id = `v-${x.id}`, many = x.options.length > 30 || (x.options.length > 0 && !x.only_options);
+// The document a value comes from: only that page opens, in a small window.
+function paperOf(j, x) {
+  if (!x.source) return x.missing_document ? el("span", "lost", `${x.missing_document} missing`) : null;
+  const s = x.source, b = el("button", "paper", pageIcon(), s.title);
+  b.type = "button";
+  b.title = `Open this page of the ${s.title}`;
+  b.onclick = async () => {
+    const r = await send({ type: "open-page", screen: room(), page: { job: j.job_id, doc: s.document_id, page: s.page, pages: s.pages,
+      title: s.title, name: j.reference || j.erp_job_no, ...(s.box ? { box: s.box.join(",") } : {}) } });
+    if (!r || !r.ok) fail((r && r.error) || "Could not open this page.");
+  };
+  return b;
+}
+const shownAs = (x, value) => (x.options.find((o) => o.value === value) || { label: value }).label;
+let boxes = 0;
+// The box itself: typed, a date, or chosen from its list. What is typed is kept in `edits` when it differs
+// from the job's own value, so it is still there when the box is drawn again.
+function inputFor(j, x, edits) {
+  const id = `v${++boxes}`, many = x.search || x.options.length > 30 || (x.options.length > 0 && !x.only_options);
   let input;
   if (x.options.length && !many) {
-    input = el("select", "", ...[{ value: "", label: "Choose" }, ...x.options].map((o) => new Option(o.label, o.value)));
-    input.value = x.options.some((o) => o.value === x.value) ? x.value : "";
+    const known = x.options.some((o) => o.value === x.value);
+    input = el("select", "", ...[{ value: "", label: x.value && !known ? `${x.value} (not in the list)` : "Choose" }, ...x.options].map((o) => new Option(o.label, o.value)));
   } else {
     input = el("input");
     input.type = x.type === "date" ? "date" : "text";
     input.autocomplete = "off";
-    input.value = x.value;
   }
+  const first = input.matches("select") && !x.options.some((o) => o.value === x.value) ? "" : x.value;
+  input.value = edits.has(x.id) ? edits.get(x.id).value : first;
   input.id = id;
   input.dataset.id = x.id;
+  const note = () => {
+    if (input.value === first) edits.delete(x.id);
+    else edits.set(x.id, { id: x.id, label: x.label, where: x.where, value: input.value, shown: shownAs(x, input.value), wasShown: shownAs(x, x.value) });
+  };
+  input.addEventListener("input", note);
+  input.addEventListener("change", note);
+  input.put = (v) => { input.value = v; note(); };
+  if (!many) return { id, input, list: null };
+  const list = el("datalist", "", ...x.options.map((o) => new Option(o.label, o.value)));
+  list.id = `${id}-l`;
+  input.setAttribute("list", list.id);
+  if (x.search) {                                           // a long list (parties, ports): asked for as it is typed
+    let timer = 0;
+    input.placeholder = "Type to search the list";
+    input.addEventListener("input", () => {
+      clearTimeout(timer);
+      timer = setTimeout(async () => {
+        const typed = input.value, r = await send({ type: "choices", jobId: j.job_id, id: x.id, q: typed });
+        if (r && r.ok && typed === input.value) list.replaceChildren(...r.options.map((o) => new Option(o.label, o.value)));
+      }, 300);
+    });
+  }
+  return { id, input, list };
+}
+function fixField(j, x, edits) {
+  const { id, input, list } = inputFor(j, x, edits);
   input.setAttribute("aria-describedby", `${id}-e`);
   const label = el("label", "", x.label);
   label.htmlFor = id;
-  let paper = null;
-  if (x.source) {
-    paper = el("button", "paper", pageIcon(), x.source.title);
-    paper.type = "button";
-    paper.title = `Open this page of the ${x.source.title}`;
-    paper.onclick = async () => {
-      const s = x.source;
-      const r = await send({ type: "open-page", screen: room(), page: { job: j.job_id, doc: s.document_id, page: s.page, pages: s.pages,
-        title: s.title, name: j.reference, ...(s.box ? { box: s.box.join(",") } : {}) } });
-      if (!r || !r.ok) fail((r && r.error) || "Could not open this page.");
-    };
-  } else if (x.missing_document) paper = el("span", "lost", `${x.missing_document} missing`);
-  const box = el("div", "ask", el("div", "asktop", label, paper), x.where ? el("span", "why", x.where) : null, input);
-  if (many) {
-    const list = el("datalist", "", ...x.options.map((o) => new Option(o.label, o.value)));
-    list.id = `${id}-l`;
-    input.setAttribute("list", list.id);
-    box.append(list);
-  }
   const need = el("p", "need", [x.needs, x.example && `Example: ${x.example}`].filter(Boolean).join(" "));
   need.id = `${id}-e`;
-  box.append(need);
+  const box = el("div", "ask", el("div", "asktop", label, paperOf(j, x)), x.where ? el("span", "why", x.where) : null, input, list, need);
   if (x.suggest && x.suggest !== x.value) {
     const use = el("button", "link", "Use this");
     use.type = "button";
-    use.onclick = () => { input.value = x.suggest; };
-    box.append(el("p", "tip", "AI suggests ", el("b", "", x.suggest), " ", use));
+    use.onclick = () => input.put(x.suggest);
+    box.append(el("p", "tip", "AI suggests ", el("b", "", shownAs(x, x.suggest)), " ", use));
   }
   return box;
 }
-function fixForm(j, f, card, pill, body) {
-  const wrong = el("p", "error"), go = el("button", "primary", "Submit to ERP");
+// The same value on many lines is one block: a value for all of them, then the lines.
+function groups(fields) {
+  const by = new Map();
+  for (const x of fields) by.set(x.label, [...(by.get(x.label) || []), x]);
+  return [...by.values()];
+}
+const LINES = 3;
+function group(j, fields, edits) {
+  if (fields.length === 1) return fixField(j, fields[0], edits);
+  const x = fields[0], inputs = [];
+  const rows = fields.map((f, i) => {
+    const { id, input, list } = inputFor(j, f, edits);
+    const label = el("label", "", f.where || `${i + 1}`);
+    label.htmlFor = id;
+    label.title = f.where;
+    if (f.suggest && f.suggest !== f.value && !input.matches("select")) input.placeholder = `AI: ${f.suggest}`;
+    inputs.push(input);
+    const r = el("div", "lrow", label, input, list);
+    r.hidden = i >= LINES;
+    return r;
+  });
+  const all = inputFor(j, { ...x, id: "", value: "", suggest: "" }, new Map()), use = el("button", "secondary", "Fill all");
+  delete all.input.dataset.id;
+  all.input.setAttribute("aria-label", `${x.label}: same value for all lines`);
+  if (!all.input.matches("select")) all.input.placeholder = "Same value for all lines";
+  use.type = "button";
+  use.onclick = () => { if (all.input.value.trim()) for (const i of inputs) i.put(all.input.value); };
+  const box = el("div", "ask", el("div", "asktop", el("b", "glabel", `${x.label}, ${fields.length} lines`), paperOf(j, fields.find((f) => f.source) || x)),
+    x.needs ? el("p", "need", x.needs) : null, el("div", "allrow", all.input, use, all.list), ...rows);
+  if (fields.length > LINES) {
+    const more = el("button", "link", `Show ${fields.length - LINES} more lines`);
+    more.type = "button";
+    more.onclick = () => { for (const r of rows) r.hidden = false; more.remove(); };
+    box.append(more);
+  }
+  box.reveal = () => { for (const r of rows) r.hidden = false; };
+  return box;
+}
+// Any other value of the job, found by its name.
+function another(j, edits) {
+  const q = el("input"), out = el("div");
+  q.type = "search";
+  q.placeholder = "Type its name, like net weight";
+  q.setAttribute("aria-label", "Find a value by its name");
+  let timer = 0;
+  const look = async () => {
+    const words = q.value.trim();
+    if (words.length < 2) { out.replaceChildren(); return; }
+    const r = await send({ type: "values", jobId: j.job_id, q: words });
+    if (words !== q.value.trim()) return;
+    if (!r || !r.ok) { out.replaceChildren(el("p", "error", (r && r.error) || "Could not search.")); return; }
+    out.replaceChildren(...groups(r.fields).map((g) => group(j, g, edits)),
+      r.fields.length ? (r.more ? el("p", "muted", `${r.more} more. Type more of the name.`) : "") : el("p", "muted", "No value with this name."));
+  };
+  q.addEventListener("input", () => { clearTimeout(timer); timer = setTimeout(look, 350); });
+  q.addEventListener("keydown", (e) => { if (e.key === "Enter") { e.preventDefault(); clearTimeout(timer); look(); } });
+  return el("div", "another", q, out);
+}
+function fixForm(j, f, card, pill, body, notInErp) {
+  const wrong = el("p", "error"), go = el("button", "primary", "Submit to ERP"), edits = new Map();
   wrong.hidden = true;
   wrong.setAttribute("role", "alert");
-  const form = el("form", "fix", ...f.fields.map((x) => fixField(j, x)), wrong, go, openFull(j, "Open full job", "link"));
+  const blocks = groups(f.fields).map((g) => group(j, g, edits));
+  // What has no box of its own is looked for by its name; else the search waits behind a small link.
+  const find = el("details", "find", el("summary", "", "Correct another value"), another(j, edits));
+  find.open = !f.fields.length && !notInErp;
+  const form = el("form", "fix", f.errors && f.errors.length ? errorList(f.errors) : null, ...blocks, find, wrong, go);
   form.noValidate = true;
   const say = (text) => { wrong.textContent = text; wrong.hidden = !text; };
   form.onsubmit = async (e) => {
     e.preventDefault();
-    const inputs = [...form.querySelectorAll("[data-id]")];
-    const empty = inputs.find((i) => !i.value.trim());
-    if (empty) { say(`Enter ${f.fields.find((x) => x.id === empty.dataset.id).label}.`); empty.focus(); return; }
+    const asked = blocks.flatMap((b) => [...b.querySelectorAll("[data-id]")]);
+    const empty = asked.find((i) => !i.value.trim());
+    if (empty) {
+      for (const b of blocks) if (b.reveal && b.contains(empty)) b.reveal();
+      say(`Enter ${f.fields.find((x) => x.id === empty.dataset.id).label}.`);
+      empty.focus();
+      return;
+    }
+    if ([...edits.values()].some((c) => !c.value.trim())) { say("A value is empty. Enter it first."); return; }
     say("");
     go.disabled = true;
     go.textContent = "Sending…";
     following.set(j.job_id, card);
-    const r = await send({ type: "fix-submit", jobId: j.job_id, values: inputs.map((i) => ({ id: i.dataset.id, value: i.value })) });
+    const values = new Map([...edits.values()].map((c) => [c.id, c.value]));
+    for (const i of asked) values.set(i.dataset.id, i.value);
+    const r = await send({ type: "fix-submit", jobId: j.job_id, notInErp: !!notInErp, values: [...values].map(([id, value]) => ({ id, value })) });
     if (!r || !r.ok) {
       following.delete(j.job_id);
       go.disabled = false;

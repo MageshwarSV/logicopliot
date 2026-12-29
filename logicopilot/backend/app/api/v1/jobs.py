@@ -4154,6 +4154,10 @@ def _run_gk2_submission(db: Session, job_id: str, is_excel_entry: bool) -> None:
     up_map.setdefault(book.name, str(book))
     if cfg.get("file_name"):
         up_map.setdefault(str(cfg["file_name"]), str(book))
+    # A correction of a job already in the ERP: only its cells, in the ERP's own Excel (erp_cell_update.py).
+    from app.core import erp_cell_update as _cells
+
+    up_map.update(_cells.uploads(job, dl_dir))
 
     # The workbook only reaches the ERP through a recorded `upload` step - refuse before
     # touching the ERP, same as complete_job, rather than submit an import with no file and

@@ -130,17 +130,17 @@ export function places(where, invoices) {
 // what Cargora worked out without a guess.
 export function assumed(job) {
   const rows = [], rest = [], n = (job.invoices || []).length;
-  const add = (label, value, why, where) => {
+  const add = (label, value, why, where, fields = []) => {
     const same = rows.find((r) => r.label === label && r.value === value && r.why === why);
-    if (same) same.at.push(where); else rows.push({ label, value, why, at: [where] });
+    if (same) { same.at.push(where); same.fields.push(...fields); } else rows.push({ label, value, why, at: [where], fields: [...fields] });
   };
-  for (const x of job.to_check || []) add(x.label, x.value, plainWhy(x.why), x.where);
+  for (const x of job.to_check || []) add(x.label, x.value, plainWhy(x.why), x.where, x.fields);
   for (const x of job.filled || []) {
     const cth = /AI's nearest tariff code on ([^;]+?)(?:;| - |$)/.exec(x.why || "");
     const none = /^No tariff CTH could be found on (.+?)(?: - |$)/.exec(x.why || "");
-    if (cth) add("CTH", "", "AI took the nearest tariff code", cth[1]);
-    else if (none) add("CTH", "", "No tariff code was found. Fill it in the ERP", none[1]);
-    else if (/^AI match|^close match|not printed - the shipper/i.test(x.why || "")) add(x.label, x.value, plainWhy(x.why), x.where);
+    if (cth) add("CTH", "", "AI took the nearest tariff code", cth[1], x.fields);
+    else if (none) add("CTH", "", "No tariff code was found. Fill it in", none[1], x.fields);
+    else if (/^AI match|^close match|not printed - the shipper/i.test(x.why || "")) add(x.label, x.value, plainWhy(x.why), x.where, x.fields);
     else rest.push(x);
   }
   return { rows: rows.map(({ at, ...r }) => ({ ...r, where: places(at, n) })), rest };

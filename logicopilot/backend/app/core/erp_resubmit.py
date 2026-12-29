@@ -50,7 +50,10 @@ def resubmit_script(db: Session, job):
     except Exception:  # noqa: BLE001 - never break the job screen over this
         db.rollback()
         return None
-    return script if script_can_resubmit(script) else None
+    from app.core.erp_cell_update import script_updates_cells
+
+    # Such a script changes only the cells corrected in Job Buddy; it has no whole Excel to send again.
+    return script if script_can_resubmit(script) and not script_updates_cells(script) else None
 
 
 def can_resubmit(db: Session, job) -> bool:
