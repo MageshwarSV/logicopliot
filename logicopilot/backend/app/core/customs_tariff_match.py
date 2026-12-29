@@ -39,6 +39,7 @@ from app.models.customs_tariff import CthTariffSuggestion, CustomsTariff
 
 logger = logging.getLogger(__name__)
 
+_AS_ON_WAYBILL = "The HS code printed on the shipment's waybill - the AI found that it fits this line."
 BATCH = 40
 MAX_ROOM = 8000            # most answer tokens asked for (the call itself adds the model's thinking room)
 MAX_CHOICES = 150          # codes shown for one line; a 4-digit heading rarely has more
@@ -65,8 +66,10 @@ def _norm(text: str) -> str:
     return " ".join(str(text or "").upper().split())
 
 
-def line_key(line: Line) -> str:
+def line_key(line: Line, waybill: list[tuple[str, str]] | None = None) -> str:
     raw = "|".join((re.sub(r"\D", "", line.doc_cth or ""), _norm(line.part_code), _norm(line.description)))
+    if waybill:                 # an answer given with the waybill's code in view is remembered apart
+        raw += "|WAYBILL " + ",".join(sorted(d for d, _w in waybill))
     return hashlib.sha256(raw.encode()).hexdigest()
 
 
@@ -217,19 +220,57 @@ def _pick(lines: list[Line], choices: list[list[str]], info: dict[str, CustomsTa
 
 # ---------------------------------------------------------------- the engine
 
-def suggest_many(db: Session, lines: list[Line], tenant_id: str | None,
-                 remember: bool = True, context: str = "") -> dict[Any, Suggestion]:
+_FITS_SYSTEM = (
+    "You are an Indian customs classification expert. Each line gives the goods as a bill of lading / "
+    "air waybill words them (other shipping text may stand around them) and the HS code printed beside "
+    "them. Say whether the official heading of that code really names those goods. Answer no when the "
+    "words name no goods, when the code belongs to other goods (valves under 4911 printed matter or "
+    "9026 measuring instruments, batteries under 8543), or when you are not sure.\n\n"
+    'Reply with JSON: {"lines": [{"n": <line number>, "fits": "yes|no"}]}'
+)
+
+
+def _believable(waybill: list[tuple[str, str]], tenant_id: str | None) -> list[tuple[str, str]]:
+    """The waybill's codes whose heading names the goods printed with them. Forwarders often print one
+    wrong or leftover code (valves under 49111090), which would pull every line along with it."""
+    asked = [(d, w) for d, w in waybill if re.search(r"[A-Za-z]{3}", w or "")]
+    if not asked:
+        return []
+    user = "\n".join(f"Line {n}: goods: {w} | HS code: {d}" for n, (d, w) in enumerate(asked, start=1))
+    said = _ask(_FITS_SYSTEM, user, tenant_id, len(asked))
+    return [x for n, x in enumerate(asked, start=1) if str(said.get(n, {}).get("fits") or "").lower() == "yes"]
+
+
+def _waybill_note(waybill: list[tuple[str, str]]) -> str:
+    """What the shipment's own waybill calls the goods, for the first guess (app/core/waybill_hs.py)."""
+    said = "; ".join(f'"{w}" HS {d}' if w else f"HS {d}" for d, w in waybill)
+    return ("The bill of lading / air waybill of this shipment prints: " + said + ". Invoice lines often use "
+            "short internal part names (a film, label or gasket named after the part it goes on). When a "
+            "line can be the goods the waybill names, give the waybill's code. When a line's own words "
+            "clearly say another product, classify it by its own words - one shipment can hold mixed goods.")
+
+
+def suggest_many(db: Session, lines: list[Line], tenant_id: str | None, remember: bool = True,
+                 context: str = "", waybill: list[tuple[str, str]] | None = None) -> dict[Any, Suggestion]:
     """The nearest allowed CTH for each line, keyed by Line.key. See the module docstring.
 
     `context`: who the shipment is from / for (supplier, importer) - given to the AI only on the
     second try for lines its first guess could not place (20 Dec 2026: Vestas "TUBE 10,3X1000
-    FOR CABLE TIE", Nokia "MPP_FS-M2_5-L4-PH_" were left with no CTH at all)."""
+    FOR CABLE TIE", Nokia "MPP_FS-M2_5-L4-PH_" were left with no CTH at all).
+
+    `waybill`: [(HS digits, goods words)] printed on the shipment's waybill - told to the AI for the
+    lines with no code of their own, which it may use or not, line by line. A code that does not name
+    the goods printed beside it is left out first (_believable)."""
     codes = active_codes(db)
     out: dict[Any, Suggestion] = {ln.key: Suggestion() for ln in lines}
     if not codes:
         for ln in lines:
             out[ln.key].note = "The Indian Customs Tariff has not been uploaded yet."
         return out
+
+    if waybill:                 # asked only when a line has no code of its own to go by
+        waybill = (_believable(waybill, tenant_id)
+                   if any(not candidates_for(codes, ln.doc_cth)[1] for ln in lines) else [])
 
     todo: list[Line] = []
     keys: dict[Any, str] = {}
@@ -241,7 +282,7 @@ def suggest_many(db: Session, lines: list[Line], tenant_id: str | None,
         if not ((ln.doc_cth or "").strip() or (ln.part_code or "").strip() or (ln.description or "").strip()):
             out[ln.key].note = "No document CTH, part code or description to go on."
             continue
-        keys[ln.key] = line_key(ln)
+        keys[ln.key] = line_key(ln, None if candidates_for(codes, ln.doc_cth)[1] else waybill)
         todo.append(ln)
 
     if todo:
@@ -271,14 +312,17 @@ def suggest_many(db: Session, lines: list[Line], tenant_id: str | None,
         else:
             need_guess.append(ln)
     if need_guess:
-        guesses = _guess(need_guess, tenant_id)
+        guesses = _guess(need_guess, tenant_id, note=_waybill_note(waybill) if waybill else "")
         missed = []
         for i, ln in enumerate(need_guess, start=1):
             g = guesses.get(i, "")
             # Even a guess that is itself an allowed code goes through step b with its
             # neighbours, so a plausible-but-wrong last two digits can still be corrected.
             _prefix, found = candidates_for(codes, g)
-            if found:
+            printed = next((d[:8] for d, _w in waybill or [] if d[:8] in codes and d[:6] == g[:6]), "")
+            if printed:         # the AI agrees with the waybill: its own allowed code, no second pick
+                shortlist[ln.key], hints[ln.key] = [printed], printed
+            elif found:
                 shortlist[ln.key], hints[ln.key] = found, g
             else:
                 missed.append(ln)
@@ -311,7 +355,9 @@ def suggest_many(db: Session, lines: list[Line], tenant_id: str | None,
         for i, ln in enumerate(picking, start=1):
             code, conf = picks.get(i, ("", ""))
             if code in shortlist[ln.key]:
-                out[ln.key] = Suggestion(code, "ai", conf, "AI's nearest match in the Indian Customs Tariff.")
+                out[ln.key] = Suggestion(code, "ai", conf, _AS_ON_WAYBILL if shortlist[ln.key] == [code] and waybill
+                                         and any(code == d[:8] for d, _w in waybill)
+                                         else "AI's nearest match in the Indian Customs Tariff.")
                 if remember:
                     db.add(CthTariffSuggestion(
                         tenant_id=tenant_id, line_key=keys[ln.key], doc_cth=(ln.doc_cth or "")[:40] or None,

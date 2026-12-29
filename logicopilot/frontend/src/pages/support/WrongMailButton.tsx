@@ -20,6 +20,7 @@ export function WrongMailButton({ jobId }: { jobId: string }) {
   const [open, setOpen] = useState(false);
   const [info, setInfo] = useState<api.WrongMailInfo | null>(null);
   const [words, setWords] = useState("");
+  const [typing, setTyping] = useState(false);   // no safe words were found: the box opens only on request
   const [test, setTest] = useState<api.WrongMailTest | null>(null);
   const [busy, setBusy] = useState<"load" | "test" | "rule" | "job" | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -44,6 +45,7 @@ export function WrongMailButton({ jobId }: { jobId: string }) {
     setOpen(true);
     setInfo(null);
     setTest(null);
+    setTyping(false);
     void run("load", async () => {
       const got = await api.getWrongMail(jobId);
       setInfo(got);
@@ -75,11 +77,15 @@ export function WrongMailButton({ jobId }: { jobId: string }) {
               </dl>
               {info.mailbox ? (
                 <>
-                  <Input label={`Do not read mails from ${info.domain} with these words in the subject`} value={words}
-                    onChange={(e) => setWords(e.target.value)} placeholder="LEO COPY" />
                   {!info.suggestion && (
-                    <InfoNote>No words of this subject are safe by themselves: real jobs came with the same words. Type more
-                      exact words and test them, or archive only this job.</InfoNote>)}
+                    <InfoNote><b>Check this first: it may be a real shipment.</b> Mails with the same words became real jobs, so
+                      similar mails cannot be stopped. If a document is missing, ask the sender for it. If the mail really is
+                      wrong, use &quot;Archive only this job&quot; - there is nothing to type.</InfoNote>)}
+                  {!info.suggestion && !typing ? (
+                    <Button size="sm" variant="ghost" onClick={() => setTyping(true)}>Try my own words</Button>
+                  ) : (
+                    <Input label={`Do not read mails from ${info.domain} with these words in the subject`} value={words}
+                      onChange={(e) => setWords(e.target.value)} />)}
                   {tested && (test.real_jobs.length > 0 ? (
                     <Alert>These words would have stopped {test.real_jobs.length} real job(s) in the last {test.days} days, such
                       as {test.real_jobs.slice(0, 3).map((r) => r.reference).join(", ")}. Use more exact words.</Alert>
@@ -100,7 +106,7 @@ export function WrongMailButton({ jobId }: { jobId: string }) {
                 <Button size="sm" variant="secondary" isLoading={busy === "job"} disabled={busy !== null} onClick={() => mark("job")}>
                   Archive only this job
                 </Button>
-                {info.mailbox && (safe ? (
+                {info.mailbox && (info.suggestion || typing) && (safe ? (
                   <Button size="sm" isLoading={busy === "rule"} disabled={busy !== null} onClick={() => mark("rule")}>
                     Archive and stop similar mails
                   </Button>

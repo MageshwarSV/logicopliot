@@ -72,6 +72,7 @@ def fill_empty(db: Session, job) -> dict:
 
 
 def _apply(db: Session, job, group, only_empty: bool = False) -> dict:
+    from app.core import waybill_hs
     from app.core.customs_tariff_match import Line, suggest_many
     from app.models.job import JobFieldValue
 
@@ -142,7 +143,8 @@ def _apply(db: Session, job, group, only_empty: bool = False) -> dict:
         targets.append(target)
 
     if need:
-        out = suggest_many(db, list(need.values()), job.tenant_id, context=_shipment_context(db, job))
+        out = suggest_many(db, list(need.values()), job.tenant_id, context=_shipment_context(db, job),
+                           waybill=waybill_hs.of_job(db, job))
         for fv in targets:
             s = out.get((fv.set_index or 1, fv.row_index))
             if s is None or not s.cth:

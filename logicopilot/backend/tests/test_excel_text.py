@@ -134,3 +134,19 @@ def test_a_damaged_file_is_reported_not_crashed():
 def test_an_xlsx_saved_with_the_old_xls_extension_is_still_read():
     wb = read_workbook(_xlsx(_invoice), "renamed.xls")
     assert wb.sheets[0].name == "Detail"
+
+
+def test_unused_template_lines_are_not_goods():
+    """JOB-D80F4A (27 Dec 2026): 30 hidden lines of zeros and #N/A under 19 real ones became products."""
+    def build(wb):
+        ws = wb.active
+        ws.append(["Item", "Part number", "Order", "Description", "Quantity", "Unit", "Currency", "Price"])
+        ws.append([1, "7Q575-970-PS", 6931008380, "HSG mask", 33000, "PCS", "USD", 0.03465])
+        ws.append([2, "FREE-1", 0, "Free sample", 0, "PCS", "USD", 0])          # hidden, but a real part
+        ws.append([20, 0, 0, "#N/A", 0, "PCS", "USD", "#N/A"])                  # hidden filler
+        ws.append([21, 0, 0, "#N/A", 0, "PCS", "USD", "#N/A"])                  # filler left showing
+        ws.append(["x", 0, 0, "Sample card", 0, "PCS", "USD", 0])               # zeros, but shown and no error
+        for r in (3, 4):
+            ws.row_dimensions[r].hidden = True
+    sheet = read_workbook(_xlsx(build), "i.xlsx").sheets[0]
+    assert [r for r, _c in sheet.rows] == [1, 2, 3, 6]

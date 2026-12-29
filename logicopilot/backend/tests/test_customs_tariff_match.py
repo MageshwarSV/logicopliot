@@ -25,10 +25,12 @@ def tariff(db_session):
 class FakeAI:
     """Answers by step: guesses[n] for step a, picks[n] for step b. Records each call."""
 
-    def __init__(self, guesses=None, picks=None):
-        self.guesses, self.picks, self.calls = guesses or {}, picks or {}, []
+    def __init__(self, guesses=None, picks=None, fits="yes"):
+        self.guesses, self.picks, self.calls, self.fits = guesses or {}, picks or {}, [], fits
 
     def __call__(self, system, user, tenant_id, n_lines):
+        if system == m._FITS_SYSTEM:
+            return {n: {"n": n, "fits": self.fits} for n in range(1, n_lines + 1)}
         step = "guess" if system == m._GUESS_SYSTEM else "pick"
         self.calls.append((step, user))
         table = self.guesses if step == "guess" else self.picks
@@ -167,3 +169,49 @@ def test_a_cut_off_answer_is_asked_again_with_more_room(monkeypatch):
     monkeypatch.setattr(llm, "create_chat_completion_with_retry", call)
     assert m._ask("s", "u", None, 3) == {1: {"n": 1, "cth": "85051110"}}
     assert rooms[0] >= 1000 and rooms[1] == 4 * rooms[0]
+
+
+# ---- the HS code printed on the waybill (JOB-D80F4A, 29 Dec 2026)
+
+FILM = [("3923909000", "SELF-ADHESIVE PROTECTIVE FILM")]
+
+
+def test_a_line_the_ai_finds_the_waybill_code_fits_gets_that_code(tariff, monkeypatch):
+    ai = FakeAI(guesses={1: "39239010", 2: "85177910"}, picks={1: "39239090", 2: "85177910"})
+    monkeypatch.setattr(m, "_ask", ai)
+    out = m.suggest_many(tariff, [m.Line("a", "", "7Q", "HSG MASK"), m.Line("b", "", "9", "PCB")], None, waybill=FILM)
+    assert out["a"].cth == "39239090" and "waybill" in out["a"].note
+    assert out["b"].cth == "85177910" and "waybill" not in out["b"].note       # a mixed shipment stays mixed
+    assert "SELF-ADHESIVE PROTECTIVE FILM" in ai.calls[0][1]
+
+
+def test_an_old_answer_is_not_reused_once_a_waybill_names_the_goods(tariff, monkeypatch):
+    monkeypatch.setattr(m, "_ask", FakeAI(guesses={1: "85177910"}, picks={1: "85177910"}))
+    line = m.Line(0, "", "7Q", "HSG MASK")
+    assert m.suggest_many(tariff, [line], None)[0].cth == "85177910"
+    monkeypatch.setattr(m, "_ask", FakeAI(guesses={1: "39239090"}, picks={1: "39239090"}))
+    assert m.suggest_many(tariff, [line], None, waybill=FILM)[0].cth == "39239090"
+    assert m.suggest_many(tariff, [line], None)[0].cth == "85177910"
+
+
+def test_the_code_on_the_document_still_comes_first(tariff, monkeypatch):
+    ai = FakeAI()
+    monkeypatch.setattr(m, "_ask", ai)
+    assert m.suggest_many(tariff, [m.Line(0, "85177990", "", "PCB")], None, waybill=FILM)[0].how == "document"
+    assert ai.calls == []
+
+
+def test_a_waybill_code_that_is_not_the_goods_is_never_told(tariff, monkeypatch):
+    ai = FakeAI(guesses={1: "85177910"}, picks={1: "85177910"}, fits="no")
+    monkeypatch.setattr(m, "_ask", ai)
+    out = m.suggest_many(tariff, [m.Line(0, "", "V", "VALVE")], None, waybill=[("39239090", "VALVES AND PARTS")])
+    assert out[0].cth == "85177910" and "39239090" not in ai.calls[0][1]
+
+
+def test_codes_printed_on_a_waybill():
+    from app.core.waybill_hs import printed
+
+    assert printed("L.C.L CY/CY SELF-ADHESIVE PROTECTIVE FILM\nHS:3919909090 INVOICE NO:KC2026") == [
+        ("3919909090", "L.C.L CY/CY SELF-ADHESIVE PROTECTIVE FILM")]
+    assert [d for d, _w in printed("PARTS H.S. CODE: 8517.79, 8504.40.90 / HS CODE 851779")] == ["851779", "85044090"]
+    assert printed("PHS 12345678 SHS NO 1 CARTONS 3919909090") == []
