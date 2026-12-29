@@ -110,3 +110,33 @@ def test_two_real_invoices_still_go_as_two(db_session):
     _values, rows = entry_values_and_rows(db_session, job)
     assert [d.get("Product Value") for d in rows[SET_VALUES_KEY]] == ["2700.0", "1300.0"]
     assert rows["product_amount"] == ["2700.0", "1300.0"]
+
+
+def _lines(k, number, lines, currency="USD"):
+    out = [_fv(k, "Invoice No", number), _fv(k, "Currency_type", currency)]
+    for i, (qty, amt) in enumerate(lines, 1):
+        out += [_fv(k, "item_quantity", qty, i), _fv(k, "product_amount", amt, i)]
+    return out
+
+
+def _job_2a05ea(summary):
+    """Two other suppliers' invoices, then four of the seven the sheet adds up."""
+    return (_lines(1, "121016550", [("22500", "10687.50")]) + _lines(2, "VW32HQ", [("399000", "3870.30")])
+            + _lines(3, "16688492", [("5000", "4410")]) + _lines(4, "16696529", [("111000", "732.60")])
+            + _lines(5, "16693802", [("78000", "514.80")]) + _lines(6, "16686517", [("362000", "33647.90")])
+            + _lines(7, "", summary, currency=""))
+
+
+def test_a_sheet_that_adds_up_several_invoices_is_not_an_invoice():
+    # the two diode invoices are one line on the sheet, by HTS code
+    summary = [("362000", "33647.9"), ("189000", "1247.4"), ("5000", "4410")]
+    assert copy_sets(_job_2a05ea(summary), {1, 2, 3, 4, 5, 6, 7}) == {7: 3}
+
+
+def test_a_numberless_invoice_that_only_nearly_adds_up_stays():
+    sets = {1, 2, 3, 4, 5, 6, 7}
+    for summary in ([("362000", "33647.9"), ("189000", "1247.5"), ("5000", "4410")],     # money differs
+                    [("362000", "33647.9"), ("189001", "1247.4"), ("5000", "4410")],     # pieces differ
+                    [("362000", "33647.9"), ("", "1247.4"), ("5000", "4410")],           # a line has no pieces
+                    [("22500", "10687.5"), ("5000", "4410")]):                           # sets 1 and 3: not neighbours
+        assert copy_sets(_job_2a05ea(summary), sets) == {}
