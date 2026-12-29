@@ -11398,11 +11398,19 @@ def _composite_piece_values(db: Session, job: Job, pieces_cfg: list, read,
                             wait: bool = True) -> tuple[dict[str, dict], bool]:
     """Every field piece's value per line, for building a composite: the field itself, except the
     CTH Master pieces, which are worked out from the line's CTH (_master_piece_values). The
-    second value is False only when a CTH Master piece is used and its rows were not ready."""
-    from app.core.cth_master_pick import PIECES
+    second value is False only when a CTH Master piece is used and its rows were not ready.
+
+    A format that names only the customer's part code (the field the CTH lookup is keyed on) gets
+    the customer's own number even where the invoice's two part numbers were read the wrong way
+    round, or only into item_material_code (app/core/line_part_code.py, MAA/AI/39264)."""
+    from app.core import line_part_code
+    from app.core.cth_master_pick import PART_PIECE, PIECES
 
     labels = {p for p in pieces_cfg if isinstance(p, str)}
     values = {label: read(label) for label in labels if label not in PIECES}
+    key_label = _cth_key_label(db, job.group_id)
+    if key_label in values and not labels & {line_part_code.MATERIAL_LABEL, PART_PIECE}:
+        values[key_label] = line_part_code.settle(db, job, key_label, values[key_label], read, wait)
     ready = True
     if labels & set(PIECES):
         master, ready = _master_piece_values(db, job, read, wait)
