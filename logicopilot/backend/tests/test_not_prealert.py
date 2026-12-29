@@ -65,6 +65,39 @@ def test_an_unplaced_page_headed_invoice_still_makes_a_job(db_session):
     assert seen.verdict == "matched" and seen.job_id
 
 
+DO_BILL = ("TAX INVOICE\nFEDEX EXPRESS TRANSPORTATION AND SUPPLY CHAIN SERVICES (I) PRIVATE LIMITED\nDescription\nHSN\n"
+           "Amount\nD.O. Charges\n996719\n2600.00\nAdmin Charges\n996719\n1000.00")
+DO = "FEDEX EXPRESS\nDelivery Order\nDeliver To\nD.O. No\nMAA/DO/78686\nHAwb No. 548181638873"
+
+
+def test_a_delivery_order_and_its_bill_are_known_but_a_freight_bill_is_not():
+    assert np.is_release_paper(DO_BILL) and np.is_release_paper(DO)
+    assert not np.is_release_paper(DO_BILL + "\nAir Freight\n996531\n9000.00")
+    assert not np.is_release_paper("COMMERCIAL INVOICE\nInvoice No 5\nDeliver to ACME")
+    assert not np.is_release_paper("TAX INVOICE\nWidgets\n85423990\n100.00") and not np.is_release_paper("")
+
+
+def test_only_release_papers_needs_no_invoice_or_packing_list_beside_them():
+    meta = {"inv": {"doc_type": "Invoice"}, "awb": {"doc_type": "BL"}, "fr": {"doc_type": "Freight"}}
+    bill, order = {"name": "DO_1.pdf", "kept_pages": [DO_BILL]}, {"name": "DO_2.pdf", "kept_pages": [DO]}
+    as_invoice, as_freight = [{"key": "inv", "pages": [1]}], [{"key": "fr", "pages": [1]}]
+    only = lambda files, claims: np.brings_only_release_papers(files, claims, meta)  # noqa: E731
+    assert only([bill, order], [as_invoice, as_freight])
+    assert only([bill, {"name": "023.pdf", "kept_pages": ["scan"]}], [as_invoice, [{"key": "awb", "pages": [1]}]])
+    goods = {"name": "a.pdf", "kept_pages": ["ACME\nGoods 100"]}
+    assert not only([bill, goods], [as_freight, as_invoice])
+    assert not only([bill, goods], [as_freight, [{"key": "inv"}]])            # a claim without pages
+    assert not only([bill, {"name": "CI860117.pdf", "kept_pages": [""]}], [as_invoice, []])
+    assert not only([goods], [as_invoice]) and not only([], [])
+
+
+def test_a_mail_with_only_a_do_charges_bill_makes_no_job(db_session):
+    seen = _pull(db_session, "<do@x>", DO_BILL, lambda d: [{"key": d.id, "pages": [1, 2], "evidence": "invoice"}])
+    assert seen.verdict == "no_documents" and seen.job_id is None and "Delivery Order" in seen.note
+    assert db_session.query(Job).count() == 0
+    assert db_session.query(PendingEmail).filter(PendingEmail.message_id == "<do@x>").count() == 1
+
+
 def _shipment(db, tenant, group, ref, slots, numbers, *, hours=0, subject=None, status="extracted"):
     job = Job(tenant_id=tenant.id, group_id=group.id, reference=ref, status=status,
               created_at=datetime.now(timezone.utc) - timedelta(hours=hours))
