@@ -6,6 +6,7 @@ import { Modal } from "../../components/ui/Modal";
 import { Input, Select } from "../../components/ui/Input";
 import { Alert } from "../../components/ui/Alert";
 import { Pill, type Tone } from "../../components/ui/StatusBadge";
+import { Toggle } from "../../components/ui/Toggle";
 import { RowMenu } from "../../components/ui/RowMenu";
 import * as api from "../../api/erpBranchSessions";
 import type { BranchLogin } from "../../api/erpBranchSessions";
@@ -17,7 +18,7 @@ const STATUS_STYLE: Record<string, { label: string; tone: Tone }> = {
   logging_in: { label: "Logging in…", tone: "brand" },
   starting: { label: "Starting…", tone: "brand" },
   error: { label: "Can't log in", tone: "rose" },
-  off: { label: "Off", tone: "slate" },
+  off: { label: "Off", tone: "rose" },
 };
 
 function ago(iso: string | null): string {
@@ -239,13 +240,12 @@ export function BranchLoginsCard({ tenantId, scripts, onRows }: {
                 {r.status_note && r.enabled && <p className="text-xs text-rose-600">{r.status_note}</p>}
                 {checked[r.id] && r.enabled && <p className="text-xs text-emerald-700">{checked[r.id]}</p>}
               </div>
-              <div className="flex shrink-0 items-center gap-1">
+              <div className="flex shrink-0 items-center gap-2">
                 <Button size="sm" variant="secondary" onClick={() => checkNow(r)} disabled={!r.enabled || r.id in checking}>
                   {r.id in checking ? "Checking…" : "Check now"}
                 </Button>
-                <Button size="sm" variant="secondary" onClick={() => act(() => api.updateBranchLogin(r.id, { enabled: !r.enabled }))}>
-                  {r.enabled ? "Turn off" : "Turn on"}
-                </Button>
+                <Toggle showState checked={r.enabled} label={`${r.branch} ERP login`}
+                  onChange={() => act(() => api.updateBranchLogin(r.id, { enabled: !r.enabled }))} />
                 <RowMenu label={`More actions for ${r.branch}`} items={[
                   { label: "Edit", onSelect: () => openEdit(r) },
                   {
