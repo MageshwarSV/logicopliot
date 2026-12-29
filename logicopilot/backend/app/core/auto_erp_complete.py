@@ -13,6 +13,7 @@ completed, for auto-submitted jobs only:
        quantity unit;
     4. the value this template's completed jobs use most for that field;
     5. the first choice.
+    4 and 5 never for an export's port or country abroad (export_ports.abroad_labels).
   A column whose field has no list, but which Cargora marks required (ask the operator,
   required): "NA" for text, 0 for numbers.
   A product-line unit column whose ERP column rule is "tariff_unit_of" (the SQC unit - 4S Sea
@@ -155,6 +156,13 @@ class _Fields:
             # was sent as its first choice, Chennai sea. What was read stays; the column's own list maps it.
             self.options.pop(label, None)
             self.required.discard(label)
+        # An export's port or country abroad is never "what this template's jobs use most": goods for
+        # the Netherlands went out as ZHENGZHOU, CHINA (5 Air Exports of 29 Dec 2026). What was read
+        # stays; an empty box is settled from the job's country by app/core/export_ports.py, or left
+        # empty for a person.
+        from app.core.export_ports import abroad_labels
+
+        self.no_guess: set[str] = abroad_labels(db, job)
         self._past: dict[str, list[str]] = {}
 
     def past(self, label: str) -> list[str]:
@@ -247,6 +255,8 @@ def complete_for_erp(db: Session, job, config: dict, values: dict, rows: dict) -
                 hit = qty_unit(options)
                 if hit:
                     return hit, "the job's quantity unit"
+            if base in info.no_guess:
+                return None, ""
             hit = info.most_used(base, options)
             if hit:
                 return hit, "most used on this template's jobs"
@@ -427,6 +437,8 @@ def fill_job_values(db: Session, job, items: list | None = None, skip_labels: se
             hit = from_lines(options)
             if hit:
                 return hit, "the product lines' unit"
+        if label in info.no_guess:
+            return None, ""
         hit = info.most_used(label, options)
         if hit:
             return hit, "most used on this template's jobs"
@@ -455,13 +467,15 @@ def fill_job_values(db: Session, job, items: list | None = None, skip_labels: se
             if fv.corrected_value is not None or valid(label, fv.value):
                 continue
             value, how = pick(label, fv.value, [g.value for g in group if valid(label, g.value)], line=True)
-            set_value(fv, value, how, f"line {fv.row_index}")
+            if value is not None:
+                set_value(fv, value, how, f"line {fv.row_index}")
     for label, fv in header.items():
         if fv.corrected_value is not None or valid(label, fv.value) or not wanted(label):
             continue
         if label in info.options:
             value, how = pick(label, fv.value, [], line=False)
-            set_value(fv, value, how, "")
+            if value is not None:
+                set_value(fv, value, how, "")
         elif label in info.required and _empty(fv.value) and not _is_quotation(label):
             value = "0" if _numeric(label, info.past(label)) else "NA"
             set_value(fv, value, "placeholder", "")

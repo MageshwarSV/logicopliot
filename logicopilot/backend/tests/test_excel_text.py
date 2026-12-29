@@ -150,3 +150,38 @@ def test_unused_template_lines_are_not_goods():
             ws.row_dimensions[r].hidden = True
     sheet = read_workbook(_xlsx(build), "i.xlsx").sheets[0]
     assert [r for r, _c in sheet.rows] == [1, 2, 3, 6]
+
+
+def _with_working_table(wb):
+    """878MCC's workbook (MAA/AI/39701/26-27): 2 lines, a total, and the supplier's own hidden table."""
+    ws = wb.active
+    ws.append(["Item", "Part number", "Order", "Quantity", "Price", "Amount"])
+    ws.append([1, "CIS1-700-139812-01", 868362163, 40, 17.45, 698])
+    ws.append([2, "CIS1-700-139815-01", 868362166, 40, 25.89, 1035.6])
+    ws.append(["TOTAL", None, None, 80, None, 1733.6])
+    ws.append([])
+    ws.append(["PO NO.", "Line", "Customer P/N", "QTY", "Price"])
+    ws.append([868362163, 10, "CIS1-700-139812-01", 40, 53.75])
+    ws.append([868362166, 10, "CIS1-700-139815-01", 40, 25.89])
+
+
+def test_a_hidden_table_under_the_document_is_not_read():
+    def build(wb):
+        _with_working_table(wb)
+        for r in (6, 7, 8):
+            wb.active.row_dimensions[r].hidden = True
+    assert [r for r, _c in read_workbook(_xlsx(build), "i.xlsx").sheets[0].rows] == [1, 2, 3, 4]
+    assert [r for r, _c in read_workbook(_xlsx(_with_working_table), "i.xlsx").sheets[0].rows] == [1, 2, 3, 4, 6, 7, 8]
+
+
+def test_hidden_lines_inside_the_table_and_a_fully_hidden_table_are_kept():
+    def inside(wb):
+        _with_working_table(wb)
+        wb.active.row_dimensions[3].hidden = True
+    assert 3 in [r for r, _c in read_workbook(_xlsx(inside), "i.xlsx").sheets[0].rows]
+
+    def only_heading_shows(wb):
+        _with_working_table(wb)
+        for r in range(2, 9):
+            wb.active.row_dimensions[r].hidden = True
+    assert len(read_workbook(_xlsx(only_heading_shows), "i.xlsx").sheets[0].rows) == 7
