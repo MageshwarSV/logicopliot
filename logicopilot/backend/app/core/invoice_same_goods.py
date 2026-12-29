@@ -34,8 +34,8 @@ _DATE = ("invoice date", "inv date")
 _SELLER = ("shipper", "shipper name", "seller", "seller name", "supplier", "supplier name", "exporter",
            "exporter name")
 _PART = re.compile(r"\b(part|material|item) (code|no|number)\b")
-#: Two spellings of one company are at least this alike (Vishay Electronic / Elektronik GmbH: 0.95);
-#: Tyco Electronics Middle East FZE / Tyco Electronics (Zhuhai) Ltd. are 0.6.
+#: Two spellings of one company are at least this alike (Vishay Electronic / Elektronik GmbH: 0.91);
+#: Tyco Electronics Middle East FZE / Tyco Electronics (Zhuhai) Ltd. are 0.64.
 _SAME_NAME = 0.85
 
 
