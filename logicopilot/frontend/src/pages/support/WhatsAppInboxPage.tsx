@@ -38,8 +38,9 @@ const RESULT: Record<InboxReport["result"], { label: string; tone: Tone }> = {
   draft: { label: "Waiting for you", tone: "amber" },
   ignored: { label: "Not a problem", tone: "slate" },
   team: { label: "Our team", tone: "slate" },
+  answer: { label: "Answer to our question", tone: "brand" },
 };
-const FILTERS: Record<string, string> = { all: "", draft: "draft", ticket: "ticket,comment", ignored: "ignored,team" };
+const FILTERS: Record<string, string> = { all: "", draft: "draft", ticket: "ticket,comment", ignored: "ignored,team,answer" };
 
 export function WhatsAppInboxPage() {
   const [link, setLink] = useState<InboxLink | null>(null);
@@ -232,7 +233,7 @@ export function WhatsAppInboxPage() {
                         <p className="mt-1 whitespace-pre-wrap text-slate-600">{r.draft_details}</p>
                       </div>
                     )}
-                    {r.result === "ignored" && r.reason && <p className="text-xs text-slate-500">{r.reason}</p>}
+                    {(r.result === "ignored" || r.result === "answer") && r.reason && <p className="text-xs text-slate-500">{r.reason}</p>}
                     <div className="flex flex-wrap gap-2">
                       {!r.item_id && (
                         <Button size="sm" variant={r.result === "draft" ? "primary" : "secondary"} isLoading={busy === r.id}

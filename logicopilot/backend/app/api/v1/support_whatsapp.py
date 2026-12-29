@@ -12,10 +12,10 @@ from fastapi.responses import FileResponse
 from pydantic import BaseModel, Field
 from sqlalchemy.orm import Session
 
-from app.core import bi_queue, support_inbox as inbox, support_reminders as reminders
+from app.core import bi_queue, support_inbox as inbox, support_questions as questions, support_reminders as reminders
 from app.core.deps import get_current_user, get_db
 from app.models.support_item import SupportItem
-from app.models.support_whatsapp import SupportWaGroup, SupportWaMessage, SupportWaReport
+from app.models.support_whatsapp import SupportWaGroup, SupportWaMessage, SupportWaQuestion, SupportWaReport
 from app.models.tenant import Tenant
 from app.models.user import User
 
@@ -216,6 +216,42 @@ def reports(result: str = "", limit: int = 100, db: Session = Depends(get_db), u
     reps = q.order_by(SupportWaReport.sent_at.desc(), SupportWaReport.created_at.desc()).limit(min(max(limit, 1), 300)).all()
     return {"reports": _rows(db, reps),
             "drafts": db.query(SupportWaReport).filter(SupportWaReport.result == "draft").count()}
+
+
+# ------------------------------------------------ questions about a job, in the customer's group
+
+class QuestionIn(BaseModel):
+    job_id: str = Field(max_length=36)
+    topic: str = Field(min_length=1, max_length=60)
+    text: str = Field(min_length=10, max_length=questions.MAX_TEXT)
+
+
+@router.get("/questions")
+def list_questions(limit: int = 50, db: Session = Depends(get_db), user: User = Depends(_owner)) -> dict:
+    from app.models.job import Job
+
+    rows = (db.query(SupportWaQuestion, SupportWaGroup.name, Job.reference)
+            .outerjoin(SupportWaGroup, SupportWaGroup.id == SupportWaQuestion.group_id)
+            .outerjoin(Job, Job.id == SupportWaQuestion.job_id)
+            .order_by(SupportWaQuestion.created_at.desc()).limit(min(max(limit, 1), 200)).all())
+    return {"questions": [{"id": q.id, "group": name or "", "job_id": q.job_id, "job": ref or "", "topic": q.topic,
+                           "text": q.text, "status": q.status, "error": q.error, "answers": q.answers or [],
+                           "asked_by": q.asked_by, "asked_at": inbox.aware(q.created_at).isoformat()}
+                          for q, name, ref in rows]}
+
+
+@router.post("/questions")
+def ask_question(body: QuestionIn, db: Session = Depends(get_db), user: User = Depends(_owner)) -> dict:
+    from app.models.job import Job
+
+    job = db.get(Job, body.job_id)
+    if job is None:
+        raise HTTPException(status_code=404, detail="Job not found")
+    try:
+        q = questions.ask(db, job, body.topic, body.text, user.full_name or user.email)
+    except ValueError as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from None
+    return {"id": q.id, "status": q.status}
 
 
 def _rep(db: Session, report_id: str) -> SupportWaReport:

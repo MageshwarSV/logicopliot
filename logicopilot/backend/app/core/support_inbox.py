@@ -2,8 +2,9 @@
 
 - One owner only (settings.support_whatsapp_owner, an email). Empty = the feature does not exist.
 - The WhatsApp worker (logicopilot/whatsapp-worker/src/inbox.js) reads ONLY ticked groups and
-  drops everything else before it leaves the worker; ingest() checks the tick again. The only thing
-  it sends is the late ticket reminder, to our own group (app/core/support_reminders.py).
+  drops everything else before it leaves the worker; ingest() checks the tick again. It sends two
+  things: the late ticket reminder, to our own group (app/core/support_reminders.py), and a question
+  about a job, to that customer's ticked group (app/core/support_questions.py).
 - Messages are saved first and dealt with later by tick() (worker process): one sender's messages
   are taken together QUIET_SECONDS after the last one (a photo, then its text).
 - The AI says what each problem is: a new ticket, more about an open ticket, or not a problem.
@@ -127,9 +128,9 @@ def handle_event(db: Session, ev: dict) -> None:
     """The worker's news about the link (app/core/bi_queue.py hands over ours)."""
     t = ev.get("type")
     if t in ("sent", "failed"):
-        from app.core import support_reminders
+        from app.core import support_questions, support_reminders
 
-        return support_reminders.handle_event(db, ev)
+        return None if support_questions.handle_event(db, ev) else support_reminders.handle_event(db, ev)
     ch = channel(db)
     if t == "waiting_qr":
         ch.status = "waiting_qr"
@@ -280,10 +281,13 @@ def _open_items(db: Session, g: SupportWaGroup) -> list:
     return q.order_by(SupportItem.number.desc()).limit(40).all()
 
 
-def _prompt(g: SupportWaGroup, customer: str, items: list) -> str:
+def _prompt(g: SupportWaGroup, customer: str, items: list, questions: list = ()) -> str:
     from app.api.v1.support_items import MODULES, _key
 
     tickets = "\n".join(f"- {_key(i.number)} | job {i.job_ref or '-'} | {i.title}" for i in items) or "(none)"
+    asked = "\n".join(f"- Q{n}: {' '.join(q.text.split())}" for n, q in enumerate(questions, 1))
+    answer = ("- 'answer' = it only answers one of OUR questions below; put its number (Q1) in 'question'. Only when it "
+              "clearly fits that question; a problem told in the same message is its own entry.\n") if asked else ""
     return (
         "You read messages a customer's staff wrote in a WhatsApp support group for Cargora: software that "
         "reads shipping / customs documents from email, fills a job, and enters it into the customer's ERP "
@@ -298,7 +302,7 @@ def _prompt(g: SupportWaGroup, customer: str, items: list) -> str:
         "- 'comment' = clearly the SAME problem on the SAME job as one open ticket below; put its number in "
         "'ticket'. The same job alone is not enough. If unsure use 'new'.\n"
         "- 'ignore' = nothing to fix: thanks, noted, greetings, an announcement, a job that went in fine, or our "
-        "own team saying they are working on it.\n"
+        "own team saying they are working on it.\n" + answer +
         "Fields:\n"
         "- kind: 'defect' (something is wrong) or 'requirement' (a new feature or a changed rule).\n"
         "- title: simple English, at most 90 characters, says what is wrong; use the real values when you see "
@@ -312,7 +316,7 @@ def _prompt(g: SupportWaGroup, customer: str, items: list) -> str:
         "just 4327), else empty.\n"
         "- messages: the numbers of the messages (and so the photos) this entry is about.\n"
         "- reason: for 'ignore', why, in a few words.\n\n"
-        f"Open tickets:\n{tickets}\n\n"
+        f"Open tickets:\n{tickets}\n\n" + (f"Questions we asked in this group:\n{asked}\n\n" if asked else "") +
         "Reply ONLY with JSON: {\"reports\": [{\"action\", \"ticket\", \"kind\", \"title\", \"details\", "
         "\"priority\", \"module\", \"job_ref\", \"messages\", \"reason\"}]}. At least one entry."
     )
@@ -335,6 +339,7 @@ def ask_ai(system: str, content: list) -> dict:
 def _judge(db: Session, g: SupportWaGroup, msgs: list[SupportWaMessage]) -> list[dict]:
     """The AI's entries, checked: only known values, only tickets that were offered."""
     from app.api.v1.support_items import MODULES, _key
+    from app.core import support_questions
     from app.models.support_item import KINDS, PRIORITIES
     from app.models.tenant import Tenant
 
@@ -342,6 +347,7 @@ def _judge(db: Session, g: SupportWaGroup, msgs: list[SupportWaMessage]) -> list
     for m in msgs:
         items += [i for i in _items_of_message(db, g.id, m.quoted_wa_id)
                   if i.status != "fixed" and i.id not in {x.id for x in items}]
+    questions = support_questions.waiting(db, g.id)
     t = db.get(Tenant, g.tenant_id) if g.tenant_id else None
     content: list = []
     photos = 0
@@ -355,7 +361,7 @@ def _judge(db: Session, g: SupportWaGroup, msgs: list[SupportWaMessage]) -> list
             b64 = base64.b64encode(Path(m.photo_path).read_bytes()).decode()
             content.append({"type": "text", "text": f"Photo of message {n}:"})
             content.append({"type": "image_url", "image_url": {"url": f"data:{m.photo_type or 'image/jpeg'};base64,{b64}"}})
-    raw = ask_ai(_prompt(g, t.name if t else "", items), content).get("reports")
+    raw = ask_ai(_prompt(g, t.name if t else "", items, questions), content).get("reports")
     if not isinstance(raw, list) or not raw:
         raise ValueError("the AI gave no entries")
     by_key = {_key(i.number): i.id for i in items}
@@ -367,11 +373,14 @@ def _judge(db: Session, g: SupportWaGroup, msgs: list[SupportWaMessage]) -> list
         item_id = by_key.get(str(r.get("ticket") or "").strip().upper())
         if action == "comment" and item_id is None:
             action = "new"
+        asked = re.fullmatch(r"Q?(\d+)", str(r.get("question") or "").strip().upper())
+        q = questions[int(asked[1]) - 1] if action == "answer" and asked and 1 <= int(asked[1]) <= len(questions) else None
         nums = [int(x) for x in (r.get("messages") or []) if str(x).isdigit() and 1 <= int(x) <= len(msgs)]
         kind, prio = str(r.get("kind") or "").lower(), str(r.get("priority") or "").lower()
         title = str(r.get("title") or "").strip()[:300]
         out.append({
-            "action": action if action in ("new", "comment", "ignore") else "new",
+            "action": action if action in ("new", "comment", "ignore") or q is not None else "new",
+            "question_id": q.id if q is not None else None,
             "item_id": item_id if action == "comment" else None,
             "kind": kind if kind in KINDS else "defect",
             "title": title if len(title) >= 3 else _plain_title(g, msgs),
@@ -498,9 +507,24 @@ def _report(db: Session, g: SupportWaGroup, msgs: list[SupportWaMessage], **kw) 
 def deal_with(db: Session, g: SupportWaGroup, msgs: list[SupportWaMessage]) -> None:
     """One person's messages -> tickets / comments / drafts. All in one commit, so a restart in the
     middle leaves them waiting and nothing is made twice."""
+    from app.core import support_questions
     from app.models.support_item import SupportItemNote
+    from app.models.support_whatsapp import SupportWaQuestion
 
-    made = []
+    made, everything = [], msgs
+    if not _is_team(channel(db), msgs[0]):
+        # A WhatsApp reply to our own question is its answer - no AI, no ticket.
+        for m in msgs:
+            q = support_questions.replied_to(db, g.id, m.quoted_wa_id)
+            if q is not None:
+                support_questions.answered(db, q, [m])
+                _report(db, g, [m], result="answer", reason=f"Answer to our question: {q.text}"[:500])
+                msgs = [x for x in msgs if x is not m]
+        if not msgs:
+            for m in everything:
+                m.status = "done"
+            db.commit()
+            return
     if _is_team(channel(db), msgs[0]):
         items = {i.id: i for m in msgs for i in _items_of_message(db, g.id, m.quoted_wa_id)}
         rep = _report(db, g, msgs, result="team", reason="Written by our own team")
@@ -517,7 +541,7 @@ def deal_with(db: Session, g: SupportWaGroup, msgs: list[SupportWaMessage]) -> N
             logger.warning("support inbox: the AI could not read a report (try %s): %s", tries, type(exc).__name__)
             if tries < MAX_ATTEMPTS:
                 db.rollback()
-                for m in msgs:
+                for m in everything:
                     m.attempts, m.next_try_at = tries, now() + timedelta(seconds=RETRY_SECONDS)
                 db.commit()
                 return
@@ -528,12 +552,17 @@ def deal_with(db: Session, g: SupportWaGroup, msgs: list[SupportWaMessage]) -> N
             rep = _report(db, g, mine, result="ignored", reason=d["reason"], draft=d)
             if d["action"] == "ignore":
                 continue
+            if d["action"] == "answer":
+                q = db.get(SupportWaQuestion, d["question_id"])
+                support_questions.answered(db, q, mine)
+                rep.result, rep.reason = "answer", f"Answer to our question: {q.text}"[:500]
+                continue
             if g.mode == "ask":
                 rep.result = "draft"
             else:
                 made.append(apply_draft(db, g, rep, d))
                 db.flush()
-    for m in msgs:
+    for m in everything:
         m.status = "done"
     db.commit()
     for item in made:

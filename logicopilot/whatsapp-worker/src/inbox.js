@@ -1,7 +1,8 @@
 // The support inbox: ONE linked WhatsApp (the owner's own) that READS the groups ticked in
 // Production Support, so their messages become tickets. The opposite of a customer's session:
-//   - it sends ONE thing: the late ticket reminder, only to our own group picked on the page, which
-//     can never be a group it reads. No "read" marks, no "online". That group's talk is not read.
+//   - it sends TWO things: the late ticket reminder, only to our own group picked on the page, which
+//     can never be a group it reads (that group's talk is not read); and a question about a job, only
+//     to a ticked group. No "read" marks, no "online".
 //   - everything outside the ticked groups is refused before it is even decrypted (ignore), and
 //     checked again before it leaves this program; nothing of it is stored or logged
 //   - only messages written after the group was ticked; no chat history
@@ -169,7 +170,7 @@ export class InboxSession extends Session {
     }
   }
 
-  // The late ticket reminder, and nothing else. Marked as sent BEFORE it goes: after a crash it may be
+  // The late ticket reminder or a question about a job, and nothing else. Marked as sent BEFORE it goes: after a crash it may be
   // missing, but the group never gets it twice.
   async send(raw) {
     const job = JSON.parse(raw)
@@ -178,11 +179,13 @@ export class InboxSession extends Session {
     await this.redis.set(keys.sent(job.send_id), '1', { EX: 7 * 24 * 3600 })
     try {
       await this.fetchGroups()          // the group as it is chosen right now
-      if (job.kind !== 'reminder' || !this.remind || job.jid !== this.remind) throw new Error('This is not the reminder group.')
+      const mayGo = job.kind === 'question' ? isJidGroup(job.jid) && job.jid in this.watch
+        : job.kind === 'reminder' && this.remind && job.jid === this.remind
+      if (!mayGo) throw new Error(job.kind === 'question' ? 'This group is not ticked.' : 'This is not the reminder group.')
       if (!(Date.now() - job.at * 1000 < REMINDER_GOOD_FOR_MS)) throw new Error('WhatsApp was not connected in time.')
       if (!this.groupCache.has(job.jid)) throw new Error('This WhatsApp number is not in the group.')
-      await this.sock.sendMessage(job.jid, { text: job.text, mentions: job.mentions || [] })
-      await this.event('sent', { send_id: job.send_id })
+      const out = await this.sock.sendMessage(job.jid, { text: job.text, mentions: job.mentions || [] })
+      await this.event('sent', { send_id: job.send_id, wa_id: out?.key?.id || '' })
     } catch (err) {
       await this.event('failed', { send_id: job.send_id, error: String(err?.message || err).slice(0, 300) })
     }
