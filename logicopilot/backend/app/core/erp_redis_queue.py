@@ -167,6 +167,9 @@ def run_one(job_id: str, is_excel_entry: bool) -> None:
     db = SessionLocal()
     try:
         _run_gk2_submission(db, job_id, is_excel_entry)
+        from app.core.erp_cell_update import finish
+
+        finish(db, job_id)              # a correction sent into an existing ERP job (Job Buddy)
     finally:
         db.close()
 

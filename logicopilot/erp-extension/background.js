@@ -180,39 +180,6 @@ async function failedTold() {
   await checkFailed();
 }
 
-// One small window per job, without the browser's menus; the same job again = its window comes to the front.
-let opening = Promise.resolve();
-// A failed job is asked for by its Cargora id, the job open in the ERP by its ERP number.
-// It gets the screen's size in numbers: "maximized" came out one pixel wide on a Mac (29 Dec 2026), a window
-// that was there but could not be seen.
-const openFix = (jobId, erpJobNo, screen) => (opening = opening.catch(() => {}).then(async () => {
-  const { fixWindows = {} } = await chrome.storage.session.get("fixWindows");
-  const { left, top, width, height } = screen || {};
-  const size = width > 400 && height > 300 ? { left, top, width, height } : { left: 0, top: 0, width: 1280, height: 800 };
-  const seen = async (w) => { if (w.width < 400 || w.height < 300) await chrome.windows.update(w.id, { ...size, state: "normal" }); };
-  if (fixWindows[jobId]) {
-    const there = await chrome.windows.update(fixWindows[jobId], { focused: true }).catch(() => null);
-    if (there) { if (there.state !== "minimized") await seen(there); return { ok: true }; }
-  }
-  const link = erpJobNo ? await api("POST", "/ext/open-link", { erp_job_no: erpJobNo, window: true })
-    : await api("POST", "/ext/fix-link", { job_id: jobId });
-  if (!String(link.path || "").startsWith("/api/v1/auth/open-job?")) throw new Error("Could not open this job.");
-  // The whole job screen (papers beside the values), in a window of its own that fills the screen.
-  const w = await chrome.windows.create({ url: (await server()) + link.path, type: "popup", focused: true, ...size });
-  fixWindows[jobId] = w.id;
-  await chrome.storage.session.set({ fixWindows });
-  await seen(await chrome.windows.get(w.id));
-  return { ok: true };
-}));
-chrome.windows.onRemoved.addListener(async (id) => {
-  const { fixWindows = {} } = await chrome.storage.session.get("fixWindows");
-  const job = Object.keys(fixWindows).find((k) => fixWindows[k] === id);
-  if (!job) return;
-  delete fixWindows[job];
-  await chrome.storage.session.set({ fixWindows });
-  checkFailed();                                                // corrected and sent: off the list at once
-});
-
 // The page of a document a value comes from, in one small window beside the panel; the next page uses the same one.
 const openPage = async (q, screen) => {
   const url = chrome.runtime.getURL(`page.html?${new URLSearchParams(q)}`);
@@ -300,13 +267,17 @@ chrome.runtime.onMessage.addListener((msg, sender, reply) => {
     if (msg.type === "failed-check") return checkFailed();
     if (msg.type === "fix-view") return { ok: true, fix: await api("GET", `/ext/failed/fix?job_id=${encodeURIComponent(msg.jobId || "")}`) };
     if (msg.type === "fix-submit") {
-      const sent = await api("POST", "/ext/failed/submit", { job_id: msg.jobId, values: msg.values || [] });
+      const sent = await api("POST", "/ext/failed/submit", { job_id: msg.jobId, values: msg.values || [], not_in_erp: !!msg.notInErp });
       checkFailed();
       return sent;
     }
     if (msg.type === "open-page") return openPage(msg.page || {}, msg.screen);
     if (msg.type === "page-image") return getFile("failed/page", { job_id: msg.job || "", document_id: msg.doc || "", page: msg.page || 1 });
-    if (msg.type === "open-fix") return openFix(String(msg.jobId || ""), String(msg.jobNo || ""), msg.screen);
+    if (msg.type === "fix-in-erp") { const r = await api("POST", "/ext/failed/in-erp", { job_id: msg.jobId }); await checkFailed(); return r; }
+    if (msg.type === "values") return { ok: true, ...await api("GET", `/ext/values?${new URLSearchParams({ job_id: msg.jobId, q: msg.q || "" })}`) };
+    if (msg.type === "choices") return { ok: true, ...await api("GET", `/ext/choices?${new URLSearchParams({ job_id: msg.jobId, id: msg.id, q: msg.q || "" })}`) };
+    if (msg.type === "job-update") return api("POST", "/ext/job/update", { job_id: msg.jobId, values: msg.values || [] });
+    if (msg.type === "job-update-state") return { ok: true, update: await api("GET", `/ext/job/update?job_id=${encodeURIComponent(msg.jobId || "")}`) };
     if (msg.type === "status") {
       const s = await store.get(["user", "server", "count", "queue"]);
       return { user: s.user || "", server: s.server || "production", today: (s.count && s.count.day === new Date().toISOString().slice(0, 10)) ? s.count.n : 0,

@@ -83,7 +83,7 @@ def _checks(db: Session, job) -> tuple[list[dict], list[dict]]:
         if it["checked"] or it["status"] == "matched":
             continue
         row = {"label": names.get(it.get("label") or "", it.get("label") or ""), "value": it.get("current") or "", "why": it.get("how") or "",
-               "where": it.get("where") or ""}
+               "where": it.get("where") or "", "fv_ids": it.get("fv_ids") or []}
         (todo if it["status"] in TO_CHECK else filled).append(row)
     return todo, filled
 
@@ -153,7 +153,10 @@ def view(db: Session, tenant_id: str, user, erp_job_no: str) -> dict:
     values = _values(db, [job.id]).get(job.id, [])
     r = _row(db, job, {}, values=values)
     todo, filled = _checks(db, job)
-    return {"erp_job_no": erp_job_no, "linked": True, "job_id": job.id, "reference": job.reference,
+    from app.core import erp_cell_update, erp_panel_fix
+
+    erp_panel_fix.assumed_fields(db, job, [*todo, *filled])
+    return {"erp_job_no": erp_job_no, "linked": True, "no_update": erp_cell_update.why_not(db, job), "job_id": job.id, "reference": job.reference,
             "customer": r["client"], "shipment_type": r["stream"], "branch": r["branch"],
             "invoices": _invoices(values), "bl_no": r["bl_no"], "bl_label": r["bl_label"],
             "received_at": r["created_at"], "in_erp_at": r["in_erp_at"], "checklist_sent_at": r["checklist_sent_at"],

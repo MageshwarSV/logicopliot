@@ -445,7 +445,7 @@ def test_a_failed_job_is_corrected_in_the_panel_and_sent_again(client, db_sessio
     look = lambda: client.get("/api/v1/ext/failed/fix", params={"job_id": job.id}, headers=h).json()
 
     got = look()
-    assert got["can_fix"] and got["state"] == "failed" and [x["label"] for x in got["fields"]] == ["Invoice Date", "District", "CTH No", "Net"]
+    assert got["errors"] == [] and got["state"] == "failed" and [x["label"] for x in got["fields"]] == ["Invoice Date", "District", "CTH No", "Net"]
     a, b, c, d = got["fields"]
     assert (a["type"], a["value"]) == ("date", "2026-12-24")
     assert a["source"]["page"] == 2 and a["source"]["title"] == "Invoice" and a["source"]["box"] == [.1, .2, .3, .04]
@@ -486,18 +486,37 @@ def test_a_failed_job_is_corrected_in_the_panel_and_sent_again(client, db_sessio
     db_session.commit()
     assert look()["state"] == "in_erp" and look()["erp_job_no"] == "MAA/AI/1/26-27"
 
-    # what the panel leaves to the job's own window
+    # every kind of failure is corrected here: many values, a value with no box, an entry nobody can explain
     job.gk2_status, job.erp_captured = "failed", None
-    for h_, reason, words in (
-            (help_(*[item(f"F{i}", net) for i in range(7)]), "ERP refused the Excel", "Many values"),
-            (help_({**four[0], "fixable": False}), "ERP refused the Excel", "cannot be typed here"),
-            (help_(four[0], excel_edited=True), "ERP refused the Excel", "edited by hand"),
-            (None, "The entry failed", "Open the job")):
-        job.erp_help, job.erp_reason = {**h_} if h_ else None, reason
+    db_session.commit()
+    now = {}
+    def fail(help__, reason="ERP refused the Excel"):
+        db_session.refresh(job)
+        job.gk2_status, job.erp_help, job.erp_reason = "failed", help__, reason
         db_session.commit()
-        got = look()
-        assert not got["can_fix"] and words in got["reason"] and put().status_code == 409
-    # a box whose list only the job screen has is not typed blind; the importer's own branches are offered
+        now.update(look())
+        return now
+    post = lambda vals, **kw: client.post("/api/v1/ext/failed/submit", headers=h, json={
+        "job_id": job.id, "values": [{"id": k, "value": v} for k, v in vals.items()], **kw})
+    assert len(fail(help_(*[item(f"F{i}", net) for i in range(7)]))["fields"]) == 7
+    fail(help_({**four[0], "fixable": False}))
+    assert now["fields"] == [] and now["errors"] == ["Invoice date is missing"]
+    find = lambda q: client.get("/api/v1/ext/values", params={"job_id": job.id, "q": q}, headers=h).json()["fields"]
+    assert [x["id"] for x in find("invoice da")] == [date.id] and find("") == [] and find("zzz") == []
+    assert post({date.id: "2026-12-21"}).status_code == 200 and len(sent) == 2
+    assert post({"someone-else": "1"}).status_code == 409
+    # the entry stopped halfway: sent again only after the person said it is not in the ERP
+    monkeypatch.setattr("app.core.erp_panel._errors", lambda j: (["No job number"], True))
+    assert fail(None)["check_erp"] is True
+    assert "Check there first" in post({}).json()["detail"] and len(sent) == 2
+    assert post({}, not_in_erp=True).status_code == 200 and len(sent) == 3
+    fail(None)
+    assert client.post("/api/v1/ext/failed/in-erp", headers=h, json={"job_id": job.id}).json() == {"ok": True}
+    db_session.refresh(job)
+    assert job.gk2_status == "already_submitted" and job.erp_status == "already_submitted"
+    monkeypatch.undo()
+    monkeypatch.setattr(api, "_job_doc_dir", lambda i: tmp_path / i)
+    # a party, a branch: chosen from the list, and only the importer's own branches
     ref = lambda n, **kw: CustomField(tenant_id=t.id, group_id=g.id, label_name=n, display_label=n, **kw)
     party, branch = ref("ERP Consignee Name"), ref("ERP Importer Address / Branch Code")
     db_session.add_all([party, branch])
@@ -514,11 +533,141 @@ def test_a_failed_job_is_corrected_in_the_panel_and_sent_again(client, db_sessio
     bv = JobFieldValue(tenant_id=t.id, job_id=job.id, label_name=branch.label_name, custom_field_id=branch.id)
     db_session.add_all([pv, bv])
     db_session.commit()
-    job.erp_help, job.erp_reason = help_(item("ERP Branch", bv)), "ERP refused the Excel"
+    job.gk2_status = "failed"
+    assert fail(help_(item("ERP Branch", bv)))["fields"][0]["options"] == [{"value": "GUINDY (1)", "label": "GUINDY (1)"}]
+    got = fail(help_(item("ERP Consignee", pv, sent_=["ACME"])))["fields"][0]
+    assert got["only_options"] and [o["value"] for o in got["options"]] == ["ACME"]
+    pick = client.get("/api/v1/ext/choices", params={"job_id": job.id, "id": pv.id, "q": "ac"}, headers=h).json()
+    assert pick == {"options": [{"value": "ACME", "label": "ACME"}]}
+
+
+def _book(path, rows, extra=()):
+    import openpyxl
+
+    wb = openpyxl.Workbook()
+    wb.active.title = "ITEMS"
+    for r in [["Invoice_No", "Description", "CTH", "Net", "Remarks"], *rows]:
+        wb.active.append(r)
+    wb.create_sheet("GENERAL").append(["Branch"])
+    wb["GENERAL"].append(["GUINDY"])
+    for r in extra:
+        wb["GENERAL"].append(r)
+    wb.save(path)
+    return path
+
+
+def _items(path):
+    import openpyxl
+
+    return [[c for c in r] for r in openpyxl.load_workbook(path)["ITEMS"].iter_rows(min_row=2, values_only=True)]
+
+
+def test_an_update_changes_only_the_corrected_cells_of_the_erps_own_excel(tmp_path):
+    import pytest
+    from app.core import erp_cell_update as cu
+
+    sent = [["I1", "Cap", "85322400", 10, None], ["I1", "Res", "85331000", 20, None], ["I1", "Coil", "85045090", 30, None]]
+    a = _book(tmp_path / "a.xlsx", sent)
+    b = _book(tmp_path / "b.xlsx", [sent[0], ["I1", "Res", "85332900", 20, None], sent[2]])
+    ch = cu.diff(a, b)
+    assert [(c["sheet"], c["line"], c["column"], c["old"], c["new"]) for c in ch] == [("ITEMS", 1, "CTH", "85331000.0", "85332900")]
+
+    # people changed the job in the ERP meanwhile: a line in front, a weight, a remark. All of it stays.
+    erp = _book(tmp_path / "erp.xlsx", [["I1", "New", "1", 5, "by hand"], ["I1", "Cap", "85322400", 11, "ok"], ["I1", "Res", "85331000", 25, "checked"], sent[2]])
+    out = tmp_path / "out.xlsx"
+    assert len(cu.apply(erp, ch, out, ["85332900"])) == 1
+    assert _items(out) == [["I1", "New", "1", 5, "by hand"], ["I1", "Cap", "85322400", 11, "ok"], ["I1", "Res", "85332900", 25, "checked"], sent[2]]
+
+    # changed there by hand too: only what the person typed now replaces it, never a value worked out from it
+    erp2 = _book(tmp_path / "erp2.xlsx", [sent[0], ["I1", "Res", "99999999", 20, None], sent[2]])
+    assert cu.apply(erp2, ch, out, []) == [] and _items(out)[1][2] == "99999999"
+    assert len(cu.apply(erp2, ch, out, ["85332900"])) == 1
+
+    # the line is gone, or two lines read the same: nothing is written
+    for rows in ([sent[0], sent[2]], [sent[0], sent[1], sent[1], sent[2]]):
+        out.unlink(missing_ok=True)
+        with pytest.raises(cu.UpdateRefused):
+            cu.apply(_book(tmp_path / "e.xlsx", rows), [{**ch[0], "lines": 3}], out, ["85332900"])
+        assert not out.exists()
+    with pytest.raises(cu.UpdateRefused):
+        cu.diff(a, _book(tmp_path / "c.xlsx", sent[:2]))
+
+
+def test_a_job_in_the_erp_is_updated_there_and_never_made_again(client, db_session, monkeypatch, tmp_path):
+    from app.api.v1 import jobs as api
+    from app.core import erp_cell_update as cu, erp_resubmit
+    from app.core.browser import _resolve_upload
+    from app.models.custom_field import CustomField
+
+    t, g, op = _setup(client, db_session)
+    ex.set_enabled(db_session, t.id, True)
+    h = {"X-Cargora-Ext-Token": ex.new_device(db_session, op, "Chrome", "1.6.0")[1]}
+    no = "MAA/AI/77/26-27"
+    monkeypatch.setattr(cu, "_file", lambda i: tmp_path / "wait" / f"{i}.json")
+    cf = CustomField(tenant_id=t.id, group_id=g.id, label_name="CTH No", display_label="CTH")
+    job = Job(tenant_id=t.id, group_id=g.id, reference="JOB-U", status="completed", gk2_status="submitted", erp_status="ok",
+              erp_captured={"ERP_Job_No": {"value": no}})
+    db_session.add_all([cf, job])
     db_session.commit()
-    assert look()["reason"] == ""
-    assert look()["fields"][0]["options"] == [{"value": "GUINDY (1)", "label": "GUINDY (1)"}]
-    job.erp_help = help_(item("ERP Consignee", pv, sent_=["ACME"]))
+    fv = JobFieldValue(tenant_id=t.id, job_id=job.id, label_name="CTH No", custom_field_id=cf.id, extracted_value="85331000", row_index=1)
+    db_session.add(fv)
     db_session.commit()
-    assert "chosen from a list" in look()["reason"]
-    assert len(sent) == 1
+    job.auto_erp_items = {"items": [{"key": "c", "kind": "field", "label": "CTH No", "value": "85331000", "how": "AI match",
+                                     "where": "", "status": "suggested", "fv_ids": [fv.id]}]}
+    db_session.commit()
+    n = [0]
+    def build(db, j, out_dir=None, **kw):
+        n[0] += 1
+        now = db.get(JobFieldValue, fv.id)
+        db.refresh(now)
+        return _book(tmp_path / f"b{n[0]}.xlsx", [["I1", "Res", now.value, 20, None], ["I1", "Cap", "1", 1, None]])
+    monkeypatch.setattr(api, "_build_job_excel", build)
+    runs = []
+    def kick(db, j):
+        runs.append(erp_resubmit.marked(j))
+        j.gk2_status, j.erp_status = "preparing_erp", None
+        db.commit()
+    monkeypatch.setattr(api, "_kick_off_real_erp_submission", kick)
+    class Script:
+        steps = [{"action": "if_else", "cond": "has_value", "field_label": "ERP_Job_No", "then_steps": [], "else_steps": []}]
+    monkeypatch.setattr("app.core.erp_script_pick.script_for", lambda db, j: Script)
+    put = lambda v: client.post("/api/v1/ext/job/update", headers=h, json={"job_id": job.id, "values": [{"id": fv.id, "value": v}]})
+    seen = lambda: client.get("/api/v1/ext/job", params={"erp_job_no": no}, headers=h).json()
+    state = lambda: client.get("/api/v1/ext/job/update", params={"job_id": job.id}, headers=h).json()
+
+    # a script that cannot: the values show, nothing can be sent, nothing is saved
+    row = (seen()["to_check"] + seen()["filled"])[0]
+    assert row["fields"][0]["id"] == fv.id and "cannot change" in seen()["no_update"] and put("85332900").status_code == 409
+    db_session.refresh(fv)
+    assert fv.corrected_value is None and erp_resubmit.can_resubmit(db_session, job)
+
+    Script.steps[0]["then_steps"] = [{"action": "upload", "value": "erp_update"}]
+    assert seen()["no_update"] == "" and not erp_resubmit.can_resubmit(db_session, job)      # no whole-Excel resubmit
+    assert put("85332900").json() == {"ok": True, "state": "sending"} and runs == [True]
+    assert put("85332901").status_code == 409 and state()["state"] == "sending"
+
+    # the run: no download, no file; then the ERP's own Excel with one cell changed
+    run = tmp_path / "run"
+    run.mkdir()
+    _book(run / "ERP_Job_Data_now.xlsx", [["OLD", "", "", 0, None]])
+    up = cu.uploads(job, run)
+    assert _resolve_upload("erp_update", up) is None                                   # the last run's file is gone
+    _book(run / "ERP_Job_Data_now.xlsx", [["I1", "Res", "85331000", 21, "mine"], ["I1", "Cap", "1", 1, None]])
+    assert _items(_resolve_upload("erp_update", up))[0] == ["I1", "Res", "85332900", 21, "mine"]
+
+    db_session.refresh(job)
+    # it failed: still a job in the ERP, with its number, and not on the failed list
+    job.gk2_status, job.erp_status, job.erp_reason, job.erp_captured = "failed", "error", "locked", None
+    db_session.commit()
+    cu.finish(db_session, job.id)
+    db_session.refresh(job)
+    assert (job.gk2_status, job.erp_status, job.erp_captured["ERP_Job_No"]["value"]) == ("submitted", "ok", no)
+    assert state()["state"] == "failed" and state()["error"] == "locked"
+    # sent again, and it went in
+    assert put("85332902").status_code == 200
+    assert {c["old"] for c in cu.read(job.id)["changes"]} == {"85331000.0"}
+    db_session.refresh(job)
+    job.gk2_status, job.erp_status = "submitted", "ok"
+    db_session.commit()
+    cu.finish(db_session, job.id)
+    assert state()["state"] == "done" and "changes" not in cu.read(job.id)
