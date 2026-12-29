@@ -394,6 +394,18 @@ oversized scan is read instead of refused (`llm._shrink_oversized_images`).
 - **Pre-alert split happens before any job exists**, in the task list, so the shipments run side
   by side instead of one after another.
 
+## Sea or Air, Import or Export (29 Dec 2026, RD-0031)
+A mailbox makes jobs of its own template, but several people's mail rules send every pre-alert to the Air
+Import mailbox. Before the job is made, `core/shipment_kind.py` reads the attachments' own text and the subject:
+- a **bill of lading form** and no air waybill form is sea, and the other way round. For scans the subject
+  decides, only when it says SEA / OCEAN / LCL / FCL / VESSEL and nothing of air (or the reverse);
+- an Indian port under the form's loading box is export, under its discharge box import.
+
+The job is then made on the template with the same name but for that word (*4S - Air Import* -> *4S - Sea
+Import*), with a note in the job's history. Not sure = the mailbox's own template, as before. A template for
+both (*Sea/Air Export Pharma*) is never changed. Replayed on 2,445 jobs of December 2026: the 5 sea mails in
+Air Import and 2 in Air Export move, nothing else does.
+
 ## A mail that fails while being read
 - A PDF's own text (`OCR_ENGINE=pdftext`) can hold control characters such as NUL, which the
   database refuses. They are removed when the text layer is read (`core/docai.py` `_clean_text`),
