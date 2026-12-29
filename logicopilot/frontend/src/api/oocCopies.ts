@@ -2,10 +2,12 @@ import { apiClient } from "./client";
 
 /** Super Admin > OOC Copy Automation: OOC's own mailboxes (not Mail intake) -> ICEGATE's final OOC copy ->
  *  matched ERP job -> the customer emails set for the job's ERP quotation name + branch (app/core/ooc_copies.py). */
+/** ooc = import, the final OOC copy of a Bill of Entry; leo = export, the final LEO copy of a Shipping Bill. */
+export type CopyKind = "ooc" | "leo";
 export type OocMode = "watch" | "test" | "on" | "paused";
 
 export interface OocMailbox {
-  id: string; tenant_id: string; tenant: string; email: string; name: string; provider: string; mode: OocMode;
+  id: string; copy_kind: CopyKind; tenant_id: string; tenant: string; email: string; name: string; provider: string; mode: OocMode;
   start_from: string | null; live_from: string | null; check_every_minutes: number; last_check_at: string | null; last_error: string;
   test_email: string; changed_by: string; updated_at: string | null; counts: Record<string, number>;
   footer_on: boolean; footer_text: string; footer_default: string; footer_preview: string;
@@ -28,13 +30,13 @@ export interface QuotationEmail {
 export interface MasterPair { quotation: string; branch: string; added: boolean; waiting: number }
 export interface QuotationEmails { rows: QuotationEmail[]; master: MasterPair[]; waiting: number; active: number }
 
-export async function listMailboxes(): Promise<OocMailbox[]> {
-  const { data } = await apiClient.get<OocMailbox[]>("/ooc-copies/mailboxes");
+export async function listMailboxes(kind: CopyKind): Promise<OocMailbox[]> {
+  const { data } = await apiClient.get<OocMailbox[]>("/ooc-copies/mailboxes", { params: { copy_kind: kind } });
   return data;
 }
 
 export async function addMailbox(body: {
-  tenant_id: string; email: string; app_password: string; name: string; mode: OocMode;
+  copy_kind: CopyKind; tenant_id: string; email: string; app_password: string; name: string; mode: OocMode;
   start_from: string | null; check_every_minutes: number; test_email: string;
 }): Promise<OocMailbox> {
   const { data } = await apiClient.post<OocMailbox>("/ooc-copies/mailboxes", body);
@@ -81,13 +83,13 @@ export async function testCopy(id: string): Promise<OocCopy> {
   return data;
 }
 
-export async function listQuotationEmails(tenantId: string): Promise<QuotationEmails> {
-  const { data } = await apiClient.get<QuotationEmails>("/ooc-copies/quotation-emails", { params: { tenant_id: tenantId } });
+export async function listQuotationEmails(tenantId: string, kind: CopyKind): Promise<QuotationEmails> {
+  const { data } = await apiClient.get<QuotationEmails>("/ooc-copies/quotation-emails", { params: { tenant_id: tenantId, copy_kind: kind } });
   return data;
 }
 
 /** Set the emails, note and active flag of one quotation name + branch; no emails, no note = back to not set. */
-export async function setQuotationEmail(body: { tenant_id: string; quotation: string; branch: string; emails: string; note: string; active?: boolean }): Promise<void> {
+export async function setQuotationEmail(body: { copy_kind: CopyKind; tenant_id: string; quotation: string; branch: string; emails: string; note: string; active?: boolean }): Promise<void> {
   await apiClient.put("/ooc-copies/quotation-emails", body);
 }
 
@@ -119,25 +121,27 @@ export interface OocSendLog {
   total: number; page: number; page_size: number;
   summary: { live: number; test: number; failed: number; all: number; ok: number; today: number; week: number }; rows: OocSendLogRow[];
 }
+type LogSource = string | { tenantId: string; kind: CopyKind };
 type SendLogFilters = { kind?: string; result?: string; q?: string; dateFrom?: string; dateTo?: string };
-const sendLogParams = (source: string | { tenantId: string }, f: SendLogFilters) => ({
-  tenant_id: typeof source === "string" ? undefined : source.tenantId, kind: f.kind || undefined, result: f.result || undefined,
+const sendLogParams = (source: LogSource, f: SendLogFilters) => ({
+  tenant_id: typeof source === "string" ? undefined : source.tenantId,
+  copy_kind: typeof source === "string" ? undefined : source.kind, kind: f.kind || undefined, result: f.result || undefined,
   q: f.q || undefined, date_from: f.dateFrom || undefined, date_to: f.dateTo || undefined,
 });
-const sendLogUrl = (source: string | { tenantId: string }) =>
+const sendLogUrl = (source: LogSource) =>
   typeof source === "string" ? `/ooc-copies/mailboxes/${source}/send-log` : "/ooc-copies/send-log";
 /** The filtered Sent log as an Excel file. */
-export async function exportSendLog(source: string | { tenantId: string }, f: SendLogFilters): Promise<void> {
+export async function exportSendLog(source: LogSource, f: SendLogFilters, fileName: string): Promise<void> {
   const { data } = await apiClient.get<Blob>(sendLogUrl(source), { responseType: "blob", params: { ...sendLogParams(source, f), export: true } });
   const url = URL.createObjectURL(data);
   const a = document.createElement("a");
   a.href = url;
-  a.download = "ooc-sent-log.xlsx";
+  a.download = fileName;
   a.click();
   URL.revokeObjectURL(url);
 }
 /** The Sent log of one mailbox (Super Admin), or of all one customer's mailboxes ({ tenantId }: Tenant Admin too). */
-export async function getSendLog(source: string | { tenantId: string }, opts: SendLogFilters & { page: number; pageSize: number }): Promise<OocSendLog> {
+export async function getSendLog(source: LogSource, opts: SendLogFilters & { page: number; pageSize: number }): Promise<OocSendLog> {
   const { data } = await apiClient.get<OocSendLog>(sendLogUrl(source), {
     params: { ...sendLogParams(source, opts), page: opts.page, page_size: opts.pageSize },
   });

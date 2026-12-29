@@ -78,7 +78,7 @@ export function ErpRegister() {
           </div>
         )}
         <InfoNote className="min-w-64 flex-1">
-          A copy of the ERP's job list, kept by the register robot. OOC Copy Forwarding and the coverage numbers read it;
+          A copy of the ERP's job list, kept by the register robot. OOC / LEO Copy Forwarding and the coverage numbers read it;
           the quotation read robot adds each job's quotation name + branch.
         </InfoNote>
       </Card>

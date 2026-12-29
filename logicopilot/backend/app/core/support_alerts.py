@@ -351,14 +351,15 @@ def _ooc_alerts(db: Session, now: datetime | None = None) -> list[tuple[str, str
         tenant = db.get(Tenant, mb.tenant_id)
         who = tenant.name if tenant else "customer"
         name = mb.name or mb.email
+        kind, number = ("LEO", "SB") if mb.copy_kind == "leo" else ("OOC", "BE")
         last = aware(mb.last_check_at)
         silent = max(OOC_SILENT, timedelta(minutes=3 * max(1, mb.check_every_minutes or 1)))
         if (mb.last_error or "").strip():
-            out.append((f"ooc_box:{mb.id}", f"OOC mailbox '{name}' ({who}) cannot be read, so no OOC copy goes out: "
+            out.append((f"ooc_box:{mb.id}", f"{kind} mailbox '{name}' ({who}) cannot be read, so no {kind} copy goes out: "
                                             f"{mb.last_error.strip()[:200]}"))
         elif last is not None and now - last > silent:
-            out.append((f"ooc_box:{mb.id}", f"OOC mailbox '{name}' ({who}) was not checked for "
-                                            f"{int((now - last).total_seconds() // 60)} min, so no OOC copy goes out."))
+            out.append((f"ooc_box:{mb.id}", f"{kind} mailbox '{name}' ({who}) was not checked for "
+                                            f"{int((now - last).total_seconds() // 60)} min, so no {kind} copy goes out."))
         live = aware(mb.live_from)
         if live is None:
             continue
@@ -379,19 +380,19 @@ def _ooc_alerts(db: Session, now: datetime | None = None) -> list[tuple[str, str
                     bes.append(be)
             elif c.status not in ("no_job", "no_quotation", "would_send") or now - aware(c.received_at) >= OOC_WAIT:
                 job = f", ERP job {c.erp_job_no}" if c.erp_job_no else ""
-                held[f"BE {be}{job}:"] = OOC_WHY.get(c.status) or (c.reason or "").strip()[:160] or c.status
+                held[f"{number} {be}{job}:"] = OOC_WHY.get(c.status) or (c.reason or "").strip()[:160] or c.status
         told = _told(db, "ooc_email:", now)
         new = [(n, b) for n, b in no_email.items() if f"- {n}:" not in told][:OOC_LIST]
         if new:
             out.append((_ooc_key("ooc_email:", mb.id, [n for n, _ in new]),
-                        f"OOC copies not sent ({who}): no active email address for {len(new)} customer(s). Add it on "
-                        "OOC Copy Forwarding.\n" + "\n".join(
-                            f"- {n}: BE {', '.join(b[:4])}{' and more' if len(b) > 4 else ''}" for n, b in new)))
+                        f"{kind} copies not sent ({who}): no active email address for {len(new)} customer(s). Add it on "
+                        "OOC / LEO Copy Forwarding.\n" + "\n".join(
+                            f"- {n}: {number} {', '.join(b[:4])}{' and more' if len(b) > 4 else ''}" for n, b in new)))
         told = _told(db, "ooc_copy:", now)
         late = [(k, w) for k, w in held.items() if f"- {k}" not in told][:OOC_LIST]
         if late:
             out.append((_ooc_key("ooc_copy:", mb.id, [k for k, _ in late]),
-                        f"{len(late)} OOC copies not sent ({who}):\n" + "\n".join(f"- {k} {w}" for k, w in late)))
+                        f"{len(late)} {kind} copies not sent ({who}):\n" + "\n".join(f"- {k} {w}" for k, w in late)))
     return out
 
 

@@ -7,6 +7,8 @@ mailboxes, its own reading - nothing here reads or changes Mail intake's sources
                            addresses, status; /copies/{id}/send sends one again (On only);
                            /copies/{id}/read-quotation asks the quotation read robot for its job now;
                            /mailboxes/{id}/rematch matches the waiting copies again now ("Check again").
+copy_kind                  "ooc" (import, the default) or "leo" (export): its own mailboxes, copies, customer
+                           emails and sent log.
 /quotation-emails          per tenant: every ERP quotation name + branch of its Quotation Master, with
                            the customer email(s) set for it; PUT sets / clears one pair.
 """
@@ -14,7 +16,7 @@ from datetime import date, datetime, timezone
 
 from fastapi import APIRouter, Depends, HTTPException, Query, status
 from pydantic import BaseModel, Field
-from sqlalchemy import func, or_
+from sqlalchemy import and_, func, or_
 from sqlalchemy.orm import Session
 
 from app.core import ooc_copies as oc
@@ -37,12 +39,12 @@ def _mailbox_out(db: Session, m: OocMailbox) -> dict:
     counts = dict(db.query(OocCopy.status, func.count(OocCopy.id)).filter(OocCopy.mailbox_id == m.id)
                   .group_by(OocCopy.status).all())
     return {"id": m.id, "tenant_id": m.tenant_id, "tenant": tenant.name if tenant else "", "email": m.email,
-            "name": m.name, "provider": m.provider, "mode": m.mode, "start_from": _iso(m.start_from),
+            "copy_kind": m.copy_kind, "name": m.name, "provider": m.provider, "mode": m.mode, "start_from": _iso(m.start_from),
             "live_from": _iso(m.live_from),
             "check_every_minutes": m.check_every_minutes, "last_check_at": _iso(m.last_check_at),
             "last_error": m.last_error, "test_email": m.test_email, "changed_by": m.changed_by, "updated_at": _iso(m.updated_at),
             "send_from": m.send_from or "own", "reply_to": m.reply_to or "", "cargora_sender_ready": oc.cargora_sender_ready(),
-            "footer_on": bool(m.footer_on), "footer_text": m.footer_text or "", "footer_default": oc.FOOTER_DEFAULT,
+            "footer_on": bool(m.footer_on), "footer_text": m.footer_text or "", "footer_default": oc.footer_default(m.copy_kind),
             "footer_preview": oc.footer_for(m), "counts": counts}
 
 
@@ -58,12 +60,15 @@ def _who(user: User) -> str:
 
 
 @router.get("/mailboxes")
-def list_mailboxes(db: Session = Depends(get_db), _: User = Depends(require_role(SUPER_ADMIN))) -> list[dict]:
-    return [_mailbox_out(db, m) for m in db.query(OocMailbox).order_by(OocMailbox.email).all()]
+def list_mailboxes(copy_kind: str = Query("ooc", pattern="^(ooc|leo)$"),
+                   db: Session = Depends(get_db), _: User = Depends(require_role(SUPER_ADMIN))) -> list[dict]:
+    return [_mailbox_out(db, m) for m in db.query(OocMailbox).filter(OocMailbox.copy_kind == copy_kind)
+            .order_by(OocMailbox.email).all()]
 
 
 class MailboxIn(BaseModel):
     tenant_id: str
+    copy_kind: str = Field(default="ooc", pattern="^(ooc|leo)$")
     email: str = Field(min_length=5, max_length=320)
     app_password: str = Field(min_length=4, max_length=200)
     provider: str | None = None
@@ -86,17 +91,18 @@ def add_mailbox(body: MailboxIn, db: Session = Depends(get_db), user: User = Dep
     email = body.email.strip().lower()
     if not oc.EMAIL_RE.match(email):
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Not an email address")
-    if db.query(OocMailbox.id).filter(OocMailbox.email == email).first():
-        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=f"{email} is already an OOC mailbox.")
+    if db.query(OocMailbox.id).filter(OocMailbox.email == email, OocMailbox.copy_kind == body.copy_kind).first():
+        raise HTTPException(status_code=status.HTTP_409_CONFLICT,
+                            detail=f"{email} is already {'a LEO' if body.copy_kind == 'leo' else 'an OOC'} mailbox.")
     if db.query(ConnectedMailbox.id).filter(func.lower(ConnectedMailbox.email) == email).first():
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST,
-                            detail=f"{email} is one of Cargora's own mailboxes - an OOC mailbox is the customer's.")
+                            detail=f"{email} is one of Cargora's own mailboxes - this mailbox is the customer's.")
     pw = _normalize_app_password(body.app_password)
     if body.provider:
         provider, host = body.provider, _verify_mailbox(body.provider, email, pw)
     else:
         provider, host = _detect_and_verify_mailbox(email, pw)
-    m = OocMailbox(tenant_id=body.tenant_id, email=email, name=" ".join(body.name.split()), provider=provider,
+    m = OocMailbox(tenant_id=body.tenant_id, copy_kind=body.copy_kind, email=email, name=" ".join(body.name.split()), provider=provider,
                    host=host, folder="INBOX", app_password_encrypted=encrypt_secret(pw), mode=body.mode,
                    start_from=body.start_from, check_every_minutes=body.check_every_minutes,
                    test_email=", ".join(oc.split_emails(body.test_email)), changed_by=_who(user))
@@ -149,7 +155,7 @@ def update_mailbox(mailbox_id: str, body: MailboxUpdate, db: Session = Depends(g
         m.footer_on = bool(data["footer_on"])
     if data.get("footer_text") is not None:
         t = " ".join(data["footer_text"].split())
-        m.footer_text = "" if t == oc.FOOTER_DEFAULT else t
+        m.footer_text = "" if t == oc.footer_default(m.copy_kind) else t
     if data.get("send_from"):
         if data["send_from"] not in SEND_FROM:
             raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Send from must be own or cargora")
@@ -256,6 +262,9 @@ def read_quotation_now(copy_id: str, db: Session = Depends(get_db), user: User =
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Not found")
     if row.status != "no_quotation" or not row.erp_job_no:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="This copy is not waiting for a quotation.")
+    if row.copy_kind == "leo":
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST,
+                            detail="The robot does not read the quotation of export jobs yet.")
     out = oq.request(db, tenant_id=row.tenant_id, by=_who(user))
     if out.get("error"):
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=out["error"])
@@ -304,13 +313,13 @@ def send_log(mailbox_id: str, kind: str = "", result: str = "", q: str = "", dat
 
 
 @router.get("/send-log")
-def tenant_send_log(tenant_id: str, kind: str = "", result: str = "", q: str = "", date_from: date | None = None,
+def tenant_send_log(tenant_id: str, copy_kind: str = Query("ooc", pattern="^(ooc|leo)$"), kind: str = "", result: str = "", q: str = "", date_from: date | None = None,
                     date_to: date | None = None, page: int = 1, page_size: int = 50, export: bool = False,
                     db: Session = Depends(get_db), user: User = Depends(require_role(SUPER_ADMIN, TENANT_ADMIN))):
     """The same Sent log for all of one customer's OOC mailboxes - for the customer's own Tenant Admin too
     (16 Dec 2026)."""
     _own_tenant(user, tenant_id)
-    return _send_log(db, OocSendLog.tenant_id == tenant_id, kind, result, q, date_from, date_to, page, page_size, export)
+    return _send_log(db, and_(OocSendLog.tenant_id == tenant_id, OocSendLog.copy_kind == copy_kind), kind, result, q, date_from, date_to, page, page_size, export)
 
 
 def _send_log(db: Session, where, kind: str, result: str, q: str, date_from: date | None, date_to: date | None,
@@ -365,7 +374,7 @@ def _send_log_xlsx(rows):
     wb = Workbook()
     ws = wb.active
     ws.title = "Sent log"
-    ws.append(["When (India time)", "Type", "Result", "BE no", "ERP job", "Quotation", "Branch", "To", "Would go to (test)",
+    ws.append(["When (India time)", "Type", "Result", "BE / SB no", "ERP job", "Quotation", "Branch", "To", "Would go to (test)",
                "From", "Subject", "PDF", "Message-ID", "Error"])
     for c in ws[1]:
         c.font = Font(bold=True)
@@ -403,7 +412,7 @@ def _own_tenant(user: User, tenant_id: str) -> None:
 
 
 @router.get("/quotation-emails")
-def list_quotation_emails(tenant_id: str, db: Session = Depends(get_db),
+def list_quotation_emails(tenant_id: str, copy_kind: str = Query("ooc", pattern="^(ooc|leo)$"), db: Session = Depends(get_db),
                           user: User = Depends(require_role(SUPER_ADMIN, TENANT_ADMIN))) -> dict:
     """rows: EVERY quotation name + branch of the customer (16 Dec 2026) - its Quotation Master, the pairs the
     quotation read robot found on its ERP jobs, and any saved before - each with its emails and active flag.
@@ -411,11 +420,12 @@ def list_quotation_emails(tenant_id: str, db: Session = Depends(get_db),
     then the most OOC copies waiting. master: the Quotation Master pairs (kept for older screens).
     waiting: all OOC copies held for a pair with no active emails."""
     set_rows = {(r.quotation_key, r.branch_key): r for r in
-                db.query(OocQuotationEmail).filter(OocQuotationEmail.tenant_id == tenant_id)}
+                db.query(OocQuotationEmail).filter(OocQuotationEmail.tenant_id == tenant_id,
+                                                    OocQuotationEmail.copy_kind == copy_kind)}
     _own_tenant(user, tenant_id)
     waiting: dict[tuple[str, str], int] = {}
     for q, b in db.query(OocCopy.quotation, OocCopy.quotation_branch).filter(
-            OocCopy.tenant_id == tenant_id, OocCopy.status == "no_email"):
+            OocCopy.tenant_id == tenant_id, OocCopy.copy_kind == copy_kind, OocCopy.status == "no_email"):
         k = (oc.key(q), oc.branch_key(b))
         waiting[k] = waiting.get(k, 0) + 1
     master, in_master = [], set()
@@ -444,6 +454,7 @@ def list_quotation_emails(tenant_id: str, db: Session = Depends(get_db),
 
 class QuotationEmailIn(BaseModel):
     tenant_id: str
+    copy_kind: str = Field(default="ooc", pattern="^(ooc|leo)$")
     quotation: str = Field(min_length=1, max_length=255)
     branch: str = Field(default="", max_length=255)
     emails: str = Field(default="", max_length=2000)
@@ -460,6 +471,7 @@ def set_quotation_email(body: QuotationEmailIn, db: Session = Depends(get_db),
     _own_tenant(user, body.tenant_id)
     qk, bk = oc.key(body.quotation), oc.key(body.branch)
     row = db.query(OocQuotationEmail).filter(OocQuotationEmail.tenant_id == body.tenant_id,
+                                             OocQuotationEmail.copy_kind == body.copy_kind,
                                              OocQuotationEmail.quotation_key == qk,
                                              OocQuotationEmail.branch_key == bk).first()
     if body.active and not body.emails.strip():
@@ -478,7 +490,7 @@ def set_quotation_email(body: QuotationEmailIn, db: Session = Depends(get_db),
         if (qk, bk) not in known:
             raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST,
                                 detail="Pick the quotation name and branch from the customer's Quotation Master.")
-        row = OocQuotationEmail(tenant_id=body.tenant_id, quotation=" ".join(body.quotation.split()), quotation_key=qk,
+        row = OocQuotationEmail(tenant_id=body.tenant_id, copy_kind=body.copy_kind, quotation=" ".join(body.quotation.split()), quotation_key=qk,
                                 branch=" ".join(body.branch.split()), branch_key=bk, active=bool(good))
         db.add(row)
     row.emails, row.note = ", ".join(good), body.note.strip()
