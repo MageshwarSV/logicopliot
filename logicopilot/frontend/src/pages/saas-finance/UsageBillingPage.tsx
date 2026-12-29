@@ -241,7 +241,7 @@ export function SaasFinanceUsageBillingPage() {
               </div>
               {(usage.ooc_copies ?? 0) > 0 && (
                 <div className="flex justify-between">
-                  <dt className="text-slate-500">OOC copy forwarding ({usage.ooc_copies} copies × ₹{usage.ooc_rate})</dt>
+                  <dt className="text-slate-500">OOC / LEO copy forwarding ({usage.ooc_copies} copies × ₹{usage.ooc_rate})</dt>
                   <dd className="font-medium text-slate-900">{formatInr(usage.ooc_amount ?? 0)}</dd>
                 </div>
               )}

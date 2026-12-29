@@ -1,5 +1,5 @@
 """LEO copies (export) beside OOC copies: ICEGATE's final LEO copy of a Shipping Bill from a LEO mailbox, matched to
-the export job only, sent to the LEO customer emails only, never charged; OOC and LEO never mix."""
+the export job only, sent to the LEO customer emails only, charged like an OOC copy; OOC and LEO never mix."""
 from datetime import date, datetime, timezone
 
 from app.core import dsr
@@ -33,7 +33,7 @@ def _leo_world(db, t, *, emails="x@export.com", mode="on"):
     return mb
 
 
-def test_a_leo_copy_goes_to_the_export_jobs_leo_emails_and_is_not_charged(db_session, world):  # noqa: F811
+def test_a_leo_copy_goes_to_the_export_jobs_leo_emails_and_is_charged_like_an_ooc_copy(db_session, world):  # noqa: F811
     t, ooc_box, _ = world
     mb = _leo_world(db_session, t)
     imap = FakeImap({11: _mail(), 12: _leo(), 13: _leo(msgid="<leo2@icegate>")})    # the OOC mail is left alone here
@@ -44,7 +44,7 @@ def test_a_leo_copy_goes_to_the_export_jobs_leo_emails_and_is_not_charged(db_ses
     (_, _, msg), = FakeSmtp.sent
     assert msg["To"] == "x@export.com" and "Let Export Order" in msg.get_body().get_content()
     assert [p.get_filename() for p in msg.iter_attachments()] == ["567093312122026INMAA1SB1151220261057.pdf"]
-    assert db_session.query(OocCharge).count() == 0
+    assert db_session.query(OocCharge).one().rate == 1.0
     assert db_session.query(OocSendLog).one().copy_kind == "leo"
     # a Daily Status Report never takes a LEO copy for the import job's OOC
     jobs = db_session.query(ErpJobRegister).filter_by(erp_job_no="MAA/SI/00001/26-27").all()

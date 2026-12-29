@@ -43,7 +43,7 @@ def _mailbox_out(db: Session, m: OocMailbox) -> dict:
             "live_from": _iso(m.live_from),
             "check_every_minutes": m.check_every_minutes, "last_check_at": _iso(m.last_check_at),
             "last_error": m.last_error, "test_email": m.test_email, "changed_by": m.changed_by, "updated_at": _iso(m.updated_at),
-            "send_from": m.send_from or "own", "reply_to": m.reply_to or "", "cargora_sender_ready": oc.cargora_sender_ready(),
+            "send_from": m.send_from or "own", "send_how": m.send_how or "emails", "reply_to": m.reply_to or "", "cargora_sender_ready": oc.cargora_sender_ready(),
             "footer_on": bool(m.footer_on), "footer_text": m.footer_text or "", "footer_default": oc.footer_default(m.copy_kind),
             "footer_preview": oc.footer_for(m), "counts": counts}
 
@@ -104,6 +104,7 @@ def add_mailbox(body: MailboxIn, db: Session = Depends(get_db), user: User = Dep
         provider, host = _detect_and_verify_mailbox(email, pw)
     m = OocMailbox(tenant_id=body.tenant_id, copy_kind=body.copy_kind, email=email, name=" ".join(body.name.split()), provider=provider,
                    host=host, folder="INBOX", app_password_encrypted=encrypt_secret(pw), mode=body.mode,
+                   send_how="reply" if body.copy_kind == "leo" else "emails",
                    start_from=body.start_from, check_every_minutes=body.check_every_minutes,
                    test_email=", ".join(oc.split_emails(body.test_email)), changed_by=_who(user))
     db.add(m)
@@ -122,6 +123,7 @@ class MailboxUpdate(BaseModel):
     app_password: str | None = Field(default=None, max_length=200)
     test_email: str | None = Field(default=None, max_length=320)
     send_from: str | None = None
+    send_how: str | None = Field(default=None, pattern="^(emails|reply)$")
     reply_to: str | None = Field(default=None, max_length=320)
     footer_on: bool | None = None
     footer_text: str | None = Field(default=None, max_length=500)
@@ -156,6 +158,8 @@ def update_mailbox(mailbox_id: str, body: MailboxUpdate, db: Session = Depends(g
     if data.get("footer_text") is not None:
         t = " ".join(data["footer_text"].split())
         m.footer_text = "" if t == oc.footer_default(m.copy_kind) else t
+    if data.get("send_how"):
+        m.send_how = data["send_how"]
     if data.get("send_from"):
         if data["send_from"] not in SEND_FROM:
             raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Send from must be own or cargora")
@@ -207,12 +211,25 @@ def check_now(mailbox_id: str, db: Session = Depends(get_db), _: User = Depends(
         raise HTTPException(status_code=status.HTTP_502_BAD_GATEWAY, detail=f"Could not read the mailbox: {exc}")
 
 
+def _reply_out(r: OocCopy) -> dict | None:
+    """The conversation a copy replies to, and the others a person can pick."""
+    if not r.reply:
+        return None
+    one = lambda c: {"key": c["key"], "subject": c["subject"], "mails": c["mails"], "last_at": c["last_at"],  # noqa: E731
+                     "checklist": c["checklist"], "from": c["target"]["from"], "date": c["target"]["date"],
+                     "to": c["target"]["to"], "cc": c["target"]["cc"]}
+    chains = [one(c) for c in r.reply.get("chains") or []]
+    return {"why": r.reply.get("reason", ""), "chain": r.reply.get("chain", "") if r.reply.get("status") == "ready" else "",
+            "chains": chains, "picked_by": r.reply.get("picked_by", "")}
+
+
 def _copy_out(r: OocCopy) -> dict:
     return {"id": r.id, "received_at": _iso(r.received_at), "checked_at": _iso(r.created_at), "subject": r.subject,
             "be_no": r.be_no, "be_date": r.be_date, "port_code": r.port_code, "mode": r.mode,
             "received_mode": r.received_mode or "", "last_checked_at": _iso(r.last_checked_at), "erp_job_no": r.erp_job_no, "party_name": r.party_name, "quotation": r.quotation,
             "quotation_branch": r.quotation_branch, "quotation_from": r.quotation_from, "emails": r.emails,
-            "status": r.status, "reason": r.reason, "sent_at": _iso(r.sent_at), "test_sent_at": _iso(r.test_sent_at)}
+            "status": r.status, "reason": r.reason, "sent_at": _iso(r.sent_at), "test_sent_at": _iso(r.test_sent_at),
+            "reply": _reply_out(r)}
 
 
 @router.get("/copies")
@@ -246,6 +263,24 @@ def send_copy(copy_id: str, db: Session = Depends(get_db), _: User = Depends(req
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Already sent")
     try:
         oc.resend(db, row)
+    except ValueError as exc:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc))
+    return _copy_out(row)
+
+
+class PickChainIn(BaseModel):
+    chain: str = Field(min_length=1, max_length=300)
+
+
+@router.post("/copies/{copy_id}/pick-chain")
+def pick_chain(copy_id: str, body: PickChainIn, db: Session = Depends(get_db),
+               user: User = Depends(require_role(SUPER_ADMIN))) -> dict:
+    """A person chooses the mail conversation this copy replies to. Sends nothing."""
+    row = db.get(OocCopy, copy_id)
+    if row is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Not found")
+    try:
+        oc.pick_chain(db, row, body.chain, _who(user))
     except ValueError as exc:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc))
     return _copy_out(row)

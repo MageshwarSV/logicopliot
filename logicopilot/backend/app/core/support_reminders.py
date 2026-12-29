@@ -151,6 +151,19 @@ def send(db: Session, by: str) -> None:
                                            "text": m["text"], "mentions": m["mentions"]})
 
 
+def say(db: Session, text: str) -> bool:
+    """One plain line to the same internal group (an alert, app/core/support_alerts.py). Only once the owner has
+    sent the first reminder there, and only while WhatsApp is connected. True = queued."""
+    ch = db.get(SupportWaChannel, inbox.INBOX_ID)
+    if ch is None or not settings(ch)["started"] or not group_jid(db):
+        return False
+    if ch.status != "connected" or not bi_queue.live(inbox.INBOX_ID).get("worker"):
+        return False
+    bi_queue.enqueue_send(inbox.INBOX_ID, {"send_id": uuid.uuid4().hex, "kind": "reminder", "jid": group_jid(db),
+                                           "at": inbox.now().timestamp(), "text": text, "mentions": []})
+    return True
+
+
 def handle_event(db: Session, ev: dict) -> None:
     """The worker says the reminder went out, or why it did not."""
     ch = inbox.channel(db)

@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent, type ReactNode } from "react";
 import axios from "axios";
-import { Building2, CalendarClock, CalendarDays, CalendarRange, CheckCircle2, Clock, Download, FileCheck2, FileSearch, FlaskConical, History, Inbox, Mail, MapPin, PauseCircle, ScrollText, XCircle, Pause, Pencil, Play, Plus, RefreshCw, RotateCcw, Search, Send, Settings2, Trash2, Users } from "lucide-react";
+import { Building2, CalendarClock, CalendarDays, CalendarRange, CheckCircle2, Clock, Download, FileCheck2, FileSearch, FlaskConical, History, Inbox, Mail, MapPin, PauseCircle, ScrollText, XCircle, Pause, Pencil, Play, Plus, RefreshCw, Reply, RotateCcw, Search, Send, Settings2, Trash2, Users } from "lucide-react";
 import { AppShell } from "../../components/AppShell";
 import { Card, StatCard } from "../../components/ui/Card";
 import { Button } from "../../components/ui/Button";
@@ -42,22 +42,23 @@ const MODE_SHORT: Record<api.OocMode, string> = { watch: "Watch only", test: "Te
 const MODE_HELP: Record<api.OocMode, string> = {
   watch: "Watch only: reads the copies and shows who it would send to - nothing is sent.",
   test: "Test: forwards every matched copy to the test email only, marked [TEST] - customers get nothing.",
-  on: "Go live: forwards every matched copy to the customer emails in the list.",
+  on: "Go live: every matched copy goes to its customer by itself.",
   paused: "Paused: the mailbox is not read.",
 };
 const STATUS_LABEL: Record<string, string> = {
   would_send: "Would send", test_sent: "Test sent", sent: "Sent", no_pdf: "No PDF", no_job: "No ERP job", hbl_differs: "HBL differs",
   two_jobs: "Two ERP jobs - held", no_quotation: "Waiting for quotation", no_email: "No customer email", error: "Send failed",
-  duplicate: "Duplicate - already sent",
+  duplicate: "Duplicate - already sent", no_chain: "No mail found", pick_chain: "Pick the mail",
 };
 const STATUS_TONE: Record<string, Tone> = {
   would_send: "amber", test_sent: "brand", sent: "emerald", no_pdf: "rose", no_job: "amber", hbl_differs: "rose",
   two_jobs: "rose", no_quotation: "amber", no_email: "violet", error: "rose", duplicate: "slate",
+  no_chain: "amber", pick_chain: "violet",
 };
 /** The copies grouped by what a person does next. Only the first group waits for someone here. */
 const COPY_GROUPS: { key: string; label: string; statuses: string[] }[] = [
-  { key: "action", label: "Needs action", statuses: ["error", "no_email", "hbl_differs", "two_jobs", "no_pdf"] },
-  { key: "waiting", label: "Waiting", statuses: ["no_quotation", "no_job", "would_send"] },
+  { key: "action", label: "Needs action", statuses: ["pick_chain", "error", "no_email", "hbl_differs", "two_jobs", "no_pdf"] },
+  { key: "waiting", label: "Waiting", statuses: ["no_quotation", "no_chain", "no_job", "would_send"] },
   { key: "sent", label: "Sent", statuses: ["sent", "test_sent", "duplicate"] },
 ];
 const COPIES_PER_PAGE = 50;
@@ -85,7 +86,7 @@ export function OocCopiesPage() {
     <AppShell
       title="OOC / LEO Copy Forwarding"
       icon={<FileCheck2 className="h-6 w-6" />}
-      subtitle="ICEGATE's final OOC copy (import) and LEO copy (export), matched to the ERP job and forwarded to the emails set for the job's quotation name + branch."
+      subtitle="ICEGATE's final OOC copy (import) and LEO copy (export), matched to the ERP job and sent to the customer."
     >
       <div className="flex flex-col gap-5">
         <Tabs value={kind} onChange={(k) => { setKind(k as api.CopyKind); localStorage.setItem(KIND_KEY, k); }} items={[
@@ -155,12 +156,6 @@ function CopyKindView({ kind }: { kind: api.CopyKind }) {
           <Button onClick={() => setAdding(true)}><Plus className="h-4 w-4" /> Add mailbox</Button>
         </Card>
 
-        {kind === "leo" && (
-          <InfoNote>
-            The robot does not read the quotation name + branch of export jobs yet, so matched LEO copies stay on "Waiting
-            for quotation" and nothing is sent. You can add the mailbox now and see the copies come in.
-          </InfoNote>
-        )}
         {error && <Alert>{error}</Alert>}
         {info && <Card className="border-emerald-200 bg-emerald-50 px-4 py-2.5 text-sm text-emerald-800">{info}</Card>}
 
@@ -380,7 +375,24 @@ function CopiesTab({ mailbox, onError, onInfo, onChanged }: TabProps) {
     }
   };
 
+  const [open, setOpen] = useState<api.OocCopy | null>(null);
+  const pick = async (row: api.OocCopy, chain: string) => {
+    setBusy(row.id);
+    onError("");
+    try {
+      const r = await api.pickChain(row.id, chain);
+      onInfo(`${w.no} ${r.be_no}: conversation picked. Nothing was sent.`);
+      setOpen(null);
+      await load();
+    } catch (e) {
+      onError(errText(e));
+    } finally {
+      setBusy("");
+    }
+  };
+
   const mode = mailbox.mode;
+  const replying = mailbox.send_how === "reply";
   const canTest = (r: api.OocCopy) => Boolean(mailbox.test_email) && ["would_send", "test_sent", "error", "sent"].includes(r.status);
   const counts = data?.counts ?? {};
   const sum = (keys: string[]) => keys.reduce((n, k) => n + (counts[k] ?? 0), 0);
@@ -389,13 +401,13 @@ function CopiesTab({ mailbox, onError, onInfo, onChanged }: TabProps) {
     { header: "Status", render: (r) => <Pill tone={STATUS_TONE[r.status] ?? "slate"}>{STATUS_LABEL[r.status] ?? r.status}</Pill> },
     { header: `${w.no} No / date`, render: (r) => <div><p className="font-medium text-ink">{r.be_no || "-"}</p><p className="text-xs text-slate-500">{r.be_date}</p></div> },
     { header: "ERP job", render: (r) => <div className="text-xs"><p className="font-medium text-ink">{r.erp_job_no || "-"}</p><p className="text-slate-500">{[r.mode, r.port_code].filter(Boolean).join(" · ")}</p></div> },
-    { header: "Quotation / branch", render: (r) => (
+    ...(replying ? [{ header: "Reply to this mail", render: (r: api.OocCopy) => <ReplyCell row={r} onOpen={() => setOpen(r)} /> }] : [{ header: "Quotation / branch", render: (r: api.OocCopy) => (
       <div className="max-w-64 whitespace-normal break-words text-xs">
         <p className="text-ink">{r.quotation || "-"}</p>
         <p className="text-slate-500">{[r.quotation_branch, FROM_LABEL[r.quotation_from] ?? r.quotation_from].filter(Boolean).join(" · ")}</p>
         {r.party_name && <p className="text-slate-400">{r.party_name}</p>}
       </div>
-    ) },
+    ) }]),
     { header: "To", render: (r) => <span className="block max-w-48 whitespace-normal break-words text-xs text-slate-600">{r.emails || "-"}</span> },
     { header: "What happened", render: (r) => <div className="min-w-48 max-w-72 whitespace-normal break-words text-xs text-slate-600"><p>{r.reason}</p><p className="text-slate-400">{r.sent_at ? `Sent ${when(r.sent_at)}` : `Mail of ${when(r.received_at)}`}</p></div> },
     { header: "", render: (r) => (
@@ -467,7 +479,60 @@ function CopiesTab({ mailbox, onError, onInfo, onChanged }: TabProps) {
           <Pagination page={page} pageSize={COPIES_PER_PAGE} total={data.total} onPageChange={setPage} noun="copies" showEnds />
         )}
       </div>
+      <Modal open={open !== null} onClose={() => setOpen(null)} title={open ? `${w.no} ${open.be_no}: mail conversations` : ""} maxWidth="max-w-3xl">
+        {open && <ChainList row={open} busy={busy === open.id} onPick={(k) => void pick(open, k)} />}
+      </Modal>
     </Card>
+  );
+}
+
+const CHECKLIST_LABEL: Record<api.MailChain["checklist"], string> = {
+  sent: "Checklist sent here", mentioned: "Customer wrote about the checklist", "": "No checklist",
+};
+
+/** The mail a LEO copy replies to, in the table. */
+function ReplyCell({ row, onOpen }: { row: api.OocCopy; onOpen: () => void }) {
+  const chains = row.reply?.chains ?? [];
+  const chosen = chains.find((c) => c.key === row.reply?.chain);
+  return (
+    <div className="max-w-72 whitespace-normal break-words text-xs">
+      <p className="text-ink">{chosen?.subject ?? "-"}</p>
+      {chosen && <p className="text-slate-500">{CHECKLIST_LABEL[chosen.checklist]}</p>}
+      {row.party_name && <p className="text-slate-400">{row.party_name}</p>}
+      {chains.length > 0 && (
+        <button type="button" className="font-medium text-brand-600 hover:text-brand-700" onClick={onOpen}>
+          {chosen ? `See mail (${chains.length})` : `Pick from ${chains.length} mails`}
+        </button>
+      )}
+    </div>
+  );
+}
+
+/** Every conversation found for a copy: who would get the reply, and a button to pick another one. */
+function ChainList({ row, busy, onPick }: { row: api.OocCopy; busy: boolean; onPick: (key: string) => void }) {
+  const done = row.status === "sent";
+  return (
+    <div className="flex flex-col gap-3">
+      <InfoNote>The copy is a reply-all to the last mail with the customer on it. Internal mails after it are not used and not quoted.</InfoNote>
+      {(row.reply?.chains ?? []).map((c) => {
+        const chosen = c.key === row.reply?.chain;
+        return (
+          <div key={c.key} className={`rounded-lg border p-3.5 text-sm ${chosen ? "border-brand-300 bg-brand-50" : "border-slate-200"}`}>
+            <div className="flex items-start gap-3">
+              <p className="min-w-0 flex-1 break-words font-medium text-ink">{c.subject}</p>
+              {chosen ? <Pill tone="brand">Chosen</Pill>
+                : !done && <Button size="sm" variant="secondary" disabled={busy} onClick={() => onPick(c.key)}>Use this</Button>}
+            </div>
+            <div className="mt-1.5 flex flex-wrap items-center gap-2 text-xs text-slate-500">
+              <Pill tone={c.checklist === "sent" ? "emerald" : c.checklist ? "amber" : "slate"}>{CHECKLIST_LABEL[c.checklist]}</Pill>
+              <span>{c.mails} {c.mails === 1 ? "mail" : "mails"} · last on {when(c.last_at)} from {c.from}</span>
+            </div>
+            <p className="mt-2 break-words text-xs text-slate-600"><span className="font-medium text-ink">To:</span> {c.to.join(", ") || "-"}</p>
+            <p className="mt-1 break-words text-xs text-slate-600"><span className="font-medium text-ink">Cc:</span> {c.cc.join(", ") || "-"}</p>
+          </div>
+        );
+      })}
+    </div>
   );
 }
 
@@ -728,6 +793,15 @@ function SettingsTab({ mailbox, onError, onInfo, onChanged }: TabProps) {
     });
   };
 
+  const setSendHow = (send_how: "emails" | "reply") => run(async () => {
+    if (!window.confirm(send_how === "reply"
+      ? `Send ${w.copy} copies as a reply-all in the job's own mail conversation?`
+      : `Send ${w.copy} copies as a new mail to the customer emails in the list?`)) return;
+    const m = await api.updateMailbox(mailbox.id, { send_how });
+    onInfo(`${m.email}: ${w.copy} copies go ${m.send_how === "reply" ? "as a reply-all" : "to the customer emails in the list"}.`);
+    await onChanged(m);
+  });
+
   const setSendFrom = (send_from: "own" | "cargora") => run(async () => {
     if (send_from === "cargora" && !window.confirm(`Send ${w.copy} copies from Cargora AI (as the customer via Cargora AI, replies going to the customer)? Only after the customer has agreed.`)) return;
     const m = await api.updateMailbox(mailbox.id, { send_from });
@@ -774,6 +848,19 @@ function SettingsTab({ mailbox, onError, onInfo, onChanged }: TabProps) {
           {modeBtn("paused", <Pause className="h-4 w-4" />, "Pause")}
         </div>
         <InfoNote className="mb-5">{MODE_HELP[mailbox.mode]}</InfoNote>
+        {mailbox.copy_kind === "leo" && (
+          <div className="mb-5 flex flex-wrap items-center gap-2">
+            <span className="mr-1 text-sm font-medium text-ink">Send as</span>
+            <Button size="sm" variant={mailbox.send_how === "reply" ? "primary" : "secondary"} disabled={busy || mailbox.send_how === "reply"}
+              onClick={() => void setSendHow("reply")}>
+              <Reply className="h-4 w-4" /> Reply-all on the checklist mail{mailbox.send_how === "reply" && <CheckCircle2 className="h-4 w-4" />}
+            </Button>
+            <Button size="sm" variant={mailbox.send_how === "emails" ? "primary" : "secondary"} disabled={busy || mailbox.send_how === "emails"}
+              onClick={() => void setSendHow("emails")}>
+              <Mail className="h-4 w-4" /> New mail to the customer emails{mailbox.send_how === "emails" && <CheckCircle2 className="h-4 w-4" />}
+            </Button>
+          </div>
+        )}
         <div className="mb-5 flex flex-wrap items-center gap-2">
           <span className="mr-1 text-sm font-medium text-ink">Send from</span>
           <Button size="sm" variant={mailbox.send_from === "own" ? "primary" : "secondary"} disabled={busy || mailbox.send_from === "own"}
@@ -847,8 +934,11 @@ function SettingsTab({ mailbox, onError, onInfo, onChanged }: TabProps) {
           <ol className="flex flex-col gap-3">
             {[`Reads the ${w.copy} mails from this mailbox (every ${mailbox.check_every_minutes} minutes).`,
               `Finds the ERP job by the ${w.noLong} number and date in the mail's subject.`,
-              "Takes the job's quotation name + branch, read from Live IMPEX.",
-              "Forwards the PDF to the customer emails set for that pair."].map((t, i) => (
+              ...(mailbox.send_how === "reply"
+                ? ["Finds the job's mail where the checklist was sent (no checklist mail: the pre-alert), in the Mail intake mailboxes.",
+                  "Replies to everybody on its last mail with the customer, with the PDF. Internal mails are never used."]
+                : ["Takes the job's quotation name + branch, read from Live IMPEX.",
+                  "Forwards the PDF to the customer emails set for that pair."])].map((t, i) => (
               <li key={t} className="flex items-start gap-3 text-sm text-slate-700">
                 <span className="flex h-6 w-6 shrink-0 items-center justify-center rounded-full bg-brand-50 text-xs font-bold text-brand-700">{i + 1}</span>
                 {t}

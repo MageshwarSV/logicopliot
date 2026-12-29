@@ -71,7 +71,7 @@ def waiting_jobs(db: Session, tenant_id: str) -> set[str]:
 
     since = _now() - timedelta(days=WINDOW_DAYS)
     return {n for (n,) in db.query(OocCopy.erp_job_no).filter(
-        OocCopy.tenant_id == tenant_id, OocCopy.status == "no_quotation", OocCopy.erp_job_no != "",
+        OocCopy.tenant_id == tenant_id, OocCopy.copy_kind == "ooc", OocCopy.status == "no_quotation", OocCopy.erp_job_no != "",
         OocCopy.created_at >= since)}
 
 

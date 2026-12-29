@@ -12,6 +12,8 @@ export interface OocMailbox {
   test_email: string; changed_by: string; updated_at: string | null; counts: Record<string, number>;
   footer_on: boolean; footer_text: string; footer_default: string; footer_preview: string;
   /** own = from this mailbox; cargora = "<customer> via Cargora AI" (only once Cargora's sending account is set up). */
+  /** emails = a new mail to the quotation's customer emails; reply = reply-all where the checklist was sent. */
+  send_how: "emails" | "reply";
   send_from: "own" | "cargora"; reply_to: string; cargora_sender_ready: boolean;
 }
 export interface OocCopy {
@@ -19,6 +21,12 @@ export interface OocCopy {
   port_code: string; mode: string; received_mode: string; last_checked_at: string | null; erp_job_no: string; party_name: string;
   quotation: string; quotation_branch: string; quotation_from: string; emails: string; status: string;
   reason: string; sent_at: string | null; test_sent_at: string | null;
+  /** A reply-all copy: the mail conversation it goes into, why, and the others a person can pick. */
+  reply: { why: string; chain: string; picked_by: string; chains: MailChain[] } | null;
+}
+export interface MailChain {
+  key: string; subject: string; mails: number; last_at: string; checklist: "sent" | "mentioned" | "";
+  from: string; date: string; to: string[]; cc: string[];
 }
 /** One quotation name + branch of the customer (all are listed; only active ones are forwarded).
  *  saved: emails / note were set for it; waiting: OOC copies held for it. */
@@ -46,7 +54,7 @@ export async function addMailbox(body: {
 export async function updateMailbox(id: string, body: {
   name?: string; mode?: OocMode; start_from?: string | null; clear_start?: boolean; live_from?: string | null; clear_live_from?: boolean;
   check_every_minutes?: number; app_password?: string; test_email?: string; footer_on?: boolean; footer_text?: string;
-  send_from?: "own" | "cargora"; reply_to?: string;
+  send_how?: "emails" | "reply"; send_from?: "own" | "cargora"; reply_to?: string;
 }): Promise<OocMailbox> {
   const { data } = await apiClient.patch<OocMailbox>(`/ooc-copies/mailboxes/${id}`, body);
   return data;
@@ -80,6 +88,12 @@ export async function sendCopy(id: string): Promise<OocCopy> {
 /** Forward one OOC copy to the mailbox's test email only ("[TEST]"), never to the customer. */
 export async function testCopy(id: string): Promise<OocCopy> {
   const { data } = await apiClient.post<OocCopy>(`/ooc-copies/copies/${id}/test`);
+  return data;
+}
+
+/** A person chooses the conversation this copy replies to. Sends nothing. */
+export async function pickChain(id: string, chain: string): Promise<OocCopy> {
+  const { data } = await apiClient.post<OocCopy>(`/ooc-copies/copies/${id}/pick-chain`, { chain });
   return data;
 }
 

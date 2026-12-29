@@ -22,7 +22,9 @@ rest wait for a person's Send. Plain text and positions - no AI.
 
 LEO copies (export, 29 Dec 2026) go the same way from their own mailboxes (copy_kind "leo"): ICEGATE's final LEO
 copy of a Shipping Bill -> the export job with that Shipping Bill number -> its quotation name + branch -> the
-customer emails set for LEO, which are a list of their own. LEO copies are not charged.
+customer emails set for LEO, which are a list of their own. A mailbox with send_how "reply" (LEO starts with it)
+does not need the quotation: the copy is a reply-all in the job's own mail conversation (app/core/copy_reply.py).
+A LEO copy sent is charged like an OOC copy, at the customer's same rate.
 """
 from __future__ import annotations
 
@@ -328,8 +330,24 @@ def build_forward(source_email: str, mail: dict, to: list[str], *, test_for: lis
     return msg
 
 
+def _build(mailbox, source: str, mail: dict, to: list[str], test_for: list[str] | None, reply_to: str, row):
+    """The mail that goes out: a reply-all in the job's conversation when one was chosen, else the forward."""
+    if row is None or not replies(row):
+        return build_forward(source, mail, to, test_for=test_for, reply_to=reply_to, footer=footer_for(mailbox),
+                             kind=mailbox.copy_kind)
+    from sqlalchemy.orm import object_session
+
+    from app.core import copy_reply as cr
+
+    db = object_session(mailbox)
+    t = row.reply["target"]
+    return cr.build_reply(source, mail, row, _job_row(db, row.tenant_id, row.erp_job_no), company=_tenant_name(mailbox),
+                          to=to if test_for is not None else t["to"], cc=[] if test_for is not None else t["cc"],
+                          test_for=test_for, reply_to=reply_to, footer=footer_for(mailbox))
+
+
 def send_forward(mailbox, mail: dict, to: list[str], *, smtp_factory=None, test_for: list[str] | None = None,
-                 sent: dict | None = None) -> None:
+                 sent: dict | None = None, row=None) -> None:
     """From the mailbox itself (send_from "own"), or from Cargora's sending account as "<customer> via Cargora AI"
     with Reply-To the customer's address (send_from "cargora"). `sent` gets the mail's From, Subject and
     Message-ID once it is built (for the sent log), even if the sending then fails."""
@@ -342,9 +360,7 @@ def send_forward(mailbox, mail: dict, to: list[str], *, smtp_factory=None, test_
             raise RuntimeError("Send from Cargora AI is chosen, but Cargora's sending account is not set up.")
         st = get_settings()
         who = f"{_tenant_name(mailbox) or 'Customer'} via Cargora AI"
-        msg = build_forward(formataddr((who, st.smtp_from)), mail, to, test_for=test_for,
-                            reply_to=(mailbox.reply_to or mailbox.email), footer=footer_for(mailbox),
-                            kind=mailbox.copy_kind)
+        msg = _build(mailbox, formataddr((who, st.smtp_from)), mail, to, test_for, mailbox.reply_to or mailbox.email, row)
         _note(sent, msg)
         factory = smtp_factory or (lambda host: smtplib.SMTP_SSL(host, st.smtp_port or 465, timeout=60))
         with factory(st.smtp_host) as s:
@@ -353,8 +369,7 @@ def send_forward(mailbox, mail: dict, to: list[str], *, smtp_factory=None, test_
         return
     from app.core.mail_crypto import decrypt_secret
 
-    msg = build_forward(mailbox.email, mail, to, test_for=test_for, reply_to=(mailbox.reply_to or ""),
-                        footer=footer_for(mailbox), kind=mailbox.copy_kind)
+    msg = _build(mailbox, mailbox.email, mail, to, test_for, mailbox.reply_to or "", row)
     _note(sent, msg)
     factory = smtp_factory or (lambda host: smtplib.SMTP_SSL(host, 465, timeout=60))
     with factory(smtp_host_for(mailbox.host)) as s:
@@ -364,11 +379,11 @@ def send_forward(mailbox, mail: dict, to: list[str], *, smtp_factory=None, test_
 
 def charge(db: Session, row) -> None:
     """One charge for a copy SENT to the customer (never twice: unique per copy), at the customer's OOC copy
-    rate now. Test, Watch, unmatched and failed copies are never charged; LEO copies have no rate yet."""
+    rate now. Test, Watch, unmatched and failed copies are never charged. LEO copies are at the same rate."""
     from app.models.ooc_copies import OocCharge
     from app.models.tenant_billing_config import TenantBillingConfig
 
-    if row.status != "sent" or row.id is None or row.copy_kind != "ooc":
+    if row.status != "sent" or row.id is None:
         return
     if db.query(OocCharge.id).filter(OocCharge.ooc_copy_id == row.id).first():
         return
@@ -448,7 +463,7 @@ def _mark_duplicate(row, other) -> None:
 def _send_live(mailbox, mail: dict, row, emails: list[str], smtp_factory=None) -> None:
     sent: dict = {}
     try:
-        send_forward(mailbox, mail, emails, smtp_factory=smtp_factory, sent=sent)
+        send_forward(mailbox, mail, emails, smtp_factory=smtp_factory, sent=sent, row=row)
         row.status, row.sent_at = "sent", datetime.now(timezone.utc)
         row.reason = f"Sent to {', '.join(emails)}."
         log_send(mailbox, row, mail, kind="live", to=emails, would_go_to=[], sent=sent)
@@ -457,7 +472,61 @@ def _send_live(mailbox, mail: dict, row, emails: list[str], smtp_factory=None) -
         log_send(mailbox, row, mail, kind="live", to=emails, would_go_to=[], sent=sent, error=row.reason)
 
 
-def handle(db: Session, mailbox, uid: int | None, raw: bytes, *, smtp_factory=None):
+# --- reply-all in the job's own conversation ----------------------------------------------------
+
+def replies(row) -> bool:
+    """This copy goes out as a reply in a conversation that was chosen."""
+    return bool(row.reply and row.reply.get("status") == "ready" and row.reply.get("target"))
+
+
+def _job_row(db: Session, tenant_id: str, erp_job_no: str):
+    from app.models.erp_job_register import ErpJobRegister as R
+
+    return (db.query(R).filter(R.tenant_id == tenant_id, R.erp_job_no == erp_job_no).first()
+            if db is not None and erp_job_no else None)
+
+
+def _route(db: Session, mailbox, d: dict, *, received_at, reader=None, before: dict | None = None) -> dict:
+    """decide()'s answer, for a mailbox that sends by "reply": the job's conversation takes the place of the
+    quotation name and its emails. No conversation: the customer emails when they are set, else it waits."""
+    d["reply"] = None
+    if mailbox is None or (mailbox.send_how or "emails") != "reply" or not d["erp_job_no"] \
+            or d["status"] not in ("ready", "no_quotation", "no_email"):
+        return d
+    from app.core import copy_reply as cr
+
+    own = reader is None
+    reader = reader or cr.Reader(db)
+    try:
+        got = cr.find(db, mailbox, _job_row(db, mailbox.tenant_id, d["erp_job_no"]), received_at=received_at,
+                      reader=reader, before=before)
+    finally:
+        if own:
+            reader.close()
+    d["reply"] = got
+    if got["status"] == "ready":
+        d.update(status="ready", reason=got["reason"], emails=[*got["target"]["to"], *got["target"]["cc"]])
+    elif got["status"] == "pick_chain" or d["status"] != "ready" or not got["sig"]:   # no sig: a mailbox did not open
+        d.update(status=got["status"], reason=got["reason"], emails=[])
+    return d
+
+
+def pick_chain(db: Session, row, chain: str, by: str) -> None:
+    """A person chose the conversation. Sends nothing: the copy is then ready like any other."""
+    if row.status == "sent":
+        raise ValueError("Already sent.")
+    r = row.reply or {}
+    c = next((c for c in r.get("chains") or [] if c["key"] == chain), None)
+    if c is None:
+        raise ValueError("This conversation is no longer in the list. Press Check again.")
+    row.reply = {**r, "status": "ready", "chain": c["key"], "target": c["target"], "picked": c["key"], "picked_by": by,
+                 "reason": f"Picked by {by}"}
+    row.emails = ", ".join([*c["target"]["to"], *c["target"]["cc"]])
+    row.status, row.reason = "would_send", f"Conversation picked by {by}; would reply to {row.emails}."
+    db.commit()
+
+
+def handle(db: Session, mailbox, uid: int | None, raw: bytes, *, smtp_factory=None, reader=None):
     """One OOC mail -> one OocCopy row (never twice for the same Message-ID)."""
     from app.models.ooc_copies import OocCopy
 
@@ -465,10 +534,10 @@ def handle(db: Session, mailbox, uid: int | None, raw: bytes, *, smtp_factory=No
     mid = mail["message_id"] or f"<no-message-id-uid-{uid}>"
     if db.query(OocCopy.id).filter(OocCopy.mailbox_id == mailbox.id, OocCopy.message_id == mid).first():
         return None
-    d = decide(db, mailbox.tenant_id, mail, mailbox.copy_kind)
+    d = _route(db, mailbox, decide(db, mailbox.tenant_id, mail, mailbox.copy_kind), received_at=mail["received_at"], reader=reader)
     row = OocCopy(tenant_id=mailbox.tenant_id, mailbox_id=mailbox.id, copy_kind=mailbox.copy_kind, message_id=mid[:998], uid=uid,
                   subject=mail["subject"][:500], received_at=mail["received_at"],
-                  **{k: d[k] for k in COPIED}, emails=", ".join(d["emails"]), status=d["status"],
+                  **{k: d[k] for k in COPIED}, reply=d["reply"], emails=", ".join(d["emails"]), status=d["status"],
                   received_mode=mailbox.mode, last_checked_at=datetime.now(timezone.utc))
     if d["status"] == "ready":
         if mailbox.mode == "on" and (dup := sent_before(db, row)) is not None:
@@ -478,7 +547,7 @@ def handle(db: Session, mailbox, uid: int | None, raw: bytes, *, smtp_factory=No
         elif mailbox.mode == "test" and (mailbox.test_email or "").strip():
             _send_test(mailbox, mail, row, d["emails"], smtp_factory)
         else:
-            row.status, row.reason = "would_send", f"Watch only - would send to {row.emails}."
+            row.status, row.reason = "would_send", f"{_why(row)}Watch only - would send to {row.emails}."
     try:
         with db.begin_nested():
             db.add(row)
@@ -490,12 +559,17 @@ def handle(db: Session, mailbox, uid: int | None, raw: bytes, *, smtp_factory=No
     return row
 
 
+def _why(row) -> str:
+    """Why this conversation, in front of the row's reason."""
+    return f"{row.reply['reason']}. " if replies(row) else ""
+
+
 def _send_test(mailbox, mail: dict, row, emails: list[str], smtp_factory=None) -> None:
     """Forward to the mailbox's test email only ("[TEST]"); the customer gets nothing."""
     test_to = split_emails(mailbox.test_email)
     sent: dict = {}
     try:
-        send_forward(mailbox, mail, test_to, smtp_factory=smtp_factory, test_for=emails, sent=sent)
+        send_forward(mailbox, mail, test_to, smtp_factory=smtp_factory, test_for=emails, sent=sent, row=row)
         log_send(mailbox, row, mail, kind="test", to=test_to, would_go_to=emails, sent=sent)
         row.test_sent_at = datetime.now(timezone.utc)
         if row.status != "sent":   # a copy the customer already has stays "Sent"
@@ -524,7 +598,8 @@ def _fetch_mail(mailbox, uid: int, connect=None) -> dict:
     return parse_mail(raw)
 
 
-def resend(db: Session, row, *, connect=None, smtp_factory=None, test: bool = False) -> None:
+def resend(db: Session, row, *, connect=None, smtp_factory=None, test: bool = False,
+           reader=None) -> None:
     """Send one recorded OOC copy (again): re-read the mail by UID, decide again, send if ready.
     test=True sends it to the mailbox's test email only, never to the customer. Charged once at most."""
     from app.models.ooc_copies import OocMailbox
@@ -533,9 +608,12 @@ def resend(db: Session, row, *, connect=None, smtp_factory=None, test: bool = Fa
     if mailbox is None or row.uid is None:
         raise ValueError("The mailbox or the mail is no longer known.")
     mail = _fetch_mail(mailbox, row.uid, connect)
-    d = decide(db, row.tenant_id, mail, row.copy_kind)
+    # looked up again: a newer mail in the conversation, or the one a person picked
+    d = _route(db, mailbox, decide(db, row.tenant_id, mail, row.copy_kind), received_at=row.received_at, reader=reader,
+               before=row.reply)
     for k in MATCHED:
         setattr(row, k, d[k])
+    row.reply = d["reply"]
     row.emails = ", ".join(d["emails"])
     row.last_checked_at = datetime.now(timezone.utc)
     if d["status"] != "ready":
@@ -564,12 +642,14 @@ def _test_candidates(db: Session, mailbox, since: datetime):
     from app.models.erp_job_register import ErpJobRegister as R
     from app.models.ooc_copies import WAITING, OocCopy
 
+    replying = (mailbox.send_how or "emails") == "reply"
     has_q = exists().where(and_(R.tenant_id == OocCopy.tenant_id, R.erp_job_no == OocCopy.erp_job_no,
                                 R.quotation != "", R.quotation_branch != ""))
     return (db.query(OocCopy)
             .filter(OocCopy.mailbox_id == mailbox.id, OocCopy.received_at >= since, OocCopy.test_sent_at.is_(None),
                     OocCopy.uid.isnot(None), OocCopy.status.in_((*WAITING, "would_send", "error")),
-                    or_(OocCopy.status != "no_quotation", has_q))
+                    or_(OocCopy.status != "no_quotation", has_q),
+                    *([OocCopy.status.in_(("would_send", "error"))] if replying else []))
             .order_by(OocCopy.received_at))
 
 
@@ -611,7 +691,8 @@ def _after_live_from(mailbox, row) -> bool:
     return t >= lf
 
 
-def rematch(db: Session, tenant_id: str, *, now: datetime | None = None, connect=None, smtp_factory=None) -> dict:
+def rematch(db: Session, tenant_id: str, *, now: datetime | None = None, connect=None, smtp_factory=None,
+            reader=None) -> dict:
     """Match the customer's waiting copies (no_job / no_quotation / no_email, last REMATCH_DAYS days) again.
     Ready: sent by itself only when it arrived while the mailbox was "on" and the mailbox is still "on" (a
     "no_email" copy only when at most AUTO_SEND_NO_EMAIL_DAYS old); in Test both ways, its test copy;
@@ -628,49 +709,70 @@ def rematch(db: Session, tenant_id: str, *, now: datetime | None = None, connect
                                           OocMailbox.live_from.isnot(None)):
         rows += db.query(OocCopy).filter(OocCopy.mailbox_id == mb.id, OocCopy.status == "would_send",
                                          OocCopy.received_at >= mb.live_from).all()
+    from app.core import copy_reply as cr
+
     boxes: dict[str, object] = {}
-    for row in rows:
-        was = row.status
-        d = decide_be(db, tenant_id, row.be_no, row.be_date, row.port_code, row.copy_kind)
-        for k in MATCHED:
-            setattr(row, k, d[k])
-        row.emails, row.last_checked_at = ", ".join(d["emails"]), now
-        if d["status"] != "ready":
-            row.status, row.reason = d["status"], d["reason"]
-        else:
-            mb = boxes.get(row.mailbox_id) or db.get(OocMailbox, row.mailbox_id)
-            boxes[row.mailbox_id] = mb
-            fresh = was not in ("no_email", "would_send") or _age_days(row, now) <= AUTO_SEND_NO_EMAIL_DAYS
-            live = mb is not None and mb.mode == "on" and fresh and (row.received_mode == "on" or _after_live_from(mb, row))
-            test = mb is not None and mb.mode == "test" and row.received_mode == "test" and split_emails(mb.test_email or "")
-            dup = sent_before(db, row) if live else None
-            if dup is not None:
-                _mark_duplicate(row, dup)
-            elif (live or test) and row.uid is not None:
-                try:
-                    mail = _fetch_mail(mb, row.uid, connect)
-                    if live:
-                        _send_live(mb, mail, row, d["emails"], smtp_factory)
-                    else:
-                        _send_test(mb, mail, row, d["emails"], smtp_factory)
-                except Exception as exc:  # noqa: BLE001
-                    row.status, row.reason = "error", f"Could not send: {type(exc).__name__}: {str(exc)[:300]}"
-            else:
-                if mb is not None and mb.mode == "watch" and row.received_mode in ("watch", ""):
-                    why = "Watch only"
-                elif row.received_mode != "on" and not _after_live_from(mb, row):
-                    why = f"It arrived in {row.received_mode or 'an earlier'} mode, so it is not sent by itself - press Send"
-                elif not fresh:
-                    why = f"Its customer email was added more than {AUTO_SEND_NO_EMAIL_DAYS} days after it came - press Send"
-                else:
-                    why = "The mailbox is not On - press Send"
-                row.status, row.reason = "would_send", f"{why}; would send to {row.emails}."
-        db.flush()
-        charge(db, row)
-        counts[row.status] = counts.get(row.status, 0) + 1
+    own, reader = reader is None, reader or cr.Reader(db)
+    try:
+        for row in rows:
+            if row.copy_kind == "leo" and len(reader.mails) >= MAILS_PER_REMATCH:
+                continue                                 # the rest in the next round: the other mailboxes wait
+            _rematch_one(db, tenant_id, row, boxes, reader, counts, now, connect, smtp_factory)
+    finally:
+        if own:
+            reader.close()
     db.commit()
     return counts
 
+
+def _rematch_one(db: Session, tenant_id: str, row, boxes: dict, reader, counts: dict, now: datetime, connect, smtp_factory) -> None:
+    from app.models.ooc_copies import OocMailbox
+
+    was = row.status
+    mb = boxes.get(row.mailbox_id) or db.get(OocMailbox, row.mailbox_id)
+    boxes[row.mailbox_id] = mb
+    d = _route(db, mb, decide_be(db, tenant_id, row.be_no, row.be_date, row.port_code, row.copy_kind),
+               received_at=row.received_at, reader=reader, before=row.reply)
+    for k in MATCHED:
+        setattr(row, k, d[k])
+    row.reply = d["reply"]
+    row.emails, row.last_checked_at = ", ".join(d["emails"]), now
+    if d["status"] != "ready":
+        row.status, row.reason = d["status"], d["reason"]
+    else:
+        fresh = was not in ("no_email", "would_send", "no_chain", "pick_chain") or _age_days(row, now) <= AUTO_SEND_NO_EMAIL_DAYS
+        live = mb is not None and mb.mode == "on" and fresh and (row.received_mode == "on" or _after_live_from(mb, row))
+        test = mb is not None and mb.mode == "test" and row.received_mode == "test" and split_emails(mb.test_email or "")
+        dup = sent_before(db, row) if live else None
+        if dup is not None:
+            _mark_duplicate(row, dup)
+        elif (live or test) and row.uid is not None:
+            try:
+                mail = _fetch_mail(mb, row.uid, connect)
+                if live:
+                    _send_live(mb, mail, row, d["emails"], smtp_factory)
+                else:
+                    _send_test(mb, mail, row, d["emails"], smtp_factory)
+            except Exception as exc:  # noqa: BLE001
+                row.status, row.reason = "error", f"Could not send: {type(exc).__name__}: {str(exc)[:300]}"
+        else:
+            if mb is not None and mb.mode == "watch" and row.received_mode in ("watch", ""):
+                why = "Watch only"
+            elif row.received_mode != "on" and not _after_live_from(mb, row):
+                why = f"It arrived in {row.received_mode or 'an earlier'} mode, so it is not sent by itself - press Send"
+            elif not fresh:
+                why = f"Its customer email was added more than {AUTO_SEND_NO_EMAIL_DAYS} days after it came - press Send"
+            else:
+                why = "The mailbox is not On - press Send"
+            row.status, row.reason = "would_send", f"{_why(row)}{why}; would send to {row.emails}."
+    db.flush()
+    charge(db, row)
+    counts[row.status] = counts.get(row.status, 0) + 1
+    if row.copy_kind == "leo":
+        db.commit()                                  # opening mails takes time: keep what is done
+
+
+MAILS_PER_REMATCH = 300       # Mail intake mails opened in one round, for the reply-all copies
 
 _last_rematch: dict[str, datetime] = {}
 
@@ -709,13 +811,16 @@ def _all_uids(conn) -> list[int]:
     return sorted(int(x) for x in (data[0].split() if typ == "OK" and data and data[0] else []))
 
 
-def check(db: Session, mailbox, *, connect=None, smtp_factory=None) -> dict:
+def check(db: Session, mailbox, *, connect=None, smtp_factory=None, reader=None) -> dict:
     """Read the mailbox's new mails once (read-only). Returns counts by status."""
     from app.core.mail_intake import _fetch_full, _fetch_headers, _first_uid_from, _login, _uid_validity
 
     counts: dict[str, int] = {}
     wanted = MAIL_KIND[mailbox.copy_kind]
     first_copies = wanted == "ooc_boe" and (getattr(mailbox, "first_copy_mode", "off") or "off") != "off"
+    from app.core import copy_reply as cr
+
+    own, reader = reader is None, reader or cr.Reader(db)
     conn = (connect or _login)(mailbox.host, mailbox.email, mailbox.app_password_encrypted)
     try:
         typ, _ = conn.select(mailbox.folder or "INBOX", readonly=True)
@@ -739,7 +844,7 @@ def check(db: Session, mailbox, *, connect=None, smtp_factory=None) -> dict:
                         mailbox.last_check_at = datetime.now(timezone.utc)
                         db.commit()
                         return counts                     # the rest next time; last_uid stops here
-                    row = handle(db, mailbox, uid, _fetch_full(conn, uid), smtp_factory=smtp_factory)
+                    row = handle(db, mailbox, uid, _fetch_full(conn, uid), smtp_factory=smtp_factory, reader=reader)
                     if row is not None:
                         counts[row.status] = counts.get(row.status, 0) + 1
                 elif first_copies and ic.kind_of(subject) == "first_boe":
@@ -756,6 +861,8 @@ def check(db: Session, mailbox, *, connect=None, smtp_factory=None) -> dict:
                 mailbox.last_uid = uid
             db.commit()
     finally:
+        if own:
+            reader.close()
         try:
             conn.logout()
         except Exception:  # noqa: BLE001

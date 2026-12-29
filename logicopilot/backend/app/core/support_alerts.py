@@ -48,6 +48,7 @@ OOC_SILENT = timedelta(minutes=30)      # a mailbox not checked for this long
 OOC_LIST = 12                           # names in one alert; the rest come with the next check
 OOC_WHY = {"no_job": "no ERP job with this BE yet", "no_pdf": "the mail has no PDF",
            "no_quotation": "its quotation is not read from the ERP yet",
+           "no_chain": "no mail conversation of this job was found", "pick_chain": "more than one mail conversation fits - pick one",
            "would_send": "ready, but waits for a person to press Send"}
 PORTAL_SILENT = timedelta(minutes=30)   # a logged-in portal not looked at for this long
 MAIL_WINDOW = timedelta(hours=24)       # mails passed over in this time are told, once each
@@ -365,7 +366,7 @@ def _ooc_alerts(db: Session, now: datetime | None = None) -> list[tuple[str, str
             continue
         rows = (db.query(OocCopy).filter(OocCopy.mailbox_id == mb.id, OocCopy.received_at >= max(live, now - OOC_WINDOW),
                                          OocCopy.status.in_(("no_email", "error", "two_jobs", "no_pdf", "no_job",
-                                                             "no_quotation", "would_send")))
+                                                             "no_quotation", "would_send", "no_chain", "pick_chain")))
                 .order_by(OocCopy.received_at).all())
         # One alert for all customers without an address and one for the other copies, each naming only
         # what was not told yet - so nobody gets twenty alerts, and nothing is told again every hour.
@@ -396,6 +397,48 @@ def _ooc_alerts(db: Session, now: datetime | None = None) -> list[tuple[str, str
     return out
 
 
+GROUP_AGAIN = timedelta(hours=24)       # a mailbox still down is told in our group once a day
+
+
+def _tell_group(db: Session, now: datetime | None = None) -> int:
+    """An OOC / LEO mailbox that is On and cannot be read, in our own WhatsApp group: when it fails, once a day while
+    it stays down, and once when it works again. Each message is noted on the support screen."""
+    from app.core import support_reminders
+    from app.models.ooc_copies import OocMailbox
+    from app.models.support_activity import SupportActivity as A
+    from app.models.tenant import Tenant
+
+    now = now or datetime.now(timezone.utc)
+
+    def last(key: str):
+        r = db.query(A.created_at).filter(A.alert_key == key).order_by(A.created_at.desc()).first()
+        return (r[0] if r[0].tzinfo else r[0].replace(tzinfo=timezone.utc)) if r else None
+
+    sent = 0
+    for mb in db.query(OocMailbox).filter(OocMailbox.mode == "on").all():
+        down, up = f"group:ooc_box:{mb.id}", f"group:ooc_ok:{mb.id}"
+        told, ok = last(down), last(up)
+        kind = "LEO" if mb.copy_kind == "leo" else "OOC"
+        who = getattr(db.get(Tenant, mb.tenant_id), "name", "") or "customer"
+        if (mb.last_error or "").strip():
+            if told and now - told < GROUP_AGAIN and not (ok and ok > told):
+                continue
+            login = re.search(r"AUTHENTICATIONFAILED|invalid credentials|login", mb.last_error, re.I)
+            key = down
+            text = (f"*{kind} mailbox is not working*\n{who}: {mb.email}\n"
+                    + ("Login failed. Please check its app password." if login else mb.last_error.strip()[:200])
+                    + f"\nNew {kind} copies do not go to customers until this is fixed.")
+        elif told and not (ok and ok > told):
+            key, text = up, f"*{kind} mailbox works again*\n{who}: {mb.email}"
+        else:
+            continue
+        if support_reminders.say(db, text):
+            db.add(A(kind="alert", text=f"Told our WhatsApp group: {text}"[:2000], alert_key=key))
+            db.commit()
+            sent += 1
+    return sent
+
+
 def check_once(db: Session, since: datetime) -> list[str]:
     """Raise and email what is new. Returns the alert texts raised."""
     from app.models.support_activity import SupportActivity
@@ -417,6 +460,11 @@ def check_once(db: Session, since: datetime) -> list[str]:
                 send_email(to, f"Cargora alert: {raised[0][1][:80]}", body)
             except Exception as exc:  # noqa: BLE001 - the alert stays logged on screen
                 logger.warning("support alert email failed: %s", exc)
+    try:
+        _tell_group(db)
+    except Exception:  # noqa: BLE001 - WhatsApp never holds up the other alerts
+        db.rollback()
+        logger.exception("support alert: our WhatsApp group could not be told")
     return [t for _k, t in raised]
 
 
@@ -439,7 +487,8 @@ def _push(db: Session, raised: list[tuple[str, str]]) -> None:
                  else "Mail not copied" if key.startswith("mail_error:") else "Mailbox is stuck" if key.startswith("mail_stuck:")
                  else "Portal login needed" if key.startswith("portal:") and "logged out" in txt
                  else "Portal not read" if key.startswith("portal:")
-                 else "OOC mailbox not read" if key.startswith("ooc_box:") else "OOC copy not sent" if key.startswith("ooc_")
+                 else (txt[:3] if txt[:3] == "LEO" else "OOC") + " mailbox not read" if key.startswith("ooc_box:")
+                 else "OOC / LEO copy not sent" if key.startswith("ooc_")
                  else "Queue stuck" if key.startswith("queue:") else "Cargora is DOWN" if key.startswith("down:")
                  else "Cargora alert")
         try:
