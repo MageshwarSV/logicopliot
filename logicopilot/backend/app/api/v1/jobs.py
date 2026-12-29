@@ -3814,6 +3814,9 @@ def _finalize_job_approval(db: Session, job: Job) -> None:
         _weights_for_retry(db, job)     # lines without their net weight: from the packing list
         from app.core.customs_house import refresh_for_retry as _customs_house_for_retry
 
+        from app.core.entry_checks import refresh_for_retry as _import_values_for_retry
+
+        _import_values_for_retry(db, job)       # a container number not read, a package unit the ERP lacks
         _customs_house_for_retry(db, job)       # an empty customs house code: from the port or the branch
         db.add(JobEvent(tenant_id=job.tenant_id, job_id=job.id, status=job.status, stage="ERP Submission",
                         note="Retried as Auto ERP sends it - the fields Auto ERP fills are filled again"))
@@ -6233,6 +6236,27 @@ def entry_values_and_rows(db: Session, job: Job) -> tuple[dict, dict]:
         logger.info("job %s: invoice set(s) %s left out - copies of set(s) %s", job.reference,
                     sorted(_copy_of), [_copy_of[k] for k in sorted(_copy_of)])
         job_fvs = [fv for fv in job_fvs if fv.set_index not in _copy_of]
+    # An example sheet that is not an invoice, export lines that are not products, and each invoice's own
+    # part of the job's packing / discount amount. app/core/entry_checks.py
+    _not_products: set = set()
+    _own_amounts: dict = {}
+    try:
+        from app.core import entry_checks
+
+        _inv_ids = {td.id for td in db.query(TemplateDocument).filter(
+            TemplateDocument.group_id == job.group_id).all() if (td.doc_type or "").strip().lower() == "invoice"}
+        _inv_sets = {fv.set_index for fv in job_fvs if fv.set_index and fv.row_index is None
+                     and fv.template_document_id in _inv_ids}
+        _samples = entry_checks.sample_sheet_sets(db, job_fvs, _inv_sets)
+        if _samples:
+            logger.info("job %s: invoice set(s) %s left out - an example sheet", job.reference, sorted(_samples))
+            job_fvs = [fv for fv in job_fvs if fv.set_index not in _samples]
+        if group is not None and "export" in (group.mode or "").lower():
+            _not_products, _own_amounts = entry_checks.export_lines(job_fvs, _inv_sets)
+            if _not_products:
+                logger.info("job %s: line(s) %s left out - not products", job.reference, sorted(_not_products))
+    except Exception:  # noqa: BLE001 - never fail an entry over a check
+        logger.exception("job %s: entry checks failed", job.id)
     # A custom field ticked "multiple values in this document" (multi_value_from_document),
     # or a mark ticked "its own table" (standalone_multi_value), reads straight off its own
     # document and was never tied to any invoice line item to begin with — a bill of
@@ -6295,6 +6319,7 @@ def entry_values_and_rows(db: Session, job: Job) -> tuple[dict, dict]:
                       if fv.row_index is not None and fv.job_document_id
                       and fv.job_document_id not in _copies}
         _dead_lines = _from_copy - _from_kept
+    _dead_lines = _dead_lines | _not_products
     for fv in job_fvs:
         if fv.row_index is not None:
             key = ((fv.set_index or 1), fv.row_index)
@@ -6465,6 +6490,9 @@ def entry_values_and_rows(db: Session, job: Job) -> tuple[dict, dict]:
             v = fv.value or ""
             if v.strip() or fv.label_name not in d:
                 d[fv.label_name] = v
+    for _s, _own in _own_amounts.items():
+        if _s in per_set:
+            per_set[_s].update(_own)
     # Which INVOICES row each set became. Left EMPTY when there is nothing to dedupe, and
     # an empty map means "one row", which is exactly what the sheet prints then.
     set_to_serial: dict[int, int] = {}
