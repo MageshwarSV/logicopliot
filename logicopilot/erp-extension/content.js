@@ -241,9 +241,7 @@
       const go = button("Correct now", true);
       const later = button("Later", false);
       go.onclick = () => {
-        if (one) chrome.runtime.sendMessage({ type: "open-fix", jobId: one.job_id,
-          screen: { left: screen.availLeft || 0, top: screen.availTop || 0, width: screen.availWidth, height: screen.availHeight } }).catch(() => {});
-        else openPanel();
+        openPanel();                               // the values are asked for there
         told();
       };
       later.onclick = told;

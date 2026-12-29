@@ -219,10 +219,30 @@ chrome.windows.onRemoved.addListener(async (id) => {
   checkFailed();                                                // corrected and sent: off the list at once
 });
 
-// One file of the open job, for the panel (data URL: messages carry text only).
-async function jobFile(jobNo, key) {
+// The page of a document a value comes from, in one small window beside the panel; the next page uses the same one.
+const openPage = async (q, screen) => {
+  const url = chrome.runtime.getURL(`page.html?${new URLSearchParams(q)}`);
+  const { pageWindow } = await chrome.storage.session.get("pageWindow");
+  if (pageWindow) {
+    const [tab] = await chrome.tabs.query({ windowId: pageWindow }).catch(() => []);
+    if (tab) {
+      await chrome.tabs.update(tab.id, { url });
+      await chrome.windows.update(pageWindow, { focused: true, state: "normal" });
+      return { ok: true };
+    }
+  }
+  const { left = 0, top = 0, width = 1280, height = 800 } = screen || {};
+  const w = await chrome.windows.create({ url, type: "popup", focused: true, left, top,
+    width: Math.max(480, Math.min(820, Math.round(width * 0.55))), height: Math.max(400, height) });
+  await chrome.storage.session.set({ pageWindow: w.id });
+  return { ok: true };
+};
+
+// One file of the open job, or one page of a failed job, for the panel (data URL: messages carry text only).
+const jobFile = (jobNo, key) => getFile("job/file", { erp_job_no: jobNo, key });
+async function getFile(path, query) {
   const { token } = await store.get("token");
-  const res = await fetch(`${await server()}/api/v1/ext/job/file?erp_job_no=${encodeURIComponent(jobNo)}&key=${encodeURIComponent(key)}`,
+  const res = await fetch(`${await server()}/api/v1/ext/${path}?${new URLSearchParams(query)}`,
     { headers: { "X-Requested-With": "cargora-erp-extension", "X-Cargora-Ext-Token": token || "" } });
   if (!res.ok) throw new Error((await res.json().catch(() => ({}))).detail || `HTTP ${res.status}`);
   const bytes = new Uint8Array(await res.arrayBuffer());
@@ -292,6 +312,14 @@ chrome.runtime.onMessage.addListener((msg, sender, reply) => {
     if (msg.type === "job-windows") return { open: (await jobWindows()).open };
     if (msg.type === "failed-told") return failedTold();
     if (msg.type === "failed-check") return checkFailed();
+    if (msg.type === "fix-view") return { ok: true, fix: await api("GET", `/ext/failed/fix?job_id=${encodeURIComponent(msg.jobId || "")}`) };
+    if (msg.type === "fix-submit") {
+      const sent = await api("POST", "/ext/failed/submit", { job_id: msg.jobId, values: msg.values || [] });
+      checkFailed();
+      return sent;
+    }
+    if (msg.type === "open-page") return openPage(msg.page || {}, msg.screen);
+    if (msg.type === "page-image") return getFile("failed/page", { job_id: msg.job || "", document_id: msg.doc || "", page: msg.page || 1 });
     if (msg.type === "open-fix") return openFix(String(msg.jobId || ""), String(msg.jobNo || ""), msg.screen);
     if (msg.type === "status") {
       const s = await store.get(["user", "server", "count", "queue"]);

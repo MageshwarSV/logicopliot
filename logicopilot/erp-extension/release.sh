@@ -7,7 +7,7 @@ node selftest.js
 v=$(node -p 'require("./manifest.json").version')
 out=${1:-$(mktemp -d)}
 work=$(mktemp -d); mkdir -p "$work/Cargora AI" "$out"
-cp -R manifest.json background.js content.js sidepanel.html sidepanel.css sidepanel.js lib icons "$work/Cargora AI/"
+cp -R manifest.json background.js content.js sidepanel.html sidepanel.css sidepanel.js page.html page.css page.js lib icons "$work/Cargora AI/"
 find "$work" -name .DS_Store -delete
 rm -f "$out/Cargora-AI-$v.zip"
 (cd "$work" && zip -qr "$out/Cargora-AI-$v.zip" "Cargora AI")

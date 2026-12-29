@@ -18,6 +18,7 @@ Chrome does the updating, and the GitHub check switches itself off.
 | `lib/core.js` | Pure helpers (reading the ERP's boxes, failed jobs) |
 | `content.js` | Job Buddy on the Live IMPEX page |
 | `sidepanel.html` / `.css` / `.js` | The panel; the same page is the toolbar popup |
+| `page.html` / `.css` / `.js` | One document page in a small window, for the value being corrected |
 | `icons/` | Icon and character |
 | `selftest.js` | `node selftest.js`: tests without Chrome |
 | `release.sh` | Makes the zip for a release |

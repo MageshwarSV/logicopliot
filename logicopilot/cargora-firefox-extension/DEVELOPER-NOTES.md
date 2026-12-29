@@ -1,6 +1,6 @@
 # Developer notes: Job Buddy for Firefox
 
-The folder `Cargora Firefox Extension` is a separate copy of `erp-extension` 1.4.5 (Chrome). The Chrome version is not touched by anything here, and a change
+The folder `Cargora Firefox Extension` is a separate copy of `erp-extension` 1.5.0 (Chrome). The Chrome version is not touched by anything here, and a change
 made there does not come here by itself.
 
 ## For client PCs

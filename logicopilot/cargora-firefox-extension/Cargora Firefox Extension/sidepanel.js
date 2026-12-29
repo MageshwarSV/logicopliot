@@ -1,7 +1,7 @@
 // Cargora AI Job Buddy - the panel inside the Live IMPEX page (content.js puts it there). Shows the job
 // open on that page and follows it when another job is opened. The same page opens small from Chrome's
-// toolbar, only to sign in (this is the Firefox copy). Read only: it changes nothing in Cargora or the ERP (a job that did not go in is
-// corrected in Cargora's own small window, which it opens).
+// toolbar, only to sign in (this is the Firefox copy). It changes one thing only: the values a
+// person corrects on a job that did not go into the ERP, sent with Submit to ERP.
 import { assumed, documentCounts, opensInTab, when } from "./lib/core.js";
 
 const $ = (id) => document.getElementById(id);
@@ -135,21 +135,13 @@ function approvalButton() {
   return b;
 }
 
-// Failed jobs: they have no page in Live IMPEX, so they are listed here on every page. The button opens the
-// job in its own window to correct it and send it again. While a job is open the list is folded; with none
-// open it is all the panel shows.
-function failedCard(j) {
-  const errors = j.errors || [j.why], n = j.error_count || errors.length;
-  const card = el("li", "card fjob",
-    el("div", "ftop", el("b", "", j.customer || j.reference),
-      el("span", `pill ${j.check_erp ? "amber" : "red"}`, j.check_erp ? "Check ERP first" : `${n} ${n === 1 ? "error" : "errors"}`)),
-    el("span", "why", [j.customer && j.reference, j.invoice_no && `Inv ${j.invoice_no}`].filter(Boolean).join(" · ")),
-    el("span", "why", [j.shipment_type, j.branch, when(j.failed_at)].filter(Boolean).join(" · ")),
-    el("ul", j.check_erp ? "errs amber" : "errs", ...errors.map((x) => el("li", "", x)),
-      n > errors.length ? el("li", "more", `${n - errors.length} more in the job`) : null));
-  const b = el("button", "primary", j.check_erp ? "Open job" : "Correct and submit");
+// Failed jobs: they have no page in Live IMPEX, so they are listed here on every page. The card asks for the
+// values the ERP refused and sends the job again; what cannot be asked here opens in the job's own window.
+// While a job is open the list is folded; with none open it is all the panel shows.
+function openFull(j, text, cls) {
+  const b = el("button", cls, text);
   b.type = "button";
-  b.setAttribute("aria-label", `${b.textContent}: ${j.reference}`);
+  b.setAttribute("aria-label", `${text}: ${j.reference}`);
   b.onclick = async () => {
     b.disabled = true;
     fail("");
@@ -157,23 +149,169 @@ function failedCard(j) {
     b.disabled = false;
     if (!r || !r.ok) fail(`${j.reference}: ${(r && r.error) || "could not open."}`);
   };
-  card.append(b);
+  return b;
+}
+function failedCard(j) {
+  const errors = j.errors || [j.why], n = j.error_count || errors.length;
+  const pill = el("span", `pill ${j.check_erp ? "amber" : "red"}`, j.check_erp ? "Check ERP first" : `${n} ${n === 1 ? "error" : "errors"}`);
+  const body = el("div", "fbody",
+    el("ul", j.check_erp ? "errs amber" : "errs", ...errors.map((x) => el("li", "", x)),
+      n > errors.length ? el("li", "more", `${n - errors.length} more in the job`) : null),
+    openFull(j, j.check_erp ? "Open job" : "Open full job", "primary"));
+  const card = el("li", "card fjob",
+    el("div", "ftop", el("b", "", j.customer || j.reference), pill),
+    el("span", "why", [j.customer && j.reference, j.invoice_no && `Inv ${j.invoice_no}`].filter(Boolean).join(" · ")),
+    el("span", "why", [j.shipment_type, j.branch, when(j.failed_at)].filter(Boolean).join(" · ")), body);
+  if (!j.check_erp) onSight(card, async () => {
+    const r = await send({ type: "fix-view", jobId: j.job_id });
+    const f = r && r.ok && r.fix;
+    if (f && f.can_fix) body.replaceChildren(fixForm(j, f, card, pill, body));
+    else if (f && f.reason) body.insertBefore(el("p", "muted", f.reason), body.lastChild);
+  });
   return card;
 }
-let noJobOpen = false, foldedByHand = null;
+// Asked for when the card is seen, not for the whole list at once.
+const sights = new Map();
+const watcher = new IntersectionObserver((seen) => {
+  for (const x of seen) if (x.isIntersecting && sights.has(x.target)) { const go = sights.get(x.target); sights.delete(x.target); watcher.unobserve(x.target); go(); }
+});
+const onSight = (card, go) => { sights.set(card, go); watcher.observe(card); };
+
+function pageIcon() {
+  const svg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
+  svg.setAttribute("viewBox", "0 0 24 24"); svg.setAttribute("aria-hidden", "true");
+  const path = document.createElementNS("http://www.w3.org/2000/svg", "path");
+  path.setAttribute("d", "M14 3v5h5M7 3h7l5 5v13H7zM10 13h6M10 17h6");
+  svg.append(path);
+  return svg;
+}
+function fixField(j, x) {
+  const id = `v-${x.id}`, many = x.options.length > 30 || (x.options.length > 0 && !x.only_options);
+  let input;
+  if (x.options.length && !many) {
+    input = el("select", "", ...[{ value: "", label: "Choose" }, ...x.options].map((o) => new Option(o.label, o.value)));
+    input.value = x.options.some((o) => o.value === x.value) ? x.value : "";
+  } else {
+    input = el("input");
+    input.type = x.type === "date" ? "date" : "text";
+    input.autocomplete = "off";
+    input.value = x.value;
+  }
+  input.id = id;
+  input.dataset.id = x.id;
+  input.setAttribute("aria-describedby", `${id}-e`);
+  const label = el("label", "", x.label);
+  label.htmlFor = id;
+  let paper = null;
+  if (x.source) {
+    paper = el("button", "paper", pageIcon(), x.source.title);
+    paper.type = "button";
+    paper.title = `Open this page of the ${x.source.title}`;
+    paper.onclick = async () => {
+      const s = x.source;
+      const r = await send({ type: "open-page", screen: room(), page: { job: j.job_id, doc: s.document_id, page: s.page, pages: s.pages,
+        title: s.title, name: j.reference, ...(s.box ? { box: s.box.join(",") } : {}) } });
+      if (!r || !r.ok) fail((r && r.error) || "Could not open this page.");
+    };
+  } else if (x.missing_document) paper = el("span", "lost", `${x.missing_document} missing`);
+  const box = el("div", "ask", el("div", "asktop", label, paper), x.where ? el("span", "why", x.where) : null, input);
+  if (many) {
+    const list = el("datalist", "", ...x.options.map((o) => new Option(o.label, o.value)));
+    list.id = `${id}-l`;
+    input.setAttribute("list", list.id);
+    box.append(list);
+  }
+  const need = el("p", "need", [x.needs, x.example && `Example: ${x.example}`].filter(Boolean).join(" "));
+  need.id = `${id}-e`;
+  box.append(need);
+  if (x.suggest && x.suggest !== x.value) {
+    const use = el("button", "link", "Use this");
+    use.type = "button";
+    use.onclick = () => { input.value = x.suggest; };
+    box.append(el("p", "tip", "AI suggests ", el("b", "", x.suggest), " ", use));
+  }
+  return box;
+}
+function fixForm(j, f, card, pill, body) {
+  const wrong = el("p", "error"), go = el("button", "primary", "Submit to ERP");
+  wrong.hidden = true;
+  wrong.setAttribute("role", "alert");
+  const form = el("form", "fix", ...f.fields.map((x) => fixField(j, x)), wrong, go, openFull(j, "Open full job", "link"));
+  form.noValidate = true;
+  const say = (text) => { wrong.textContent = text; wrong.hidden = !text; };
+  form.onsubmit = async (e) => {
+    e.preventDefault();
+    const inputs = [...form.querySelectorAll("[data-id]")];
+    const empty = inputs.find((i) => !i.value.trim());
+    if (empty) { say(`Enter ${f.fields.find((x) => x.id === empty.dataset.id).label}.`); empty.focus(); return; }
+    say("");
+    go.disabled = true;
+    go.textContent = "Sending…";
+    following.set(j.job_id, card);
+    const r = await send({ type: "fix-submit", jobId: j.job_id, values: inputs.map((i) => ({ id: i.dataset.id, value: i.value })) });
+    if (!r || !r.ok) {
+      following.delete(j.job_id);
+      go.disabled = false;
+      go.textContent = "Submit to ERP";
+      say((r && r.error) || "Could not send. Try again.");
+      return;
+    }
+    pill.className = "pill amber";
+    pill.textContent = "Sending";
+    body.replaceChildren(el("p", "muted", "The values are saved. Cargora is entering the job in the ERP; it takes a few minutes. You can go on working."));
+    follow(j, card, pill, body);
+  };
+  return form;
+}
+// The jobs sent from here stay on screen until their result is known, though they are off the failed list.
+const following = new Map();
+async function follow(j, card, pill, body) {
+  await new Promise((r) => setTimeout(r, 10000));
+  const r = await send({ type: "fix-view", jobId: j.job_id });
+  const f = r && r.ok && r.fix;
+  if (!f || f.state === "sending") { follow(j, card, pill, body); return; }
+  if (f.state === "failed") {                               // refused again: a new card asks for what is left
+    following.delete(j.job_id);
+    for (const [k, c] of cards) if (c === card) cards.delete(k);
+    await send({ type: "failed-check" });
+    showFailed();
+    return;
+  }
+  pill.className = "pill green";
+  pill.textContent = "In the ERP";
+  const ok = el("button", "secondary", "OK");
+  ok.type = "button";
+  ok.onclick = () => { following.delete(j.job_id); showFailed(); };
+  body.replaceChildren(el("p", "sent", f.erp_job_no || "The job is in the ERP."), ok);
+}
+
+let noJobOpen = false, foldedByHand = null, drawn = "";
+const cards = new Map();                                    // kept, so what was typed stays when the list is drawn again
+const typing = () => $("failed").contains(document.activeElement) && document.activeElement.matches("input, select");
+$("failed").addEventListener("focusout", () => setTimeout(() => { if (!typing()) showFailed(); }, 1000));
 async function showFailed() {
   const failed = await send({ type: "session", key: "failed" });
-  const jobs = (failed && failed.jobs) || [];
-  const shown = inPage && !$("logout").hidden && jobs.length > 0;
+  const list = (failed && failed.jobs) || [], signedIn = inPage && !$("logout").hidden;
+  const key = (j) => `${j.job_id}|${j.failed_at}`;
+  const now = new Map();
+  for (const [id, card] of following) now.set(id, card);
+  for (const j of list) if (!following.has(j.job_id)) now.set(key(j), cards.get(key(j)) || failedCard(j));
+  const count = ((failed && failed.count) || 0) + [...following.keys()].filter((id) => !list.some((j) => j.job_id === id)).length;
+  const shown = signedIn && now.size > 0;
+  const next = JSON.stringify([shown, noJobOpen, count, [...now.keys()]]);
+  if (next === drawn || (shown && drawn && typing())) return;
+  drawn = next;
+  cards.clear();
+  for (const [k, c] of now) cards.set(k, c);
   $("failed").hidden = !shown;
   document.body.classList.toggle("onlyfailed", shown && noJobOpen);
-  if (!shown) return;
-  const title = ["Failed jobs", el("span", "count red", String(failed.count))];
-  const list = el("ul", "fjobs", ...jobs.map(failedCard));
-  const rest = failed.count > jobs.length ? el("p", "muted", `The newest ${jobs.length} are shown.`) : "";
-  if (noJobOpen) { $("failed").replaceChildren(el("h1", "", ...title), list, rest); return; }
-  const box = el("details", "strip", el("summary", "", el("b", "", `${failed.count} ${failed.count === 1 ? "job" : "jobs"} pending`), el("span", "fixit", "Fix errors")),
-    el("div", "", list, rest));
+  if (!shown) { $("failed").replaceChildren(); return; }
+  const title = ["Failed jobs", el("span", "count red", String(count))];
+  const all = el("ul", "fjobs", ...now.values());
+  const rest = count > now.size ? el("p", "muted", `The newest ${now.size} are shown.`) : "";
+  if (noJobOpen) { $("failed").replaceChildren(el("h1", "", ...title), all, rest); return; }
+  const box = el("details", "strip", el("summary", "", el("b", "", `${count} ${count === 1 ? "job" : "jobs"} pending`), el("span", "fixit", "Fix errors")),
+    el("div", "", all, rest));
   box.open = foldedByHand === false;
   box.querySelector("summary").onclick = () => { foldedByHand = box.open; };
   $("failed").replaceChildren(box);
