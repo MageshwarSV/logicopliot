@@ -290,6 +290,13 @@ def create_app() -> FastAPI:
             start_dsr_mail()
         except Exception:  # noqa: BLE001
             logging.getLogger(__name__).exception("could not start the DSR mails")
+        try:
+            # CFS / direct port delivery of the DSRs' containers, from the LDB site (app/core/container_places.py).
+            from app.core.container_places import start_scheduler as start_container_places
+
+            start_container_places()
+        except Exception:  # noqa: BLE001
+            logging.getLogger(__name__).exception("could not start the container places")
 
     @app.on_event("startup")
     def _resume_parked_sessions() -> None:
