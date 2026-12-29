@@ -43,6 +43,7 @@ from app.core.document_dates import own_number, received_day, settle_day_month
 from app.core import document_samples
 from app.core import erp_branch_rules
 from app.core import returnable_defaults
+from app.core import scan_second_read
 from app.core import bond_documents
 from app.core.page_filter import (
     claim_fingerprint,
@@ -176,6 +177,12 @@ INCOTERM_RE = re.compile(
 
 def _job_doc_dir(job_document_id: str) -> Path:
     return Path(get_settings().uploads_dir) / "jobs" / job_document_id
+
+
+def _original_of(jd: JobDocument) -> Path | None:
+    """The uploaded file behind a job document, None when it is not on this disk."""
+    path = Path(jd.file_path) if jd.file_path else None
+    return path if path and path.exists() else None
 
 
 def _custom_field_page_images(docs_by_tdoc: dict, src_ids: list[str], docs_text: str) -> list | None:
@@ -12172,6 +12179,14 @@ def run_extraction(
                 if _force and _exact_specs and has_text_layer(_text):
                     _pf.plan("exact", _imgs, _exact_specs, _text, model=_model,
                              tenant_id=job.tenant_id)
+                elif _force and _exact_specs:       # a scan: its number and date from the enlarged page
+                    _scan_specs = scan_second_read.specs_for(_exact_specs)
+                    _shown = [p for p in _imgs if int(p.stem.split("_")[-1])
+                              not in doc_annexure_pages_cache.get(_d.id, set())]
+                    _pics = (scan_second_read.pictures(_job_doc_dir(_d.id), _original_of(_d), _shown)
+                             if _scan_specs else [])
+                    if _pics:
+                        _pf.plan("fields_img", _pics, _scan_specs, model=_model, tenant_id=job.tenant_id)
             _aligned = [m for m in _multi if not m.standalone_multi_value]
             for _group in ([_aligned] if _aligned else []) + [[m] for m in _multi if m.standalone_multi_value]:
                 _specs = [field_spec(m, inline_format=False) for m in _group]
@@ -12323,6 +12338,19 @@ def run_extraction(
                                 jd.id, tdoc.name, _s["label"], _v, extracted.get(_s["label"]))
                 if _v:
                     extracted[_s["label"]] = _v
+        # A scan has no text to copy from: its number and date are read again from the enlarged page, and a
+        # difference is settled by a second model (app/core/scan_second_read.py).
+        _second: dict[str, tuple[str, str]] = {}
+        if engine_forces_vision and _exact_specs and not has_text_layer(ocr_text):
+            _scan_specs = scan_second_read.specs_for(_exact_specs)
+            if _scan_specs:
+                _second = scan_second_read.check(
+                    extracted, _scan_specs,
+                    scan_second_read.pictures(_job_doc_dir(jd.id), _original_of(jd), image_paths),
+                    read=_pf_fields_img, model=model_override, other_model=get_settings().second_read_model,
+                    tenant_id=job.tenant_id, where=f"job doc {jd.id} ({tdoc.name})",
+                    one_page=len(image_paths) == 1)
+                scan_second_read.clean_up(_job_doc_dir(jd.id))
 
         for _c in folded_by_tdoc.get(tdoc.id) or []:
             folded_values[_c.id] = str(extracted.get(_c.label_name) or "").strip()
@@ -12392,6 +12420,10 @@ def run_extraction(
                     found_height=found[4] if found else None,
                 )
                 db.add(fv)
+            if mark.label_name in _second and val:
+                fv.value_source, fv.source_note = _second[mark.label_name]
+            elif fv.value_source in (scan_second_read.SOURCE, scan_second_read.UNSURE):
+                fv.value_source, fv.source_note = None, None        # an earlier read's remark
             written.append(fv)
 
         # Document Validation's own "bounce a document with a blank mandatory field out to
@@ -16481,6 +16513,7 @@ def recompute_mark(
                                 and getattr(jd, "source_kind", "pdf") != "excel")
         used_vision = engine_forces_vision or not ocr_text.strip()
         model_override = vision_engine_model if engine_forces_vision else None
+        second: dict[str, tuple[str, str]] = {}
         if not used_vision:
             extracted = extract_document_fields(ocr_text, [field_spec(mark)], tenant_id=job.tenant_id)
         else:
@@ -16496,6 +16529,18 @@ def recompute_mark(
                     tenant_id=job.tenant_id)
                 if str(exact.get(mark.label_name) or "").strip():
                     extracted = {**extracted, mark.label_name: str(exact[mark.label_name]).strip()}
+            elif (engine_forces_vision and getattr(mark, "copy_from_pdf_text", False)
+                    and not mark.is_multi_value):
+                specs = scan_second_read.specs_for([field_spec(mark)])
+                if specs:
+                    extracted = dict(extracted)
+                    second = scan_second_read.check(
+                        extracted, specs,
+                        scan_second_read.pictures(_job_doc_dir(jd.id), _original_of(jd), image_paths),
+                        read=extract_document_fields_from_images, model=model_override,
+                        other_model=get_settings().second_read_model, tenant_id=job.tenant_id,
+                        where=f"job doc {jd.id} ({tdoc.name})", one_page=len(image_paths) == 1)
+                    scan_second_read.clean_up(_job_doc_dir(jd.id))
         val = settle_day_month(
             mark.label_name, extracted.get(mark.label_name), received_day(job.created_at),
             own_number({fv.label_name: fv.value for fv in db.query(JobFieldValue).filter(
@@ -16523,6 +16568,10 @@ def recompute_mark(
         existing.label_name = mark.label_name
         existing.extracted_value = val
         existing.target_value_raw = raw_val if mark.is_target_value else None
+        if mark.label_name in second and val:
+            existing.value_source, existing.source_note = second[mark.label_name]
+        elif existing.value_source in (scan_second_read.SOURCE, scan_second_read.UNSURE):
+            existing.value_source, existing.source_note = None, None
         existing.found_page = found[0] if found else None
         existing.found_x = found[1] if found else None
         existing.found_y = found[2] if found else None
