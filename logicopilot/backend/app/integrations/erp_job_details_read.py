@@ -1,4 +1,6 @@
-"""DSR: read one Live IMPEX job's own screen (spare login, READ ONLY) - the values a Daily Status Report needs.
+"""One Live IMPEX job's own screen, READ ONLY - the values a Daily Status Report and the Bond Documents pack need.
+
+Read inside the quotation robot's visit (app/core/job_details.py), and again at night: Tracking + Icegate only.
 
 The steps, on one open job (run_final_pull opens it and closes it with the job's own Close, never Save):
   1. General tab (open already): importer, Importer Ref No (JUSDA's Batch No / Expeditors' EI Ref No),
@@ -8,6 +10,9 @@ The steps, on one open job (run_final_pull opens it and closes it with the job's
   3. Product tab: the first product's description and CTH
   4. Bond/Cert. tab: the bond type and number
   5. Invoice tab: the invoice grid (number, date, terms, currency, value)
+  6. Invoice > "Value Totals(Calculated)": the whole job's assessable value, BCD, SWS, IGST and total duty
+  7. Tracking (an icon tab): each milestone's name as the screen shows it + its date, and the two remarks
+  8. Icegate (an icon tab): ICEGATE's messages - OOC with the challan's TotAmount, gate pass, examination order
 The supplier is NOT read: its sub-tab ("Supplier / Seller Details") loads through a post named
 EditInvoiceItem, which the job guard blocks (it names "edit") - the guard is not loosened for it.
 Only tab clicks: nothing is typed, nothing is saved. The job guard of run_final_pull blocks every
@@ -22,7 +27,32 @@ from __future__ import annotations
 import re
 from pathlib import Path
 
-TABS = ("Shipment", "Product", "Bond/Cert.", "Invoice")
+TOTALS = "Value Totals(Calculated)"
+# The order matters: the Product tab cannot be clicked any more once Value Totals is open (29 Dec 2026).
+TABS = ("Shipment", "Product", "Bond/Cert.", "Invoice", TOTALS)
+ICON_TABS = ("Tracking", "Icegate")          # no text on them, only a title
+FULL = TABS + ICON_TABS                      # a DSR job
+BOND = ("Shipment", "Invoice", TOTALS, "Icegate")   # a bonded-warehouse importer's job
+LIGHT = ICON_TABS                            # the nightly look at a job read in full before
+
+# The Tracking tab: each milestone is a row holding small tables of its own (so DUMP_JS and tracking_erp_look.TABLES_JS,
+# which take innermost tables only, never see name and date together). From each visible date box, its own row's text.
+MILESTONES_JS = r"""
+() => { const out = [];
+  for (const box of document.querySelectorAll('input[id*="dgStage"][id$="_dteStageDate"]')) {
+    if (box.offsetParent === null) continue;
+    let name = '';
+    for (let tr = box.closest('tr'); tr; tr = tr.parentElement && tr.parentElement.closest('tr')) {
+      if (tr.querySelectorAll('input[id$="_dteStageDate"]').length > 1) break;      // the whole grid: too far
+      name = (tr.innerText || '').replace(/dd-mmm-yyyy( hh:mm)?/ig, ' ').replace(/[*\s]+/g, ' ').trim();
+      if (/[A-Za-z]/.test(name)) break;
+      name = '';
+    }
+    const tick = document.getElementById(box.id.replace('_dteStageDate', '_chkStageDate'));
+    out.push({name: name.slice(0, 60), date: (box.value || '').trim(), done: !!(tick && tick.checked)});
+  }
+  return out; }
+"""
 
 # Every visible field (id, the text before it, its value) and every visible table (cell text) of a frame.
 DUMP_JS = r"""
@@ -55,7 +85,7 @@ DUMP_JS = r"""
 
 
 def _capture(job) -> dict:
-    out = {"fields": [], "tables": [], "loading": False}
+    out: dict = {"fields": [], "tables": [], "milestones": [], "loading": False}
     for fr in job.frames:
         try:
             got = fr.evaluate(DUMP_JS)
@@ -63,6 +93,10 @@ def _capture(job) -> dict:
             continue
         out["fields"] += got.get("fields") or []
         out["tables"] += got.get("tables") or []
+        try:
+            out["milestones"] += fr.evaluate(MILESTONES_JS) or []
+        except Exception:  # noqa: BLE001
+            pass
         out["loading"] = out["loading"] or bool(got.get("loading"))
     return out
 
@@ -83,25 +117,59 @@ def _click_text(job, label: str) -> bool:
     return False
 
 
-def details_step():
-    """The per-job step for run_final_pull(show_me=...): returns {"raw": {tab: capture}, "data": parse(raw)}."""
-    from app.core import erp_explorer as ex
-
-    def step(job, ctx, folder: Path, jstamp: str, report: dict) -> dict:
-        raw: dict = {"General": _capture(job)}
-        clicked: list[str] = []
-        for tab in TABS:
-            if not ex.tab_allowed(tab) or not _click_text(job, tab):
-                continue
-            ex._settle(job, 2500)
-            clicked.append(tab)
-            raw[tab] = _capture(job)
+def _click_icon(job, title: str) -> bool:
+    """Click the one icon tab of the job with this title."""
+    for fr in job.frames:
         try:
-            job.screenshot(path=str(folder / f"{jstamp}-dsr.png"), full_page=True)
+            loc = fr.locator(f'a[id*="MainTabsLink"][title="{title}"]')
+            if loc.count() == 1 and loc.first.is_visible():
+                loc.first.click(timeout=5000)
+                return True
         except Exception:  # noqa: BLE001
-            pass
-        return {"tabs": clicked, "raw": raw, "data": parse(raw)}
+            continue
+    return False
 
+
+def read_tabs(job, tabs, jno: str = "") -> dict:
+    """The tabs of an open job: {"tabs": [read], "missed": [not found], "raw", "data"}. The window must show job `jno`
+    before AND after - else nothing of it is kept."""
+    from app.core import erp_explorer as ex
+    from app.integrations.erp_quotation_read import IS_JOB_JS, _in_frames
+
+    def is_job() -> bool:
+        return not jno or bool(_in_frames(job, IS_JOB_JS, jno)[1])
+
+    if not is_job():
+        return {"tabs": [], "missed": list(tabs), "raw": {}, "data": {}, "error": f"the screen does not show job {jno} - nothing read"}
+    raw: dict = {}
+    clicked: list[str] = []
+    if "Shipment" in tabs:                     # a full read starts on the General tab
+        _click_text(job, "General")            # open already when the job was just opened
+        ex._settle(job, 1500)
+        raw["General"] = _capture(job)
+        clicked.append("General")
+    for tab in tabs:
+        if not ex.tab_allowed(tab) or not (_click_icon if tab in ICON_TABS else _click_text)(job, tab):
+            continue
+        ex._settle(job, 2500)
+        got = _capture(job)
+        if tab == "Tracking" and not got["milestones"]:
+            job.wait_for_timeout(2500)         # the list comes in a moment after the tab
+            got = _capture(job)
+        raw[tab] = got
+        clicked.append(tab)
+    if not is_job():
+        return {"tabs": [], "missed": list(tabs), "raw": {}, "data": {}, "error": f"the screen no longer shows job {jno} - nothing kept"}
+    return {"tabs": clicked, "missed": [t for t in tabs if t not in clicked], "raw": raw, "data": parse(raw)}
+
+
+def details_step(tabs=FULL):
+    """The per-job step for run_final_pull(show_me=...): tab clicks only, see read_tabs()."""
+    def step(job, ctx, folder: Path, jstamp: str, report: dict) -> dict:
+        return read_tabs(job, tabs, report.get("_open_job_no") or "")
+
+    step.task = "erp_job_details_read"
+    step.fast = True
     return step
 
 
@@ -114,8 +182,12 @@ GENERAL = {                      # DSR value -> the end of the field's id on the
     "cfs": "puCFSPopup_txtName", "port_of_shipment": "puPortShipment_txtName",
     "country_of_origin": "puCntryOrigin_txtName", "be_heading": "txtBEHeading",
     "warehouse_code": "txtWareHouseCode", "quotation": "puQuotationPopup_txtName", "be_no": "txtBENumber",
-    "be_date": "dtBEDate", "job_owner": "ddlAsgnedTo",
+    "be_date": "dtBEDate", "job_owner": "ddlAsgnedTo", "importer_address": "puOrgAddress_txtName",
 }
+TOTAL_ROWS = {"total assessable value": "assessable_value", "total basic duty": "bcd", "total sws duty": "sws",
+              "total igst": "igst", "total duty": "duty_total"}
+_TOTAMOUNT = re.compile(r"TotAmount\s*=\s*([\d,]+(?:\.\d+)?)", re.I)
+_STAMP = re.compile(r"^\d{2}-[A-Za-z]{3}-\d{4}\b")
 # The shipment grid's columns in screen order (Live IMPEX 17 Dec 2026): Shipping Line, Vessel Name and Voyage
 # No are a frozen part drawn as a table of their own; the main row repeats them empty.
 SHIPMENT_COLS = ("shipping_line", "vessel", "voyage", "vessel_berthing", "gld", "last_free_date", "igm_no",
@@ -190,6 +262,67 @@ def _bond(cap: dict) -> dict:
     return {}
 
 
+def amount(v) -> str:
+    """"1,021,470.46 INR" -> "1021470.46"; "" when it is not an amount in rupees."""
+    m = re.fullmatch(r"([\d,]+(?:\.\d+)?)\s*(?:INR)?", _clean(v), re.I)
+    return m.group(1).replace(",", "") if m else ""
+
+
+def _totals(cap: dict) -> dict:
+    out: dict = {}
+    for tb in cap.get("tables") or []:
+        for row in tb:
+            cells = [_clean(c) for c in row]
+            key = TOTAL_ROWS.get(cells[0].rstrip(" :").lower()) if len(cells) >= 2 else None
+            if key and key not in out:
+                value = next((amount(c) for c in cells[1:] if amount(c)), "")
+                if value:
+                    out[key] = value
+    return out
+
+
+def _tracking(cap: dict) -> dict:
+    """{"milestones": {name on the screen: date}, "remarks", "customer_remark"} - the names are never assumed."""
+    out: dict = {}
+    stones = {}
+    for m in cap.get("milestones") or []:
+        name, when = _clean(m.get("name")), _clean(m.get("date"))
+        if name:
+            stones[name] = when
+    if stones:
+        out["milestones"] = stones
+    out["remarks"] = _field(cap, "txtRemark")
+    out["customer_remark"] = _field(cap, "txtCustRemark")
+    return out
+
+
+def _icegate(cap: dict) -> dict:
+    """ICEGATE's messages: the first date of each kind; the OOC message's challan amount. A message Live IMPEX skipped
+    ("(SKIPPED-...": the same one received again) says nothing new."""
+    out: dict = {"icegate_read": "1"}
+    kinds = {"out of charge": "ooc_message", "gate pass": "gate_pass", "b/e examination order": "exam_order",
+             "processed b/e": "processed_be"}
+    rows = []
+    for tb in cap.get("tables") or []:
+        for row in tb:
+            cells = [_clean(c) for c in row]
+            if len(cells) >= 3 and _STAMP.match(cells[0]) and not cells[2].upper().startswith("(SKIPPED"):
+                rows.append(cells)
+    for cells in rows:                         # newest first on the screen: the last one written = the first message
+        key = kinds.get(cells[1].lower())
+        if key:
+            out[key] = cells[0]
+        m = _TOTAMOUNT.search(cells[2])
+        if m and not out.get("challan_amount"):        # the newest challan
+            out["challan_amount"] = m.group(1).replace(",", "")
+    return out
+
+
+# The values each night's look brings: replaced as a whole by a later one (a milestone taken back is empty again).
+TRACKING_KEYS = ("milestones", "remarks", "customer_remark")
+ICEGATE_KEYS = ("icegate_read", "ooc_message", "gate_pass", "exam_order", "processed_be", "challan_amount")
+
+
 def parse(raw: dict) -> dict:
     """The DSR values from one job's capture ({tab: {"fields", "tables"}}). Missing values are left out."""
     gen = raw.get("General") or {}
@@ -203,4 +336,9 @@ def parse(raw: dict) -> dict:
         data["description"], data["cth"] = prod[0]["description"], prod[0]["cth"]
         data["cths"] = sorted({p["cth"] for p in prod})
     data.update(_bond(raw.get("Bond/Cert.") or {}))
-    return {k: v for k, v in data.items() if v not in ("", None, [])}
+    data.update(_totals(raw.get(TOTALS) or {}))
+    if raw.get("Tracking"):
+        data.update(_tracking(raw["Tracking"]))
+    if raw.get("Icegate"):
+        data.update(_icegate(raw["Icegate"]))
+    return {k: v for k, v in data.items() if v not in ("", None, [], {})}

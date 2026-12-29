@@ -430,8 +430,8 @@ def _execute_dsr(run_id: str) -> None:
 
 
 def dsr_tick(db, *, now: datetime | None = None, execute=_execute_dsr) -> str:
-    """The DSR night read's turn - after the register's and the quotation read's (the same spare login: never two
-    at once): a requested run first ("Read now"), else one that is due (dsr.due: switched on, past its run time)."""
+    """The quotation robot's night turn over the open DSR jobs - after the register's and the quotation read's (the same
+    logins: never two at once): a requested run first ("Read now"), else one that is due (dsr.due)."""
     from app.core import dsr
     from app.core import erp_register_pull as reg
     from app.models.erp_learning import ErpLearningRun

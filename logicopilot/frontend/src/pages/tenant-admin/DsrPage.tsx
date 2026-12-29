@@ -1,220 +1,209 @@
-/** Tenant Admin > Daily Status Report (17 Dec 2026): one customer's DSR - the customer's open shipments in
- *  their own Excel layout. Live IMPEX is read every night with the spare login (read only); the page shows the
- *  jobs, the last reads, the settings (which jobs, run time, sheets) and downloads the Excel.
- *  Backend: app/api/v1/dsr.py, app/core/dsr.py. First customer: JUSDA (Sea Import, Chennai). */
-import { useEffect, useState } from "react";
-import { CheckCircle2, ClipboardList, Download, History, Layers, Plus, RefreshCw, Settings, Trash2, TriangleAlert } from "lucide-react";
+/** Tenant Admin > Daily Status Report: the company's DSRs - one per customer and branch, each in that customer's own
+ *  Excel layout, filled from the ERP and the Cargora job, with values your team types, and mailed to the customer.
+ *  Backend: app/api/v1/dsr.py, app/core/dsr.py, dsr_mail.py. */
+import { useCallback, useEffect, useState } from "react";
+import { CheckCircle2, ClipboardList, Download, History, Mail, Plus, RefreshCw, Send, Settings, Trash2, TriangleAlert } from "lucide-react";
 import { AppShell } from "../../components/AppShell";
-import { Alert } from "../../components/ui/Alert";
+import { Alert, InfoNote } from "../../components/ui/Alert";
 import { Button } from "../../components/ui/Button";
 import { Card, StatCard } from "../../components/ui/Card";
 import { DataTable } from "../../components/ui/DataTable";
-import { Input, Select } from "../../components/ui/Input";
-import { SectionHeading } from "../../components/ui/SectionHeading";
-import { Pill, StatusBadge } from "../../components/ui/StatusBadge";
+import { EmptyState } from "../../components/ui/EmptyState";
+import { Select } from "../../components/ui/Input";
+import { Modal } from "../../components/ui/Modal";
+import { Pill, StatusBadge, type Tone } from "../../components/ui/StatusBadge";
 import { Tabs } from "../../components/ui/Tabs";
-import { Toggle } from "../../components/ui/Toggle";
 import * as api from "../../api/dsr";
 import { apiError } from "../../api/onboardingTemplate";
 import { formatDateTime } from "../../utils/dateTime";
+import { ReportTab } from "./dsr/ReportTab";
+import { SettingsTab } from "./dsr/SettingsTab";
 
-const SHIPMENT_TYPES = ["Sea Import", "Air Import", "Sea Export", "Air Export"];
-const list = (xs?: string[]) => (xs ?? []).join(", ");
-const unlist = (s: string) => s.split(",").map((x) => x.trim()).filter(Boolean);
-
-function SheetEditor({ sheet, last, onChange, onRemove }: {
-  sheet: api.DsrSheet; last: boolean; onChange: (s: api.DsrSheet) => void; onRemove: () => void;
-}) {
-  const id = sheet.name.toLowerCase().replace(/\W+/g, "-");
-  return (
-    <Card className="grid gap-3 p-4">
-      <div className="flex items-end gap-3">
-        <div className="flex-1"><Input label="Sheet name" id={`${id}-name`} value={sheet.name} onChange={(e) => onChange({ ...sheet, name: e.target.value })} /></div>
-        <Button variant="secondary" size="sm" onClick={onRemove} aria-label={`Remove ${sheet.name}`}><Trash2 className="h-4 w-4" /></Button>
-      </div>
-      {last && <p className="text-xs text-slate-500">The last sheet takes every job no sheet above it took.</p>}
-      <div className="grid gap-3 md:grid-cols-3">
-        <Input label="Importer contains (any of, comma separated)" id={`${id}-imp`} value={list(sheet.importer_contains)}
-          onChange={(e) => onChange({ ...sheet, importer_contains: unlist(e.target.value) })} />
-        <Input label="B/E Heading or importer branch contains" id={`${id}-also`} value={list(sheet.also_contains)}
-          onChange={(e) => onChange({ ...sheet, also_contains: unlist(e.target.value) })} />
-        <Input label="… and does not contain" id={`${id}-not`} value={list(sheet.not_contains)}
-          onChange={(e) => onChange({ ...sheet, not_contains: unlist(e.target.value) })} />
-        <Input label="Consignee name shown" id={`${id}-cons`} value={sheet.consignee ?? ""} placeholder="The importer's name"
-          onChange={(e) => onChange({ ...sheet, consignee: e.target.value })} />
-        <Input label="Department" id={`${id}-dept`} value={sheet.department ?? ""} placeholder="From the B/E Heading"
-          onChange={(e) => onChange({ ...sheet, department: e.target.value })} />
-        <Input label="Delivery place" id={`${id}-place`} value={sheet.delivery_place ?? ""} placeholder="The importer's branch"
-          onChange={(e) => onChange({ ...sheet, delivery_place: e.target.value })} />
-      </div>
-      <label className="flex items-center gap-2 text-sm text-slate-700">
-        <input type="checkbox" className="h-4 w-4 rounded border-slate-300 text-brand-600"
-          checked={(sheet.extra ?? []).includes("cntr_in_out")}
-          onChange={(e) => onChange({ ...sheet, extra: e.target.checked ? ["cntr_in_out"] : [] })} />
-        Add the "CNTR - IN/OUT" column on this sheet
-      </label>
-    </Card>
-  );
-}
-
-function SettingsForm({ start, isNew, onSaved, onError }: {
-  start: api.DsrProfile; isNew: boolean; onSaved: (p: api.DsrProfile) => void; onError: (s: string) => void;
-}) {
-  const [p, setP] = useState<api.DsrProfile>(start);
-  const [busy, setBusy] = useState(false);
-  useEffect(() => setP(start), [start]);
-  const set = (patch: Partial<api.DsrProfile>) => setP({ ...p, ...patch });
-  const save = async () => {
-    setBusy(true);
-    try { onSaved(await api.saveDsr(p)); } catch (e) { onError(apiError(e, "Could not save the DSR settings.")); } finally { setBusy(false); }
-  };
-  return (
-    <div className="grid gap-6">
-      <Card className="p-5">
-        <SectionHeading icon={<Settings />} title="Which jobs" />
-        <div className="grid gap-4 md:grid-cols-3">
-          <Input label="DSR name (used in the file name)" id="dsr-name" value={p.name} onChange={(e) => set({ name: e.target.value })} />
-          <Input label="ERP customer starts with" id="dsr-customer" value={p.customer} onChange={(e) => set({ customer: e.target.value })} />
-          <Select label="Shipment Type" id="dsr-type" value={p.stream} onChange={(e) => set({ stream: e.target.value })}>
-            {SHIPMENT_TYPES.map((t) => <option key={t} value={t}>{t}</option>)}
-          </Select>
-          <Input label="Branch codes (comma separated)" id="dsr-branches" value={list(p.branches)} placeholder="MAA"
-            onChange={(e) => set({ branches: unlist(e.target.value).map((b) => b.toUpperCase()) })} />
-          <Input label="Jobs from (job date)" id="dsr-from" type="date" value={p.jobs_from ?? ""} onChange={(e) => set({ jobs_from: e.target.value || null })} />
-          <Input label="Cleared sheet keeps jobs cleared from" id="dsr-cleared-from" type="date" value={p.cleared_from ?? ""}
-            onChange={(e) => set({ cleared_from: e.target.value || null })} />
-        </div>
-      </Card>
-
-      <Card className="p-5">
-        <SectionHeading icon={<RefreshCw />} title="Night read from Live IMPEX" />
-        <p className="mb-4 text-sm text-slate-600">Every night the robot opens each open job of this DSR in Live IMPEX with the spare login and reads it - it only reads, never saves. Live IMPEX is down for maintenance from 00:30 to 01:30.</p>
-        <div className="flex flex-wrap items-end gap-6">
-          <div className="w-40"><Input label="Run time (India)" id="dsr-time" type="time" value={p.run_time} onChange={(e) => set({ run_time: e.target.value })} /></div>
-          <div className="flex items-center gap-3 pb-2">
-            <Toggle checked={p.enabled} onChange={() => set({ enabled: !p.enabled })} label="Read every night" />
-            <span className="text-sm text-slate-700">{p.enabled ? "Reads every night" : "Off - reads only when you press Read now"}</span>
-          </div>
-        </div>
-      </Card>
-
-      <Card className="p-5">
-        <SectionHeading icon={<Layers />} title="Sheets"
-          actions={<Button size="sm" variant="secondary" onClick={() => set({ sheets: [...p.sheets, { name: `SHEET ${p.sheets.length + 1}` }] })}><Plus className="h-4 w-4" /> Add sheet</Button>} />
-        <p className="mb-4 text-sm text-slate-600">A job goes on the first sheet it fits, top to bottom. Cleared jobs (OOC done, or delivered) go on the cleared sheet.</p>
-        <div className="grid gap-3">
-          {p.sheets.map((s, i) => (
-            <SheetEditor key={i} sheet={s} last={i === p.sheets.length - 1}
-              onChange={(ns) => set({ sheets: p.sheets.map((x, j) => (j === i ? ns : x)) })}
-              onRemove={() => set({ sheets: p.sheets.filter((_, j) => j !== i) })} />
-          ))}
-          <div className="w-72"><Input label="Cleared sheet name" id="dsr-cleared" value={p.cleared_sheet} onChange={(e) => set({ cleared_sheet: e.target.value })} /></div>
-        </div>
-      </Card>
-
-      <div className="flex justify-end"><Button onClick={save} isLoading={busy}>{isNew ? "Set up the DSR" : "Save settings"}</Button></div>
-    </div>
-  );
-}
+const NEW = "new";
+const MAIL: Record<string, [string, Tone]> = {
+  sent: ["Sent", "emerald"], review: ["Waiting for you", "amber"], held: ["Held", "amber"], no_jobs: ["No jobs", "slate"],
+  error: ["Failed", "rose"], sending: ["Not known if it went", "rose"],
+};
+const MODE: Record<api.MailMode, string> = { off: "Mail off", review: "Mail: review", auto: "Mail: automatic" };
 
 export function DsrPage() {
-  const [state, setState] = useState<api.DsrState | null>(null);
-  const [tab, setTab] = useState("jobs");
+  const [common, setCommon] = useState<api.DsrList | null>(null);
+  const [id, setId] = useState("");
+  const [dsr, setDsr] = useState<api.DsrDetail | null>(null);
+  const [format, setFormat] = useState("");
+  const [tab, setTab] = useState("report");
   const [error, setError] = useState("");
   const [info, setInfo] = useState("");
   const [busy, setBusy] = useState("");
-  const load = () => api.getDsr().then(setState).catch((e) => setError(apiError(e, "Could not load the DSR.")));
-  useEffect(() => { void load(); }, []);
+  const [ask, setAsk] = useState<"" | "send" | "delete">("");
+  const [hold, setHold] = useState("");
 
-  const p = state?.profile;
-  const cleared = p ? state?.counts?.[p.cleared_sheet] ?? 0 : 0;
-  const last = state?.runs?.[0];
+  const loadList = useCallback(async () => {
+    try { const l = await api.listDsrs(); setCommon(l); return l; }
+    catch (e) { setError(apiError(e, "Could not load the DSRs.")); return null; }
+  }, []);
+  const loadOne = useCallback(async (which: string) => {
+    try { const d = await api.getDsr(which); setDsr(d); } catch (e) { setError(apiError(e, "Could not load the DSR.")); }
+  }, []);
+  useEffect(() => { void loadList().then((l) => setId(l?.profiles[0]?.id ?? "")); }, [loadList]);
+  useEffect(() => { setDsr(null); if (id && id !== NEW) void loadOne(id); }, [id, loadOne]);
 
-  const download = async () => {
-    setBusy("excel");
-    try { await api.downloadDsr(); } catch (e) { setError(apiError(e, "Could not make the Excel.")); } finally { setBusy(""); }
+  const choose = (v: string) => { setId(v); setTab("report"); setError(""); setInfo(""); };
+  const say = (text: string) => { setInfo(text); setError(""); };
+  const act = async (name: string, what: () => Promise<void>, failed: string) => {
+    setBusy(name);
+    try { await what(); } catch (e) { setError(apiError(e, failed)); setInfo(""); } finally { setBusy(""); }
   };
-  const readNow = async () => {
-    setBusy("read");
-    try { await api.readNow(); setInfo("Asked the ERP server to read the open jobs now - it starts within a minute when the robot is free."); void load(); }
-    catch (e) { setError(apiError(e, "Could not start a read.")); } finally { setBusy(""); }
-  };
+  const send = (anyway: boolean) => act("send", async () => {
+    const r = await api.sendDsr(id, anyway);
+    if (r.hold) { setHold(r.hold); return; }
+    setAsk(""); setHold("");
+    if (r.status === "sent") say("The report was sent."); else setError(r.reason || "The report was not sent.");
+    await loadOne(id);
+  }, "Could not send the report.");
+  const remove = () => act("delete", async () => {
+    await api.deleteDsr(id);
+    setAsk("");
+    const l = await loadList();
+    choose(l?.profiles[0]?.id ?? "");
+    say("The DSR was removed.");
+  }, "Could not remove the DSR.");
+
+  const p = dsr?.profile;
+  const start = common?.formats.find((f) => f.key === (format || common.formats[0]?.key))?.start;
+  const shut = () => { setAsk(""); setHold(""); };
 
   return (
     <AppShell title="Daily Status Report" icon={<ClipboardList className="h-6 w-6" />}
-      subtitle="A customer's open shipments in their own Excel layout - read from Live IMPEX every night.">
+      subtitle="Each customer's shipments in their own Excel layout - filled from the ERP, mailed by itself if you want.">
       <div className="grid gap-6">
-        {error && <Alert>{error}</Alert>}
+        {error && !ask && <Alert>{error}</Alert>}
         {info && <p className="rounded-lg bg-emerald-50 px-3 py-2 text-sm text-emerald-800">{info}</p>}
 
-        {state && !p && (
+        {common && common.profiles.length === 0 && id !== NEW && (
+          <Card><EmptyState icon={<ClipboardList />} title="No Daily Status Report yet" text="Make one per customer and branch. Pick the layout nearest to the customer's own and change what you need."
+            action={<Button onClick={() => choose(NEW)}><Plus className="h-4 w-4" /> Add DSR</Button>} /></Card>
+        )}
+
+        {common && (common.profiles.length > 0 || id === NEW) && (
+          <div className="flex flex-wrap items-end justify-between gap-3">
+            <div className="flex flex-wrap items-end gap-3">
+              <div className="w-72">
+                <Select label="DSR" id="dsr-pick" value={id} onChange={(e) => choose(e.target.value)}>
+                  {common.profiles.map((x) => <option key={x.id} value={x.id}>{x.name} - {x.stream}{x.branches.length ? `, ${x.branches.join(", ")}` : ""}</option>)}
+                  {id === NEW && <option value={NEW}>New DSR</option>}
+                </Select>
+              </div>
+              {id !== NEW && <Button variant="secondary" onClick={() => choose(NEW)}><Plus className="h-4 w-4" /> Add DSR</Button>}
+            </div>
+            {p && (
+              <div className="flex flex-wrap items-center gap-2">
+                <Pill tone={p.enabled ? "emerald" : "slate"}>{p.enabled ? `Night read ${p.run_time}` : "Night read off"}</Pill>
+                <Pill tone={p.mail_mode === "off" ? "slate" : "emerald"}>{MODE[p.mail_mode]}{p.mail_mode === "off" ? "" : ` ${p.send_time}`}</Pill>
+                <Button variant="secondary" isLoading={busy === "read"} onClick={() => void act("read", async () => {
+                  await api.readNow(id);
+                  say("Asked for a read of the open jobs - it starts within a minute when the robot is free.");
+                  await loadList();
+                }, "Could not start a read.")}><RefreshCw className="h-4 w-4" /> Read now</Button>
+                <Button variant="secondary" isLoading={busy === "excel"} onClick={() => void act("excel", () => api.downloadDsr(id), "Could not make the Excel.")}><Download className="h-4 w-4" /> Excel</Button>
+                <Button onClick={() => { setError(""); setInfo(""); setAsk("send"); }}><Send className="h-4 w-4" /> Send now</Button>
+              </div>
+            )}
+          </div>
+        )}
+
+        {common && id === NEW && start && (
           <>
-            <Card className="p-5 text-sm text-slate-600">No DSR yet. These starting settings copy JUSDA's DSR (Sea Import, Chennai) - change what you need and set it up. Nothing is read until you switch the night read on or press Read now.</Card>
-            <SettingsForm start={state.defaults} isNew onError={setError} onSaved={() => { setInfo("DSR set up."); setError(""); void load(); }} />
+            <Card className="flex flex-wrap items-end gap-4 p-5">
+              <div className="w-72">
+                <Select label="Start from the layout of" id="dsr-format" value={format || common.formats[0].key} onChange={(e) => setFormat(e.target.value)}>
+                  {common.formats.map((f) => <option key={f.key} value={f.key}>{f.label}</option>)}
+                </Select>
+              </div>
+              <p className="pb-2 text-sm text-slate-600">Its headings, sheets and job choice are filled in below. Nothing is read or mailed until you switch it on.</p>
+            </Card>
+            <SettingsTab start={start} common={common} onError={setError}
+              onSaved={(saved) => { void loadList().then(() => { choose(saved.id ?? ""); say("The DSR was made."); }); }} />
           </>
         )}
 
-        {p && (
+        {common && dsr && p && (
           <>
-            <div className="flex flex-wrap items-center justify-between gap-3">
-              <div className="flex items-center gap-2 text-sm text-slate-600">
-                <span className="font-semibold text-ink">{p.name}</span>
-                <span>· {p.customer} · {p.stream} · {list(p.branches) || "all branches"}</span>
-                {p.enabled ? <Pill tone="emerald">Night read {p.run_time}</Pill> : <Pill>Night read off</Pill>}
-              </div>
-              <div className="flex gap-2">
-                <Button variant="secondary" onClick={readNow} isLoading={busy === "read"}><RefreshCw className="h-4 w-4" /> Read now</Button>
-                <Button onClick={download} isLoading={busy === "excel"}><Download className="h-4 w-4" /> Download Excel</Button>
-              </div>
-            </div>
-
             <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
-              <StatCard tinted tone="brand" label="Open jobs" value={(state?.live ?? 0).toLocaleString("en-IN")} icon={<ClipboardList className="h-5 w-5" />} />
-              <StatCard tinted tone="emerald" label="Read from Live IMPEX" value={(state?.read ?? 0).toLocaleString("en-IN")} icon={<CheckCircle2 className="h-5 w-5" />} />
-              <StatCard tinted tone="amber" label="Could not be read" value={(state?.failed ?? 0).toLocaleString("en-IN")} icon={<TriangleAlert className="h-5 w-5" />} />
-              <StatCard tinted tone="cyan" label="Cleared" value={cleared.toLocaleString("en-IN")} icon={<CheckCircle2 className="h-5 w-5" />}
-                valueCaption={last?.finished_at ? `Last read ${formatDateTime(last.finished_at)}` : "Not read yet"} />
+              <StatCard tinted tone="brand" label="Open jobs" value={dsr.live.toLocaleString("en-IN")} icon={<ClipboardList className="h-5 w-5" />} />
+              <StatCard tinted tone="emerald" label="Read from the ERP" value={dsr.read.toLocaleString("en-IN")} icon={<CheckCircle2 className="h-5 w-5" />} />
+              <StatCard tinted tone="amber" label="Last read failed" value={dsr.failed.toLocaleString("en-IN")} icon={<TriangleAlert className="h-5 w-5" />} />
+              <StatCard tinted tone="cyan" label="Cleared" value={dsr.cleared.toLocaleString("en-IN")} icon={<CheckCircle2 className="h-5 w-5" />} />
             </div>
 
             <Tabs value={tab} onChange={(k) => { setTab(k); setInfo(""); }} items={[
-              { key: "jobs", label: "Jobs", icon: <ClipboardList className="h-4 w-4" /> },
-              { key: "reads", label: "Night reads", icon: <History className="h-4 w-4" /> },
+              { key: "report", label: "Report", icon: <ClipboardList className="h-4 w-4" /> },
+              { key: "mails", label: "Mails", icon: <Mail className="h-4 w-4" />, badge: dsr.mail_log.some((m) => m.status === "review") ? <Pill tone="amber">Waiting</Pill> : undefined },
+              { key: "reads", label: "ERP reads", icon: <History className="h-4 w-4" /> },
               { key: "settings", label: "Settings", icon: <Settings className="h-4 w-4" /> },
             ]} />
 
-            {tab === "jobs" && (
+            {tab === "report" && <ReportTab dsr={dsr} onError={setError} onChanged={() => loadOne(id)} />}
+
+            {tab === "mails" && (
               <Card className="p-5">
-                <DataTable rows={state?.jobs ?? []} keyFor={(j) => j.ref} emptyMessage="No jobs for this DSR in the ERP job register yet."
+                <DataTable rows={dsr.mail_log} keyFor={(m) => m.id} emptyMessage="No mail of this DSR yet."
                   columns={[
-                    { header: "Job", render: (j) => <span className="font-mono text-xs">{j.ref}</span> },
-                    { header: "Job date", render: (j) => <span className="text-slate-600">{j.job_date ?? ""}</span> },
-                    { header: "Sheet", render: (j) => <span className="text-slate-700">{j.sheet}</span> },
-                    { header: "Consignee", render: (j) => j.consignee },
-                    { header: "BOE", render: (j) => <span className="text-slate-600">{j.be_no}</span> },
-                    { header: "Status", render: (j) => <span className="text-slate-700">{j.status}</span> },
-                    { header: "Live IMPEX", render: (j) => j.read_at ? <span className="text-xs text-slate-500">{formatDateTime(j.read_at)}</span>
-                      : j.read_error ? <span title={j.read_error}><StatusBadge status="Read failed" /></span> : <Pill>Not read</Pill> },
+                    { header: "When", render: (m) => formatDateTime(m.sent_at ?? m.created_at ?? "") },
+                    { header: "How", render: (m) => (m.sent_by ? m.sent_by : "By itself") },
+                    { header: "Result", render: (m) => <Pill tone={MAIL[m.status]?.[1] ?? "slate"}>{MAIL[m.status]?.[0] ?? m.status}</Pill> },
+                    { header: "To", render: (m) => <span title={m.cc ? `CC: ${m.cc}` : undefined}>{m.to}</span> },
+                    { header: "Subject", render: (m) => m.subject },
+                    { header: "Jobs", render: (m) => m.jobs },
+                    { header: "Note", className: "whitespace-normal", render: (m) => <span className="text-xs text-slate-500">{m.reason}</span> },
                   ]} />
               </Card>
             )}
 
             {tab === "reads" && (
               <Card className="p-5">
-                <DataTable rows={state?.runs ?? []} keyFor={(r) => r.id} emptyMessage="No read yet."
+                <DataTable rows={common.runs} keyFor={(r) => r.id} emptyMessage="No read yet."
                   columns={[
-                    { header: "Started", render: (r) => r.created_at ? formatDateTime(r.created_at) : "" },
+                    { header: "Started", render: (r) => (r.created_at ? formatDateTime(r.created_at) : "") },
                     { header: "How", render: (r) => (r.trigger === "manual" ? "Read now" : "Night read") },
                     { header: "Result", render: (r) => <StatusBadge status={r.status === "done" ? "Done" : r.status === "failed" ? "Failed" : r.status === "running" ? "Running" : "Waiting"} /> },
                     { header: "Jobs", render: (r) => <span className="text-slate-600">{r.counts.jobs !== undefined ? `${r.counts.read ?? 0} of ${r.counts.jobs} read` : ""}</span> },
-                    { header: "Note", render: (r) => <span className="text-xs text-slate-500">{r.error}</span> },
+                    { header: "Note", className: "whitespace-normal", render: (r) => <span className="text-xs text-slate-500">{r.error}</span> },
                   ]} />
               </Card>
             )}
 
             {tab === "settings" && (
-              <SettingsForm start={p} isNew={false} onError={setError}
-                onSaved={() => { setInfo("Settings saved."); setError(""); void load(); }} />
+              <>
+                <SettingsTab start={p} common={common} onError={setError}
+                  onSaved={() => { say("Settings saved."); void loadList(); void loadOne(id); }} />
+                <div><Button variant="ghost" onClick={() => { setError(""); setAsk("delete"); }}><Trash2 className="h-4 w-4" /> Remove this DSR</Button></div>
+              </>
             )}
+
+            <Modal open={ask === "send"} onClose={shut} title="Send the report now">
+              <div className="grid gap-4 text-sm text-slate-700">
+                {error && <Alert>{error}</Alert>}
+                {dsr.mail_not_ready ? <InfoNote>{dsr.mail_not_ready} Set it under Settings first.</InfoNote> : (
+                  <p>The {p.name} report goes to <span className="font-medium text-ink">{p.mail_to}</span>{p.mail_cc && <> with <span className="font-medium text-ink">{p.mail_cc}</span> in CC</>}. It cannot be taken back.</p>
+                )}
+                {hold && <InfoNote>{hold} Send it anyway?</InfoNote>}
+                <div className="flex justify-end gap-2">
+                  <Button variant="secondary" onClick={shut}>Cancel</Button>
+                  <Button isLoading={busy === "send"} disabled={Boolean(dsr.mail_not_ready)} onClick={() => void send(Boolean(hold))}>{hold ? "Send anyway" : "Send"}</Button>
+                </div>
+              </div>
+            </Modal>
+            <Modal open={ask === "delete"} onClose={shut} title="Remove this DSR">
+              <div className="grid gap-4 text-sm text-slate-700">
+                {error && <Alert>{error}</Alert>}
+                <p>{p.name} is removed with every value your team typed on it. Jobs and the ERP are not touched. This cannot be undone.</p>
+                <div className="flex justify-end gap-2">
+                  <Button variant="secondary" onClick={shut}>Cancel</Button>
+                  <Button variant="danger" isLoading={busy === "delete"} onClick={() => void remove()}>Remove</Button>
+                </div>
+              </div>
+            </Modal>
           </>
         )}
       </div>

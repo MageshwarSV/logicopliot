@@ -127,7 +127,7 @@ def test_branches_read_at_the_same_time_each_on_its_own_login(db_session, monkey
         job(db_session, t, no)
     both, seen = threading.Barrier(2, timeout=10), []
 
-    def read(_db, bs, mode, rows, on_done, _today):
+    def read(_db, bs, mode, rows, on_done, _today, **_k):
         if mode == "Air":
             both.wait()                                   # passes only when both branches are in here at once
         seen.append((bs["branch"], mode))

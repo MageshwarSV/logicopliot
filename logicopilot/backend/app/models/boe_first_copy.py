@@ -1,7 +1,7 @@
 """BoE first copy -> Bond Documents (app/core/boe_first_copy.py).
 
 BoeFirstCopy   one "Electronic first copy of BoE for Bill of Entry No..Dt.." mail read from an OOC Copy Automation
-               mailbox (or a PDF a Super Admin tried by hand): what was read off the BE, the Cargora job it
+               mailbox (or one a Super Admin tried by hand): the BE, the ERP's values for it, the Cargora job it
                matched, what was (or, in watch, would be) put on that job's Bond Documents pack, and why not
                when nothing was. One row per mail (mailbox + Message-ID), so a mail is never handled twice.
 """
@@ -14,16 +14,17 @@ from app.db.base_class import Base
 from app.models.mixins import TimestampMixin, UUIDPrimaryKeyMixin
 
 # filled (on: put on the pack) / would_fill (watch: what on would have put) / nothing_new (the pack already
-# says all of it) / no_pdf / unreadable (no BE value could be read off the PDF) / be_differs (the PDF's BE
-# number is not the subject's) / not_warehouse (a home-consumption or ex-bond BE - the pack is for a
-# warehouse BE) / no_job (no ERP job / Cargora job yet) / no_branch (the importer's ERP branch not known
-# yet) / no_cargora_job (the ERP job and warehouse are known, but the job is not a Cargora job) - these three
-# are matched again for REMATCH_DAYS / two_jobs (held, never guessed) / not_bond (the importer, or the importer
-# at that ERP branch, has no bonded warehouse, or Bond documents are off) / warehouse_differs (the ERP branch
-# and the BE's warehouse code name different warehouses) / importer_differs (the BE's importer is not the
-# warehouse's importer) / error
+# says all of it) / unreadable (no BE number in the subject) / be_differs (the ERP job has another BE
+# number than the subject) / not_warehouse (a home-consumption or ex-bond BE - the pack is for a
+# warehouse BE) / no_job (no ERP job yet) / no_branch (the importer's ERP branch not known yet) / no_cargora_job (the
+# ERP job and warehouse are known, but the job is not a Cargora job) / no_values (its assessable value, duty or weight
+# is not read from the ERP yet) - these four are matched again for REMATCH_DAYS / duty_differs (ICEGATE's challan is
+# not the ERP's total duty: held) / two_jobs (held, never guessed) / not_bond (the importer, or the importer at that
+# ERP branch, has no bonded warehouse, or Bond documents are off) / warehouse_differs (the ERP branch and the job's
+# warehouse code name different warehouses) / importer_differs (the job's importer is not the warehouse's importer) /
+# error. no_pdf: older rows only (until 29 Dec 2026 the PDF was read).
 STATUSES = ("filled", "would_fill", "nothing_new", "no_pdf", "unreadable", "be_differs", "not_warehouse", "no_branch",
-            "no_job", "no_cargora_job", "two_jobs", "not_bond", "warehouse_differs", "importer_differs", "error")
+            "no_job", "no_cargora_job", "no_values", "duty_differs", "two_jobs", "not_bond", "warehouse_differs", "importer_differs", "error")
 FIRST_COPY_MODES = ("off", "watch", "on")
 
 
@@ -44,8 +45,8 @@ class BoeFirstCopy(Base, UUIDPrimaryKeyMixin, TimestampMixin):
     port_code: Mapped[str] = mapped_column(String(10), nullable=False, default="")
     pdf_name: Mapped[str] = mapped_column(String(255), nullable=False, default="")
     importer_name: Mapped[str] = mapped_column(String(255), nullable=False, default="")
-    # everything read off the BE (app/core/boe_first_copy.FIELDS), kept so a no_job copy is matched again
-    # later without reading the mail a second time
+    # the BE and the ERP's values for it (app/core/boe_first_copy.FIELDS); a waiting copy is matched again from
+    # its BE number without reading the mail a second time
     read: Mapped[dict | None] = mapped_column(JSON, nullable=True)
     job_id: Mapped[str | None] = mapped_column(String(36), nullable=True, index=True)
     job_reference: Mapped[str] = mapped_column(String(255), nullable=False, default="")

@@ -1,9 +1,8 @@
 """BoE first copy -> Bond Documents (app/core/boe_first_copy.py): only ICEGATE's first-copy mails are opened (a
 pre-alert in the same mailbox never is), only while the mailbox reads first copies; a warehouse BE fills the
-job's pack - WH B/E no + date, gross weight, box 6 = TOT.ASS VAL, box 7 = TOT. AMOUNT - of the bonded warehouse
+job's pack - WH B/E no + date, gross weight, box 6 = assessable value, box 7 = total duty - of the bonded warehouse
 that the BE's ERP job's importer and ERP importer branch are (ERP job register); only those warehouses; watch fills
-nothing; a value a person typed is kept; unsure = held, never guessed.
-The PDF reading (AI) is stood in for."""
+nothing; a value a person typed is kept; unsure = held, never guessed. Every value is the ERP's; no AI is asked."""
 from datetime import date
 from email.message import EmailMessage
 
@@ -14,6 +13,7 @@ from app.core import ooc_copies as oc
 from app.core.mail_crypto import encrypt_secret
 from app.models.bond_profile import BondProfile
 from app.models.boe_first_copy import BoeFirstCopy
+from app.models.dsr import ErpJobDetail
 from app.models.erp_job_register import ErpJobRegister
 from app.models.job import Job, JobFieldValue
 from app.models.ooc_copies import OocCopy, OocMailbox
@@ -26,13 +26,17 @@ FLEX = "FLEXTRONICS TECHNOLOGIES (INDIA) PRIVATE LIMITED"
 SUBJECT = "Electronic first copy of BoE for Bill of Entry No5473495Dt03122026"
 
 
-def _read(**kw) -> dict:
-    r = {k: "" for k in bfc.FIELDS}
-    r.update(be_no="5473495", be_date="03/12/2026", be_type="W", port_code="INMAA4", importer_name=FLEX,
-             importer_address="PLOT NO 3 SIPCOT ORAGADAM 602105", iec="0402001234", gross_weight="357.000",
-             total_assessable_value="1234567.89", total_amount="345678.00", house_bill="1078860315")
-    r.update(kw)
-    return r
+MAIL = {"be_no": "5473495", "be_date": "03/12/2026", "port_code": "INMAA4"}
+ERP = {"be_no": "5473495", "be_type": "In-Bond", "importer": FLEX, "iec": "0402001234", "gross_wt": "357.000 KGS",
+       "assessable_value": "1234567.89", "duty_total": "345678.00", "hbl_no": "1078860315"}
+ERP_JOB = "MAA/AI/39999/26-27"
+
+
+def _erp(db, t, **kw):
+    """The ERP job's own screen, as the robot read it."""
+    db.query(ErpJobDetail).delete()
+    db.add(ErpJobDetail(tenant_id=t.id, erp_job_no=ERP_JOB, data={**ERP, **kw}))
+    db.commit()
 
 
 def _mail(subject=SUBJECT, msgid="<f1@icegate>", pdf=True) -> bytes:
@@ -72,9 +76,12 @@ def world(db_session, monkeypatch):
                     app_password_encrypted=encrypt_secret("pw"), mode="watch", last_uid=10, first_copy_mode="on")
     db_session.add(mb)
     db_session.commit()
-    read = {"value": _read()}
-    monkeypatch.setattr(bfc, "read_pdf", lambda pdf, tenant_id=None: dict(read["value"]))
-    return t, mb, job, read
+    _erp(db_session, t)
+
+    def never(*_a, **_k):
+        raise AssertionError("no AI for a first copy")
+    monkeypatch.setattr("app.core.llm.create_chat_completion_with_retry", never)
+    return t, mb, job, None
 
 
 def _state(db, job) -> dict:
@@ -89,14 +96,9 @@ def test_the_subject_is_a_first_copy_with_its_be_number_and_date():
     assert ic.number_and_date(SUBJECT) == ("5473495", "03-12-2026")
 
 
-def test_what_is_read_is_made_safe_for_a_customs_form():
-    got = bfc.clean({"be_no": "BE 5473495", "be_date": "03-12-2026", "be_type": "Warehouse",
-                     "gross_weight": "1,357.000 KGS", "total_assessable_value": "12,34,567.89",
-                     "total_amount": "about 3 lakh", "port_code": "inmaa4"})
-    assert got["be_no"] == "5473495" and got["be_date"] == "03/12/2026" and got["be_type"] == "W"
-    assert got["gross_weight"] == "1357.000" and got["total_assessable_value"] == "1234567.89"
-    assert got["total_amount"] == ""                       # not a number -> never printed
-    assert got["port_code"] == "INMAA4" and set(got) == set(bfc.FIELDS)
+def test_amounts_and_weights_are_plain_numbers_or_nothing():
+    assert bfc.number("1,357.000 KGS") == "1357.000" and bfc.number("12,34,567.89 INR") == "1234567.89"
+    assert bfc.number("about 3 lakh") == "" and bfc.be_date("03-12-2026") == "03/12/2026"
 
 
 def test_only_first_copies_are_opened_and_the_pack_is_filled(db_session, world):
@@ -145,43 +147,68 @@ def test_a_value_a_person_typed_is_kept_and_its_own_values_are_updated(db_sessio
     t, mb, job, read = world
     job.bond_state = {"state": {"be_no": "952"}, "saved_by": "Pradeep"}
     db_session.commit()
-    d = bfc.decide(db_session, t.id, _read(), mode="on")
+    d = bfc.decide(db_session, t.id, dict(MAIL), mode="on")
     db_session.commit()
     assert d["status"] == "filled" and d["kept"] == {"be_no": "952"}
     st = _state(db_session, job)
     assert st["be_no"] == "952" and st["duty_amount"] == "345678.00"
     assert job.bond_state["saved_by"] == "Pradeep"
-    d = bfc.decide(db_session, t.id, _read(total_amount="345679.00"), mode="on")      # an amended copy
+    _erp(db_session, t, duty_total="345679.00")
+    d = bfc.decide(db_session, t.id, dict(MAIL), mode="on")      # an amended copy
     db_session.commit()
     assert d["filled"] == {"duty_amount": "345679.00"} and _state(db_session, job)["duty_amount"] == "345679.00"
 
 
 @pytest.mark.parametrize("change, status", [
-    ({"be_type": "H"}, "not_warehouse"),
-    ({"importer_name": "FOXCONN TECHNOLOGY (INDIA) PRIVATE LIMITED", "iec": ""}, "importer_differs"),
+    ({"be_type": "Home"}, "not_warehouse"),
     ({"iec": "9999999999"}, "importer_differs"),
-    ({"total_assessable_value": "", "total_amount": "", "gross_weight": "", "importer_name": ""}, "unreadable"),
+    ({"be_no": "1111111"}, "be_differs"),
+    ({"assessable_value": ""}, "no_values"),
+    ({"duty_total": ""}, "no_values"),
+    ({"gross_wt": "0.000 KGS"}, "no_values"),
+    ({"challan_amount": "345600"}, "duty_differs"),              # ICEGATE's challan is another amount: held
 ])
 def test_anything_unsure_fills_nothing(db_session, world, change, status):
     t, mb, job, _ = world
-    d = bfc.decide(db_session, t.id, _read(**change), mode="on")
+    _erp(db_session, t, **change)
+    d = bfc.decide(db_session, t.id, dict(MAIL), mode="on")
     db_session.commit()
     assert d["status"] == status and _state(db_session, job) == {}
 
 
-def test_no_job_yet_is_matched_again_later_from_the_house_bill(db_session, world):
-    t, mb, job, read = world
-    db_session.query(ErpJobRegister).delete()
-    db_session.query(JobFieldValue).filter(JobFieldValue.label_name == "HBL No").delete()
+def test_what_is_not_in_the_erp_yet_is_matched_again_later(db_session, world):
+    t, mb, job, _ = world
+    db_session.query(ErpJobDetail).delete()
+    db_session.query(ErpJobRegister).update({"be_sb_no": ""})
     db_session.commit()
     oc.check(db_session, mb, connect=lambda *a: FakeImap({12: _mail()}))
     row = db_session.query(BoeFirstCopy).one()
-    assert row.status == "no_job" and row.read["house_bill"] == "1078860315"
-    db_session.add(JobFieldValue(tenant_id=t.id, job_id=job.id, label_name="HBL No", extracted_value="1078860315"))
+    assert row.status == "no_job"
+    db_session.query(ErpJobRegister).update({"be_sb_no": "5473495"})
+    row.last_checked_at = None
+    db_session.commit()
+    assert bfc.rematch(db_session, mb) == {"no_values": 1} and _state(db_session, job) == {}   # the job is not read yet
+    _erp(db_session, t, challan_amount="345678")                                                # agrees with the duty
     row.last_checked_at = None
     db_session.commit()
     assert bfc.rematch(db_session, mb) == {"filled": 1}
     assert _state(db_session, job)["duty_amount"] == "345678.00"
+
+
+def test_the_house_bill_and_the_branch_come_from_the_job_screen_when_the_register_has_none(db_session, world):
+    t, mb, job, _ = world
+    db_session.query(ErpJobRegister).update({"party_branch": "", "hbl_no": "", "mbl_no": "", "cargora_job_id": None})
+    db_session.commit()
+    d = bfc.decide(db_session, t.id, dict(MAIL), mode="watch")
+    assert d["status"] == "no_branch"                                   # nobody knows the branch
+    _erp(db_session, t, importer_branch="33 (33)")
+    d = bfc.decide(db_session, t.id, dict(MAIL), mode="watch")
+    assert (d["status"], d["warehouse_code"], d["matched_by"]) == ("would_fill", "CDL1R036", "house_bill")
+    assert "from the ERP job" in d["reason"]
+    _erp(db_session, t, importer_branch="KANCHEEPURAM - BR-2 (2)")      # written another way, and no warehouse code
+    assert bfc.decide(db_session, t.id, dict(MAIL), mode="watch")["status"] == "not_bond"
+    _erp(db_session, t, importer_branch="KANCHEEPURAM - BR-2 (2)", warehouse_code="CDL1R036")
+    assert bfc.decide(db_session, t.id, dict(MAIL), mode="watch")["status"] == "would_fill"
 
 
 HONHAI = "FOXCONN HON HAI TECHNOLOGY INDIA MEGA DEVELOPMENT PRIVATE LIMITED"
@@ -203,7 +230,8 @@ def _foxconn(db, t, job, *, party_branch="WH-7", quotation="JUSDA INDIA SUPPLY C
 def test_the_importers_erp_branch_picks_its_warehouse(db_session, world):
     t, mb, job, _ = world
     _foxconn(db_session, t, job, party_branch="9")
-    d = bfc.decide(db_session, t.id, _read(importer_name=HONHAI, iec=""), mode="on")
+    _erp(db_session, t, importer=HONHAI, iec="")
+    d = bfc.decide(db_session, t.id, dict(MAIL), mode="on")
     db_session.commit()
     assert d["status"] == "filled" and d["warehouse_code"] == "DEVANAHALLI"     # branch 9 = Devanahalli
     assert _state(db_session, job)["warehouse_code"] == "DEVANAHALLI" and "ERP branch 9" in d["reason"]
@@ -219,7 +247,8 @@ def test_only_the_listed_importer_branches_never_the_quotation_branch(db_session
                                                                 quotation_branch, status, code):
     t, mb, job, _ = world
     _foxconn(db_session, t, job, party_branch=party_branch, quotation=quotation, quotation_branch=quotation_branch)
-    d = bfc.decide(db_session, t.id, _read(importer_name=HONHAI, iec="", importer_address="CHENNAI"), mode="watch")
+    _erp(db_session, t, importer=HONHAI, iec="", importer_address="CHENNAI")
+    d = bfc.decide(db_session, t.id, dict(MAIL), mode="watch")
     assert (d["status"], d["warehouse_code"]) == (status, code)
     assert _state(db_session, job) == {}
 
@@ -227,12 +256,14 @@ def test_only_the_listed_importer_branches_never_the_quotation_branch(db_session
 def test_no_branch_yet_the_bes_own_warehouse_code_decides_and_must_agree(db_session, world):
     t, mb, job, _ = world
     _foxconn(db_session, t, job, party_branch="", quotation_branch="")
-    d = bfc.decide(db_session, t.id, _read(importer_name=HONHAI, iec="", warehouse_code="CDL1R019"), mode="watch")
+    _erp(db_session, t, importer=HONHAI, iec="", warehouse_code="CDL1R019")
+    d = bfc.decide(db_session, t.id, dict(MAIL), mode="watch")
     assert d["status"] == "would_fill" and d["warehouse_code"] == "CDL1R019"
     reg = db_session.query(ErpJobRegister).one()
     reg.party_branch = "9"
     db_session.commit()
-    d = bfc.decide(db_session, t.id, _read(importer_name=HONHAI, iec="", warehouse_code="CDL1R019"), mode="watch")
+    _erp(db_session, t, importer=HONHAI, iec="", warehouse_code="CDL1R019")
+    d = bfc.decide(db_session, t.id, dict(MAIL), mode="watch")
     assert d["status"] == "warehouse_differs"
 
 
@@ -250,11 +281,12 @@ def test_an_erp_job_that_is_not_a_cargora_job_waits_and_is_matched_again(db_sess
     assert bfc.rematch(db_session, mb) == {"filled": 1}
 
 
-def test_a_home_bill_in_the_erp_is_not_for_the_pack_when_the_be_type_is_not_read(db_session, world):
+def test_a_home_bill_in_the_register_is_not_for_the_pack(db_session, world):
     t, mb, job, _ = world
     db_session.query(ErpJobRegister).update({"doc_type": "Home"})
     db_session.commit()
-    assert bfc.decide(db_session, t.id, _read(be_type=""), mode="on")["status"] == "not_warehouse"
+    _erp(db_session, t, be_type="")
+    assert bfc.decide(db_session, t.id, dict(MAIL), mode="on")["status"] == "not_warehouse"
 
 
 def test_the_warehouse_screen_keeps_the_erp_branch_when_it_does_not_send_it(client, db_session, world):
@@ -276,7 +308,7 @@ def test_the_warehouse_screen_keeps_the_erp_branch_when_it_does_not_send_it(clie
 
 def test_the_operators_save_keeps_the_gross_weight_and_what_the_first_copy_filled(client, db_session, world):
     t, mb, job, _ = world
-    bfc.decide(db_session, t.id, _read(), mode="on")
+    bfc.decide(db_session, t.id, dict(MAIL), mode="on")
     db_session.commit()
     make_user(db_session, email="sa@x.com", role=SUPER_ADMIN)
     login(client, "sa@x.com")
