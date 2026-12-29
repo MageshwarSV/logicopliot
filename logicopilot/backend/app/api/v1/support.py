@@ -11,6 +11,7 @@
   GET  /support/activity      the support log; POST adds a note / customer call (S4)
   GET/PUT /support/settings   SLA minutes, alert emails (S5); POST /support/alerts/test
   POST /support/jobs/{job_id}/restore      an archived duplicate job back on the Jobs lists
+  GET/POST /support/jobs/{job_id}/wrong-mail  "Wrong mail": put the job away, ignore similar mails
   POST /support/duplicates/archive-waiting archive the flagged duplicates whose first job is fine
 
 Duplicate jobs ("possible_duplicate") are left out of every job count here and shown on their
@@ -785,6 +786,122 @@ def archive_waiting_duplicates(db: Session = Depends(get_db), user: User = Depen
                                text=f"Archived {out['archived']} duplicate job(s): " + ", ".join(out["references"][:30])))
         db.commit()
     return out
+
+
+# ---------------------------------------------------------------- wrong mail (28 Dec 2026)
+
+class WrongMailIn(BaseModel):
+    """entry: the ignore-list entry to add to the mailbox ("WORDS + @domain.com"); None = only put
+    this job away."""
+    entry: str | None = None
+
+
+def _wrong_mail_job(db: Session, job_id: str) -> Job:
+    from app.core.wrong_mail import went_in
+
+    job = db.get(Job, job_id)
+    if job is None:
+        raise HTTPException(status_code=404, detail="Job not found")
+    if job.archived_at is not None:
+        raise HTTPException(status_code=409, detail="This job is already archived.")
+    if went_in(job) or job.status in ("extracting", "processing") or job.gk2_status not in (None, "failed"):
+        raise HTTPException(status_code=409, detail="This job is in the ERP or still running - it cannot be marked as a wrong mail.")
+    return job
+
+
+def _clean_entry(entry: str) -> str:
+    from app.schemas.mail_intake import clean_ignore_list
+
+    try:
+        out = clean_ignore_list([entry])
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+    if not out or " + " not in out[0]:
+        raise HTTPException(status_code=422, detail="Give some words of the subject and the sender's domain.")
+    return out[0]
+
+
+def _wrong_mail_test(db: Session, job: Job, source_id: str, entry: str) -> dict:
+    from app.core import wrong_mail as wm
+
+    rows = wm.log_with_jobs(db, source_id)
+    return wm.test_entry(rows, entry, wm.real_jobs(db, [j for _r, j in rows]), job.id)
+
+
+@router.get("/jobs/{job_id}/wrong-mail")
+def wrong_mail_info(job_id: str, db: Session = Depends(get_db), _: User = Depends(_desk)) -> dict:
+    """The mail behind this job, the customer mailbox and rule it came through, and the safest words
+    to stop similar mails with. Changes nothing."""
+    from app.core import wrong_mail as wm
+    from app.models.mail_intake import MailIntakeSource
+
+    job = _wrong_mail_job(db, job_id)
+    seen = wm.mail_of(db, job)
+    if seen is None:
+        raise HTTPException(status_code=409, detail="This job was not made from a mail.")
+    row = wm.intake_row(db, job, seen)
+    source = db.get(MailIntakeSource, row.source_id) if row is not None else None
+    out = {"sender": seen.sender or "", "subject": seen.subject or "", "domain": wm.domain_of(seen.sender),
+           "mailbox": source.email if source else None, "rule": row.rule_name if row else "", "suggestion": None}
+    if source is not None:
+        rows = wm.log_with_jobs(db, source.id)
+        out["suggestion"] = wm.suggest(rows, wm.real_jobs(db, [j for _r, j in rows]), row.sender, row.subject, job.id)
+    return out
+
+
+@router.post("/jobs/{job_id}/wrong-mail/test")
+def wrong_mail_test(job_id: str, payload: WrongMailIn, db: Session = Depends(get_db),
+                    _: User = Depends(_desk)) -> dict:
+    """What this entry would have stopped in the mailbox's last 30 days. Changes nothing."""
+    from app.core import wrong_mail as wm
+
+    job = _wrong_mail_job(db, job_id)
+    row = wm.intake_row(db, job, wm.mail_of(db, job))
+    if row is None:
+        raise HTTPException(status_code=409, detail="This mail did not come through Mail intake.")
+    return _wrong_mail_test(db, job, row.source_id, _clean_entry(payload.entry or ""))
+
+
+@router.post("/jobs/{job_id}/wrong-mail")
+def mark_wrong_mail(job_id: str, payload: WrongMailIn, db: Session = Depends(get_db),
+                    user: User = Depends(_desk)) -> dict:
+    """Put the job away as a wrong mail (archived, pages not billed) and, with `entry`, add it to the
+    ignore list of the customer mailbox the mail came from. An entry that would have stopped a real
+    job in the last 30 days, or does not match this mail itself, is refused."""
+    from app.core import wrong_mail as wm
+    from app.core.mail_intake import ignored
+    from app.models.mail_intake import MailIntakeSource
+
+    job = _wrong_mail_job(db, job_id)
+    seen = wm.mail_of(db, job)
+    if seen is None:
+        raise HTTPException(status_code=409, detail="This job was not made from a mail.")
+    by, mailbox, entry = user.full_name or user.email, None, None
+    if payload.entry:
+        entry = _clean_entry(payload.entry)
+        row = wm.intake_row(db, job, seen)
+        source = (db.query(MailIntakeSource).filter(MailIntakeSource.id == row.source_id).with_for_update().first()
+                  if row is not None else None)
+        if source is None:
+            raise HTTPException(status_code=409, detail="This mail did not come through Mail intake - there is no mailbox rule to add to.")
+        if not ignored([entry], row.sender, row.subject):
+            raise HTTPException(status_code=422, detail="These words are not in this mail's own subject.")
+        real = _wrong_mail_test(db, job, source.id, entry)["real_jobs"]
+        if real:
+            raise HTTPException(status_code=409, detail=f"These words would also have stopped {len(real)} real job(s), "
+                                f"such as {real[0]['reference']}. Use more exact words.")
+        have = list(source.ignore_list or [])
+        if entry not in have:
+            if len(have) >= 100:
+                raise HTTPException(status_code=409, detail="This mailbox's ignore list is full (100 entries).")
+            source.ignore_list = have + [entry]
+        mailbox = source.email
+    wm.put_away(db, job, by)
+    db.add(SupportActivity(kind="note", tenant_id=job.tenant_id, job_id=job.id, user_id=user.id,
+                           text=f"{job.reference} - wrong mail, archived"
+                                + (f'; {mailbox} now ignores "{entry}"' if entry else "")))
+    db.commit()
+    return {"ok": True, "mailbox": mailbox, "entry": entry}
 
 
 # ---------------------------------------------------------------- activity (S4)

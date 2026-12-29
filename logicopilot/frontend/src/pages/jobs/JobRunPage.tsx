@@ -40,6 +40,7 @@ import { useAuth } from "../../auth/useAuth";
 import type { ErpHelpItem, JobDetail, JobDocument, JobEvent, JobFieldValue } from "../../types/jobs";
 import { screenLayoutRef } from "../../types/jobs";
 import { useIrnStepEnabled } from "../../features/irnStep";
+import { WrongMailButton } from "../support/WrongMailButton";
 
 // The operator's stages, as the customs desk actually works through a job. The backend still
 // tracks four (Documents / Verification / ERP Entry / Completed) — these seven are how the
@@ -3046,6 +3047,7 @@ export function JobRunPage({ popup = false }: { popup?: boolean } = {}) {
                 Retry extraction
               </button>
             )}
+            {(job.missing_documents ?? []).length > 0 && <WrongMailButton jobId={job.id} />}
             <Link to="/support/issues" className="rounded-lg border border-orange-300 px-3 py-1.5 text-xs font-semibold hover:bg-orange-100 dark:border-orange-500/40">
               ← Failed jobs
             </Link>
