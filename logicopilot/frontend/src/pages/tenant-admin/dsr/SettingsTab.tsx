@@ -140,6 +140,14 @@ export function SettingsTab({ start, common, onSaved, onError }: {
             <span className="text-sm text-slate-700">{p.enabled ? "Reads every night" : "Off - reads only when you press Read now"}</span>
           </div>
         </div>
+        <div className="mt-4 max-w-xl">
+          <Select label="Find a missing MBL / container in the mailboxes" id="dsr-mail-search" value={p.mail_search} onChange={(e) => set({ mail_search: e.target.value as api.DsrProfile["mail_search"] })}>
+            <option value="off">Off</option>
+            <option value="free">Without AI - mails, PDFs and scans, no charge</option>
+            <option value="ai">AI last - only when that finds nothing, its pages are added to the job</option>
+          </Select>
+          <p className="mt-2 text-sm text-slate-600">Looks in the Mail Intake mailboxes for open jobs that have neither number. Read only. A number shows in the DSR after ICEGATE or the container site confirms it, or when the mail itself names it as the MBL.</p>
+        </div>
       </Card>
 
       <Card className="p-5">

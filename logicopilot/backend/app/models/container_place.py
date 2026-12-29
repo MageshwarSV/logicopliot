@@ -45,3 +45,23 @@ class IgmContainer(Base, UUIDPrimaryKeyMixin, TimestampMixin):
     looked_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     error: Mapped[str] = mapped_column(Text, nullable=False, default="")
     tries: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+
+
+class JobMailFind(Base, UUIDPrimaryKeyMixin, TimestampMixin):
+    """The MBL / containers of one ERP job found in the customer's mailboxes (app/core/job_mail_lookup.py)."""
+
+    __tablename__ = "job_mail_finds"
+    __table_args__ = (UniqueConstraint("tenant_id", "erp_job_no", name="uq_job_mail_find"),)
+
+    tenant_id: Mapped[str] = mapped_column(String(36), nullable=False, index=True)
+    erp_job_no: Mapped[str] = mapped_column(String(60), nullable=False)
+    mbl: Mapped[str] = mapped_column(String(40), nullable=False, default="")
+    sure: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)          # the mail itself calls it the MBL
+    containers: Mapped[list] = mapped_column(JSON, nullable=False, default=list)
+    how: Mapped[str] = mapped_column(String(10), nullable=False, default="")             # text / ocr / ai / "" nothing yet
+    subject: Mapped[str] = mapped_column(String(300), nullable=False, default="")        # of the mail it was in
+    seen: Mapped[list] = mapped_column(JSON, nullable=False, default=list)               # scans already read (md5)
+    with_ai: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)        # the last look could use the AI
+    ai_pages: Mapped[int] = mapped_column(Integer, nullable=False, default=0)            # billed on the job
+    looked_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    error: Mapped[str] = mapped_column(Text, nullable=False, default="")

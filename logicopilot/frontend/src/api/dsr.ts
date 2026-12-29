@@ -51,6 +51,8 @@ export interface DsrProfile {
   mail_subject: string;
   mail_body: string;
   hold_after_hours: number;
+  /** Also look for a job's MBL / containers in the customer's mailboxes. */
+  mail_search: "off" | "free" | "ai";
   changed_by?: string;
   updated_at?: string | null;
 }

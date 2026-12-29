@@ -51,6 +51,9 @@ class DsrProfile(Base, UUIDPrimaryKeyMixin, TimestampMixin):
     sheets: Mapped[list] = mapped_column(JSON, nullable=False, default=list)
     # "" = no such sheet: a cleared job stays on its own
     cleared_sheet: Mapped[str] = mapped_column(String(60), nullable=False, default="CLEARED")
+    # Also look for a job's MBL / containers in the customer's mailboxes (app/core/job_mail_lookup.py):
+    # off / free (text and OCR on the server) / ai (the AI last, its pages billed on the job)
+    mail_search: Mapped[str] = mapped_column(String(10), nullable=False, default="off", server_default="off")
     # The mail (app/core/dsr_mail.py)
     mail_mode: Mapped[str] = mapped_column(String(10), nullable=False, default="off", server_default="off")
     mailbox_id: Mapped[str] = mapped_column(String(36), nullable=False, default="", server_default="")   # OocMailbox

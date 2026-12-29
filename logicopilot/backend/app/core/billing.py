@@ -20,6 +20,9 @@ from app.models.template_group import TemplateGroup
 from app.models.tenant_billing_config import TenantBillingConfig
 
 UNASSIGNED_SHIPMENT_TYPE = "Unassigned"
+# BillablePageEvent.job_id of pages read for an ERP job Cargora has no job for (app/core/job_mail_lookup.py): this +
+# the ERP job number. It is no deleted job.
+ERP_JOB = "erp:"
 
 # Cargora platform plans (pricing from 30 Nov 2026). monthly_price = the standard price per
 # month on that plan; a plan is billed in advance, fee x months, every `months` months. A
@@ -217,7 +220,7 @@ def compute_usage(db: Session, tenant_id: str, period_start: date, *,
         final_classified_pages=final_classified_pages,
         final_unclassified_pages=final_unclassified_pages,
         active_jobs_billed=len(still_exist),
-        deleted_jobs_billed=len(billed_job_ids) - len(still_exist),
+        deleted_jobs_billed=len({j for j in billed_job_ids if not j.startswith(ERP_JOB)}) - len(still_exist),
         deleted_pages=deleted_pages,
     )
 
@@ -385,7 +388,7 @@ def _resolve_job_billing_rows(db: Session, agg_rows: list) -> list[JobBillingRow
         unclassified = unclassified_by_job.get(r.job_id, 0)
         rows.append(JobBillingRow(
             job_id=r.job_id, job_reference=r.job_reference, shipment_type=r.shipment_type,
-            status=live.status if live else "deleted",
+            status=live.status if live else "erp_job_only" if r.job_id.startswith(ERP_JOB) else "deleted",
             started_at=r.started_at,
             original_pages=orig, rerun_pages=rerun,
             final_classified_pages=classified,

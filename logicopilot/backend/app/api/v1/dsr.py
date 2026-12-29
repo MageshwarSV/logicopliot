@@ -70,6 +70,7 @@ class ProfileIn(BaseModel):
     mail_subject: str = Field(default="", max_length=300)
     mail_body: str = Field(default="", max_length=5000)
     hold_after_hours: int = Field(default=24, ge=1, le=168)
+    mail_search: Literal["off", "free", "ai"] = "off"
 
 
 class CellIn(BaseModel):
