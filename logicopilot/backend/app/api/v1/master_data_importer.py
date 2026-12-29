@@ -22,7 +22,7 @@ import io
 from fastapi import APIRouter, Depends, File, HTTPException, Query, UploadFile, status
 from fastapi.responses import Response
 from pydantic import BaseModel, Field
-from sqlalchemy import case, func
+from sqlalchemy import case, func, or_
 from sqlalchemy.orm import Session
 
 from app.core.deps import get_db, require_role
@@ -276,6 +276,22 @@ def _retire_unused(db: Session, fields: dict, name: str, branch: str, country: s
                 r.is_active = False
 
 
+def _keep_former_name(db: Session, fields: dict, old_name: str, new_name: str) -> None:
+    """The last record of `old_name` was renamed: every name row of the old name now gives the new one.
+    The old name is no longer offered (the row filed without a country still was), and a document that
+    prints it finds the renamed importer. Without this "Pure Storage India Private Limited" went to the
+    nearest other company once the importer was EVERPURE INDIA PRIVATE LIMITED (RD-0049, 30 Dec 2026)."""
+    if "name" not in fields or db.query(Ref.id).filter(
+            *owner_filter(db, fields["address"].id), Ref.match_value_1 == old_name,
+            Ref.is_active.is_(True)).first() is not None:
+        return
+    for r in db.query(Ref).filter(*owner_filter(db, fields["name"].id),
+                                  or_(Ref.match_value_1 == old_name,
+                                      func.upper(func.trim(Ref.resolved_value)) == old_name)).all():
+        r.resolved_value = new_name
+        r.is_active = True
+
+
 def _rename(db: Session, fields: dict, row: Ref, name: str, branch: str) -> None:
     """Move this record to a new ERP importer name and/or branch, keeping the job-screen cascade
     (name -> branch -> address) in step: the new name and branch become pickable, the old ones are
@@ -306,6 +322,9 @@ def _rename(db: Session, fields: dict, row: Ref, name: str, branch: str) -> None
                     staged["row"].is_active = True
         db.flush()
     _retire_unused(db, fields, old_name, old_branch, country)
+    if new_name != old_name and row.is_active:
+        db.flush()
+        _keep_former_name(db, fields, old_name, name.strip())
 
 
 @router.patch("/{group_id}/rows/{row_id}")

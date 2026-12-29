@@ -287,3 +287,57 @@ def test_a_template_own_branch_spelling_is_kept_and_corrected_on_its_own(client,
     assert lookup_reference(db_session, sea["branch"], ["BEE LOGISTICS", "NEW DELHI"]) == "NEW DELHI - 2"
     assert lookup_reference(db_session, air["branch"], ["BEE LOGISTICS", "NEW DELHI"]) == "NEW DELHI"
     assert db_session.query(Ref).filter(Ref.owner_tenant_id == tenant.id).count() == 2
+
+
+def test_renamed_importer_is_found_by_its_former_name(client, db_session):
+    """RD-0049: 4S's list said PURE STORAGE INDIA PRIVATE LIMITED, the ERP had renamed it EVERPURE INDIA PRIVATE
+    LIMITED. Once renamed here too, papers printing the old name must lead to the new one - not to the old
+    name (the row filed without a country kept offering it), nor to the nearest other company."""
+    from app.api.v1.jobs import _reference_options_payload
+    from app.core.auto_erp_match import match_name
+
+    tenant, (air_id, air), (sea_id, sea) = _setup(client, db_session, "tenant")
+    old, new = "PURE STORAGE INDIA PRIVATE LIMITED", "EVERPURE INDIA PRIVATE LIMITED"
+    _upload(client, air_id, ["India", old, "3", "29AAJCP7805L1ZS", "Prestige Dynasty, Bengaluru"],
+            ["India", old, "BANGALORE", "29AAJCP7805L1ZS", "1 Sobha, Bangalore"],
+            ["India", "PURE TRUHERB PRIVATE LIMITED", "WHITEFIELD", "29AAJCP7805L1ZT", "Whitefield"])
+    # The ERP's names-only list: the same name filed without a country.
+    db_session.add(Ref(owner_tenant_id=tenant.id, party_kind="name", match_value_1=old, match_value_2="",
+                       match_value_3="", match_value_4="", resolved_value=old, is_active=True))
+    db_session.commit()
+
+    def rename(branch, name):
+        rows = client.get(f"/api/v1/master-data/importer-directory/{air_id}/rows",
+                          params={"country": "India"}).json()["rows"]
+        [row] = [r for r in rows if r["branch"] == branch]
+        r = client.patch(f"/api/v1/master-data/importer-directory/{air_id}/rows/{row['id']}", json={"name": name})
+        assert r.status_code == 200, r.text
+        db_session.expire_all()
+
+    def pick(doc_name, fields=air):
+        options = _reference_options_payload(db_session, fields["name"], country="INDIA")["options"]
+        return match_name(doc_name, options, "INDIA")[0], {o["value"] for o in options}
+
+    rename("3", new)
+    assert old in pick(old)[1] and pick(old)[0] == old          # BANGALORE is still under the old name
+    rename("BANGALORE", new)
+    for fields in (air, sea):
+        for doc_name in (old, "Pure Storage India Pvt. Ltd.", new, "Everpure India Pvt Ltd"):
+            value, offered = pick(doc_name, fields)
+            assert value == new, doc_name
+            assert old not in offered
+    assert pick("Pure Truherb Pvt Ltd")[0] == "PURE TRUHERB PRIVATE LIMITED"
+
+    # Renamed back: the first name is the one offered again, and the other leads to it.
+    rename("3", old)
+    rename("BANGALORE", old)
+    assert pick(new)[0] == old and new not in pick(new)[1]
+
+
+def test_a_customers_filed_name_is_not_used_for_the_quotation():
+    """Only the importer list: a quotation row's key is whatever was once typed for it, not a former name."""
+    from app.core.auto_erp_match import match_name
+
+    options = [{"value": "KUEHNE+NAGEL PVT LTD", "match_values": ["CEVA", "", "", ""]}]
+    assert match_name("CEVA", options)[0] == "KUEHNE+NAGEL PVT LTD"
+    assert match_name("CEVA", options, question="Which customer is {doc_name}?")[0] is None
