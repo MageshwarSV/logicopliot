@@ -581,6 +581,21 @@ def maybe_auto_submit(db: Session, job) -> bool:
                        + ". Fill them in on the job, or remove the invoice if it is a page of "
                          "another one, then submit.")
         return False
+    # The same goods on two numbered invoices - from two sellers, or one invoice whose number was read
+    # two ways: 170,425.80 USD declared for 85,212.90 (MAA/AI/39259). app/core/invoice_same_goods.py
+    from app.core.invoice_same_goods import same_goods_twice
+
+    try:
+        _twice = same_goods_twice(_erp_rows)
+    except Exception:  # noqa: BLE001 - a check, never a reason a job is not sent
+        logger.exception("job %s: same goods check failed", job.reference)
+        _twice = []
+    if _twice:
+        _hold(db, job, "the same goods are on two invoices and would be declared twice: "
+                       + "; ".join(_twice[:6]) + ("; ..." if len(_twice) > 6 else "")
+                       + ". Remove the invoice that is not needed, then submit. If both are right, "
+                         "submit the job as it is.")
+        return False
     if missing:
         # A mandatory document has not come (2026-12-01, see the module docstring): the job
         # waits under Missing Documents (jobs._outer_status) - it is not sent without it.
