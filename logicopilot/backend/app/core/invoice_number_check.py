@@ -1,4 +1,4 @@
-"""An invoice number the invoice and its packing list do not agree on: read again, larger (29 Dec 2026).
+"""An invoice number the invoice and its packing list or waybill do not agree on: read again, larger (29 Dec 2026).
 
 MAA/AI/39597: the page prints SOA102612190103, the invoice was read SOA10262190103 (a "1" lost) and went to
 the ERP that way; its packing list was read SA0102612190103. 4S Pharma: EXOU/26-27/0632 where the page prints
@@ -7,6 +7,12 @@ EXEOU. A wrong number also hides a duplicate: the ERP only says "A job already e
 WHEN   an Invoice document's number is ALMOST a packing list's number on the same job (1-2 characters apart, or
        look-alikes: O/0, I/1, S/5, B/8) and neither is a number the other kind of document also carries.
        About 1 job in 20. Every other number is never looked at, so a number read right stays as it is.
+       Or almost a number typed on the job's air waybill / bill of lading: MAA/AI/39225 has no packing list,
+       its scanned invoice prints 6820105654 and was read 0820105654, and the waybill says "Reference:
+       6820105654". Only where no paper on the job carries our number, and never when one is the other with
+       something put before or after it (164567403 / 164567403DI, 94215265 / 094215265) - the same number
+       written another way. Replayed on 1,656 jobs since 12 Dec: 14 would be read again for this, and 4S had
+       corrected the number of 4 of them in the ERP.
 HOW    the invoice's own page is read again: the upper part of the page in two enlarged pictures, twice, without
        telling the AI either reading. The packing list's number is NEVER simply copied: on 24 finished
        jobs of December the invoice was the right one far more often than the packing list.
@@ -32,6 +38,7 @@ UNSURE = "reread_unsure"        # ... of a number it could not settle: unchanged
 LABELS = ("invoice no", "invoice number", "invoice no.", "invoice_number", "invoice_no")
 MIN_LEN = 6
 MAX_REREADS = 12                # documents of one job read again; the rest stay as they are
+CARRIER_PAGES = 3               # pages of a waybill whose typed text is looked at
 _ALIKE = str.maketrans("IJLOQDSBRZG", "11100058826")
 _PROMPT = (
     "The number of THIS commercial invoice, as printed beside or under \"Invoice No\", \"Invoice Number\", "
@@ -84,6 +91,29 @@ def suspects(invoices: dict, packing: dict) -> dict:
     return out
 
 
+def carrier_suspects(invoices: dict, printed: dict, packing: dict) -> dict:
+    """{invoice document id: [numbers on the waybill it is almost]}. `printed`: {norm: as printed}, every
+    number in the waybills' typed text."""
+    known = {norm(v) for v in (*invoices.values(), *packing.values())}
+    agreed = {norm(v) for v in packing.values()}
+    out: dict = {}
+    for doc, value in invoices.items():
+        me = norm(value)
+        if me in agreed or any(me in n for n in printed):
+            continue                    # another paper says the same, or the same with something round it
+        close = [v for n, v in printed.items() if n not in known and n not in me and near(me, n)]
+        if close:
+            out[doc] = close[:3]
+    return out
+
+
+def _printed_numbers(text: str) -> dict:
+    """{norm: as printed} for every word of a text that could be a document's number."""
+    words = re.findall(r"[A-Za-z0-9][A-Za-z0-9\-/]{4,}", text or "")
+    return {norm(w): w.strip("-/") for w in words if len(norm(w)) >= MIN_LEN and sum(c.isdigit() for c in w) >= 4
+            and not re.fullmatch(r"\d{1,4}[-/]\d{1,2}[-/]\d{1,4}", w)}       # not a date
+
+
 def decide(current: str, others: list[str], read) -> tuple[str, bool]:
     """(the number to keep, "to check"?). `read()` = one new reading of the page, "" when none."""
     seen: list[str] = []
@@ -113,6 +143,39 @@ def _in_text(pdf: Path, page: int, value: str) -> bool:
 
     with pymupdf.open(pdf) as doc:
         return norm(value) in norm(doc[min(page, doc.page_count) - 1].get_text())
+
+
+def _pdf_of(doc, uploads: Path) -> Path | None:
+    pdf = Path(doc.file_path or "")
+    if not pdf.exists():
+        pdf = uploads / pdf
+    return pdf if pdf.suffix.lower() == ".pdf" and pdf.exists() else None
+
+
+def _carrier_numbers(db: Session, job, uploads: Path) -> dict:
+    """The numbers typed on the job's air waybills / bills of lading. A scan has none."""
+    import pymupdf
+
+    from app.models.job import JobDocument
+    from app.models.template_document import TemplateDocument
+
+    out: dict = {}
+    for doc, name in (db.query(JobDocument, TemplateDocument.name)
+                      .join(TemplateDocument, TemplateDocument.id == JobDocument.template_document_id)
+                      .filter(JobDocument.job_id == job.id).all()):
+        if not re.search(r"way ?bill|lading|\bawb\b|\bbl\b", (name or "").lower()):
+            continue
+        try:
+            pdf = _pdf_of(doc, uploads)
+            if pdf is None:
+                continue
+            with pymupdf.open(pdf) as d:
+                text = "\n".join(d[i].get_text() for i in range(min(CARRIER_PAGES, d.page_count)))
+        except Exception:  # noqa: BLE001 - one unreadable waybill tells nothing
+            logger.warning("job %s: waybill text could not be read", job.reference, exc_info=True)
+            continue
+        out.update(_printed_numbers(text))
+    return out
 
 
 def crops(pdf: Path, page: int, out: Path) -> list[Path]:
@@ -157,8 +220,9 @@ def _reader(pictures: list[Path], tenant_id: str | None):
     return read
 
 
-def check(db: Session, job, *, reader=None) -> list[str]:
-    """Settle the job's near-miss invoice numbers. One text per number changed or left to check."""
+def check(db: Session, job, *, reader=None, carrier=None) -> list[str]:
+    """Settle the job's near-miss invoice numbers. One text per number changed or left to check.
+    `carrier`: the waybills' numbers ({norm: as printed}); read from the job's own waybills when None."""
     from app.core.config import get_settings
     from app.models.job import JobDocument, JobFieldValue
     from app.models.template_document import TemplateDocument
@@ -186,9 +250,17 @@ def check(db: Session, job, *, reader=None) -> list[str]:
     notes: list[str] = []
     # The same number on two copies of one invoice is one question: the copy whose page shows it answers.
     todo: dict[tuple, list[str]] = {}
-    for d, others in suspects(invoices, packing).items():
+    found = {d: ("the packing list says", o) for d, o in suspects(invoices, packing).items()}
+    if len(found) < len(invoices):
+        if carrier is None:
+            carrier = _carrier_numbers(db, job, Path(get_settings().uploads_dir))
+        for d, o in carrier_suspects(invoices, carrier, packing).items():
+            found.setdefault(d, ("the waybill says", o))
+    says: dict[tuple, str] = {}
+    for d, (paper, others) in found.items():
         if all(fv.corrected_value is None and fv.value_source is None for fv in boxes[d]):
             todo.setdefault((norm(invoices[d]), tuple(others)), []).append(d)
+            says[(norm(invoices[d]), tuple(others))] = paper
     for (_n, near_ones), docs in list(todo.items())[:MAX_REREADS]:
         others = list(near_ones)
         now = invoices[docs[0]]
@@ -200,7 +272,7 @@ def check(db: Session, job, *, reader=None) -> list[str]:
                 break
         if not to_check:
             continue
-        said = f"the packing list says {', '.join(others)}"
+        said = f"{says[(_n, near_ones)]} {', '.join(others)}"
         why = (f"read again from the page: {new}, was {now} - {said}" if new != now
                else f"{said} - check it on the invoice")
         for fv in [fv for d in docs for fv in boxes[d]]:
@@ -220,10 +292,8 @@ def _settle(doc, box, now: str, others: list[str], tenant_id, uploads: Path, rea
     try:
         if reader is not None:
             return decide(now, others, reader)
-        pdf = Path(doc.file_path or "")
-        if not pdf.exists():
-            pdf = uploads / pdf
-        if pdf.suffix.lower() != ".pdf" or not pdf.exists():
+        pdf = _pdf_of(doc, uploads)
+        if pdf is None:
             return now, True
         page = box.found_page or 1
         if _in_text(pdf, page, now):
