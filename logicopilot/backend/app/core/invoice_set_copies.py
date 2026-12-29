@@ -17,6 +17,12 @@ Part numbers, quantities and dates are NOT compared - on a poor scan they are wh
 identical lines (JOB-A921E9's July invoices 1409606 RI / 5048963): that needs a person. No lines, no amounts, no
 match or several matches = nothing is decided, the set stays an invoice as before.
 
+A SUMMARY SHEET is the other numberless "invoice" (JOB-2A05EA, 29 Dec 2026): the shipper's workbook had a sheet
+adding up seven of the job's invoices by HTS code - 6 lines, 670,000 pieces, 47,081.90 USD - and it was read as
+invoice 20, so the whole entry was held. It is left out when the money AND the pieces of its lines are, to the
+cent and to the piece, the sum of exactly one run of two or more numbered sets standing next to each other. Only
+neighbouring sets are added up: trying every combination of 19 invoices would find a sum by chance.
+
 Only the ERP line-up leaves the copy out (jobs.entry_values_and_rows); the job screen still shows it.
 """
 from __future__ import annotations
@@ -27,6 +33,7 @@ from app.core.invoice_copies import INVOICE_NO_LABELS
 
 _NOT_MONEY = ("qty", "quantity", "weight", "wt", "unit", "pkg", "package", "price", "rate", "percent", "%",
               "count", "no", "number", "date", "currency", "code")
+_LINE_QUANTITY = {"item quantity", "item qty", "quantity", "qty"}
 _MONEY = ("value", "amount", "total", "amt")
 
 
@@ -62,7 +69,7 @@ def _summaries(job_fvs: list, invoice_sets: set) -> dict[int, dict]:
         k = fv.set_index
         if not k or k not in invoice_sets:
             continue
-        s = out.setdefault(k, {"number": "", "currency": "", "money": {}, "lines": {}})
+        s = out.setdefault(k, {"number": "", "currency": "", "money": {}, "lines": {}, "pieces": {}})
         v = (fv.value or "").strip()
         if not v:
             continue
@@ -76,6 +83,8 @@ def _summaries(job_fvs: list, invoice_sets: set) -> dict[int, dict]:
                 s["money"].setdefault(label, _cents(v))
         elif _is_money(fv.label_name) and _cents(v) is not None:
             s["lines"].setdefault(fv.row_index, _cents(v))
+        elif label in _LINE_QUANTITY and _cents(v) is not None:
+            s["pieces"].setdefault(fv.row_index, _cents(v))
     return out
 
 
@@ -89,8 +98,30 @@ def _same(a: dict, b: dict) -> bool:
     return all(a["money"][k] == b["money"][k] for k in a["money"].keys() & b["money"].keys())
 
 
+def _added_up(s: dict, numbered: dict[int, dict]) -> list[int]:
+    """The run of neighbouring numbered sets whose lines this numberless set adds up, or []."""
+    money, pieces = sum(s["lines"].values()), sum(s["pieces"].values())
+    if len(s["lines"]) < 2 or s["lines"].keys() != s["pieces"].keys() or money <= 0 or pieces <= 0:
+        return []
+    order = sorted(numbered)
+    hits = []
+    for i in range(len(order)):
+        m = p = 0
+        for j in range(i, len(order)):
+            one = numbered[order[j]]
+            if not one["lines"] or one["lines"].keys() != one["pieces"].keys() or (
+                    s["currency"] and one["currency"] and s["currency"] != one["currency"]):
+                break
+            m += sum(one["lines"].values())
+            p += sum(one["pieces"].values())
+            if j > i and m == money and p == pieces:
+                hits.append(order[i:j + 1])
+    return hits[0] if len(hits) == 1 else []
+
+
 def copy_sets(job_fvs: list, invoice_sets: set) -> dict[int, int]:
-    """{numberless copy set: the numbered set it copies}. `invoice_sets` = the sets an invoice document is in."""
+    """{numberless copy set: the numbered set it copies - the first one, for a summary of several}.
+    `invoice_sets` = the sets an invoice document is in."""
     sums = _summaries(job_fvs, invoice_sets)
     numbered = {k: s for k, s in sums.items() if s["number"]}
     out: dict[int, int] = {}
@@ -100,4 +131,8 @@ def copy_sets(job_fvs: list, invoice_sets: set) -> dict[int, int]:
         hits = [n for n, ns in numbered.items() if _same(s, ns)]
         if len(hits) == 1:
             out[k] = hits[0]
+        elif not hits:
+            run = _added_up(s, numbered)
+            if run:
+                out[k] = run[0]
     return out
