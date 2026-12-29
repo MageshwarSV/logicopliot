@@ -70,7 +70,7 @@ def parse_detail(tables: list[dict], bl: str | None = None) -> dict:
     for t in tables or []:
         heads = [clean(h).lower() for h in t.get("headers") or []]
         rows = t.get("rows") or []
-        if not heads or not rows:
+        if not heads or not rows or "container status" in heads:      # that table: containers_of()
             continue
 
         def idx(pred):
@@ -101,6 +101,17 @@ def parse_detail(tables: list[dict], bl: str | None = None) -> dict:
         out["gross_weight"] = out["gross_weight"] or col(lambda h: "gross weight" in h)
         out["packages"] = out["packages"] or col(lambda h: "total package" in h)
     return out
+
+
+def containers_of(tables: list[dict]) -> list[str]:
+    """The container numbers of our line, from the table behind the "Container Details" button."""
+    out: list[str] = []
+    for t in tables or []:
+        heads = [clean(h).lower() for h in t.get("headers") or []]
+        if "container status" in heads and "container details" in heads:
+            i = heads.index("container details")
+            out += [_key(r[i]) for r in t.get("rows") or [] if i < len(r)]
+    return list(dict.fromkeys(n for n in out if re.fullmatch(r"[A-Z]{4}\d{7}", n)))
 
 
 def to_result(found: dict, found_port: str) -> ReaderResult:
@@ -213,9 +224,14 @@ def read(context, *, mbl: str, hbl: str | None, container_no: str, pod: str | No
                         page.wait_for_timeout(3000)
                 if dump:
                     seen.append({"view": f"result list ({terminal})", "tables": page.evaluate(_TABLES_JS)})
-                row = page.locator("#tablerecords mat-row, #tablerecords tr").filter(has_text=bl).first
-                if not row.count():
-                    continue
+                rows = page.locator("#tablerecords mat-row, #tablerecords tbody tr")
+                row = rows.filter(has_text=bl).first
+                if not row.count():                      # not under our house BL: the master's only line is ours
+                    if rows.count() != 1:
+                        continue
+                    row = rows.first
+                # many house BLs under the master and ours not known: the container may be another importer's
+                ours = rows.count() == 1 or bl != container_no
                 row.locator("button, a, .mat-button").first.click()
                 page.wait_for_timeout(6000)
                 if dump:
@@ -224,12 +240,15 @@ def read(context, *, mbl: str, hbl: str | None, container_no: str, pod: str | No
                 try:
                     btn.wait_for(timeout=8000)
                     btn.click()
+                    page.locator("th, mat-header-cell").filter(has_text="Container Status").first.wait_for(timeout=10_000)
+                    page.wait_for_timeout(500)
                 except Exception:  # noqa: BLE001 - some views show the table directly
                     pass
                 page.wait_for_selector("mat-table, table", timeout=20_000)
                 tables = page.evaluate(_TABLES_JS)
                 found = parse_detail(tables, bl)
                 result = to_result(found, terminal)
+                result.raw = {**(result.raw or {}), "containers": containers_of(tables) if ours else []}
                 if dump:
                     seen.append({"view": "container details", "tables": tables, "text": page.evaluate(_TEXT_JS)})
                     result.raw = {**(result.raw or {}), "dump": seen}
