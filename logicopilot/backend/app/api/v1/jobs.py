@@ -3806,6 +3806,9 @@ def _finalize_job_approval(db: Session, job: Job) -> None:
         from app.core.export_ports import refresh_for_retry
 
         refresh_for_retry(db, job)      # an export's unsure port codes: the exporter's usual port, to check
+        from app.core.invoice_number_check import refresh_for_retry as _numbers_for_retry
+
+        _numbers_for_retry(db, job)     # an invoice number the packing list almost says: read again
         db.add(JobEvent(tenant_id=job.tenant_id, job_id=job.id, status=job.status, stage="ERP Submission",
                         note="Retried as Auto ERP sends it - the fields Auto ERP fills are filled again"))
     pending = [] if auto_retry else _unanswered_operator_fields(db, job)
@@ -13898,6 +13901,14 @@ def run_extraction(
     from app.core.job_owner import safe_assign
 
     safe_assign(db, job)
+
+    # An invoice number its packing list almost says: the page is read again, larger, before
+    # anything is sent (app/core/invoice_number_check.py). Never stops a job.
+    from app.core.invoice_number_check import safe_check as _check_invoice_numbers
+
+    if _check_invoice_numbers(db, job):
+        db.commit()
+        db.refresh(job)
 
     # Auto ERP Submission (off unless the tenant/template has it on): straight to the ERP,
     # no review in Cargora. Can never fail the extraction itself.

@@ -635,6 +635,10 @@ def maybe_auto_submit(db: Session, job) -> bool:
     from app.core.export_ports import safe_fill_ports
 
     filled += safe_fill_ports(db, job, items)
+    # Invoice numbers read again or left to check (after extraction, app/core/invoice_number_check.py).
+    from app.core.invoice_number_check import items_for as _number_items
+
+    items += _number_items(db, job)
     if unsure:
         # An importer branch left for the operator stays EMPTY: the "fill every dropdown" step
         # above (fill_job_values) may have put its most used / first choice there - take it out
