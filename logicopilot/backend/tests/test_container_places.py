@@ -119,3 +119,80 @@ def test_a_pass_stops_when_the_site_is_down(db_session, monkeypatch):
     up = lambda: ((lambda no: REACHED), lambda: closed.append(1))
     assert cp.tick(db_session, site=up, pause=0) == {"looked": 1, "found": 1, "failed": 0}
     assert cp.tick(db_session, site=up, pause=0) == {} and len(closed) == 2    # nothing due: no browser is opened
+
+
+# ----------------------------------------------------------------- the IGM of a job without a container number
+
+M1, M2 = "025G889420", "KMTCPKG2795325"
+
+
+def igm(no="1222430", containers=(A,), inward=ist(12, 2)):
+    return ReaderResult(site="icegate", status="found", raw={"containers": list(containers)}, events=[
+        ReadEvent("IGM", event_at=ist(11, 17), igm_no=no, igm_date=ist(11, 17)), ReadEvent("INWARD", event_at=inward)])
+
+
+def _mbl(db, no, mbl, hbl="", port="(INMAA) Chennai (ex Madras)", day=date(2026, 12, 15)):
+    r = db.query(ErpJobRegister).filter_by(erp_job_no=no).one()
+    r.mbl_no, r.hbl_no, r.dest_port, r.job_date = mbl, hbl, port, day
+    db.commit()
+
+
+def test_the_igm_gives_the_container_and_the_container_its_cfs(db_session, monkeypatch):
+    t, p = _setup(db_session, monkeypatch, {"MAA/SI/1/26-27": [], "MAA/SI/2/26-27": [B], "MAA/SI/3/26-27": []})
+    _mbl(db_session, "MAA/SI/1/26-27", " 025G 889420")
+    _mbl(db_session, "MAA/SI/2/26-27", M2)                                      # its papers gave the container: not asked
+    now = ist(12, 29, 20)
+    assert cp.igm_due(db_session, now) == [(t.id, M1, "", "INMAA")]             # job 3 has no MBL
+    asked = []
+    site = lambda: ((lambda *a: asked.append(a) or igm()), lambda: None)
+    assert cp.igm_tick(db_session, site=site, pause=0) == {"bls": 1, "igm": 1, "with_containers": 1, "failed": 0}
+    assert asked == [(M1, "", "INMAA")] and cp.igm_due(db_session, now + timedelta(days=2)) == []
+    assert (t.id, A) in cp.due(db_session, now)
+    cp.keep(db_session, t.id, A, REACHED, now)
+    r = _rows(db_session, p)["MAA/SI/1/26-27"]
+    assert r["container_no"] == A and r["containers"] == 1 and r["cfs"] == "CONTINENTAL"
+    assert r["igm_no"] == "1222430" and r["igm_date"] == "17.11.2026" and r["inward_date"] == "02.12.2026"
+
+
+def test_when_icegate_is_asked_again(db_session, monkeypatch):
+    t, p = _setup(db_session, monkeypatch, {"MAA/SI/1/26-27": [], "MAA/SI/2/26-27": [], "MAA/SI/3/26-27": []})
+    _mbl(db_session, "MAA/SI/1/26-27", M1)
+    _mbl(db_session, "MAA/SI/2/26-27", M2, "PKGBLR02402", "(INWFD) Bangalore")
+    _mbl(db_session, "MAA/SI/3/26-27", "OLDMBL123456", day=date(2026, 10, 1))    # no IGM comes after so long
+    now = ist(12, 29, 20)
+    assert [k[1:] for k in cp.igm_due(db_session, now)] == [(M1, "", "INMAA"), (M2, "PKGBLR02402", "INWFD")]
+    cp.keep_igm(db_session, t.id, M1, "", ReaderResult(site="icegate", status="not_yet"), now)
+    cp.keep_igm(db_session, t.id, M2, "PKGBLR02402", ReaderResult.error_("icegate", "timeout"), now)
+    assert cp.igm_due(db_session, now + timedelta(minutes=30)) == []
+    assert [k[1] for k in cp.igm_due(db_session, now + timedelta(hours=2))] == [M2]
+    assert [k[1] for k in cp.igm_due(db_session, now + timedelta(hours=13))] == [M1, M2]
+    # an IGM without containers (another importer's lines under the master): the IGM shows, asked again
+    cp.keep_igm(db_session, t.id, M1, "", igm(containers=()), now)
+    r = _rows(db_session, p)["MAA/SI/1/26-27"]
+    assert r["igm_no"] == "1222430" and r["container_no"] == "" and r["containers"] is None
+    down = lambda: ((lambda *a: ReaderResult.error_("icegate", "down")), lambda: None)
+    monkeypatch.setattr(dsr, "_now", lambda: now + timedelta(days=1))
+    assert cp.igm_tick(db_session, site=down, pause=0) == {"bls": 2, "igm": 0, "with_containers": 0, "failed": 2}
+    assert _rows(db_session, p)["MAA/SI/1/26-27"]["igm_no"] == "1222430"         # a failed look keeps what was known
+
+
+def test_the_erps_own_igm_wins_and_the_papers_give_the_mbl(db_session, monkeypatch):
+    t, p = _setup(db_session, monkeypatch, {"MAA/SI/1/26-27": []})
+    monkeypatch.setattr(dsr, "linked_values", lambda *_a: {"MAA/SI/1/26-27": {"mbl": M1, "hbl": "HBL12345"}})
+    assert cp.igm_due(db_session, ist(12, 29))[0][1:3] == (M1, "HBL12345")
+    cp.keep_igm(db_session, t.id, M1, "HBL12345", igm())
+    db_session.add(ErpJobDetail(tenant_id=t.id, erp_job_no="MAA/SI/1/26-27", data={"igm_no": "999", "hbl_no": "HBL12345"}))
+    db_session.commit()
+    r = _rows(db_session, p)["MAA/SI/1/26-27"]
+    assert r["igm_no"] == "999" and r["mbl"] == M1 and r["hbl"] == "HBL12345" and r["container_no"] == A
+
+
+def test_the_trip_is_the_one_of_the_igm(db_session, monkeypatch):
+    """A job opened months after the ship came (KN, MBL ONEYSING06730400): the IGM's date tells the trip."""
+    t, p = _setup(db_session, monkeypatch, {"MAA/SI/1/26-27": []})
+    _mbl(db_session, "MAA/SI/1/26-27", M1)
+    cp.keep_igm(db_session, t.id, M1, "", igm(inward=ist(3, 30)))
+    cp.keep(db_session, t.id, A, found(("PORT_IN", ist(3, 31), "CCTL"), dpd=False, next_cfs="CHANDRA CFS"))
+    assert _rows(db_session, p)["MAA/SI/1/26-27"]["cfs"] == "CHANDRA"
+    cp.keep(db_session, t.id, A, REACHED)                                       # the box came again in December
+    assert _rows(db_session, p)["MAA/SI/1/26-27"]["cfs"] == ""

@@ -1,6 +1,9 @@
 """Where a Daily Status Report's containers are: port in / out and the CFS (or direct port delivery), from the public
 LDB container site by container number. Nothing is written to the ERP.
 
+A job whose papers gave no container number but that has an MBL: ICEGATE's public IGM enquiry gives the IGM and the
+containers of that BL (igm_containers), and those are looked up. Before the IGM is filed there is nothing to find.
+
 Which containers: those the linked Cargora jobs have, of the open jobs (and the ones cleared in the last days) of
   * the switched-on DSRs, and a DSR whose "Read now" was just pressed,
   * that show one of COLUMNS on a sheet.
@@ -25,6 +28,9 @@ logger = logging.getLogger(__name__)
 COLUMNS = {"cfs", "cntr_in_out", "cfs_arrival_date"}
 LOOK_AGAIN, AFTER_ERROR = timedelta(hours=12), timedelta(hours=1)
 BATCH, PASS_EVERY_S, PAUSE_S = 30, 600, 2
+IGM_BATCH, IGM_PASS_S = 8, 300              # ICEGATE is slow (about 25 s a BL): a pass ends by itself
+IGM_COLUMNS = COLUMNS | {"container_no", "containers"}
+IGM_GIVE_UP = timedelta(days=60)            # after the job's date: no IGM will come under that MBL
 CLEARED_DAYS = 10                           # a job cleared this recently is still looked up
 TRIP_BEFORE_JOB, TRIP_AFTER_OOC = timedelta(days=30), timedelta(days=10)
 READ_NOW = timedelta(hours=1)
@@ -60,12 +66,20 @@ def _day(d: datetime | None) -> date | None:
     return _ist(d).date() if d else None
 
 
-def fits(c, job_date: date | None, ooc: date | None) -> bool:
-    """The trip the site shows is this job's: its first known day is not long before the job, nor long after its OOC."""
+def trip_days(row, linked: dict | None, ooc: date | None) -> tuple[date | None, date | None]:
+    """(first, last) day a container of this job can have come: around the ship's inward date when its IGM is known,
+    else from a little before the job until a little after its OOC."""
+    i = (linked or {}).get("igm")
+    came = (i.inward_date or i.igm_date) if i is not None else None
+    if came:
+        return came - TRIP_BEFORE_JOB, came + TRIP_BEFORE_JOB
+    return (row.job_date - TRIP_BEFORE_JOB if row.job_date else None), (ooc + TRIP_AFTER_OOC if ooc else None)
+
+
+def fits(c, days: tuple[date | None, date | None]) -> bool:
+    """The trip the site shows is this job's: its first known day is one of trip_days()."""
     day = _day(c.port_in_at or c.port_out_at or c.cfs_in_at)
-    if day is None or (job_date and day < job_date - TRIP_BEFORE_JOB):
-        return False
-    return not (ooc and day > ooc + TRIP_AFTER_OOC)
+    return day is not None and (days[0] is None or day >= days[0]) and (days[1] is None or day <= days[1])
 
 
 def settled(c) -> bool:
@@ -80,6 +94,42 @@ def _rows(db: Session, tenant_id: str, nos) -> dict:
     return {c.container_no: c for c in db.query(C).filter(C.tenant_id == tenant_id, C.container_no.in_(nos))} if nos else {}
 
 
+def bl_key(raw) -> str:
+    return re.sub(r"[^A-Z0-9]", "", str(raw or "").upper())
+
+
+def bls(row, detail: dict | None, linked: dict | None) -> tuple[str, str]:
+    """(MBL, HBL) of a job: the ERP job's screen, else the job list, else the Cargora job's papers."""
+    d, o = detail or {}, linked or {}
+    mbl = bl_key(d.get("mbl_no") or row.mbl_no or o.get("mbl"))
+    hbl = bl_key(d.get("hbl_no") or row.hbl_no or o.get("hbl"))
+    return (mbl if 8 <= len(mbl) <= 40 else ""), ("" if hbl == mbl or len(hbl) > 40 else hbl)
+
+
+def _igm_rows(db: Session, tenant_id: str, keys) -> dict:
+    from app.models.container_place import IgmContainer as I
+
+    mbls = {m for m, _h in keys if m}
+    return {(i.mbl_no, i.hbl_no): i for i in
+            db.query(I).filter(I.tenant_id == tenant_id, I.mbl_no.in_(mbls))} if mbls else {}
+
+
+def with_igm(db: Session, tenant_id: str, rows: list, det: dict, linked: dict) -> dict[str, dict]:
+    """linked_values(), and for a job without a container number the ones of its IGM; "igm": the IGM row."""
+    keys = {r.erp_job_no: bls(r, det[r.erp_job_no].data if r.erp_job_no in det else None, linked.get(r.erp_job_no))
+            for r in rows}
+    seen = _igm_rows(db, tenant_id, keys.values())
+    out = dict(linked)
+    for no, key in keys.items():
+        i = seen.get(key)
+        if i is None or not i.igm_no:
+            continue
+        o = out[no] = {**(linked.get(no) or {}), "igm": i}
+        if not numbers(o) and i.containers:
+            o["container_no"], o["container_type"] = list(i.containers), []
+    return out
+
+
 def numbers(linked: dict | None) -> list[str]:
     return list(dict.fromkeys(n for raw in (linked or {}).get("container_no") or [] if (n := valid(raw))))
 
@@ -92,7 +142,8 @@ def values(db: Session, tenant_id: str, rows: list, linked: dict, ooc: dict) -> 
     seen = _rows(db, tenant_id, {n for ns in mine.values() for n in ns})
     out: dict[str, dict] = {}
     for r in rows:
-        got = [seen[n] for n in mine[r.erp_job_no] if n in seen and fits(seen[n], r.job_date, ooc.get(r.erp_job_no))]
+        days = trip_days(r, linked.get(r.erp_job_no), ooc.get(r.erp_job_no))
+        got = [seen[n] for n in mine[r.erp_job_no] if n in seen and fits(seen[n], days)]
         if not got:
             continue
         places = [short_name(c.cfs_name) if c.cfs_name else ("DPD" if c.dpd else "") for c in got]
@@ -112,7 +163,7 @@ def in_out(c) -> str:
 
 # ------------------------------------------------------------------------------------- the looks
 
-def _profiles(db: Session, now: datetime) -> list:
+def _profiles(db: Session, now: datetime, columns=frozenset(COLUMNS)) -> list:
     from app.core import dsr
     from app.models.dsr import DsrProfile
     from app.models.erp_learning import ErpLearningRun as Run
@@ -120,7 +171,44 @@ def _profiles(db: Session, now: datetime) -> list:
     asked = {(r.report or {}).get("profile_id") for r in
              db.query(Run).filter(Run.kind == dsr.KIND, Run.created_at >= now - READ_NOW).all()}
     return [p for p in db.query(DsrProfile).all()
-            if (p.enabled or p.id in asked) and COLUMNS & dsr.editable_keys(p)]
+            if (p.enabled or p.id in asked) and columns & dsr.editable_keys(p)]
+
+
+def _open_rows(db: Session, p, now: datetime) -> tuple[list, dict, dict, dict]:
+    """(rows, details, linked values with the IGM's, OOC dates) of the DSR's open and just cleared jobs."""
+    from app.core import dsr
+
+    rows = dsr.scope_rows(db, p)
+    det = dsr.details(db, p.tenant_id, [r.erp_job_no for r in rows])
+    ooc = dsr.all_ooc_dates(db, p.tenant_id, rows, det)
+    since = dsr._ist(now).date() - timedelta(days=CLEARED_DAYS)
+    rows = [r for r in rows if not dsr.is_cleared(r, o := ooc.get(r.erp_job_no)) or (o and o >= since)]
+    return rows, det, with_igm(db, p.tenant_id, rows, det, dsr.linked_values(db, p.tenant_id, rows)), ooc
+
+
+def igm_due(db: Session, now: datetime | None = None) -> list[tuple[str, str, str, str]]:
+    """(tenant, MBL, HBL, port code) to ask ICEGATE for now, the one looked at longest ago first: jobs without a
+    container number whose IGM is not known yet."""
+    from app.core import dsr
+
+    now = now or dsr._now()
+    want: dict[tuple, datetime] = {}
+    never = datetime.min.replace(tzinfo=timezone.utc)
+    for p in _profiles(db, now, IGM_COLUMNS):
+        rows, det, linked, _ooc = _open_rows(db, p, now)
+        keys = {r.erp_job_no: bls(r, det[r.erp_job_no].data if r.erp_job_no in det else None, linked.get(r.erp_job_no))
+                for r in rows}
+        seen = _igm_rows(db, p.tenant_id, keys.values())
+        for r in rows:
+            mbl, hbl = keys[r.erp_job_no]
+            i = seen.get((mbl, hbl))
+            at = dsr._aware(i.looked_at) if i else None
+            if (not mbl or numbers(linked.get(r.erp_job_no))
+                    or (r.job_date and dsr._ist(now).date() - r.job_date > IGM_GIVE_UP)
+                    or (at and now - at < (AFTER_ERROR if i.error else LOOK_AGAIN))):
+                continue
+            want[(p.tenant_id, mbl, hbl, dsr.port_code(r.dest_port))] = at or never
+    return sorted(want, key=lambda k: (want[k], k))
 
 
 def due(db: Session, now: datetime | None = None) -> list[tuple[str, str]]:
@@ -131,19 +219,16 @@ def due(db: Session, now: datetime | None = None) -> list[tuple[str, str]]:
     want: dict[tuple[str, str], datetime] = {}
     never = datetime.min.replace(tzinfo=timezone.utc)
     for p in _profiles(db, now):
-        rows = dsr.scope_rows(db, p)
-        ooc = dsr.all_ooc_dates(db, p.tenant_id, rows, dsr.details(db, p.tenant_id, [r.erp_job_no for r in rows]))
-        since = dsr._ist(now).date() - timedelta(days=CLEARED_DAYS)
-        rows = [r for r in rows if not dsr.is_cleared(r, o := ooc.get(r.erp_job_no)) or (o and o >= since)]
-        linked = dsr.linked_values(db, p.tenant_id, rows)
+        rows, _det, linked, ooc = _open_rows(db, p, now)
         mine = {r.erp_job_no: numbers(linked.get(r.erp_job_no)) for r in rows}
         seen = _rows(db, p.tenant_id, {n for ns in mine.values() for n in ns})
         for r in rows:
+            days = trip_days(r, linked.get(r.erp_job_no), ooc.get(r.erp_job_no))
             for n in mine[r.erp_job_no]:
                 c = seen.get(n)
                 at = dsr._aware(c.looked_at) if c else None
                 if at and (now - at < (AFTER_ERROR if c.error else LOOK_AGAIN)
-                           or (settled(c) and fits(c, r.job_date, ooc.get(r.erp_job_no)))):
+                           or (settled(c) and fits(c, days))):
                     continue
                 want[(p.tenant_id, n)] = at or never
     return sorted(want, key=lambda k: (want[k], k))
@@ -172,14 +257,57 @@ def keep(db: Session, tenant_id: str, no: str, result, now: datetime | None = No
     db.commit()
 
 
-def _site():
-    """(look(number) -> ReaderResult, close()): one browser for the pass."""
+def keep_igm(db: Session, tenant_id: str, mbl: str, hbl: str, result, now: datetime | None = None) -> None:
+    """ICEGATE's answer for one BL. A failed look changes nothing but the error."""
+    from app.core.dsr import _now
+    from app.models.container_place import IgmContainer
+
+    i = _igm_rows(db, tenant_id, [(mbl, hbl)]).get((mbl, hbl))
+    if i is None:
+        i = IgmContainer(tenant_id=tenant_id, mbl_no=mbl, hbl_no=hbl, containers=[], tries=0)
+        db.add(i)
+    i.looked_at = now or _now()
+    if result.status == "error":
+        i.error, i.tries = (result.error or "ICEGATE could not be read")[:500], (i.tries or 0) + 1
+    else:
+        i.error, i.tries = "", 0
+        ev = {e.event_type: e for e in result.events}
+        if "IGM" in ev:
+            i.igm_no, i.igm_date = (ev["IGM"].igm_no or "")[:20], _day(ev["IGM"].igm_date)
+            i.inward_date = _day(ev["INWARD"].event_at) if "INWARD" in ev else None
+            i.containers = [n for raw in result.raw.get("containers") or [] if (n := valid(raw))]
+    db.commit()
+
+
+ICD = {"INWFD"}                             # Bangalore's inland depot: the IGM is filed at the sea port, Chennai
+
+
+def _igm_site():
+    """(look(MBL, HBL, port code) -> ReaderResult, close())."""
+    from app.integrations.tracking_host import _import_tracking
+
+    _import_tracking()
+    from tracking.readers import icegate
+
+    ctx_of, close = _browser()
+
+    def look(mbl: str, hbl: str, port: str):
+        ctx = ctx_of()
+        try:
+            return icegate.read(ctx, mbl=mbl, hbl=hbl or None, container_no=mbl, pod="" if port[:5] in ICD else port)
+        finally:
+            ctx.close()
+
+    return look, close
+
+
+def _browser():
+    """(a new page context, close()): one browser for the pass."""
     from playwright.sync_api import sync_playwright
 
     from app.integrations.tracking_host import _import_tracking
 
     _import_tracking()
-    from tracking.readers import ldb
     from tracking.readers.terminals import UA
 
     pw = sync_playwright().start()
@@ -189,20 +317,57 @@ def _site():
         pw.stop()
         raise
 
-    def look(no: str):
-        ctx = browser.new_context(user_agent=UA, viewport={"width": 1366, "height": 900})
-        try:
-            return ldb.read(ctx, container_no=no)
-        finally:
-            ctx.close()
-
     def close() -> None:
         try:
             browser.close()
         finally:
             pw.stop()
 
+    return (lambda: browser.new_context(user_agent=UA, ignore_https_errors=True, viewport={"width": 1366, "height": 900})), close
+
+
+def _site():
+    """(look(container number) -> ReaderResult, close())."""
+    from app.integrations.tracking_host import _import_tracking
+
+    _import_tracking()
+    from tracking.readers import ldb
+
+    ctx_of, close = _browser()
+
+    def look(no: str):
+        ctx = ctx_of()
+        try:
+            return ldb.read(ctx, container_no=no)
+        finally:
+            ctx.close()
+
     return look, close
+
+
+def igm_tick(db: Session, *, site=_igm_site, pause: float = PAUSE_S) -> dict:
+    """One pass over ICEGATE, before the containers are looked up. Two failures in a row: it is down, later again."""
+    todo = igm_due(db)[:IGM_BATCH]
+    db.commit()
+    if not todo:
+        return {}
+    out, bad, ends = {"bls": 0, "igm": 0, "with_containers": 0, "failed": 0}, 0, time.monotonic() + IGM_PASS_S
+    look, close = site()
+    try:
+        for tenant_id, mbl, hbl, port in todo:
+            r = look(mbl, hbl, port)
+            keep_igm(db, tenant_id, mbl, hbl, r)
+            out["bls"] += 1
+            out["igm"] += r.status == "found"
+            out["with_containers"] += bool(r.status == "found" and r.raw.get("containers"))
+            out["failed"] += r.status == "error"
+            bad = bad + 1 if r.status == "error" else 0
+            if bad >= 2 or time.monotonic() > ends:
+                break
+            time.sleep(pause)
+    finally:
+        close()
+    return out
 
 
 def tick(db: Session, *, site=_site, pause: float = PAUSE_S) -> dict:
@@ -245,15 +410,16 @@ def start_scheduler() -> bool:
 
         time.sleep(90)
         while True:
-            db = SessionLocal()
-            try:
-                got = tick(db)
-                if got:
-                    logger.info("container places: %s", got)
-            except Exception:  # noqa: BLE001 - never stop the loop
-                logger.exception("container places check failed")
-            finally:
-                db.close()
+            for name, step in (("IGM containers", igm_tick), ("container places", tick)):
+                db = SessionLocal()
+                try:
+                    got = step(db)
+                    if got:
+                        logger.info("%s: %s", name, got)
+                except Exception:  # noqa: BLE001 - never stop the loop
+                    logger.exception("%s check failed", name)
+                finally:
+                    db.close()
             time.sleep(PASS_EVERY_S)
 
     threading.Thread(target=_loop, daemon=True, name="container-places").start()

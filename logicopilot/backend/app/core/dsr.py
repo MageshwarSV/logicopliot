@@ -8,8 +8,9 @@ Where each value comes from, the first that has one:
   * the job's own screen in Live IMPEX (erp_job_details, app/core/job_details.py - read only): General, Shipment,
     Invoice with the duty split, Product, Bond, the milestones of its Tracking tab, ICEGATE's messages;
   * the ERP job register (erp_job_register): job number + date, importer, BE number + date, MBL / HBL, stage;
-  * the linked Cargora job (what was read from its papers): supplier, vessel name + voyage, containers;
+  * the linked Cargora job (what was read from its papers): supplier, vessel name + voyage, containers, MBL / HBL;
   * OOC Copy Automation (ooc_copies): the OOC date, else the Tracking / Icegate tab's;
+  * ICEGATE's IGM enquiry by MBL (same module): the containers of a job whose papers had none, the IGM;
   * the LDB container site (app/core/container_places.py): the CFS or DPD, and the port in / out + CFS dates;
   * rules: SIMS / NFMIMS from the CTH chapter, the liner from the MBL's carrier prefix, "MOOWR-<warehouse code>";
   * the sheet's and the column's fixed values.
@@ -267,7 +268,8 @@ def all_ooc_dates(db: Session, tenant_id: str, rows: list, det: dict) -> dict[st
 
 # What a linked Cargora job read from its papers -> its field names there, best first
 LINKED = {"supplier": ("Supplier Name", "shipper"), "vessel": ("vessel_name",), "voyage": ("voyage_number",),
-          "container_no": ("container_number",), "container_type": ("container_type", "ContainerTypeCode")}
+          "container_no": ("container_number",), "container_type": ("container_type", "ContainerTypeCode"),
+          "mbl": ("MBL No",), "hbl": ("HBL No",)}
 
 
 def linked_values(db: Session, tenant_id: str, rows: list) -> dict[str, dict]:
@@ -450,7 +452,8 @@ def job_row(reg, data: dict, ooc: date | None, sheet: dict, cleared: bool, linke
         value = round(sum(n for n in nums if isinstance(n, (int, float))), 2) if all(isinstance(n, (int, float)) for n in nums) else None
     be_no = data.get("be_no") or (reg.be_sb_no or "")
     be_date = data.get("be_date") or reg.be_sb_date
-    mbl = data.get("mbl_no") or (reg.mbl_no or "")
+    mbl = data.get("mbl_no") or reg.mbl_no or linked.get("mbl", "")
+    igm = linked.get("igm")
     heading = data.get("be_heading", "")
     packages = data.get("packages") or (reg.no_of_packages or "")
     return {
@@ -463,7 +466,7 @@ def job_row(reg, data: dict, ooc: date | None, sheet: dict, cleared: bool, linke
         "description": data.get("description", ""),
         "liner": liner(mbl, data.get("shipping_line", "")),
         "mbl": mbl,
-        "hbl": data.get("hbl_no") or (reg.hbl_no or ""),
+        "hbl": data.get("hbl_no") or reg.hbl_no or linked.get("hbl", ""),
         "sims": sims(data.get("cths") or ([data["cth"]] if data.get("cth") else [])),
         "fcl_lcl": data.get("consignment", ""),
         "packages": packages,
@@ -491,12 +494,13 @@ def job_row(reg, data: dict, ooc: date | None, sheet: dict, cleared: bool, linke
         "container_type": ", ".join(dict.fromkeys(linked.get("container_type") or [])),
         "vessel": _joined(linked.get("vessel"), linked.get("voyage") or (data.get("voyage") if linked.get("vessel") else "")),
         "pkg_weight": _joined(packages, data.get("gross_wt") or reg.gross_wt, by=" - "),
-        "igm_no": data.get("igm_no", ""), "igm_date": dmy(data.get("igm_date")),
+        "igm_no": data.get("igm_no") or (igm.igm_no if igm else ""),
+        "igm_date": dmy(data.get("igm_date") or (igm.igm_date if igm else None)),
         "be_no_date": _joined(be_no, dmy(be_date)) if be_no else "",
         "be_type": data.get("be_type") or (reg.doc_type or ""),
         "bcd": number(data.get("bcd")), "sws": number(data.get("sws")), "igst": number(data.get("igst")),
         "ass_value": number(data.get("assessable_value")), "duty_total": number(data.get("duty_total")),
-        "inward_date": dmy(data.get("gld") or stone(data, "cfs_arrival_date")),
+        "inward_date": dmy(data.get("gld") or stone(data, "cfs_arrival_date") or (igm.inward_date if igm else None)),
         "duty_came": f"DUTY CAME ON : {dmy(stone(data, 'assessed_date'))}" if stone(data, "assessed_date") else "",
         **{k: dmy(stone(data, k)) for k in STONES if k != "ooc_milestone"},
         "cfs_arrival_date": dmy(stone(data, "cfs_arrival_date") or place_of.get("cfs_arrival_date")),
@@ -530,6 +534,7 @@ def build(db: Session, p) -> dict:
     det = details(db, p.tenant_id, [r.erp_job_no for r in rows])
     ooc = all_ooc_dates(db, p.tenant_id, rows, det)
     linked = linked_values(db, p.tenant_id, rows)
+    linked = container_places.with_igm(db, p.tenant_id, rows, det, linked)
     places = container_places.values(db, p.tenant_id, rows, linked, ooc)
     hand = typed(db, p)
     sheets = p.sheets or JUSDA_SHEETS

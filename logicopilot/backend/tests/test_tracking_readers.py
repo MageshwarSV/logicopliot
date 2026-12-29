@@ -139,3 +139,12 @@ def test_ldb_takes_the_import_not_the_same_box_going_out_again():
     assert ldb.to_result(late + near[1:] + page[10:]).events[-1].terminal == "Chennai/Triway CFS, Chennai"
     # out again as export while the import never left: no port out of the import
     assert [e.event_type for e in ldb.to_result(["Chennai/CCTL - Import", "PORT IN", "12-12-2026 15:58:40 IST", "Laden"]).events] == ["PORT_IN"]
+
+
+def test_icegate_container_details():
+    """The table behind "Container Details" (29 Dec 2026, MBL 025G889420)."""
+    t = {"headers": ["Sl. No", "IGM No", "Line Number", "Subline Number", "Container Details", "Container Status"],
+         "rows": [["1", "1222430", "292", "0", "WHSU8270631", "LCL"], ["2", "1222430", "292", "0", "WHSU8270631", "LCL"]]}
+    button = {"headers": ["Sl. No", "IGM No", "Container Details"], "rows": [["1", "1222430", "Container Details"]]}
+    assert icegate.containers_of([button, t]) == ["WHSU8270631"] and icegate.containers_of([button]) == []
+    assert icegate.parse_detail([t], "x")["line_no"] == ""                      # never our line from that table
