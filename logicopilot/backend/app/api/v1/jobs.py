@@ -39,7 +39,7 @@ from app.core.classifier_common import (
 )
 from app.core.docai import get_page_ocr, locate_value_bbox, ocr_page_image
 from app.core.line_fallback import apply_line_fallbacks
-from app.core.document_dates import received_day, settle_day_month
+from app.core.document_dates import own_number, received_day, settle_day_month
 from app.core import document_samples
 from app.core import erp_branch_rules
 from app.core import returnable_defaults
@@ -12331,7 +12331,8 @@ def run_extraction(
             val = extracted.get(mark.label_name)
             # 07-12-2026 read as 12-Jul when the job came in on 11 Dec: the document's own date
             # is settled by the calendar, not by a guess about the supplier (MAA/AI/37626).
-            val = settle_day_month(mark.label_name, val, received_day(job.created_at))
+            val = settle_day_month(mark.label_name, val, received_day(job.created_at),
+                                   own_number(extracted))
             # is_target_value: the raw extraction is never shown as-is. It is looked up in
             # this mark's own reference table (keyed on nothing but itself - see
             # CustomFieldReferenceValue.mark_id); a match REPLACES it with the table's stored
@@ -16495,8 +16496,10 @@ def recompute_mark(
                     tenant_id=job.tenant_id)
                 if str(exact.get(mark.label_name) or "").strip():
                     extracted = {**extracted, mark.label_name: str(exact[mark.label_name]).strip()}
-        val = settle_day_month(mark.label_name, extracted.get(mark.label_name),
-                               received_day(job.created_at))
+        val = settle_day_month(
+            mark.label_name, extracted.get(mark.label_name), received_day(job.created_at),
+            own_number({fv.label_name: fv.value for fv in db.query(JobFieldValue).filter(
+                JobFieldValue.job_document_id == jd.id, JobFieldValue.row_index.is_(None)).all()}))
         raw_val = val
         if mark.is_target_value and val:
             from app.core.reference_cache import lookup_reference
