@@ -17,6 +17,10 @@ its queue, in the order it originally joined that queue (FIFO):
     ordered by when it was submitted. By request (2026-11-20) this includes runs that were
     inside the ERP: the run starts again from the beginning.
 
+  - Read but not carried on: a job whose read was saved in the last minutes before the stop, on a
+    template with Auto ERP Submission, that was neither sent nor given a reason. The steps after
+    a read (jobs.after_extraction) run again for it.
+
 The ERP backlog of the in-process pool exists only in memory, so the database is the record of
 what was waiting. With Redis configured, its own queue survives the restart (requeue_orphans);
 any job already sitting there is not queued a second time.
@@ -60,6 +64,40 @@ def _resume_extractions(db) -> list[str]:
         if started is not False:
             resumed.append(j.reference or j.id)
     return resumed
+
+
+#: How long before the restart a read may have finished and still be carried on. Short on purpose:
+#: an older job in Ready for Review is with the people, and must never go to the ERP by a deploy.
+_JUST_READ_MINUTES = 10
+
+
+def _carry_on_finished_reads(db) -> list[str]:
+    from datetime import datetime, timedelta, timezone
+
+    from app.api.v1.jobs import after_extraction
+    from app.core.auto_erp import rule_for
+    from app.models.job import Job
+    from app.models.tenant import Tenant
+
+    since = datetime.now(timezone.utc) - timedelta(minutes=_JUST_READ_MINUTES)
+    jobs = db.query(Job).filter(
+        Job.status == "extracted", Job.gk2_status.is_(None), Job.archived_at.is_(None),
+        Job.auto_erp_submitted.is_(False), Job.auto_erp_note.is_(None),
+        Job.ai_submitted_at.is_(None), Job.erp_submitted_at.is_(None),
+        Job.review_started_at.is_(None), Job.extraction_finished_at >= since,
+    ).order_by(Job.extraction_finished_at).all()
+    done = []
+    for j in jobs:
+        ref = j.reference or j.id
+        if rule_for(db.get(Tenant, j.tenant_id), j.group_id) is None:
+            continue
+        try:
+            after_extraction(db, j)
+            done.append(ref)
+        except Exception:  # noqa: BLE001 - one job must not stop the others
+            logger.exception("restart: job %s could not be carried on after its read", ref)
+            db.rollback()
+    return done
 
 
 def _already_in_redis() -> set[str]:
@@ -117,8 +155,9 @@ def resume_interrupted_work(kinds: tuple[str, ...] = ("extraction", "ERP")) -> N
     server passes only its own (app/core/process_role.py)."""
     from app.db.session import SessionLocal
 
-    for name, fn in (("extraction", _resume_extractions), ("ERP", _resume_erp_runs)):
-        if name not in kinds:
+    for name, fn in (("extraction", _resume_extractions), ("ERP", _resume_erp_runs),
+                     ("finished read", _carry_on_finished_reads)):
+        if ("extraction" if name == "finished read" else name) not in kinds:
             continue
         db = SessionLocal()
         try:

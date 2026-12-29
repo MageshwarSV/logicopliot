@@ -442,6 +442,18 @@ def branch_from_job(db: Session, job, branch_field: str) -> tuple[str, str]:
     return "", ""
 
 
+def _branch_from_history(db: Session, job, branch_field: str) -> tuple[str, str]:
+    """The branch this job's importer / exporter always went into the ERP with, when the job itself
+    does not say (party_learning.learned_login). ("", "") when that is not clear."""
+    from app.core.party_learning import learned_login
+    from app.models.custom_field import CustomField
+
+    cf = (db.query(CustomField).filter(CustomField.group_id == job.group_id,
+                                       CustomField.label_name == branch_field).one_or_none())
+    choices = [str(o).strip() for o in (getattr(cf, "fixed_options", None) or []) if str(o).strip()]
+    return learned_login(db, job, branch_field, choices) if choices else ("", "")
+
+
 def _write_branch(db: Session, job, branch_field: str, branch: str) -> None:
     """Put the worked-out branch on the job as its READING, the way an operator-pick default is
     written (fill_operator_defaults) - so the screen shows it was not a person's choice."""
@@ -536,6 +548,7 @@ def maybe_auto_submit(db: Session, job) -> bool:
     branch_field = (script.branch_field or "").strip()
     branch = ""
     branch_note = ""
+    learned_how = ""
     if branch_field:
         values, _rows = entry_values_and_rows(db, job)
         branch = str(values.get(branch_field) or "").strip()
@@ -545,6 +558,9 @@ def maybe_auto_submit(db: Session, job) -> bool:
             # blank branch returned here silently, and 13 jobs sat in Ready for Review with
             # no note at all while every switch was on.
             branch, how = branch_from_job(db, job, branch_field)
+            if not branch:
+                branch, how = _branch_from_history(db, job, branch_field)
+                learned_how = how
             if branch:
                 _write_branch(db, job, branch_field, branch)
                 branch_note = f"{branch_field} = {branch} ({how})"
@@ -577,6 +593,12 @@ def maybe_auto_submit(db: Session, job) -> bool:
         return False
 
     items: list = []            # the job screen's checklist (app/core/auto_erp_items.py)
+    if learned_how:             # a branch taken from earlier jobs is shown there to check
+        from app.core.auto_erp_items import field_item
+        from app.models.job import JobFieldValue as _FV
+
+        items.append(field_item(branch_field, branch, learned_how, db.query(_FV).filter(
+            _FV.job_id == job.id, _FV.label_name == branch_field, _FV.row_index.is_(None)).all()))
     unsure: list = []           # (label, why) - an importer branch the papers do not decide
     filled = fill_operator_defaults(db, job, branch, items=items, unsure=unsure)
     # Fixed value skills once more, now the importer is picked: a skill whose condition reads the ERP

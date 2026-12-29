@@ -148,6 +148,44 @@ def learned_branch(db, tenant_id: str, erp_name: str | None, spec: Spec = IMPORT
     return (got[0], got[1]) if got else None
 
 
+LOGIN_MIN_SEEN = 3
+LOGIN_MIN_SHARE = 0.9
+
+
+def learned_login(db, job, branch_field: str, choices) -> tuple[str, str]:
+    """(branch, how) of the ERP login this job's party always goes in with, ("", "") when that is not clear.
+
+    For a job whose branch field (Destination) the papers did not fill: 13 jobs of 28 Dec 2026 waited in
+    Ready for Review for it, 9 of them Foxconn, which had gone in under Chennai every time. Stricter than
+    the importer's own branch above, because a wrong login files the job at another office: at least
+    LOGIN_MIN_SEEN jobs and LOGIN_MIN_SHARE of them. The name on the documents first, then the ERP name."""
+    from app.models.job import JobFieldValue
+
+    spec = Spec(f"login:{branch_field}", NAME_LABEL, branch_field, DOC_NAME_LABELS)
+    have: dict[str, str] = {}
+    for fv in db.query(JobFieldValue).filter(JobFieldValue.job_id == job.id, JobFieldValue.row_index.is_(None),
+                                             JobFieldValue.label_name.in_((NAME_LABEL,) + DOC_NAME_LABELS)).all():
+        if _value(fv):
+            have.setdefault(fv.label_name, _value(fv))
+    doc = next((have[lab] for lab in DOC_NAME_LABELS if have.get(lab)), "")
+    learned = build(db, job.tenant_id, spec=spec)
+    by_doc: Counter = Counter()
+    if doc:
+        for (_name, branch), n in learned["by_doc"].get(_norm_doc(doc), Counter()).items():
+            by_doc[branch] += n
+    by_name = learned["by_name"].get(_norm(have.get(NAME_LABEL)), Counter()) if have.get(NAME_LABEL) else Counter()
+    for party, counter in ((doc, by_doc), (have.get(NAME_LABEL, ""), by_name)):
+        total = sum(counter.values())
+        if not total:
+            continue
+        top, n = counter.most_common(1)[0]
+        pick = in_options(top, choices)
+        if pick and n >= LOGIN_MIN_SEEN and n / total >= LOGIN_MIN_SHARE:
+            return pick, f'{n} of {total} earlier jobs of "{party}" went in with it - check it in the ERP'
+        return "", ""              # this party goes in under more than one branch: a person says which
+    return "", ""
+
+
 def in_options(value: str | None, options) -> str | None:
     """The option exactly matching the learned value (case / spaces ignored), else None."""
     want = _norm(value)
