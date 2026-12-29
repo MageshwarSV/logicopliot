@@ -3812,6 +3812,9 @@ def _finalize_job_approval(db: Session, job: Job) -> None:
         from app.core.line_net_weight import refresh_for_retry as _weights_for_retry
 
         _weights_for_retry(db, job)     # lines without their net weight: from the packing list
+        from app.core.customs_house import refresh_for_retry as _customs_house_for_retry
+
+        _customs_house_for_retry(db, job)       # an empty customs house code: from the port or the branch
         db.add(JobEvent(tenant_id=job.tenant_id, job_id=job.id, status=job.status, stage="ERP Submission",
                         note="Retried as Auto ERP sends it - the fields Auto ERP fills are filled again"))
     pending = [] if auto_retry else _unanswered_operator_fields(db, job)
