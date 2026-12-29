@@ -504,13 +504,13 @@ def test_tenant_admin_keeps_their_own_ooc_customer_emails(client, db_session, wo
 
 
 def test_mail_footer_names_the_customer_and_can_be_switched_off(db_session, world):
-    """16 Dec 2026: every OOC mail ends with "Delivered by Cargora AI for <customer> - ..." unless switched off."""
+    """16 Dec 2026: every OOC mail ends with "Delivered by <customer> - ..." unless switched off."""
     t, mb, _ = world
     mb.mode, mb.test_email = "test", "me@cargora.ai"
     db_session.commit()
     oc.check(db_session, mb, connect=lambda *a: FakeImap({11: _mail()}), smtp_factory=FakeSmtp)
     body = FakeSmtp.sent[-1][2].get_body(("plain",)).get_content()
-    assert "Delivered by Cargora AI for 4S – your Out of Charge copy" in body and "OOC Copy Forwarding" in body
+    assert "Delivered by 4S – your Out of Charge copy" in body and "OOC Copy Forwarding" in body
     mb.footer_on = False
     db_session.commit()
     assert oc.footer_for(mb) == ""

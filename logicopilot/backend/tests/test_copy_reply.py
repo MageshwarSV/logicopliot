@@ -224,3 +224,17 @@ def test_each_branch_sends_its_own_way(client, db_session, leo):
     row.status = "branch_off"
     oc.rematch(db_session, t.id, **kw)                            # switched on later: an old copy waits for a person
     assert row.status == "would_send" and FakeSmtp.sent == []
+
+
+def test_the_copy_mails_never_name_cargora():
+    """29 Dec 2026: 4S's customers must not see which system sends the copies."""
+    from types import SimpleNamespace
+
+    from app.core import ooc_copies as oc
+
+    mail = {"subject": "Copy", "from": "a@icegate.gov.in", "date": "", "text": "", "body": "", "pdfs": [("a.pdf", b"%PDF")]}
+    for kind in ("ooc", "leo"):
+        footer = oc.footer_default(kind).replace("{company}", "4S Logistics")
+        msg = oc.build_forward("exports@4s.com", mail, ["a@b.com"], footer=footer, kind=kind)
+        assert footer.startswith("Delivered by 4S Logistics") and "cargora" not in msg.as_string().lower()
+        assert msg[oc.COPY_HEADER] == f"{kind}-copy"

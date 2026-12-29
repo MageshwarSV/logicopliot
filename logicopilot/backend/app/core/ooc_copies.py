@@ -283,8 +283,11 @@ def _tenant_name(mailbox) -> str:
     return (t.name if t else "") or ""
 
 
-FOOTER_DEFAULT = "Delivered by Cargora AI for {company} – your Out of Charge copy, sent the moment ICEGATE issues it."
-FOOTER_LEO = "Delivered by Cargora AI for {company} – your Let Export Order copy, sent the moment ICEGATE issues it."
+# The customers of our customer read these mails: Cargora is not named in them (Senthil, 29 Dec 2026).
+FOOTER_DEFAULT = "Delivered by {company} – your Out of Charge copy, sent the moment ICEGATE issues it."
+FOOTER_LEO = "Delivered by {company} – your Let Export Order copy, sent the moment ICEGATE issues it."
+
+COPY_HEADER = "X-Copy-Forward"      # marks our own copy mails, so Mail Intake never takes one for a pre-alert
 
 
 def footer_default(kind: str) -> str:
@@ -311,7 +314,7 @@ def build_forward(source_email: str, mail: dict, to: list[str], *, test_for: lis
     subj = mail["subject"]
     fwd = subj if subj.upper().startswith(("FWD:", "FW:")) else f"Fwd: {subj}"
     msg["Subject"] = f"[TEST] {fwd}" if test_for is not None else fwd
-    msg["X-Cargora"] = f"{kind}-copy-test" if test_for is not None else f"{kind}-copy"
+    msg[COPY_HEADER] = f"{kind}-copy-test" if test_for is not None else f"{kind}-copy"
     from email.utils import make_msgid, parseaddr
 
     domain = (parseaddr(source_email)[1].rsplit("@", 1) + [""])[1] or "cargora.ai"

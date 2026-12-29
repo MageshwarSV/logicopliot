@@ -331,7 +331,9 @@ def build_reply(source_email: str, mail: dict, row, job, *, company: str, to: li
     subj = target["subject"] or mail["subject"]
     subj = subj if re.match(r"\s*re\s*:", subj, re.I) else f"RE: {subj}"
     msg["Subject"] = f"[TEST] {subj}" if test_for is not None else subj
-    msg["X-Cargora"] = "leo-copy-test" if test_for is not None else "leo-copy"
+    from app.core.ooc_copies import COPY_HEADER
+
+    msg[COPY_HEADER] = "leo-copy-test" if test_for is not None else "leo-copy"
     domain = (parseaddr(source_email)[1].rsplit("@", 1) + [""])[1] or "cargora.ai"
     msg["Message-ID"] = make_msgid("leo", domain=domain)
     if test_for is None and target.get("message_id"):
