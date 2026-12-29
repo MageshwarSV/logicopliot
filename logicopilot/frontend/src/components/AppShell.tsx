@@ -592,7 +592,7 @@ export function AppShell({
               ] },
               { id: "sending", title: "Sending & Printing", Icon: Send, items: [
                 { label: "Daily Status Report", to: "/tenant-admin/dsr" },
-                { label: "OOC Copy Forwarding", to: "/tenant-admin/ooc-forwarding" },
+                { label: "OOC / LEO", to: "/tenant-admin/ooc-forwarding" },
                 ...(waAllowed ? [{ label: "BI Snapshots", to: "/tenant-admin/whatsapp-reports" }] : []),
                 ...(printingAllowed ? [{ label: "Printers", to: "/tenant-admin/printers",
                   badge: printingProblems || undefined, badgeTone: "alert" as const }] : []),

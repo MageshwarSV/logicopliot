@@ -19,19 +19,28 @@ import { listTenants } from "../../api/tenants";
 import type { Tenant } from "../../types/tenant";
 import * as api from "../../api/oocCopies";
 
-/** Super Admin > OOC Copy Forwarding (was OOC Copy Automation). OOC has its OWN mailboxes (e.g. imp1@4slogistics.com for 4S), added,
+/** Super Admin > OOC / LEO Copy Forwarding (was OOC Copy Automation). OOC has its OWN mailboxes (e.g. imp1@4slogistics.com for 4S), added,
  *  logged in, watched, paused and switched on here - separate from Mail intake, which never sees them.
  *  ICEGATE mails the final OOC copy of each Bill of Entry; Cargora takes the BE number and date from the
  *  subject, finds the ERP job in the ERP job register, takes the job's ERP quotation name + branch (read from
  *  Live IMPEX by the quotation read robot) and forwards the mail with its PDF to the emails set here for that
- *  quotation name + branch. Waiting copies are matched again after every read. */
+ *  quotation name + branch. Waiting copies are matched again after every read.
+ *  Two tabs (29 Dec 2026): OOC = import; LEO = export, ICEGATE's final LEO copy matched by the Shipping Bill number.
+ *  Each has its own mailboxes, copies, customer emails and sent log. */
 
-const STORE_KEY = "ooc-copies-mailbox";
+type Words = { copy: string; no: string; noLong: string; title: string; empty: string; placeholder: string };
+const WORDS: Record<api.CopyKind, Words> = {
+  ooc: { copy: "OOC", no: "BE", noLong: "BE", title: "OOC (Import)", empty: "E.g. imp1@4slogistics.com for 4S.", placeholder: "imp1@customer.com" },
+  leo: { copy: "LEO", no: "SB", noLong: "Shipping Bill", title: "LEO (Export)", empty: "The mailbox where ICEGATE sends the final LEO copies.", placeholder: "exp1@customer.com" },
+};
+const KIND_KEY = "ooc-copies-kind";
+
+const STORE_KEY: Record<api.CopyKind, string> = { ooc: "ooc-copies-mailbox", leo: "leo-copies-mailbox" };
 const MODE_LABEL: Record<api.OocMode, string> = { watch: "Watch only", test: "Test - to the test email only", on: "On - sending", paused: "Paused" };
 const MODE_TONE: Record<api.OocMode, Tone> = { watch: "amber", test: "brand", on: "emerald", paused: "slate" };
 const MODE_SHORT: Record<api.OocMode, string> = { watch: "Watch only", test: "Test mode", on: "Live", paused: "Paused" };
 const MODE_HELP: Record<api.OocMode, string> = {
-  watch: "Watch only: reads the OOC copies and shows who it would send to - nothing is sent.",
+  watch: "Watch only: reads the copies and shows who it would send to - nothing is sent.",
   test: "Test: forwards every matched copy to the test email only, marked [TEST] - customers get nothing.",
   on: "Go live: forwards every matched copy to the customer emails in the list.",
   paused: "Paused: the mailbox is not read.",
@@ -71,8 +80,28 @@ function errText(e: unknown): string {
 }
 
 export function OocCopiesPage() {
+  const [kind, setKind] = useState<api.CopyKind>(() => (localStorage.getItem(KIND_KEY) === "leo" ? "leo" : "ooc"));
+  return (
+    <AppShell
+      title="OOC / LEO Copy Forwarding"
+      icon={<FileCheck2 className="h-6 w-6" />}
+      subtitle="ICEGATE's final OOC copy (import) and LEO copy (export), matched to the ERP job and forwarded to the emails set for the job's quotation name + branch."
+    >
+      <div className="flex flex-col gap-5">
+        <Tabs value={kind} onChange={(k) => { setKind(k as api.CopyKind); localStorage.setItem(KIND_KEY, k); }} items={[
+          { key: "ooc", label: WORDS.ooc.title, icon: <FileCheck2 className="h-4 w-4" /> },
+          { key: "leo", label: WORDS.leo.title, icon: <Send className="h-4 w-4" /> },
+        ]} />
+        <CopyKindView key={kind} kind={kind} />
+      </div>
+    </AppShell>
+  );
+}
+
+function CopyKindView({ kind }: { kind: api.CopyKind }) {
+  const w = WORDS[kind];
   const [mailboxes, setMailboxes] = useState<api.OocMailbox[] | null>(null);
-  const [selected, setSelected] = useState<string | null>(() => localStorage.getItem(STORE_KEY));
+  const [selected, setSelected] = useState<string | null>(() => localStorage.getItem(STORE_KEY[kind]));
   const [tab, setTab] = useState("copies");
   const [adding, setAdding] = useState(false);
   const [error, setError] = useState("");
@@ -80,11 +109,11 @@ export function OocCopiesPage() {
 
   const load = useCallback(async () => {
     try {
-      setMailboxes(await api.listMailboxes());
+      setMailboxes(await api.listMailboxes(kind));
     } catch (e) {
       setError(errText(e));
     }
-  }, []);
+  }, [kind]);
 
   useEffect(() => { void load(); }, [load]);
 
@@ -93,7 +122,7 @@ export function OocCopiesPage() {
     setSelected(id);
     setError("");
     setInfo("");
-    localStorage.setItem(STORE_KEY, id);
+    localStorage.setItem(STORE_KEY[kind], id);
   };
   const changed = async (m?: api.OocMailbox) => {
     if (m) pick(m.id);
@@ -101,17 +130,13 @@ export function OocCopiesPage() {
   };
 
   return (
-    <AppShell
-      title="OOC Copy Forwarding"
-      icon={<FileCheck2 className="h-6 w-6" />}
-      subtitle="ICEGATE's final OOC copy, matched to the ERP job and forwarded to the emails set for the job's quotation name + branch."
-    >
+    <>
       <div className="flex flex-col gap-5">
         <Card className="flex flex-wrap items-center gap-4 px-5 py-4">
           <span className="flex h-10 w-10 items-center justify-center rounded-lg bg-brand-50 text-brand-600"><Mail className="h-5 w-5" /></span>
           <div className="min-w-72">
-            <Select label="OOC mailbox" value={mailbox?.id ?? ""} onChange={(e) => pick(e.target.value)} disabled={!mailboxes?.length}>
-              {!mailboxes?.length && <option value="">No OOC mailbox yet</option>}
+            <Select label={`${w.copy} mailbox`} value={mailbox?.id ?? ""} onChange={(e) => pick(e.target.value)} disabled={!mailboxes?.length}>
+              {!mailboxes?.length && <option value="">No {w.copy} mailbox yet</option>}
               {(mailboxes ?? []).map((m) => (
                 <option key={m.id} value={m.id}>{m.email}{m.tenant ? ` - ${m.tenant}` : ""} ({MODE_SHORT[m.mode]})</option>
               ))}
@@ -124,24 +149,30 @@ export function OocCopiesPage() {
             </div>
           )}
           <InfoNote className="min-w-64 flex-1">
-            OOC mailboxes are separate from Mail intake: their mails never become pre-alert jobs. Mails are read without
+            {w.copy} mailboxes are separate from Mail intake: their mails never become pre-alert jobs. Mails are read without
             changing the mailbox (they stay unread).
           </InfoNote>
           <Button onClick={() => setAdding(true)}><Plus className="h-4 w-4" /> Add mailbox</Button>
         </Card>
 
+        {kind === "leo" && (
+          <InfoNote>
+            The robot does not read the quotation name + branch of export jobs yet, so matched LEO copies stay on "Waiting
+            for quotation" and nothing is sent. You can add the mailbox now and see the copies come in.
+          </InfoNote>
+        )}
         {error && <Alert>{error}</Alert>}
         {info && <Card className="border-emerald-200 bg-emerald-50 px-4 py-2.5 text-sm text-emerald-800">{info}</Card>}
 
         {mailboxes && !mailbox ? (
           <Card className="px-5 py-4">
             <EmptyState icon={<Inbox className="h-6 w-6" />} title="Add the customer's ICEGATE mailbox"
-              text="E.g. imp1@4slogistics.com for 4S. It starts in Watch only: Cargora shows who it would send to, and sends nothing." />
+              text={`${w.empty} It starts in Watch only: Cargora shows who it would send to, and sends nothing.`} />
           </Card>
         ) : mailbox ? (
           <>
             <Tabs value={tab} onChange={setTab} items={[
-              { key: "copies", label: "OOC copies", icon: <FileCheck2 className="h-4 w-4" />, count: Object.values(mailbox.counts ?? {}).reduce((a, b) => a + b, 0) || undefined },
+              { key: "copies", label: `${w.copy} copies`, icon: <FileCheck2 className="h-4 w-4" />, count: Object.values(mailbox.counts ?? {}).reduce((a, b) => a + b, 0) || undefined },
               { key: "emails", label: "Customer emails", icon: <Mail className="h-4 w-4" /> },
               { key: "log", label: "Sent log", icon: <ScrollText className="h-4 w-4" /> },
               { key: "settings", label: "Mailbox settings", icon: <Settings2 className="h-4 w-4" /> },
@@ -153,9 +184,9 @@ export function OocCopiesPage() {
           </>
         ) : null}
       </div>
-      <AddMailboxModal open={adding} onClose={() => setAdding(false)} onError={setError} onInfo={setInfo}
+      <AddMailboxModal kind={kind} open={adding} onClose={() => setAdding(false)} onError={setError} onInfo={setInfo}
         onAdded={(m) => { setAdding(false); void changed(m); }} />
-    </AppShell>
+    </>
   );
 }
 
@@ -164,8 +195,8 @@ type TabProps = {
   onChanged: (m?: api.OocMailbox) => Promise<void>;
 };
 
-function AddMailboxModal({ open, onClose, onAdded, onError, onInfo }: {
-  open: boolean; onClose: () => void; onAdded: (m: api.OocMailbox) => void; onError: (s: string) => void; onInfo: (s: string) => void;
+function AddMailboxModal({ kind, open, onClose, onAdded, onError, onInfo }: {
+  kind: api.CopyKind; open: boolean; onClose: () => void; onAdded: (m: api.OocMailbox) => void; onError: (s: string) => void; onInfo: (s: string) => void;
 }) {
   const [tenants, setTenants] = useState<Tenant[]>([]);
   const [form, setForm] = useState({ tenant_id: "", email: "", app_password: "", name: "", test_email: "", start: "", every: 5 });
@@ -185,7 +216,7 @@ function AddMailboxModal({ open, onClose, onAdded, onError, onInfo }: {
     setErr("");
     try {
       const m = await api.addMailbox({
-        tenant_id: form.tenant_id, email: form.email, app_password: form.app_password, name: form.name, mode: "watch",
+        copy_kind: kind, tenant_id: form.tenant_id, email: form.email, app_password: form.app_password, name: form.name, mode: "watch",
         start_from: form.start ? new Date(form.start).toISOString() : null, check_every_minutes: form.every,
         test_email: form.test_email,
       });
@@ -199,14 +230,14 @@ function AddMailboxModal({ open, onClose, onAdded, onError, onInfo }: {
   };
 
   return (
-    <Modal open={open} onClose={onClose} title="Add OOC mailbox" maxWidth="max-w-lg">
+    <Modal open={open} onClose={onClose} title={`Add ${WORDS[kind].copy} mailbox`} maxWidth="max-w-lg">
       <form className="flex flex-col gap-4" onSubmit={(e) => void save(e)}>
         {err && <Alert>{err}</Alert>}
         <Select label="Customer" value={form.tenant_id} required onChange={(e) => setForm({ ...form, tenant_id: e.target.value })}>
           <option value="">Choose the customer</option>
           {tenants.map((t) => <option key={t.id} value={t.id}>{t.name}</option>)}
         </Select>
-        <Input label="Mailbox email" type="email" value={form.email} required placeholder="imp1@customer.com"
+        <Input label="Mailbox email" type="email" value={form.email} required placeholder={WORDS[kind].placeholder}
           onChange={(e) => setForm({ ...form, email: e.target.value })} />
         <Input label="App password" type="password" value={form.app_password} required autoComplete="new-password"
           onChange={(e) => setForm({ ...form, app_password: e.target.value })} />
@@ -229,6 +260,7 @@ function AddMailboxModal({ open, onClose, onAdded, onError, onInfo }: {
 }
 
 function CopiesTab({ mailbox, onError, onInfo, onChanged }: TabProps) {
+  const w = WORDS[mailbox.copy_kind];
   const [data, setData] = useState<api.OocCopyList | null>(null);
   const [group, setGroup] = useState("action");
   const [filter, setFilter] = useState("");
@@ -265,7 +297,7 @@ function CopiesTab({ mailbox, onError, onInfo, onChanged }: TabProps) {
     try {
       const counts = await api.checkNow(mailbox.id);
       const parts = Object.entries(counts).map(([k, n]) => `${n} ${STATUS_LABEL[k] ?? k}`);
-      onInfo(parts.length ? `Read now: ${parts.join(", ")}.` : "Read now: no new OOC copy.");
+      onInfo(parts.length ? `Read now: ${parts.join(", ")}.` : `Read now: no new ${w.copy} copy.`);
       await Promise.all([load(), onChanged()]);
     } catch (e) {
       onError(errText(e));
@@ -275,12 +307,12 @@ function CopiesTab({ mailbox, onError, onInfo, onChanged }: TabProps) {
   };
 
   const send = async (row: api.OocCopy) => {
-    if (!window.confirm(`Send the OOC copy of BE ${row.be_no} to ${row.emails || "the customer"}?`)) return;
+    if (!window.confirm(`Send the ${w.copy} copy of ${w.noLong} ${row.be_no} to ${row.emails || "the customer"}?`)) return;
     setBusy(row.id);
     onError("");
     try {
       const r = await api.sendCopy(row.id);
-      onInfo(r.status === "sent" ? `BE ${r.be_no}: sent to ${r.emails}.` : `BE ${r.be_no}: ${r.reason}`);
+      onInfo(r.status === "sent" ? `${w.no} ${r.be_no}: sent to ${r.emails}.` : `${w.no} ${r.be_no}: ${r.reason}`);
       await load();
     } catch (e) {
       onError(errText(e));
@@ -339,7 +371,7 @@ function CopiesTab({ mailbox, onError, onInfo, onChanged }: TabProps) {
     onError("");
     try {
       const r = await api.testCopy(row.id);
-      onInfo(r.status === "test_sent" || r.test_sent_at ? `BE ${r.be_no}: test sent to ${mailbox.test_email}.` : `BE ${r.be_no}: ${r.reason}`);
+      onInfo(r.status === "test_sent" || r.test_sent_at ? `${w.no} ${r.be_no}: test sent to ${mailbox.test_email}.` : `${w.no} ${r.be_no}: ${r.reason}`);
       await load();
     } catch (e) {
       onError(errText(e));
@@ -355,7 +387,7 @@ function CopiesTab({ mailbox, onError, onInfo, onChanged }: TabProps) {
   const total = sum(Object.keys(counts));
   const columns: Column<api.OocCopy>[] = [
     { header: "Status", render: (r) => <Pill tone={STATUS_TONE[r.status] ?? "slate"}>{STATUS_LABEL[r.status] ?? r.status}</Pill> },
-    { header: "BE No / date", render: (r) => <div><p className="font-medium text-ink">{r.be_no || "-"}</p><p className="text-xs text-slate-500">{r.be_date}</p></div> },
+    { header: `${w.no} No / date`, render: (r) => <div><p className="font-medium text-ink">{r.be_no || "-"}</p><p className="text-xs text-slate-500">{r.be_date}</p></div> },
     { header: "ERP job", render: (r) => <div className="text-xs"><p className="font-medium text-ink">{r.erp_job_no || "-"}</p><p className="text-slate-500">{[r.mode, r.port_code].filter(Boolean).join(" · ")}</p></div> },
     { header: "Quotation / branch", render: (r) => (
       <div className="max-w-64 whitespace-normal break-words text-xs">
@@ -373,7 +405,7 @@ function CopiesTab({ mailbox, onError, onInfo, onChanged }: TabProps) {
             <FlaskConical className="h-4 w-4" /> Send test
           </Button>
         )}
-        {r.status === "no_quotation" && r.erp_job_no && (
+        {r.status === "no_quotation" && r.erp_job_no && mailbox.copy_kind === "ooc" && (
           <Button size="sm" variant="ghost" disabled={busy === r.id} onClick={() => void readQuotation(r)} title="Read this job's quotation from Live IMPEX now">
             <FileSearch className="h-4 w-4" /> Read quotation now
           </Button>
@@ -411,7 +443,7 @@ function CopiesTab({ mailbox, onError, onInfo, onChanged }: TabProps) {
         </div>
       </div>
       {mode === "paused" && <p className="px-5 pt-3 text-sm text-amber-700">This mailbox is Paused. Switch it to Watch only, Test or On under Mailbox settings.</p>}
-      {mode === "test" && <p className="px-5 pt-3 text-sm text-slate-600">Test mode: every matched OOC copy goes to {mailbox.test_email} only, marked [TEST]. Customers get nothing.</p>}
+      {mode === "test" && <p className="px-5 pt-3 text-sm text-slate-600">Test mode: every matched {w.copy} copy goes to {mailbox.test_email} only, marked [TEST]. Customers get nothing.</p>}
       <div className="mt-4 flex flex-wrap items-end justify-between gap-3 border-t border-slate-100 px-5 pt-4">
         <Tabs value={group} onChange={(k) => { setGroup(k); setFilter(""); setPage(1); }}
           items={[...COPY_GROUPS.map((g) => ({ key: g.key, label: g.label, count: sum(g.statuses) })), { key: "all", label: "All", count: total }]} />
@@ -423,14 +455,14 @@ function CopiesTab({ mailbox, onError, onInfo, onChanged }: TabProps) {
             </Select>
           </div>
           <div className="w-72">
-            <Input label="Search" value={typed} onChange={(e) => setTyped(e.target.value)} placeholder="BE, job, party, quotation or email"
+            <Input label="Search" value={typed} onChange={(e) => setTyped(e.target.value)} placeholder={`${w.no}, job, party, quotation or email`}
               trailingAdornment={<Search className="h-4 w-4 text-slate-400" />} />
           </div>
         </div>
       </div>
       <div className="mt-3">
         <DataTable columns={columns} rows={data?.rows ?? []} keyFor={(r) => r.id}
-          emptyMessage={!data ? "Loading…" : search ? "No copy matches this search." : group === "action" ? "Nothing needs action." : "No OOC copy here."} />
+          emptyMessage={!data ? "Loading…" : search ? "No copy matches this search." : group === "action" ? "Nothing needs action." : `No ${w.copy} copy here.`} />
         {data && data.total > COPIES_PER_PAGE && (
           <Pagination page={page} pageSize={COPIES_PER_PAGE} total={data.total} onPageChange={setPage} noun="copies" showEnds />
         )}
@@ -442,15 +474,16 @@ function CopiesTab({ mailbox, onError, onInfo, onChanged }: TabProps) {
 type EmailEdit = { quotation: string; branch: string; emails: string; note: string; active: boolean };
 
 function EmailsTab({ mailbox, onError, onInfo }: TabProps) {
-  return <OocCustomerEmails tenantId={mailbox.tenant_id} tenantName={mailbox.tenant} onError={onError} onInfo={onInfo} />;
+  return <OocCustomerEmails kind={mailbox.copy_kind} tenantId={mailbox.tenant_id} tenantName={mailbox.tenant} onError={onError} onInfo={onInfo} />;
 }
 
 /** The OOC customer emails of one customer: Super Admin's Customer emails tab, and the Tenant Admin's own OOC
  *  Copy Forwarding page. Every quotation name + branch is listed (Quotation Master + the ones the robot read on
  *  ERP jobs), not active by default: fill the emails and switch it on (16 Dec 2026). */
-export function OocCustomerEmails({ tenantId, tenantName, onError, onInfo }: {
-  tenantId: string; tenantName: string; onError: (s: string) => void; onInfo: (s: string) => void;
+export function OocCustomerEmails({ kind = "ooc", tenantId, tenantName, onError, onInfo }: {
+  kind?: api.CopyKind; tenantId: string; tenantName: string; onError: (s: string) => void; onInfo: (s: string) => void;
 }) {
+  const copy = WORDS[kind].copy;
   const [data, setData] = useState<api.QuotationEmails | null>(null);
   const [edit, setEdit] = useState<EmailEdit | null>(null);
   const [q, setQ] = useState("");
@@ -460,18 +493,18 @@ export function OocCustomerEmails({ tenantId, tenantName, onError, onInfo }: {
 
   const load = useCallback(async () => {
     try {
-      setData(await api.listQuotationEmails(tenantId));
+      setData(await api.listQuotationEmails(tenantId, kind));
     } catch (e) {
       onError(errText(e));
     }
-  }, [tenantId, onError]);
+  }, [tenantId, kind, onError]);
 
   useEffect(() => { void load(); }, [load]);
 
   const put = async (r: EmailEdit, done: string) => {
     onError("");
     try {
-      await api.setQuotationEmail({ tenant_id: tenantId, ...r });
+      await api.setQuotationEmail({ copy_kind: kind, tenant_id: tenantId, ...r });
       onInfo(done);
       await load();
       return true;
@@ -491,13 +524,13 @@ export function OocCustomerEmails({ tenantId, tenantName, onError, onInfo }: {
       setEdit({ quotation: r.quotation, branch: r.branch, emails: "", note: r.note, active: true });
       return;
     }
-    if (!r.active && !window.confirm(`Switch on "${r.quotation}" / "${r.branch}"? Its OOC copies will be forwarded to ${r.emails}.`)) return;
+    if (!r.active && !window.confirm(`Switch on "${r.quotation}" / "${r.branch}"? Its ${copy} copies will be forwarded to ${r.emails}.`)) return;
     void put({ quotation: r.quotation, branch: r.branch, emails: r.emails, note: r.note, active: !r.active },
       `${r.quotation} / ${r.branch || "-"}: ${r.active ? "not active" : "active"}.`);
   };
 
   const clear = async (r: api.QuotationEmail) => {
-    if (!window.confirm(`Clear the emails of "${r.quotation}" / "${r.branch}"? It goes back to Not active - its OOC copies are not forwarded.`)) return;
+    if (!window.confirm(`Clear the emails of "${r.quotation}" / "${r.branch}"? It goes back to Not active - its ${copy} copies are not forwarded.`)) return;
     await put({ quotation: r.quotation, branch: r.branch, emails: "", note: "", active: false }, `${r.quotation} / ${r.branch || "-"}: cleared.`);
   };
 
@@ -522,7 +555,7 @@ export function OocCustomerEmails({ tenantId, tenantName, onError, onInfo }: {
     ) },
     { header: "Branch", render: (r) => <BranchPill branch={r.branch} /> },
     { header: "Customer emails", render: (r) => <EmailChips emails={r.emails} /> },
-    { header: "OOC waiting", className: "text-center", render: (r) => r.waiting
+    { header: `${copy} waiting`, className: "text-center", render: (r) => r.waiting
       ? <Pill tone="violet">{r.waiting}</Pill> : <span className="text-slate-300">—</span> },
     { header: "Note", render: (r) => <span className="block max-w-48 truncate text-sm text-slate-500" title={r.note}>{r.note || "—"}</span> },
     { header: "Status", render: (r) => (
@@ -547,21 +580,21 @@ export function OocCustomerEmails({ tenantId, tenantName, onError, onInfo }: {
           value={all.length} onClick={() => setShow("all")} active={show === "all"} />
         <StatCard tinted tone="emerald" icon={<CheckCircle2 className="h-5 w-5" />} label="Active" value={active} onClick={() => pick("active")} active={show === "active"} />
         <StatCard tinted tone="amber" icon={<PauseCircle className="h-5 w-5" />} label="Not active" value={all.length - active} onClick={() => pick("off")} active={show === "off"} />
-        <StatCard tinted tone="violet" icon={<Clock className="h-5 w-5" />} label="OOC waiting" value={data?.waiting ?? 0}
+        <StatCard tinted tone="violet" icon={<Clock className="h-5 w-5" />} label={`${copy} waiting`} value={data?.waiting ?? 0}
           valueCaption={`${waitingPairs} quotations`} onClick={() => pick("waiting")} active={show === "waiting"} />
       </div>
       <Card>
         <InfoNote className="mx-5 mt-4">
           Every quotation name + branch of the customer is listed - from the Quotation Master and the ERP jobs the robot read.
-          Each starts Not active. Fill in the customer emails and switch it on: only active ones are forwarded. The others'
-          OOC copies are only listed ("No customer email").
+          Each starts Not active. Fill in the customer emails and switch it on: only active ones are forwarded. The others'{" "}
+          {copy} copies are only listed ("No customer email").
         </InfoNote>
         <div className="flex flex-wrap items-end gap-3 px-5 pt-3">
           <Tabs value={show} onChange={setShow} items={[
             { key: "all", label: "All", count: all.length },
             { key: "active", label: "Active", count: active },
             { key: "off", label: "Not active", count: all.length - active },
-            { key: "waiting", label: "OOC waiting", count: waitingPairs },
+            { key: "waiting", label: `${copy} waiting`, count: waitingPairs },
           ]} />
           <div className="ml-auto w-80">
             <Input label="Search" value={q} onChange={(e) => setQ(e.target.value)} placeholder="Quotation, branch or email"
@@ -582,7 +615,7 @@ export function OocCustomerEmails({ tenantId, tenantName, onError, onInfo }: {
         )}
       </Card>
       <Modal open={edit !== null} onClose={() => setEdit(null)} title="Customer emails" maxWidth="max-w-lg">
-        {edit && <EmailForm edit={edit} setEdit={setEdit} onSubmit={save} />}
+        {edit && <EmailForm copy={copy} edit={edit} setEdit={setEdit} onSubmit={save} />}
       </Modal>
     </div>
   );
@@ -618,8 +651,8 @@ function EmailChips({ emails, max = 3 }: { emails: string; max?: number }) {
   );
 }
 
-function EmailForm({ edit, setEdit, onSubmit }: {
-  edit: EmailEdit; setEdit: (e: EmailEdit | null) => void; onSubmit: (ev: FormEvent) => void;
+function EmailForm({ copy, edit, setEdit, onSubmit }: {
+  copy: string; edit: EmailEdit; setEdit: (e: EmailEdit | null) => void; onSubmit: (ev: FormEvent) => void;
 }) {
   return (
     <form className="flex flex-col gap-4" onSubmit={onSubmit}>
@@ -633,7 +666,7 @@ function EmailForm({ edit, setEdit, onSubmit }: {
       <div className="flex items-center justify-between gap-3 rounded-lg border border-slate-200 p-3.5">
         <span className="text-sm">
           <span className="block font-medium text-ink">Active</span>
-          <span className="text-xs text-slate-500">{edit.active ? "Its OOC copies are forwarded to these emails." : "Saved, but nothing is forwarded yet."}</span>
+          <span className="text-xs text-slate-500">{edit.active ? `Its ${copy} copies are forwarded to these emails.` : "Saved, but nothing is forwarded yet."}</span>
         </span>
         <Toggle checked={edit.active} onChange={() => setEdit({ ...edit, active: !edit.active })} label="Active" />
       </div>
@@ -646,6 +679,7 @@ function EmailForm({ edit, setEdit, onSubmit }: {
 }
 
 function SettingsTab({ mailbox, onError, onInfo, onChanged }: TabProps) {
+  const w = WORDS[mailbox.copy_kind];
   const [name, setName] = useState(mailbox.name);
   const [start, setStart] = useState(toLocalInput(mailbox.start_from));
   const [liveFrom, setLiveFrom] = useState(toLocalInput(mailbox.live_from));
@@ -669,7 +703,7 @@ function SettingsTab({ mailbox, onError, onInfo, onChanged }: TabProps) {
   };
 
   const setMode = (mode: api.OocMode) => run(async () => {
-    if (mode === "on" && !window.confirm(`Go live with ${mailbox.email}? OOC copies will be forwarded to the customers in the list automatically.`)) return;
+    if (mode === "on" && !window.confirm(`Go live with ${mailbox.email}? ${w.copy} copies will be forwarded to the customers in the list automatically.`)) return;
     const m = await api.updateMailbox(mailbox.id, { mode });
     onInfo(`${m.email}: ${MODE_LABEL[m.mode]}.`);
     await onChanged(m);
@@ -681,7 +715,7 @@ function SettingsTab({ mailbox, onError, onInfo, onChanged }: TabProps) {
       const startIso = start ? new Date(start).toISOString() : null;
       const startChanged = start !== toLocalInput(mailbox.start_from);
       const liveChanged = liveFrom !== toLocalInput(mailbox.live_from);
-      if (liveChanged && liveFrom && !window.confirm(`Live from ${liveFrom.replace("T", " ")}: while the mailbox is On, every OOC copy received since then goes to its customer once the quotation is active - also the ones that came in Watch. Continue?`)) return;
+      if (liveChanged && liveFrom && !window.confirm(`Live from ${liveFrom.replace("T", " ")}: while the mailbox is On, every ${w.copy} copy received since then goes to its customer once the quotation is active - also the ones that came in Watch. Continue?`)) return;
       const m = await api.updateMailbox(mailbox.id, {
         name, check_every_minutes: every, test_email: testEmail, reply_to: replyTo, footer_text: footerText,
         ...(startChanged ? (startIso ? { start_from: startIso } : { clear_start: true }) : {}),
@@ -695,14 +729,14 @@ function SettingsTab({ mailbox, onError, onInfo, onChanged }: TabProps) {
   };
 
   const setSendFrom = (send_from: "own" | "cargora") => run(async () => {
-    if (send_from === "cargora" && !window.confirm("Send OOC copies from Cargora AI (as the customer via Cargora AI, replies going to the customer)? Only after the customer has agreed.")) return;
+    if (send_from === "cargora" && !window.confirm(`Send ${w.copy} copies from Cargora AI (as the customer via Cargora AI, replies going to the customer)? Only after the customer has agreed.`)) return;
     const m = await api.updateMailbox(mailbox.id, { send_from });
-    onInfo(`${m.email}: OOC copies are sent from ${m.send_from === "cargora" ? "Cargora AI" : "this mailbox"}.`);
+    onInfo(`${m.email}: ${w.copy} copies are sent from ${m.send_from === "cargora" ? "Cargora AI" : "this mailbox"}.`);
     await onChanged(m);
   });
 
   const remove = () => run(async () => {
-    if (!window.confirm(`Remove ${mailbox.email} and its OOC copy list? The mailbox itself is not changed.`)) return;
+    if (!window.confirm(`Remove ${mailbox.email} and its ${w.copy} copy list? The mailbox itself is not changed.`)) return;
     await api.deleteMailbox(mailbox.id);
     onInfo(`Removed ${mailbox.email}.`);
     await onChanged();
@@ -723,7 +757,7 @@ function SettingsTab({ mailbox, onError, onInfo, onChanged }: TabProps) {
     [<Clock key="s" className="h-4 w-4 text-slate-500" />, "Check interval", `Every ${mailbox.check_every_minutes} minutes`],
     [<CalendarClock key="s" className="h-4 w-4 text-slate-500" />, "Next check at", next ? when(next) : "-"],
     [<History key="s" className="h-4 w-4 text-slate-500" />, "Last check at", when(mailbox.last_check_at)],
-    [<Mail key="s" className="h-4 w-4 text-slate-500" />, "OOC copies read", read],
+    [<Mail key="s" className="h-4 w-4 text-slate-500" />, `${w.copy} copies read`, read],
     [<Send key="s" className="h-4 w-4 text-slate-500" />, "Sent from", mailbox.send_from === "cargora" ? "Cargora AI" : "Own mailbox"],
   ];
 
@@ -772,7 +806,7 @@ function SettingsTab({ mailbox, onError, onInfo, onChanged }: TabProps) {
             <Input label="Live from (copies received since then go to the customer)" type="datetime-local" value={liveFrom}
               onChange={(e) => setLiveFrom(e.target.value)} />
             <p className="text-xs text-slate-500">
-              While the mailbox is On, every OOC copy received since this time goes to its customer once its quotation name +
+              While the mailbox is On, every {w.copy} copy received since this time goes to its customer once its quotation name +
               branch is active (within 3 days) - also the ones that came in Watch or Test. Older copies never go by themselves.
               Empty: only copies that arrive while the mailbox is On.
             </p>
@@ -790,11 +824,11 @@ function SettingsTab({ mailbox, onError, onInfo, onChanged }: TabProps) {
             <Input label="Footer text ({company} = the customer's name)" value={footerText} maxLength={500} disabled={!mailbox.footer_on}
               onChange={(e) => setFooterText(e.target.value)} />
             <p className="text-xs text-slate-500">
-              {mailbox.footer_on ? <>At the end of every OOC mail (test mails too): <span className="text-slate-700">{mailbox.footer_preview}</span></> : "Off - the mails end with the forwarded text."}
+              {mailbox.footer_on ? <>At the end of every {w.copy} mail (test mails too): <span className="text-slate-700">{mailbox.footer_preview}</span></> : "Off - the mails end with the forwarded text."}
             </p>
           </div>
           <InfoNote className="sm:col-span-2">
-            Only OOC mails that arrive after "Read mails from" are handled (empty = from when it was added). Changing it
+            Only {w.copy} mails that arrive after "Read mails from" are handled (empty = from when it was added). Changing it
             reads again from the new time; a mail already handled is never handled twice.
           </InfoNote>
           <div className="flex flex-wrap items-center gap-3 sm:col-span-2">
@@ -811,8 +845,8 @@ function SettingsTab({ mailbox, onError, onInfo, onChanged }: TabProps) {
         <Card className="px-5 py-4">
           <SectionHeading icon={<Settings2 className="h-5 w-5" />} title="How it works" />
           <ol className="flex flex-col gap-3">
-            {[`Reads the OOC mails from this mailbox (every ${mailbox.check_every_minutes} minutes).`,
-              "Finds the ERP job by the BE number and date in the mail's subject.",
+            {[`Reads the ${w.copy} mails from this mailbox (every ${mailbox.check_every_minutes} minutes).`,
+              `Finds the ERP job by the ${w.noLong} number and date in the mail's subject.`,
               "Takes the job's quotation name + branch, read from Live IMPEX.",
               "Forwards the PDF to the customer emails set for that pair."].map((t, i) => (
               <li key={t} className="flex items-start gap-3 text-sm text-slate-700">
@@ -843,13 +877,14 @@ function SettingsTab({ mailbox, onError, onInfo, onChanged }: TabProps) {
 /** Sent log: every OOC copy mail Cargora sent or tried from this mailbox - live to the customer or test to the
  *  test email - with To, From, the Message-ID (search for it in the receiving inbox) and the result. */
 function SendLogTab({ mailbox, onError }: TabProps) {
-  return <OocSendLogList mailboxId={mailbox.id} mailboxEmail={mailbox.email} onError={onError} />;
+  return <OocSendLogList kind={mailbox.copy_kind} mailboxId={mailbox.id} mailboxEmail={mailbox.email} onError={onError} />;
 }
 
 /** The Sent log: of one mailbox (Super Admin's tab) or of all one customer's mailboxes (the Tenant Admin's page). */
-export function OocSendLogList({ mailboxId, tenantId, mailboxEmail, onError }: {
-  mailboxId?: string; tenantId?: string; mailboxEmail?: string; onError: (s: string) => void;
+export function OocSendLogList({ kind: copyKind = "ooc", mailboxId, tenantId, mailboxEmail, onError }: {
+  kind?: api.CopyKind; mailboxId?: string; tenantId?: string; mailboxEmail?: string; onError: (s: string) => void;
 }) {
+  const w = WORDS[copyKind];
   const [data, setData] = useState<api.OocSendLog | null>(null);
   const [kind, setKind] = useState("");
   const [result, setResult] = useState("");
@@ -860,16 +895,16 @@ export function OocSendLogList({ mailboxId, tenantId, mailboxEmail, onError }: {
   const [page, setPage] = useState(1);
   const [per, setPer] = useState(25);
   const [exporting, setExporting] = useState(false);
-  const source = mailboxId ?? { tenantId: tenantId ?? "" };
+  const source = mailboxId ?? { tenantId: tenantId ?? "", kind: copyKind };
 
   useEffect(() => { const t = window.setTimeout(() => { setQ(typed); setPage(1); }, 400); return () => window.clearTimeout(t); }, [typed]);
   useEffect(() => { setPage(1); }, [kind, result, dateFrom, dateTo, per]);
   useEffect(() => {
     let live = true;
-    api.getSendLog(mailboxId ?? { tenantId: tenantId ?? "" }, { kind, result, q, dateFrom, dateTo, page, pageSize: per })
+    api.getSendLog(mailboxId ?? { tenantId: tenantId ?? "", kind: copyKind }, { kind, result, q, dateFrom, dateTo, page, pageSize: per })
       .then((d) => { if (live) setData(d); }).catch((e) => onError(errText(e)));
     return () => { live = false; };
-  }, [mailboxId, tenantId, kind, result, q, dateFrom, dateTo, page, per, onError]);
+  }, [mailboxId, tenantId, copyKind, kind, result, q, dateFrom, dateTo, page, per, onError]);
 
   const s = data?.summary;
   const pct = (n: number) => (s?.all ? `${Math.round((n * 1000) / s.all) / 10}%` : undefined);
@@ -883,7 +918,7 @@ export function OocSendLogList({ mailboxId, tenantId, mailboxEmail, onError }: {
       ? <Pill tone="emerald"><CheckCircle2 className="h-3.5 w-3.5" /> Sent</Pill>
       : <span className="flex flex-col items-start gap-1"><Pill tone="rose"><XCircle className="h-3.5 w-3.5" /> Failed</Pill>
           <span className="max-w-56 whitespace-normal text-xs text-rose-700">{r.error}</span></span> },
-    { header: "BE / ERP job", render: (r) => <div><p className="font-semibold text-ink">{r.be_no || "—"}</p><p className="text-xs text-slate-500">{r.erp_job_no}</p></div> },
+    { header: `${w.no} / ERP job`, render: (r) => <div><p className="font-semibold text-ink">{r.be_no || "—"}</p><p className="text-xs text-slate-500">{r.erp_job_no}</p></div> },
     { header: "Customer", render: (r) => <span className="block max-w-56 whitespace-normal text-xs font-medium text-ink">{r.quotation || "—"}</span> },
     { header: "Branch", render: (r) => <BranchPill branch={r.quotation_branch} /> },
     { header: "To", render: (r) => (
@@ -912,7 +947,7 @@ export function OocSendLogList({ mailboxId, tenantId, mailboxEmail, onError }: {
         <StatCard tinted tone="violet" icon={<CalendarRange className="h-5 w-5" />} label="Last 7 days" value={s?.week ?? 0} />
       </div>
       <InfoNote>
-        Every OOC copy that Cargora sent or tried from {mailboxEmail ?? "the OOC mailbox"}, live or test, is listed here. To check one,
+        Every {w.copy} copy that Cargora sent or tried from {mailboxEmail ?? `the ${w.copy} mailbox`}, live or test, is listed here. To check one,
         search the receiving inbox for its subject or Message-ID (hover the line under the subject). Sending again adds a new line.
       </InfoNote>
       <FilterBar onReset={kind || result || dateFrom || dateTo || typed ? () => { setKind(""); setResult(""); setDateFrom(""); setDateTo(""); setTyped(""); } : undefined}>
@@ -927,10 +962,10 @@ export function OocSendLogList({ mailboxId, tenantId, mailboxEmail, onError }: {
         <div className="w-40"><Input label="From date" type="date" value={dateFrom} max={dateTo || undefined} onChange={(e) => setDateFrom(e.target.value)} /></div>
         <div className="w-40"><Input label="To date" type="date" value={dateTo} min={dateFrom || undefined} onChange={(e) => setDateTo(e.target.value)} /></div>
         <div className="min-w-64 flex-1"><Input label="Search" value={typed} onChange={(e) => setTyped(e.target.value)}
-          placeholder="BE, job no, quotation, branch, email or subject" trailingAdornment={<Search className="h-4 w-4 text-slate-400" />} /></div>
+          placeholder={`${w.no}, job no, quotation, branch, email or subject`} trailingAdornment={<Search className="h-4 w-4 text-slate-400" />} /></div>
         <Button variant="secondary" disabled={exporting || !data?.total} onClick={() => {
           setExporting(true);
-          api.exportSendLog(source, { kind, result, q, dateFrom, dateTo }).catch((e) => onError(errText(e))).finally(() => setExporting(false));
+          api.exportSendLog(source, { kind, result, q, dateFrom, dateTo }, `${copyKind}-sent-log.xlsx`).catch((e) => onError(errText(e))).finally(() => setExporting(false));
         }}><Download className="h-4 w-4" /> {exporting ? "Exporting…" : "Export"}</Button>
       </FilterBar>
       <Card className="py-1">

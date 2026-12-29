@@ -162,7 +162,7 @@ def ooc_dates(db: Session, tenant_id: str, rows: list) -> dict[str, date]:
     nos = {r.erp_job_no for r in rows}
     be = {(r.be_sb_no or "").strip(): r.erp_job_no for r in rows if (r.be_sb_no or "").strip()}
     out: dict[str, date] = {}
-    q = db.query(OocCopy).filter(OocCopy.tenant_id == tenant_id)
+    q = db.query(OocCopy).filter(OocCopy.tenant_id == tenant_id, OocCopy.copy_kind == "ooc")
     for c in q.filter((OocCopy.erp_job_no.in_(nos)) | (OocCopy.be_no.in_(list(be)))).all():
         no = c.erp_job_no if c.erp_job_no in nos else be.get((c.be_no or "").strip())
         if no and c.received_at:

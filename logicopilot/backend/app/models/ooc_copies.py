@@ -9,6 +9,9 @@ OocCopy            one OOC mail: what was read from it (BE number + date from th
                    the attachment's file name), the ERP job it matched, the quotation and addresses,
                    and what happened (status). One row per mail (mailbox + Message-ID), so a mail is
                    never handled twice.
+copy_kind          on all of them but the charge: "ooc" = import, the final OOC copy of a Bill of Entry; "leo" =
+                   export, the final LEO copy of a Shipping Bill (29 Dec 2026). For a LEO copy be_no / be_date
+                   hold the Shipping Bill number and date.
 OocCharge          one OOC copy SENT to the customer (billing): one row per copy, so a copy is never
                    charged twice - Send again, Test and Watch are never charged.
 """
@@ -20,6 +23,7 @@ from sqlalchemy.orm import Mapped, mapped_column
 from app.db.base_class import Base
 from app.models.mixins import TimestampMixin, UUIDPrimaryKeyMixin
 
+KINDS = ("ooc", "leo")
 MODES = ("watch", "test", "on", "paused")
 # would_send (watch, or ready but left for a person) / test_sent (test email only) / sent / no_pdf / no_job /
 # two_jobs (more than one ERP job fits - held) / no_quotation (waiting for the quotation read) / no_email /
@@ -34,9 +38,11 @@ SEND_FROM = ("own", "cargora")
 
 class OocMailbox(Base, UUIDPrimaryKeyMixin, TimestampMixin):
     __tablename__ = "ooc_mailboxes"
+    __table_args__ = (UniqueConstraint("email", "copy_kind", name="uq_ooc_mailbox_email_kind"),)
 
     tenant_id: Mapped[str] = mapped_column(String(36), nullable=False, index=True)
-    email: Mapped[str] = mapped_column(String(320), nullable=False, unique=True)
+    email: Mapped[str] = mapped_column(String(320), nullable=False)
+    copy_kind: Mapped[str] = mapped_column(String(5), nullable=False, default="ooc", server_default="ooc")
     name: Mapped[str] = mapped_column(String(255), nullable=False, default="")
     provider: Mapped[str] = mapped_column(String(40), nullable=False, default="")
     host: Mapped[str] = mapped_column(String(255), nullable=False)
@@ -68,9 +74,10 @@ class OocMailbox(Base, UUIDPrimaryKeyMixin, TimestampMixin):
 
 class OocQuotationEmail(Base, UUIDPrimaryKeyMixin, TimestampMixin):
     __tablename__ = "ooc_quotation_emails"
-    __table_args__ = (UniqueConstraint("tenant_id", "quotation_key", "branch_key", name="uq_ooc_quotation_email"),)
+    __table_args__ = (UniqueConstraint("tenant_id", "copy_kind", "quotation_key", "branch_key", name="uq_ooc_quotation_email"),)
 
     tenant_id: Mapped[str] = mapped_column(String(36), nullable=False, index=True)
+    copy_kind: Mapped[str] = mapped_column(String(5), nullable=False, default="ooc", server_default="ooc")
     quotation: Mapped[str] = mapped_column(String(255), nullable=False)
     quotation_key: Mapped[str] = mapped_column(String(255), nullable=False)     # upper, single spaces
     branch: Mapped[str] = mapped_column(String(255), nullable=False, default="")
@@ -88,6 +95,7 @@ class OocCopy(Base, UUIDPrimaryKeyMixin, TimestampMixin):
 
     tenant_id: Mapped[str] = mapped_column(String(36), nullable=False, index=True)
     mailbox_id: Mapped[str] = mapped_column(String(36), nullable=False, index=True)
+    copy_kind: Mapped[str] = mapped_column(String(5), nullable=False, default="ooc", server_default="ooc")
     message_id: Mapped[str] = mapped_column(String(998), nullable=False)
     uid: Mapped[int | None] = mapped_column(Integer, nullable=True)
     subject: Mapped[str] = mapped_column(String(500), nullable=False, default="")
@@ -139,6 +147,7 @@ class OocSendLog(Base, UUIDPrimaryKeyMixin, TimestampMixin):
     mailbox_id: Mapped[str] = mapped_column(String(36), nullable=False, index=True)
     ooc_copy_id: Mapped[str] = mapped_column(String(36), nullable=False, index=True)
     kind: Mapped[str] = mapped_column(String(10), nullable=False)                 # live | test
+    copy_kind: Mapped[str] = mapped_column(String(5), nullable=False, default="ooc", server_default="ooc")
     from_email: Mapped[str] = mapped_column(String(320), nullable=False, default="")
     to_emails: Mapped[str] = mapped_column(Text, nullable=False, default="")
     would_go_to: Mapped[str] = mapped_column(Text, nullable=False, default="")    # a test: the customer emails

@@ -19,6 +19,10 @@ Waiting copies (no_job / no_quotation / no_email, last 30 days) are matched agai
 and quotation read, and every 30 minutes (rematch). One is SENT by itself only when it arrived while the
 mailbox was "on" and the mailbox is still "on" - and a "no_email" copy only when at most 3 days old; the
 rest wait for a person's Send. Plain text and positions - no AI.
+
+LEO copies (export, 29 Dec 2026) go the same way from their own mailboxes (copy_kind "leo"): ICEGATE's final LEO
+copy of a Shipping Bill -> the export job with that Shipping Bill number -> its quotation name + branch -> the
+customer emails set for LEO, which are a list of their own. LEO copies are not charged.
 """
 from __future__ import annotations
 
@@ -44,7 +48,10 @@ logger = logging.getLogger(__name__)
 MAX_PER_CHECK = 60
 HEADER_BATCH = 200
 EMAIL_RE = re.compile(r"^[^@\s,;]+@[^@\s,;]+\.[^@\s,;]+$")
-_FILE_RE = re.compile(r"(\d{6,8})(\d{2})(\d{2})(\d{4})(IN[A-Z0-9]{4})BE", re.I)
+_FILE_RE = re.compile(r"(\d{6,8})(\d{2})(\d{2})(\d{4})(IN[A-Z0-9]{4})(?:BE|SB)", re.I)
+# The subject's copy type, and how the number is called, per copy_kind
+MAIL_KIND = {"ooc": "ooc_boe", "leo": "leo_sb"}
+NUMBER = {"ooc": "BE", "leo": "Shipping Bill"}
 _check_lock = threading.Lock()
 _scheduler_started = False
 
@@ -120,31 +127,32 @@ def branch_key(text: str) -> str:
     return key(_SNO.sub("", text or ""))
 
 
-def _port_fits(job, port_code: str) -> bool:
-    """The job's destination port code ("(INMAA4) Chennai Air Cargo") is the file name's port (INMAA4) -
-    a 5-letter code ("(INTUT) Tuticorin") fits every location of that port."""
-    m = _PORT.search(job.dest_port or "")
+def _port_fits(job, port_code: str, kind: str = "ooc") -> bool:
+    """The job's destination port code (export: load port) ("(INMAA4) Chennai Air Cargo") is the file name's port
+    (INMAA4) - a 5-letter code ("(INTUT) Tuticorin") fits every location of that port."""
+    m = _PORT.search((job.load_port if kind == "leo" else job.dest_port) or "")
     if not (m and port_code):
         return False
     code = m.group(1).upper()
     return code == port_code.upper() or (len(code) == 5 and port_code.upper().startswith(code))
 
 
-def find_jobs(db: Session, tenant_id: str, be_no: str, be_date: str = "", port_code: str = "") -> list:
+def find_jobs(db: Session, tenant_id: str, be_no: str, be_date: str = "", port_code: str = "", kind: str = "ooc") -> list:
     """The ERP job register rows that can be this BE: the BE number (digits compared), then the BE date,
-    then the port. More than one left = the caller holds the copy."""
+    then the port. More than one left = the caller holds the copy. A LEO copy only fits an export job: import
+    and export numbers can be the same."""
     from app.models.erp_job_register import ErpJobRegister
 
     if not be_no:
         return []
     rows = [r for r in db.query(ErpJobRegister).filter(
         ErpJobRegister.tenant_id == tenant_id, ErpJobRegister.be_sb_no.like(f"%{be_no}%")).all()
-        if re.sub(r"\D", "", r.be_sb_no or "") == be_no]
+        if re.sub(r"\D", "", r.be_sb_no or "") == be_no and (kind != "leo" or r.job_type == "Export")]
     if len(rows) > 1 and be_date:
         same = [r for r in rows if r.be_sb_date and r.be_sb_date.strftime("%d-%m-%Y") == be_date]
         rows = same or [r for r in rows if not r.be_sb_date] or rows
     if len(rows) > 1 and port_code:
-        rows = [r for r in rows if _port_fits(r, port_code)] or rows
+        rows = [r for r in rows if _port_fits(r, port_code, kind)] or rows
     return rows
 
 
@@ -172,13 +180,13 @@ def quotation_master(db: Session, tenant_id: str) -> list[dict]:
     return sorted(seen.values(), key=lambda x: (key(x["quotation"]), key(x["branch"])))
 
 
-def emails_for(db: Session, tenant_id: str, quotation: str, branch: str) -> tuple[list[str], str]:
+def emails_for(db: Session, tenant_id: str, quotation: str, branch: str, kind: str = "ooc") -> tuple[list[str], str]:
     """The emails set for exactly this quotation name + branch (the branch's number, "(8)", is ignored)."""
     from app.models.ooc_copies import OocQuotationEmail
 
     if not (quotation and branch):
         return [], ""
-    for row in db.query(OocQuotationEmail).filter(OocQuotationEmail.tenant_id == tenant_id,
+    for row in db.query(OocQuotationEmail).filter(OocQuotationEmail.tenant_id == tenant_id, OocQuotationEmail.copy_kind == kind,
                                                   OocQuotationEmail.quotation_key == key(quotation)).all():
         if branch_key(row.branch) == branch_key(branch):
             if not row.active:
@@ -199,20 +207,21 @@ def register_pairs(db: Session, tenant_id: str) -> list[dict]:
     return list(seen.values())
 
 
-def decide_be(db: Session, tenant_id: str, be_no: str, be_date: str = "", port_code: str = "") -> dict:
-    """Job, quotation and emails for one BE, with the status it would get (before sending)."""
+def decide_be(db: Session, tenant_id: str, be_no: str, be_date: str = "", port_code: str = "", kind: str = "ooc") -> dict:
+    """Job, quotation and emails for one BE (LEO: Shipping Bill), with the status it would get (before sending)."""
     out = {"erp_job_no": "", "party_name": "", "quotation": "", "quotation_branch": "", "quotation_from": "",
            "emails": [], "status": "", "reason": "",
            "mode": mode_from_port(port_code)[:10]}
+    no = NUMBER[kind]
     if not be_no:
-        out.update(status="no_job", reason="No BE number in the mail's subject.")
+        out.update(status="no_job", reason=f"No {no} number in the mail's subject.")
         return out
-    jobs = find_jobs(db, tenant_id, be_no, be_date, port_code)
+    jobs = find_jobs(db, tenant_id, be_no, be_date, port_code, kind)
     if not jobs:
-        out.update(status="no_job", reason=f"No ERP job with BE {be_no} in the ERP job register yet.")
+        out.update(status="no_job", reason=f"No ERP job with {no} {be_no} in the ERP job register yet.")
         return out
     if len(jobs) > 1:
-        out.update(status="two_jobs", reason=f"BE {be_no} fits {len(jobs)} ERP jobs ("
+        out.update(status="two_jobs", reason=f"{no} {be_no} fits {len(jobs)} ERP jobs ("
                    + ", ".join(j.erp_job_no for j in jobs[:4]) + ") - held, nothing sent.")
         return out
     job = jobs[0]
@@ -225,7 +234,7 @@ def decide_be(db: Session, tenant_id: str, be_no: str, be_date: str = "", port_c
         out.update(status="no_quotation", reason=f"ERP job {job.erp_job_no}: waiting for its quotation name and branch "
                                                  "(the quotation read robot reads them from Live IMPEX).")
         return out
-    out["emails"], why = emails_for(db, tenant_id, out["quotation"], out["quotation_branch"])
+    out["emails"], why = emails_for(db, tenant_id, out["quotation"], out["quotation_branch"], kind)
     if not out["emails"]:
         out.update(status="no_email", reason=why)
         return out
@@ -233,17 +242,17 @@ def decide_be(db: Session, tenant_id: str, be_no: str, be_date: str = "", port_c
     return out
 
 
-def decide(db: Session, tenant_id: str, mail: dict) -> dict:
-    """Everything read and matched for one OOC mail, with the status it would get (before sending)."""
+def decide(db: Session, tenant_id: str, mail: dict, kind: str = "ooc") -> dict:
+    """Everything read and matched for one OOC / LEO mail, with the status it would get (before sending)."""
     be_no, be_date = ic.number_and_date(mail["subject"])
     name = mail["pdfs"][0][0] if mail["pdfs"] else ""
     port = from_filename(name).get("port_code", "")
     base = {"be_no": be_no, "be_date": be_date, "port_code": port, "mawb": "", "hawb": "", "pdf_name": name[:255]}
     if not mail["pdfs"]:
-        d = decide_be(db, tenant_id, "", "", "")
+        d = decide_be(db, tenant_id, "", "", "", kind)
         d.update(base, status="no_pdf", reason="The mail has no PDF attached.")
         return d
-    return {**decide_be(db, tenant_id, be_no, be_date, port), **base}
+    return {**decide_be(db, tenant_id, be_no, be_date, port, kind), **base}
 
 
 # --- sending -----------------------------------------------------------------------------------
@@ -273,18 +282,23 @@ def _tenant_name(mailbox) -> str:
 
 
 FOOTER_DEFAULT = "Delivered by Cargora AI for {company} – your Out of Charge copy, sent the moment ICEGATE issues it."
+FOOTER_LEO = "Delivered by Cargora AI for {company} – your Let Export Order copy, sent the moment ICEGATE issues it."
+
+
+def footer_default(kind: str) -> str:
+    return FOOTER_LEO if kind == "leo" else FOOTER_DEFAULT
 
 
 def footer_for(mailbox) -> str:
     """The mailbox's mail footer with the customer's name in it; "" when switched off."""
     if not getattr(mailbox, "footer_on", True):
         return ""
-    text = (getattr(mailbox, "footer_text", "") or "").strip() or FOOTER_DEFAULT
+    text = (getattr(mailbox, "footer_text", "") or "").strip() or footer_default(mailbox.copy_kind)
     return text.replace("{company}", _tenant_name(mailbox) or "your forwarder")
 
 
 def build_forward(source_email: str, mail: dict, to: list[str], *, test_for: list[str] | None = None,
-                  reply_to: str = "", footer: str = "") -> EmailMessage:
+                  reply_to: str = "", footer: str = "", kind: str = "ooc") -> EmailMessage:
     """The forward. test_for = the customer emails it WOULD go to: then it is a test mail ("[TEST]").
     footer: a line at the end (the mailbox's mail footer), on live and test mails alike."""
     msg = EmailMessage()
@@ -295,15 +309,15 @@ def build_forward(source_email: str, mail: dict, to: list[str], *, test_for: lis
     subj = mail["subject"]
     fwd = subj if subj.upper().startswith(("FWD:", "FW:")) else f"Fwd: {subj}"
     msg["Subject"] = f"[TEST] {fwd}" if test_for is not None else fwd
-    msg["X-Cargora"] = "ooc-copy-test" if test_for is not None else "ooc-copy"
+    msg["X-Cargora"] = f"{kind}-copy-test" if test_for is not None else f"{kind}-copy"
     from email.utils import make_msgid, parseaddr
 
     domain = (parseaddr(source_email)[1].rsplit("@", 1) + [""])[1] or "cargora.ai"
-    msg["Message-ID"] = make_msgid("ooc", domain=domain)     # the sent log's proof: find this mail by it
+    msg["Message-ID"] = make_msgid(kind, domain=domain)     # the sent log's proof: find this mail by it
     head = (f"---------- Forwarded message ----------\nFrom: {mail['from']}\nDate: {mail['date']}\n"
             f"Subject: {subj}\n\n")
     if test_for is not None:
-        head = (f"TEST - OOC Copy Forwarding. Live, this mail would go to: {', '.join(test_for) or '-'}\n"
+        head = (f"TEST - {kind.upper()} Copy Forwarding. Live, this mail would go to: {', '.join(test_for) or '-'}\n"
                 f"Nothing was sent to the customer.\n\n") + head
     body = head + (mail["text"] or "")
     if footer:
@@ -329,7 +343,8 @@ def send_forward(mailbox, mail: dict, to: list[str], *, smtp_factory=None, test_
         st = get_settings()
         who = f"{_tenant_name(mailbox) or 'Customer'} via Cargora AI"
         msg = build_forward(formataddr((who, st.smtp_from)), mail, to, test_for=test_for,
-                            reply_to=(mailbox.reply_to or mailbox.email), footer=footer_for(mailbox))
+                            reply_to=(mailbox.reply_to or mailbox.email), footer=footer_for(mailbox),
+                            kind=mailbox.copy_kind)
         _note(sent, msg)
         factory = smtp_factory or (lambda host: smtplib.SMTP_SSL(host, st.smtp_port or 465, timeout=60))
         with factory(st.smtp_host) as s:
@@ -339,7 +354,7 @@ def send_forward(mailbox, mail: dict, to: list[str], *, smtp_factory=None, test_
     from app.core.mail_crypto import decrypt_secret
 
     msg = build_forward(mailbox.email, mail, to, test_for=test_for, reply_to=(mailbox.reply_to or ""),
-                        footer=footer_for(mailbox))
+                        footer=footer_for(mailbox), kind=mailbox.copy_kind)
     _note(sent, msg)
     factory = smtp_factory or (lambda host: smtplib.SMTP_SSL(host, 465, timeout=60))
     with factory(smtp_host_for(mailbox.host)) as s:
@@ -349,11 +364,11 @@ def send_forward(mailbox, mail: dict, to: list[str], *, smtp_factory=None, test_
 
 def charge(db: Session, row) -> None:
     """One charge for a copy SENT to the customer (never twice: unique per copy), at the customer's OOC copy
-    rate now. Test, Watch, unmatched and failed copies are never charged."""
+    rate now. Test, Watch, unmatched and failed copies are never charged; LEO copies have no rate yet."""
     from app.models.ooc_copies import OocCharge
     from app.models.tenant_billing_config import TenantBillingConfig
 
-    if row.status != "sent" or row.id is None:
+    if row.status != "sent" or row.id is None or row.copy_kind != "ooc":
         return
     if db.query(OocCharge.id).filter(OocCharge.ooc_copy_id == row.id).first():
         return
@@ -396,6 +411,7 @@ def log_send(mailbox, row, mail: dict, *, kind: str, to: list[str], would_go_to:
         row.id = new_uuid()
     db.add(OocSendLog(
         tenant_id=mailbox.tenant_id, mailbox_id=mailbox.id, ooc_copy_id=row.id, kind=kind,
+        copy_kind=row.copy_kind or "ooc",
         from_email=(sent.get("from") or mailbox.email)[:320], to_emails=", ".join(to), would_go_to=", ".join(would_go_to),
         subject=(sent.get("subject") or mail.get("subject") or "")[:500],
         attachments=", ".join(n for n, _ in mail.get("pdfs") or []), be_no=row.be_no or "", erp_job_no=row.erp_job_no or "",
@@ -411,7 +427,8 @@ def sent_before(db: Session, row):
 
     if not (row.be_no or "").strip():
         return None
-    q = db.query(OocCopy).filter(OocCopy.tenant_id == row.tenant_id, OocCopy.be_no == row.be_no, OocCopy.status == "sent")
+    q = db.query(OocCopy).filter(OocCopy.tenant_id == row.tenant_id, OocCopy.be_no == row.be_no, OocCopy.status == "sent",
+                                 OocCopy.copy_kind == row.copy_kind)
     if row.id is not None:
         q = q.filter(OocCopy.id != row.id)
     for other in q.order_by(OocCopy.sent_at).all():
@@ -425,7 +442,7 @@ def _mark_duplicate(row, other) -> None:
 
     at = other.sent_at.astimezone(ZoneInfo("Asia/Kolkata")).strftime("%d %b %H:%M") if other.sent_at else "before"
     row.status = "duplicate"
-    row.reason = f"Duplicate - BE {row.be_no} was already sent on {at} to {other.emails}; not sent again (press Send to send it anyway)."
+    row.reason = f"Duplicate - {NUMBER[row.copy_kind]} {row.be_no} was already sent on {at} to {other.emails}; not sent again (press Send to send it anyway)."
 
 
 def _send_live(mailbox, mail: dict, row, emails: list[str], smtp_factory=None) -> None:
@@ -448,8 +465,8 @@ def handle(db: Session, mailbox, uid: int | None, raw: bytes, *, smtp_factory=No
     mid = mail["message_id"] or f"<no-message-id-uid-{uid}>"
     if db.query(OocCopy.id).filter(OocCopy.mailbox_id == mailbox.id, OocCopy.message_id == mid).first():
         return None
-    d = decide(db, mailbox.tenant_id, mail)
-    row = OocCopy(tenant_id=mailbox.tenant_id, mailbox_id=mailbox.id, message_id=mid[:998], uid=uid,
+    d = decide(db, mailbox.tenant_id, mail, mailbox.copy_kind)
+    row = OocCopy(tenant_id=mailbox.tenant_id, mailbox_id=mailbox.id, copy_kind=mailbox.copy_kind, message_id=mid[:998], uid=uid,
                   subject=mail["subject"][:500], received_at=mail["received_at"],
                   **{k: d[k] for k in COPIED}, emails=", ".join(d["emails"]), status=d["status"],
                   received_mode=mailbox.mode, last_checked_at=datetime.now(timezone.utc))
@@ -516,7 +533,7 @@ def resend(db: Session, row, *, connect=None, smtp_factory=None, test: bool = Fa
     if mailbox is None or row.uid is None:
         raise ValueError("The mailbox or the mail is no longer known.")
     mail = _fetch_mail(mailbox, row.uid, connect)
-    d = decide(db, row.tenant_id, mail)
+    d = decide(db, row.tenant_id, mail, row.copy_kind)
     for k in MATCHED:
         setattr(row, k, d[k])
     row.emails = ", ".join(d["emails"])
@@ -614,7 +631,7 @@ def rematch(db: Session, tenant_id: str, *, now: datetime | None = None, connect
     boxes: dict[str, object] = {}
     for row in rows:
         was = row.status
-        d = decide_be(db, tenant_id, row.be_no, row.be_date, row.port_code)
+        d = decide_be(db, tenant_id, row.be_no, row.be_date, row.port_code, row.copy_kind)
         for k in MATCHED:
             setattr(row, k, d[k])
         row.emails, row.last_checked_at = ", ".join(d["emails"]), now
@@ -697,6 +714,7 @@ def check(db: Session, mailbox, *, connect=None, smtp_factory=None) -> dict:
     from app.core.mail_intake import _fetch_full, _fetch_headers, _first_uid_from, _login, _uid_validity
 
     counts: dict[str, int] = {}
+    wanted = MAIL_KIND[mailbox.copy_kind]
     conn = (connect or _login)(mailbox.host, mailbox.email, mailbox.app_password_encrypted)
     try:
         typ, _ = conn.select(mailbox.folder or "INBOX", readonly=True)
@@ -715,7 +733,7 @@ def check(db: Session, mailbox, *, connect=None, smtp_factory=None) -> dict:
             heads = _fetch_headers(conn, chunk)
             for uid in chunk:
                 subject = (heads.get(uid) or {}).get("subject", "")
-                if ic.kind_of(subject) == "ooc_boe":
+                if ic.kind_of(subject) == wanted:
                     if sum(counts.values()) >= MAX_PER_CHECK:
                         mailbox.last_check_at = datetime.now(timezone.utc)
                         db.commit()
