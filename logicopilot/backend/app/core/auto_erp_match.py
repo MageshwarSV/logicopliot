@@ -134,6 +134,14 @@ def match_name(doc_name: str | None, options: list[dict], country: str | None = 
     exact = [(v, c) for v, c in rows if norm_company(v) == target]
     if exact:
         return by_country(exact), "exact match"
+    if question is None:
+        # An importer renamed in the ERP: its old name stays the key of a row that gives the new one
+        # (master_data_importer._keep_former_name), so papers still printing the old name find it.
+        former = [(o["value"], ((o.get("match_values") or [None, None])[1] or "").strip().upper())
+                  for o in options if o.get("value") and not is_junk(o["value"])
+                  and norm_company((o.get("match_values") or [None])[0]) == target]
+        if former:
+            return by_country(former), "its earlier name in the master"
 
     scored: dict[str, float] = {}
     for v, c in rows:
