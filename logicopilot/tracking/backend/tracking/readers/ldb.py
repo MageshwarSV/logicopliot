@@ -4,6 +4,7 @@ events this says "not_yet" (the old reader always said success)."""
 from __future__ import annotations
 
 import re
+from datetime import timedelta
 
 from tracking.readers.base import ReaderResult, ReadEvent, clean, parse_dt
 from tracking.readers.cfs import match_cfs
@@ -11,6 +12,7 @@ from tracking.readers.cfs import match_cfs
 SITE = "ldb"
 URL = "https://www.ldb.co.in/ldb/containersearch"
 DATE = re.compile(r"^\d{2}-\d{2}-\d{4}$")
+CFS_DAYS = timedelta(days=7)
 TIME = re.compile(r"\d{2}:\d{2}:\d{2}")
 STATUS_WORDS = ("PORT IN", "PORT OUT", "CFS IN", "CFS OUT", "TEU", "LADEN", "EMPTY", "VESSEL", "VOYAGE", "DISCHARGE")
 
@@ -60,13 +62,31 @@ def _when(e: dict):
     return parse_dt(t) if re.match(r"\d{2}-\d{2}-\d{4}", t) else parse_dt(f"{e['date']} {t}".strip()) or parse_dt(e["date"])
 
 
-def _time_after(s: list[str], word: str):
-    """The time printed right after a status ("PORT OUT", "29-12-2026 05:57:52 IST", "PORT IN", "28-12-2026 14:18:05
-    IST"): one block can hold two statuses, each with its own time. None when the page has the time before it."""
-    for x, nxt in zip(s, s[1:]):
-        if x.upper() == word and TIME.search(nxt):
-            return parse_dt(nxt)
-    return None
+def _times_after(s: list[str], word: str) -> list:
+    """The times printed right after a status ("PORT OUT", "29-12-2026 05:57:52 IST", "PORT IN", "28-12-2026 14:18:05
+    IST"): one block can hold two statuses, each with its own time."""
+    return [t for x, nxt in zip(s, s[1:]) if x.upper() == word and TIME.search(nxt) and (t := parse_dt(nxt))]
+
+
+def _import_trip(s: list[str], at: int) -> list[ReadEvent]:
+    """The latest import (s[at] = "... - Import"; the page has the newest first). What came later - the empty going back,
+    the same box as an export - is not this import's; its CFS is the first one within CFS_DAYS of leaving the port."""
+    port = s[at:]
+    n = next((i for i, x in enumerate(port) if x.upper() == "PORT IN"), len(port))
+    came, left = _times_after(port, "PORT IN")[:1], _times_after(port[:n], "PORT OUT")[:1]
+    out = [ReadEvent(k, event_at=t[0], terminal=s[at]) for k, t in (("PORT_IN", came), ("PORT_OUT", left)) if t]
+    since = (left or came or [None])[0]
+    for word, etype in (("CFS IN", "CFS_IN"), ("CFS OUT", "CFS_OUT")):
+        for i in range(at - 2, -1, -1):                      # oldest first
+            when = parse_dt(s[i + 1]) if s[i].upper() == word and TIME.search(s[i + 1]) else None
+            if when is None or (since and when - since > CFS_DAYS):
+                continue
+            # the place stands above it: "Chennai/... CFS ..., Chennai"
+            where = next((x for x in reversed(s[:i]) if "/" in x and not TIME.search(x)), "")
+            m = match_cfs(where)
+            out.append(ReadEvent(etype, event_at=when, terminal=where, cfs_code=m[0] if m else ""))
+            break
+    return out
 
 
 def _next_delivery(s: list[str]) -> str:
@@ -75,9 +95,11 @@ def _next_delivery(s: list[str]) -> str:
 
 def to_result(strings: list[str]) -> ReaderResult:
     """raw: next_cfs = the CFS the port sends it to (known before it leaves the port); dpd = direct port delivery."""
-    evs = parse_events(strings)
     s = _slice(strings)
-    found: list[ReadEvent] = []
+    at = next((i for i, x in enumerate(s) if x.endswith("- Import")), None)
+    found: list[ReadEvent] = [] if at is None else _import_trip(s, at)
+    s = s[at or 0:]
+    evs = parse_events(strings) if at is None else []        # a page that does not say which visit is the import
     for word, etype in (("PORT IN", "PORT_IN"), ("PORT OUT", "PORT_OUT"), ("CFS IN", "CFS_IN"), ("CFS OUT", "CFS_OUT")):
         e = next((e for e in evs if any(word in d.upper() for d in e["details"])), None)
         if e:
@@ -85,7 +107,7 @@ def to_result(strings: list[str]) -> ReaderResult:
             if etype.startswith("CFS"):
                 m = match_cfs(e["location"])
                 code = m[0] if m else ""
-            found.append(ReadEvent(etype, event_at=_time_after(s, word) or _when(e), terminal=e["location"], cfs_code=code))
+            found.append(ReadEvent(etype, event_at=(_times_after(s, word) or [_when(e)])[0], terminal=e["location"], cfs_code=code))
     if not found:
         return ReaderResult(site=SITE, status="not_yet")
     to = _next_delivery(s)

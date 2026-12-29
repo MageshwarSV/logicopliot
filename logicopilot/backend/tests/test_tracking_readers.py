@@ -120,3 +120,22 @@ def test_ldb_two_statuses_in_one_block_and_where_it_goes():
     assert ldb.to_result(port + ["DPD", "Next Delivery to", "DPD"]).raw == {"dpd": True, "next_cfs": ""}
     assert ldb.to_result(port + ["Non-DPD", "Next Delivery to", "DPD DPD(DIRECT PORT DELIVERY)"]).raw["dpd"] is True
     assert ldb.to_result(port + ["Non-DPD"]).raw == {"dpd": False, "next_cfs": ""}
+
+
+def test_ldb_takes_the_import_not_the_same_box_going_out_again():
+    page = ["Inland Transit Information", "16-12-2026", "Adani Kattupalli Port", "Tiruvallur/Marine Infrastructure - Export",
+            "PORT IN", "16-12-2026 00:47:31 IST", "15-12-2026", "Kanchipuram/Foxconn LTD,Sriperumbudur SEZ,Kanchipuram",
+            "GATE CROSSED", "15-12-2026 13:10:54 IST", "14-12-2026", "Chennai/CITPL - Import", "2Days4Hr.57Min.", "TN88H7366",
+            "PORT OUT", "14-12-2026 20:56:25 IST", "PORT IN", "12-12-2026 15:58:40 IST", "12-12-2026", "Received as", "Laden",
+            "Non-DPD", "Next Delivery to", "SPECIAL ECONOMIC ZONE"]
+    r = ldb.to_result(page)
+    assert [(e.event_type, e.event_at.replace(second=0)) for e in r.events] == [
+        ("PORT_IN", utc(2026, 12, 12, 15, 58)), ("PORT_OUT", utc(2026, 12, 14, 20, 56))]
+    assert r.raw == {"dpd": False, "next_cfs": "SPECIAL ECONOMIC ZONE"}
+    # stuffed for export at a CFS weeks later: not this import's CFS; a CFS in the same days is
+    late = ["Inland Transit Information", "05-01-2027", "Chennai/Kailash CFS, Chennai", "CFS IN", "05-01-2027 10:00:00 IST"]
+    near = ["Inland Transit Information", "15-12-2026", "Chennai/Triway CFS, Chennai", "CFS IN", "15-12-2026 10:00:00 IST"]
+    assert "CFS_IN" not in {e.event_type for e in ldb.to_result(late + page[10:]).events}
+    assert ldb.to_result(late + near[1:] + page[10:]).events[-1].terminal == "Chennai/Triway CFS, Chennai"
+    # out again as export while the import never left: no port out of the import
+    assert [e.event_type for e in ldb.to_result(["Chennai/CCTL - Import", "PORT IN", "12-12-2026 15:58:40 IST", "Laden"]).events] == ["PORT_IN"]

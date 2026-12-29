@@ -54,6 +54,7 @@ def test_numbers_and_names():
     assert cp.short_name("Chennai/Continental Warehousing Corporation CFS (Nhava Seva), Chennai") == "CONTINENTAL"
     assert cp.short_name("CHANDRA CFS @ TERM OPERATORS") == "CHANDRA"
     assert cp.short_name("Chennai/Kailash Shipping Services CFS, Chennai") == "KAILASH"
+    assert cp.short_name("SEZC ZONE") == cp.short_name("SPECIAL ECONOMIC ZONE") == "SEZ"
     assert cp.short_name("Chennai/Sun Global CFS, Chennai") == "SUN GLOBAL CFS"
 
 

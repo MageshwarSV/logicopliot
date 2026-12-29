@@ -29,10 +29,10 @@ CLEARED_DAYS = 10                           # a job cleared this recently is sti
 TRIP_BEFORE_JOB, TRIP_AFTER_OOC = timedelta(days=30), timedelta(days=10)
 READ_NOW = timedelta(hours=1)
 
-# How the DSRs write a CFS -> words in the site's name for it. Any other name stays as the site has it.
+# How the DSRs write a CFS (or the SEZ it goes to) -> words in the site's name for it. Any other name stays as the site has it.
 SHORT = {"CONTINENTAL": ("CONTINENTAL",), "CHANDRA": ("CHANDRA", "CHANDHRA"), "KAILASH": ("KAILASH",),
          "TRIWAY": ("TRIWAY",), "ALLCARGO": ("ALLCARGO", "ALL CARGO"), "THIRURANI": ("THIRURANI", "THIRU RANI"),
-         "ECCT": ("ECCT",), "CALYX": ("CALYX",), "NUMBAL": ("NUMBAL",)}
+         "ECCT": ("ECCT", "ENNORE CARGO CONTAINER"), "SEZ": ("SPECIAL ECONOMIC ZONE", "SEZC", "SEZ ZONE"), "CALYX": ("CALYX",), "NUMBAL": ("NUMBAL",)}
 
 
 def valid(raw: str) -> str:
