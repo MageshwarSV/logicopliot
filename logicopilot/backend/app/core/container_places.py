@@ -3,6 +3,7 @@ LDB container site by container number. Nothing is written to the ERP.
 
 A job whose papers gave no container number but that has an MBL: ICEGATE's public IGM enquiry gives the IGM and the
 containers of that BL (igm_containers), and those are looked up. Before the IGM is filed there is nothing to find.
+A job with neither may get one from the customer's mailboxes first (app/core/job_mail_lookup.py).
 
 Which containers: those the linked Cargora jobs have, of the open jobs (and the ones cleared in the last days) of
   * the switched-on DSRs, and a DSR whose "Read now" was just pressed,
@@ -114,8 +115,41 @@ def _igm_rows(db: Session, tenant_id: str, keys) -> dict:
             db.query(I).filter(I.tenant_id == tenant_id, I.mbl_no.in_(mbls))} if mbls else {}
 
 
-def with_igm(db: Session, tenant_id: str, rows: list, det: dict, linked: dict) -> dict[str, dict]:
+def with_mails(db: Session, tenant_id: str, rows: list, det: dict, linked: dict) -> dict[str, dict]:
+    """linked_values(), and for a job without an MBL and a container number those its mails gave; "mail": that row."""
+    from app.core.job_mail_lookup import rows_of
+
+    out = dict(linked)
+    for no, f in rows_of(db, tenant_id, [r.erp_job_no for r in rows]).items():
+        r, o = next(x for x in rows if x.erp_job_no == no), linked.get(no)
+        if not (f.mbl or f.containers) or numbers(o) or bls(r, det[no].data if no in det else None, o)[0]:
+            continue
+        out[no] = {**(o or {}), "mail": f, **({"mbl": f.mbl} if f.mbl else {})}
+        if f.containers:
+            out[no].update(container_no=list(f.containers), container_type=[])
+    return out
+
+
+def only_checked(linked: dict, places: dict) -> dict[str, dict]:
+    """What the DSR may show of it: a mail's MBL that ICEGATE has (or the mail's text calls the MBL), a mail's
+    container that came on a trip of that job (or that the IGM names)."""
+    out = dict(linked)
+    for no, o in linked.items():
+        f = o.get("mail")
+        if f is None:
+            continue
+        o = out[no] = dict(o)
+        if not f.sure and not o.get("igm"):
+            o.pop("mbl", None)
+        if not o.get("igm_containers") and no not in places:
+            o.pop("container_no", None)
+    return out
+
+
+def with_igm(db: Session, tenant_id: str, rows: list, det: dict, linked: dict, mails: bool = True) -> dict[str, dict]:
     """linked_values(), and for a job without a container number the ones of its IGM; "igm": the IGM row."""
+    if mails:
+        linked = with_mails(db, tenant_id, rows, det, linked)
     keys = {r.erp_job_no: bls(r, det[r.erp_job_no].data if r.erp_job_no in det else None, linked.get(r.erp_job_no))
             for r in rows}
     seen = _igm_rows(db, tenant_id, keys.values())
@@ -125,8 +159,8 @@ def with_igm(db: Session, tenant_id: str, rows: list, det: dict, linked: dict) -
         if i is None or not i.igm_no:
             continue
         o = out[no] = {**(linked.get(no) or {}), "igm": i}
-        if not numbers(o) and i.containers:
-            o["container_no"], o["container_type"] = list(i.containers), []
+        if i.containers and (o.get("mail") or not numbers(o)):       # a mail's container is only a lead
+            o["container_no"], o["container_type"], o["igm_containers"] = list(i.containers), [], True
     return out
 
 
@@ -171,10 +205,10 @@ def _profiles(db: Session, now: datetime, columns=frozenset(COLUMNS)) -> list:
     asked = {(r.report or {}).get("profile_id") for r in
              db.query(Run).filter(Run.kind == dsr.KIND, Run.created_at >= now - READ_NOW).all()}
     return [p for p in db.query(DsrProfile).all()
-            if (p.enabled or p.id in asked) and columns & dsr.editable_keys(p)]
+            if (p.enabled or p.id in asked) and (p.mail_search != "off" or columns & dsr.editable_keys(p))]
 
 
-def _open_rows(db: Session, p, now: datetime) -> tuple[list, dict, dict, dict]:
+def _open_rows(db: Session, p, now: datetime, mails: bool = True) -> tuple[list, dict, dict, dict]:
     """(rows, details, linked values with the IGM's, OOC dates) of the DSR's open and just cleared jobs."""
     from app.core import dsr
 
@@ -183,7 +217,7 @@ def _open_rows(db: Session, p, now: datetime) -> tuple[list, dict, dict, dict]:
     ooc = dsr.all_ooc_dates(db, p.tenant_id, rows, det)
     since = dsr._ist(now).date() - timedelta(days=CLEARED_DAYS)
     rows = [r for r in rows if not dsr.is_cleared(r, o := ooc.get(r.erp_job_no)) or (o and o >= since)]
-    return rows, det, with_igm(db, p.tenant_id, rows, det, dsr.linked_values(db, p.tenant_id, rows)), ooc
+    return rows, det, with_igm(db, p.tenant_id, rows, det, dsr.linked_values(db, p.tenant_id, rows), mails), ooc
 
 
 def igm_due(db: Session, now: datetime | None = None) -> list[tuple[str, str, str, str]]:
@@ -203,7 +237,8 @@ def igm_due(db: Session, now: datetime | None = None) -> list[tuple[str, str, st
             mbl, hbl = keys[r.erp_job_no]
             i = seen.get((mbl, hbl))
             at = dsr._aware(i.looked_at) if i else None
-            if (not mbl or numbers(linked.get(r.erp_job_no))
+            o = linked.get(r.erp_job_no) or {}
+            if (not mbl or (numbers(o) and (not o.get("mail") or o.get("igm_containers")))
                     or (r.job_date and dsr._ist(now).date() - r.job_date > IGM_GIVE_UP)
                     or (at and now - at < (AFTER_ERROR if i.error else LOOK_AGAIN))):
                 continue
@@ -220,7 +255,9 @@ def due(db: Session, now: datetime | None = None) -> list[tuple[str, str]]:
     never = datetime.min.replace(tzinfo=timezone.utc)
     for p in _profiles(db, now):
         rows, _det, linked, ooc = _open_rows(db, p, now)
-        mine = {r.erp_job_no: numbers(linked.get(r.erp_job_no)) for r in rows}
+        shows = bool(COLUMNS & dsr.editable_keys(p))     # else only the containers its mails gave, to check them
+        mine = {r.erp_job_no: numbers(o) if (o := linked.get(r.erp_job_no) or {}) and (shows or o.get("mail")) else []
+                for r in rows}
         seen = _rows(db, p.tenant_id, {n for ns in mine.values() for n in ns})
         for r in rows:
             days = trip_days(r, linked.get(r.erp_job_no), ooc.get(r.erp_job_no))
@@ -406,11 +443,12 @@ def start_scheduler() -> bool:
         return False
 
     def _loop() -> None:
+        from app.core import job_mail_lookup
         from app.db.session import SessionLocal
 
         time.sleep(90)
         while True:
-            for name, step in (("IGM containers", igm_tick), ("container places", tick)):
+            for name, step in (("job mails", job_mail_lookup.tick), ("IGM containers", igm_tick), ("container places", tick)):
                 db = SessionLocal()
                 try:
                     got = step(db)

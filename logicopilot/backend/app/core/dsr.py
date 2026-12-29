@@ -59,7 +59,7 @@ NFMIMS_CHAPTERS = {"74", "75", "76", "78", "79", "80", "81"}
 
 SETTINGS = ("name", "enabled", "run_time", "match_by", "customer", "stream", "branches", "format", "columns", "cleared_columns",
             "sheets", "cleared_sheet", "mail_mode", "mailbox_id", "mail_to", "mail_cc", "send_time", "send_days",
-            "mail_subject", "mail_body", "hold_after_hours")
+            "mail_subject", "mail_body", "hold_after_hours", "mail_search")
 
 
 def default_profile(fmt: str = "jusda") -> dict:
@@ -536,6 +536,7 @@ def build(db: Session, p) -> dict:
     linked = linked_values(db, p.tenant_id, rows)
     linked = container_places.with_igm(db, p.tenant_id, rows, det, linked)
     places = container_places.values(db, p.tenant_id, rows, linked, ooc)
+    linked = container_places.only_checked(linked, places)
     hand = typed(db, p)
     sheets = p.sheets or JUSDA_SHEETS
     own = [s for s in sheets if not s.get("every_job")]

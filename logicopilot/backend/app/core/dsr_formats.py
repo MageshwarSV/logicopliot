@@ -170,4 +170,5 @@ def start(fmt: str = "jusda") -> dict:
                           "cleared_from": None, "sheets": f["sheets"], "columns": f["columns"],
                           "cleared_sheet": f["cleared_sheet"], "cleared_columns": f["cleared_columns"],
                           "mail_mode": "off", "mailbox_id": "", "mail_to": "", "mail_cc": "", "send_time": "09:00",
-                          "send_days": [0, 1, 2, 3, 4, 5], "mail_subject": "", "mail_body": "", "hold_after_hours": 24})
+                          "send_days": [0, 1, 2, 3, 4, 5], "mail_subject": "", "mail_body": "", "hold_after_hours": 24,
+                          "mail_search": "off"})
