@@ -13,7 +13,8 @@ Text format, one block per visible sheet, only non-empty cells, each with its re
 
 so an extracted value can be pointed back to its cell ("Detail!D6").
 
-.xlsx/.xlsm via openpyxl (stored values, not formulas), .xls via xlrd. Hidden sheets are skipped.
+.xlsx/.xlsm via openpyxl (stored values, not formulas), .xls via xlrd. Hidden sheets are skipped, and so
+are the unused lines of a supplier's template (is_filler_row).
 A sheet is read up to MAX_ROWS rows; the rest is reported as truncated, never silently dropped.
 """
 from __future__ import annotations
@@ -89,6 +90,23 @@ def _fmt(value) -> str:
     return " ".join(str(value).split())           # collapse newlines / runs of spaces
 
 
+def is_filler_row(cells: list[tuple[str, str]], hidden: bool = False) -> bool:
+    """An unused line of the supplier's own template: an item number, then only zeros and #N/A
+    ("20 | 0 | 0 | #N/A | 0 | PCS | USD | #N/A") - hidden in the workbook, so nobody opening it
+    sees it, or showing a formula error. Read as goods, 22 of them put products without part
+    number, description or CTH on JOB-D80F4A (27 Dec 2026). A line with any part number,
+    quantity, price or weight holds a digit other than 0 and is never filler."""
+    rest = [v for _c, v in cells[1:]]
+    errors = sum(1 for v in rest if v.startswith("#") and v.rstrip("!?").upper() in _EXCEL_ERRORS)
+    if not (hidden or errors):
+        return False
+    zeros = sum(1 for v in rest if _is_number(v) and float(v.replace(",", "")) == 0)
+    return errors + zeros >= 3 and not any(ch in "123456789" for v in rest for ch in v)
+
+
+_EXCEL_ERRORS = {"#N/A", "#REF", "#VALUE", "#DIV/0", "#NAME", "#NUM", "#NULL"}
+
+
 def _looks_encrypted_ooxml(data: bytes) -> bool:
     # A password-protected .xlsx is not a zip at all but an OLE compound file holding an
     # "EncryptionInfo" stream.
@@ -135,17 +153,21 @@ def _read_openpyxl(data: bytes, filename: str) -> Workbook:
                 if r_idx > MAX_ROWS:
                     sheet.truncated = True
                     break
-                cells = []
+                cells, own = [], []          # own: without what a merged cell above lends the row
                 for c_idx, v in enumerate(row, start=1):
                     if c_idx > MAX_COLS:
                         sheet.truncated = True
                         break
-                    if v is None:
+                    lent = v is None
+                    if lent:
                         v = merged.get((r_idx, c_idx))
                     text = _fmt(v)
                     if text:
                         cells.append((_col_letter(c_idx), text))
-                if cells:
+                        if not lent:
+                            own.append(cells[-1])
+                if cells and not is_filler_row(own, not streaming and r_idx in ws.row_dimensions
+                                               and bool(ws.row_dimensions[r_idx].hidden)):
                     sheet.rows.append((r_idx, cells))
             sheets.append(sheet)
     finally:
@@ -186,7 +208,7 @@ def _read_xlrd(data: bytes, filename: str) -> Workbook:
         if sh.nrows > MAX_ROWS or sh.ncols > MAX_COLS:
             sheet.truncated = True
         for r in range(min(sh.nrows, MAX_ROWS)):
-            cells = []
+            cells, own = [], []
             for c in range(min(sh.ncols, MAX_COLS)):
                 cell = sh.cell(r, c)
                 v = cell.value
@@ -197,12 +219,17 @@ def _read_xlrd(data: bytes, filename: str) -> Workbook:
                         pass
                 elif cell.ctype == xlrd.XL_CELL_BOOLEAN:
                     v = bool(v)
+                elif cell.ctype == xlrd.XL_CELL_ERROR:
+                    v = xlrd.error_text_from_code.get(v, "#N/A")      # else "#N/A" reads as the number 42
                 elif cell.ctype in (xlrd.XL_CELL_EMPTY, xlrd.XL_CELL_BLANK):
                     v = merged.get((r, c))
                 text = _fmt(v)
                 if text:
                     cells.append((_col_letter(c + 1), text))
-            if cells:
+                    if cell.ctype not in (xlrd.XL_CELL_EMPTY, xlrd.XL_CELL_BLANK):
+                        own.append(cells[-1])
+            info = (getattr(sh, "rowinfo_map", None) or {}).get(r)
+            if cells and not is_filler_row(own, bool(getattr(info, "hidden", 0))):
                 sheet.rows.append((r + 1, cells))
         sheets.append(sheet)
     return Workbook(sheets=sheets, hidden=hidden)
