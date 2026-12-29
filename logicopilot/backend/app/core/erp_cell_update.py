@@ -9,6 +9,10 @@ would put all of that back. So an update never uses Cargora's Excel:
      captured as DOWNLOADED): the job as the ERP holds it NOW, with everything people changed.
   3. its upload step attaches the file named UPLOAD: that download with only those cells changed (apply).
 
+  4. after Save the script presses "Download Job Data" again (captured as PROOF). Only when that file has the
+     corrected values, and not one line more or less, is the change called done (missing). The run's own "ok" is not
+     enough: a run that met "This Import Job has been locked" also ended as ok (4S test job, 29 Dec 2026).
+
 A script does this when an upload step in it attaches UPLOAD (script_updates_cells). Without one nothing is
 offered. A product line is changed only when it is surely the same line in the ERP; if not, nothing is loaded.
 A failed update leaves the job what it is: a job in the ERP.
@@ -31,6 +35,7 @@ logger = logging.getLogger(__name__)
 
 UPLOAD = "erp_update"                     # what the script's upload step attaches
 DOWNLOADED = "ERP Job Data now"           # what its download step is captured as
+PROOF = "ERP Job Data after"              # the same download once more, after Save
 SAME_LINE = 0.6                           # so much of a line must still be what Cargora sent
 
 
@@ -162,6 +167,26 @@ def apply(erp_file: Path, changes: list[dict], target: Path, typed: list[str] | 
     return done
 
 
+def missing(before: Path | None, after: Path | None, changes: list[dict], typed: list[str] | None = None) -> str:
+    """Why the change is not surely in the ERP, from what the run downloaded before and after; "" = it is in."""
+    import openpyxl
+
+    if after is None or before is None:
+        return "Cargora could not see the change in the ERP. The job may be open there. Close it and try again."
+    with tempfile.TemporaryDirectory(prefix="cargora-proof-") as tmp:
+        try:
+            if apply(after, changes, Path(tmp) / "proof.xlsx", typed):
+                return "The ERP did not keep the change. Check the job in the ERP."
+        except UpdateRefused:
+            return "The ERP did not keep the change. Check the job in the ERP."
+    was, now = openpyxl.load_workbook(before), openpyxl.load_workbook(after)
+    for name in was.sheetnames:
+        a, b = len(_table(was[name])[1]), len(_table(now[name])[1]) if name in now.sheetnames else 0
+        if a != b:
+            return f"The ERP job had {a} lines in {name} and now has {b}. Check the job in the ERP."
+    return ""
+
+
 # ---------------------------------------------------------------- one job's waiting change
 def _file(job_id: str) -> Path:
     return Path(get_settings().uploads_dir) / "job_erp_update" / f"{job_id}.json"
@@ -208,6 +233,10 @@ def save_change(job, before: Path, after: Path, typed: list[str]) -> int:
     return len(waiting)
 
 
+def _downloaded(folder: Path, name: str) -> Path | None:
+    return next(iter(sorted(Path(folder).glob(re.sub(r"[^A-Za-z0-9._-]", "_", name) + ".xls*"))), None)
+
+
 class _UpdateFile(os.PathLike):
     """The file of the upload step: made when the step asks for it, from what the run downloaded just before."""
 
@@ -218,8 +247,7 @@ class _UpdateFile(os.PathLike):
         return str(self.folder / "erp_update.xlsx")
 
     def __fspath__(self) -> str:
-        stem = re.sub(r"[^A-Za-z0-9._-]", "_", DOWNLOADED)
-        source = next(iter(sorted(self.folder.glob(f"{stem}.xls*"))), None)
+        source = _downloaded(self.folder, DOWNLOADED)
         target = Path(str(self))
         if source is None:
             return str(target)                    # not downloaded: no file, so the step stops the run
@@ -237,9 +265,12 @@ class _UpdateFile(os.PathLike):
 
 def uploads(job, folder: Path) -> dict:
     """For the entry run's upload map. The last run's files go first, so they can never be loaded again."""
-    stem = re.sub(r"[^A-Za-z0-9._-]", "_", DOWNLOADED)
-    for old in [*Path(folder).glob(f"{stem}.xls*"), Path(folder) / "erp_update.xlsx"]:
-        old.unlink(missing_ok=True)
+    for old in (_downloaded(folder, DOWNLOADED), _downloaded(folder, PROOF), Path(folder) / "erp_update.xlsx"):
+        if old is not None:
+            old.unlink(missing_ok=True)
+    data = read(job.id)
+    if data and data.get("state") == "sending":
+        _write(job.id, {**data, "folder": str(folder)})
     return {UPLOAD: _UpdateFile(job.id, folder)}
 
 
@@ -270,10 +301,15 @@ def finish(db: Session, job_id: str) -> None:
     if job is None or (job.gk2_status or "") in ("preparing_erp", "entering_erp"):
         return
     db.refresh(job)
+    unproven = ""
     if job.erp_status == "ok" and job.gk2_status == "submitted":
+        got = Path(data["folder"]) if data.get("folder") else None
+        unproven = data.get("error") or missing(got and _downloaded(got, DOWNLOADED), got and _downloaded(got, PROOF),
+                                                data.get("changes") or [], data.get("typed"))
+    if job.erp_status == "ok" and job.gk2_status == "submitted" and not unproven:
         _write(job_id, {"state": "done", "done": data.get("done") or [], "at": datetime.now(timezone.utc).isoformat()})
         return
-    why = data.get("error") or " ".join(str(job.erp_reason or "The ERP did not take the change.").split())[:300]
+    why = data.get("error") or unproven or " ".join(str(job.erp_reason or "The ERP did not take the change.").split())[:300]
     _write(job_id, {**{k: v for k, v in data.items() if k != "captured"}, "state": "failed", "error": why})
     job.status, job.gk2_status, job.erp_status = data.get("status") or "extracted", "submitted", "ok"
     job.erp_captured = data.get("captured") or job.erp_captured         # the job number must never be lost

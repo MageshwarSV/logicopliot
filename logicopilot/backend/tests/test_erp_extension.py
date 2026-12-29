@@ -666,6 +666,25 @@ def test_a_job_in_the_erp_is_updated_there_and_never_made_again(client, db_sessi
     # sent again, and it went in
     assert put("85332902").status_code == 200
     assert {c["old"] for c in cu.read(job.id)["changes"]} == {"85331000.0"}
+    def ended(*after):
+        """A run that said ok, with this in the Excel downloaded after Save (nothing: it was never downloaded)."""
+        cu.uploads(job, run)
+        _book(run / "ERP_Job_Data_now.xlsx", [["I1", "Res", "85331000", 21, "mine"], ["I1", "Cap", "1", 1, None]])
+        if after:
+            _book(run / "ERP_Job_Data_after.xlsx", list(after))
+        db_session.refresh(job)
+        job.gk2_status, job.erp_status = "submitted", "ok"
+        db_session.commit()
+        cu.finish(db_session, job.id)
+        return state()
+    # "ok" is believed only when the ERP's Excel shows the change, and the same number of lines
+    assert "could not see the change" in ended()["error"]
+    for lines in ([["I1", "Res", "85331000", 21, "mine"], ["I1", "Cap", "1", 1, None]],
+                  [["I1", "Res", "85332902", 21, "mine"], ["I1", "Cap", "1", 1, None], ["I1", "Cap", "1", 1, None]]):
+        assert put("85332902").status_code == 200
+        assert "Check the job in the ERP" in ended(*lines)["error"]
+    assert put("85332902").status_code == 200
+    assert ended(["I1", "Res", "85332902", 21, "mine"], ["I1", "Cap", "1", 1, None])["state"] == "done"
     db_session.refresh(job)
     job.gk2_status, job.erp_status = "submitted", "ok"
     db_session.commit()
