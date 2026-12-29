@@ -250,3 +250,29 @@ export async function getMailIntake(): Promise<MailIntake> {
   const { data } = await apiClient.get<MailIntake>("/support/mail-intake");
   return data;
 }
+
+export interface WrongMailTest {
+  entry: string; days: number; would_stop: number; sent_on: number;
+  real_jobs: { reference: string; subject: string }[]; examples: { reference: string; subject: string }[];
+}
+export interface WrongMailInfo {
+  sender: string; subject: string; domain: string; mailbox: string | null; rule: string; suggestion: WrongMailTest | null;
+}
+
+/** The mail behind a job and the safest words to stop similar mails with. Read-only. */
+export async function getWrongMail(jobId: string): Promise<WrongMailInfo> {
+  const { data } = await apiClient.get<WrongMailInfo>(`/support/jobs/${jobId}/wrong-mail`);
+  return data;
+}
+
+/** What these words would have stopped in the mailbox's last 30 days. Read-only. */
+export async function testWrongMail(jobId: string, entry: string): Promise<WrongMailTest> {
+  const { data } = await apiClient.post<WrongMailTest>(`/support/jobs/${jobId}/wrong-mail/test`, { entry });
+  return data;
+}
+
+/** Archive the job as a wrong mail and, with `entry`, make its customer mailbox ignore similar mails. */
+export async function markWrongMail(jobId: string, entry: string | null): Promise<{ mailbox: string | null; entry: string | null }> {
+  const { data } = await apiClient.post(`/support/jobs/${jobId}/wrong-mail`, { entry });
+  return data;
+}

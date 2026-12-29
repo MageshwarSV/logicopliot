@@ -63,7 +63,12 @@ def clean_ignore_list(v):
         e = " ".join(str(raw or "").split())[:120]
         if not e:
             continue
-        if "@" in e:
+        if " + " in e:
+            words, _, who = e.partition(" + ")
+            if "@" not in who or len(who.replace("@", "").strip()) < 4 or sum(ch.isalnum() for ch in words) < 4:
+                raise ValueError(f'"{e}" - write it as WORDS + @domain.com, with at least 4 letters before the +')
+            e = f"{words.strip().upper()} + {who.strip().lower()}"
+        elif "@" in e:
             if len(e.replace("@", "").strip()) < 4:
                 raise ValueError(f'"{e}" is too short for a sender - give the address or "@domain.com"')
             e = e.lower()

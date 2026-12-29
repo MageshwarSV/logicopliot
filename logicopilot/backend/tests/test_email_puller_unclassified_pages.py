@@ -93,8 +93,9 @@ def test_an_unclaimed_page_becomes_an_unmatched_upload_page_row(db_session):
 
 def test_nothing_claimed_but_real_text_keeps_the_job_with_both_pages_unclassified(db_session):
     """Neither page matches any slot (e.g. the template is missing a document type), but both
-    pages have real, readable content - the job must be KEPT (not deleted) so an operator can
-    assign them by hand, and the verdict stays "matched", not "unrouted"."""
+    pages are headed like a shipping paper - the job must be KEPT (not deleted) so an operator can
+    assign them by hand, and the verdict stays "matched", not "unrouted".
+    (A mail with nothing like an invoice or packing list makes no job: test_not_prealert.py.)"""
     tenant = make_tenant(db_session)
     owner = make_user(db_session, role="operator", tenant=tenant, email="nocla-op@example.com")
     group, doc = _setup(db_session, tenant)
@@ -103,7 +104,7 @@ def test_nothing_claimed_but_real_text_keeps_the_job_with_both_pages_unclassifie
     conn = _mock_conn_with_one_message(raw)
 
     with patch("app.core.email_puller._connect", return_value=conn), \
-         patch("app.core.docai.ocr_page_image", return_value={"text": "some real page text", "tokens": []}), \
+         patch("app.core.docai.ocr_page_image", return_value={"text": "PACKING LIST\nsome real page text", "tokens": []}), \
          patch("app.core.classifier_sea_import.assign_documents_detailed", return_value=[[]]):
         result = _pull_one_mailbox(db_session, tenant_id=tenant.id, forced_group_id=group.id,
                                    mail_email="nocla-op@zoho.com", mail_app_password="x",

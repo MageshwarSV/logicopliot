@@ -50,7 +50,7 @@ export function MailIgnoreList({ source, onSaved }: { source: api.IntakeSource; 
       <SectionHeading icon={<Ban />} title="Ignore list" />
       <p className="mb-3 text-sm text-slate-600">Mails that are never a job - arrival alerts, landing lists, status updates. Checked first, on
         the subject and sender only: such a mail is not downloaded, not shown to the AI and never sent to Cargora. One per line: a word or
-        phrase from the subject (whole words, at least 4 letters), or a sender with "@" (an address or @domain.com).</p>
+        phrase from the subject (whole words, at least 4 letters), a sender with "@" (an address or @domain.com), or both: LEO COPY + @domain.com.</p>
       <Textarea label="Never send on" rows={4} value={text} onChange={(e) => setText(e.target.value)}
         placeholder={"ARRIVAL-ALERT\nTOMORROW LANDING\nmaa-shipment-update@expeditors.com"} />
       {error && <div className="mt-3"><Alert>{error}</Alert></div>}

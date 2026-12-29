@@ -13822,6 +13822,17 @@ def run_extraction(
         except Exception:  # noqa: BLE001 - never lose an extraction over this check
             logger.exception("job %s: house-bill duplicate check failed", job.reference)
             existing_dup = None
+    if existing_dup is None:
+        # The same invoices sent once more without the rest (a follow-up mail with the signed copies
+        # or certificates): not a shipment still waiting for a document. app/core/not_prealert.py
+        try:
+            from app.core.not_prealert import earlier_job
+
+            existing_dup = earlier_job(db, job)
+            why = "the same invoices as an earlier job, and nothing new"
+        except Exception:  # noqa: BLE001 - never lose an extraction over this check
+            logger.exception("job %s: follow-up mail check failed", job.reference)
+            existing_dup = None
     if existing_dup is not None:
         job.duplicate_of_job_id = existing_dup.id
         job.status = "possible_duplicate"

@@ -297,12 +297,18 @@ def _has_word(word: str, text: str) -> bool:
 
 def ignored(ignore_list: list | None, sender: str, subject: str) -> str | None:
     """Why this mail is on the mailbox's ignore list ("subject has ..." / "sender ..."), or None.
-    Entries with "@" are senders (part of the From address); the rest are subject words, matched as whole
+    Entries with "@" are senders (part of the From address), "WORDS + @domain" needs both; the rest are subject words, matched as whole
     words, ignoring case and extra spaces. Reads the subject and sender only - nothing is downloaded."""
     s, frm = _norm(subject), (sender or "").strip().lower()
     for raw in ignore_list or []:
         e = (raw or "").strip()
         if not e:
+            continue
+        if " + " in e:
+            # words AND sender ("LEO COPY + @agent.com") - made by the Wrong mail button (28 Dec 2026)
+            words, _, who = e.partition(" + ")
+            if who.strip().lower() in frm and _has_word(_norm(words), s):
+                return f'subject has "{_norm(words)}" from {who.strip().lower()}'
             continue
         if "@" in e:
             if e.lower() in frm:
