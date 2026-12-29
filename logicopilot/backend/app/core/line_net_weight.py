@@ -1,0 +1,248 @@
+"""A product line's SQC quantity in kilograms, when the invoice prints one net weight for all its products (29 Dec 2026).
+
+JOB-CB7027 (4S Pharma): invoice SI3626403066 has two products and one "NET WT. 7,419.100 KGS". Its lines' SQC
+Quantity (unit KGS) stayed blank and the ERP refused the job. The packing list prints the weight of every batch.
+
+WHEN   every line of an invoice has a BLANK SQC Quantity and the unit KGS. One line that has a weight, from the
+       document or typed, and the whole invoice is left alone: what the invoice itself says always comes first.
+HOW    1. one product: the invoice's net weight.
+       2. more: the packing list's table is read, its rows are matched to the products by name, strength (20MG
+          is never 80MG) and pack size, and added up. Taken only when they make the invoice's net weight.
+       3. no packing list that does: the net weight shared by quantity - a guess, shown "to check", so the job
+          still goes in.
+NEVER  a job already in the ERP. Nothing here can stop or fail a job.
+"""
+from __future__ import annotations
+
+import logging
+import re
+import tempfile
+from decimal import Decimal, InvalidOperation
+from pathlib import Path
+
+from sqlalchemy.orm import Session
+
+logger = logging.getLogger(__name__)
+
+SOURCE = "packing_weight"       # JobFieldValue.value_source: printed weights that add up
+GUESS = "shared_weight"         # ... the net weight shared by quantity, "to check"
+QUANTITY, UNIT = "sqc quantity", ("sqc quantity unit", "sqc unit")
+KILOS = {"KG", "KGS", "KGM", "KILOGRAM", "KILOGRAMS"}
+# words many products carry: never enough to call two of them the same
+_COMMON = {"TABLET", "TABLETS", "CAPSULE", "CAPSULES", "EXTENDED", "DELAYED", "RELEASE", "INJECTION", "SOLUTION",
+           "CALCIUM", "SODIUM", "HYDROCHLORIDE", "SUCCINATE", "COATED", "BOTTLE", "BOTTLES", "NORTHSTAR"}
+MAX_PACKING_LISTS = 4           # read for one invoice
+MAX_PAGES = 6                   # of one packing list
+_ROWS = [
+    {"label": "Product", "prompt": "The product's name as printed, with its strength and pack size.", "variations": ["Description", "Item"]},
+    {"label": "Net Weight", "prompt": "The NET weight in kilograms of THIS row (Net Wt). Never the gross or the tare weight, "
+                                     "never the total of the table. A plain number.", "variations": ["Net Wt", "N.W."]},
+]
+
+
+def number(value) -> Decimal | None:
+    text = re.sub(r"[^\d.\-]", "", str(value or "").replace(",", "")).strip(".")
+    try:
+        got = Decimal(text)
+    except InvalidOperation:
+        return None
+    return got if got > 0 else None
+
+
+def _name(text: str | None) -> tuple[frozenset, frozenset, frozenset]:
+    """What tells products apart: (strengths: 20MG; pack sizes: 1000S; the other words)."""
+    text = re.sub(r"(?<=[a-z])(?=[A-Z])", " ", (text or "").replace("'", "").replace("\u2019", "")).upper()
+    strengths = {n + u for n, u in re.findall(r"(\d+(?:\.\d+)?)\s*(MG|MCG|ML|GM|G|IU)(?![A-Z])", text)}
+    packs = set(re.findall(r"(?<![\d.])(\d+)\s?S(?![A-Z])", text))
+    return frozenset(strengths), frozenset(packs), frozenset(re.findall(r"[A-Z]{5,}", text)) - _COMMON
+
+
+def product_for(product: str, products: list[tuple]) -> tuple | None | bool:
+    """The one product (a `_name` of the invoice's lines) a packing list row belongs to. None: no product
+    of this invoice (one packing list can cover several invoices). False: more than one could be meant."""
+    strengths, packs, words = _name(product)
+    scores = {}
+    for p in products:
+        s, k, w = p
+        same = sum(1 for x in words if any(x in y or y in x for y in w))
+        if same and s == strengths and (k == packs or not k or not packs):
+            scores[p] = same
+    top = [p for p, n in scores.items() if n == max(scores.values())]
+    return None if not top else top[0] if len(top) == 1 else False
+
+
+def add_up(rows: list[dict], lines: dict[int, str], quantities: dict[int, Decimal | None],
+           total: Decimal) -> tuple[dict[int, Decimal], bool] | None:
+    """({line: kilograms}, every line printed on its own?) - only when each product of the invoice has a
+    row and together they make its net weight. Lines of one same product share that product's weight."""
+    products: dict[tuple, list[int]] = {}
+    for row, text in lines.items():
+        products.setdefault(_name(text), []).append(row)
+    kilos: dict[tuple, Decimal] = {}
+    for r in rows:
+        kg = number(r.get("Net Weight"))
+        if kg is None:
+            continue
+        p = product_for(r.get("Product") or "", list(products))
+        if p is False:
+            return None
+        if p is not None:
+            kilos[p] = kilos.get(p, Decimal(0)) + kg
+    if set(kilos) != set(products) or abs(sum(kilos.values()) - total) > max(Decimal("0.1"), total / 1000):
+        return None
+    out: dict[int, Decimal] = {}
+    for p, own in products.items():
+        out.update(share(kilos[p], {r: quantities.get(r) for r in own}))
+    return out, len(products) == len(lines)
+
+
+def share(total: Decimal, quantities: dict[int, Decimal | None]) -> dict[int, Decimal]:
+    """The total shared by quantity (equally when a quantity is missing); adds up exactly."""
+    known = all(quantities.values())
+    parts = {r: (q if known else Decimal(1)) for r, q in quantities.items()}
+    whole, out = sum(parts.values()), {}
+    rows = sorted(parts)
+    for r in rows[:-1]:
+        out[r] = (total * parts[r] / whole).quantize(Decimal("0.001"))
+    out[rows[-1]] = total - sum(out.values())
+    return out
+
+
+def _read(doc, uploads: Path, tenant_id: str | None) -> list[dict]:
+    """The packing list's rows, from its page pictures (scans have no text)."""
+    import pymupdf
+
+    from app.core.config import get_settings
+    from app.core.extraction import extract_document_rows_from_images
+
+    pdf = Path(doc.file_path or "")
+    if not pdf.exists():
+        pdf = uploads / pdf
+    if pdf.suffix.lower() != ".pdf" or not pdf.exists():
+        return []
+    with tempfile.TemporaryDirectory() as tmp, pymupdf.open(pdf) as book:
+        pages = []
+        for i, page in enumerate(book):
+            if i == MAX_PAGES:
+                break
+            pages.append(Path(tmp) / f"{i}.png")
+            page.get_pixmap(dpi=200).save(pages[-1])
+        return extract_document_rows_from_images(pages, _ROWS, model=get_settings().vision_engine_model,
+                                                 tenant_id=tenant_id, skip_crate_table=True)
+
+
+def fill(db: Session, job, *, reader=None) -> int:
+    """Give the invoices' blank kilogram lines their weight. Returns how many lines were filled."""
+    from app.core.config import get_settings
+    from app.models.job import JobDocument, JobFieldValue
+    from app.models.template_document import TemplateDocument
+
+    if job.erp_status == "ok":
+        return 0
+    docs = (db.query(JobDocument, TemplateDocument.name)
+            .join(TemplateDocument, TemplateDocument.id == JobDocument.template_document_id)
+            .filter(JobDocument.job_id == job.id).all())
+    values = db.query(JobFieldValue).filter(JobFieldValue.job_id == job.id).all()
+    label = lambda fv: (fv.label_name or "").strip().lower()
+    of_doc: dict[str, list] = {}
+    for fv in values:
+        if fv.job_document_id:
+            of_doc.setdefault(fv.job_document_id, []).append(fv)
+    head = lambda doc_id, name: next((fv.value for fv in of_doc.get(doc_id, [])
+                                      if fv.row_index is None and label(fv) == name and fv.value), None)
+    packing = [d for d, name in docs if "pack" in (name or "").lower()]
+    invoices = [d for d, name in docs if "invoice" in (name or "").lower() and "pack" not in (name or "").lower()]
+    seen: dict[str, list[dict]] = {}
+    filled = 0
+    for inv in invoices:
+        lines: dict[int, dict] = {}
+        for fv in of_doc.get(inv.id, []):
+            if fv.row_index is not None:
+                lines.setdefault(fv.row_index, {}).setdefault(label(fv), []).append(fv)
+        # the same line's box of a field that belongs to no document (an AI field of the template)
+        same = lambda row: [fv for fv in values if fv.job_document_id is None and fv.row_index == row
+                            and label(fv) == QUANTITY and fv.set_index == inv.set_index]
+        boxes = {r: v.get(QUANTITY, []) + same(r) for r, v in lines.items()}
+        kilos = lambda v: any((fv.value or "").strip().upper().rstrip(".") in KILOS for u in UNIT for fv in v.get(u, []))
+        if not lines or any(not boxes[r] or not kilos(v) or any((fv.value or "").strip() for fv in boxes[r])
+                            for r, v in lines.items()):
+            continue
+        total = number(head(inv.id, "net weight"))
+        if total is None or (head(inv.id, "net weight unit") or "KGS").strip().upper().rstrip(".") not in KILOS:
+            continue
+        text = {r: next((fv.value or "" for fv in v.get("description", [])), "") for r, v in lines.items()}
+        quantities = {r: next((number(fv.value) for fv in v.get("quantity", [])), None) for r, v in lines.items()}
+        source, why, got = SOURCE, "the invoice's net weight - its only product", None
+        if len(lines) == 1:
+            got = {next(iter(lines)): total}
+        else:
+            # The packing list that says the same net weight first.
+            order = sorted(packing, key=lambda d: number(head(d.id, "net weight")) != total)
+            for d in order[:MAX_PACKING_LISTS]:
+                if d.id not in seen:
+                    try:
+                        seen[d.id] = reader(d) if reader else _read(d, Path(get_settings().uploads_dir), job.tenant_id)
+                    except Exception:  # noqa: BLE001 - the next one, or the shared weight
+                        logger.warning("job %s: packing list %s not read for weights", job.reference, d.id, exc_info=True)
+                        seen[d.id] = []
+                found = add_up(seen[d.id], text, quantities, total)
+                if found:
+                    got, each = found
+                    why = f"added up from the packing list; all lines make the invoice's net weight {total} KGS"
+                    if not each:            # one product on two lines (batches): its weight shared by quantity
+                        source, why = GUESS, why + "; the lines of one product share its weight - check them"
+                    break
+        if not got:
+            source, got = GUESS, share(total, quantities)
+            why = (f"no weight per product found: the invoice's net weight {total} KGS shared by quantity "
+                   "- check it on the packing list")
+        for row, kg in got.items():
+            for fv in boxes[row]:
+                fv.extracted_value = f"{kg:.6f}" if fv.job_document_id is None else f"{kg:.3f}"
+                fv.value_source, fv.source_note = source, why
+            filled += 1
+        logger.info("job %s: net weight of %d line(s) - %s", job.reference, len(got), why)
+    db.flush()
+    return filled
+
+
+def safe_fill(db: Session, job) -> int:
+    try:
+        with db.begin_nested():
+            return fill(db, job)
+    except Exception:  # noqa: BLE001 - never a reason to stop a job
+        logger.exception("job %s: line net weights not filled", job.reference)
+        return 0
+
+
+def items_for(db: Session, job) -> list[dict]:
+    """Checklist rows of the weights this module gave; a shared (guessed) one is "to check"."""
+    from app.core.auto_erp_items import field_item
+    from app.models.job import JobFieldValue
+
+    from app.models.job import JobDocument
+
+    sets = dict(db.query(JobDocument.id, JobDocument.set_index).filter(JobDocument.job_id == job.id).all())
+    out: dict[tuple, dict] = {}
+    for fv in db.query(JobFieldValue).filter(JobFieldValue.job_id == job.id,
+                                             JobFieldValue.value_source.in_((SOURCE, GUESS))).all():
+        # the invoice's own box and the template's AI box of the same line are one row
+        key = (sets.get(fv.job_document_id) if fv.job_document_id else fv.set_index, fv.row_index, number(fv.value))
+        if key in out:
+            out[key]["fv_ids"].append(fv.id)
+            continue
+        item = field_item(fv.label_name, fv.value or "", fv.source_note or "", [fv], f"line {fv.row_index}")
+        item["status"] = "confirm" if fv.value_source == GUESS else "suggested"
+        out[key] = item
+    return list(out.values())
+
+
+def refresh_for_retry(db: Session, job) -> None:
+    """The same before a failed Auto ERP job is sent again; the rows join its checklist."""
+    if not safe_fill(db, job):
+        return
+    data = dict(job.auto_erp_items or {})
+    old = [dict(i) for i in (data.get("items") or [])]
+    have = {i.get("key") for i in old}
+    data["items"] = old + [i for i in items_for(db, job) if i["key"] not in have]
+    job.auto_erp_items = data

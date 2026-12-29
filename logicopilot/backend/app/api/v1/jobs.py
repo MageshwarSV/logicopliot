@@ -3809,6 +3809,9 @@ def _finalize_job_approval(db: Session, job: Job) -> None:
         from app.core.invoice_number_check import refresh_for_retry as _numbers_for_retry
 
         _numbers_for_retry(db, job)     # an invoice number the packing list almost says: read again
+        from app.core.line_net_weight import refresh_for_retry as _weights_for_retry
+
+        _weights_for_retry(db, job)     # lines without their net weight: from the packing list
         db.add(JobEvent(tenant_id=job.tenant_id, job_id=job.id, status=job.status, stage="ERP Submission",
                         note="Retried as Auto ERP sends it - the fields Auto ERP fills are filled again"))
     pending = [] if auto_retry else _unanswered_operator_fields(db, job)
@@ -13907,6 +13910,14 @@ def run_extraction(
     from app.core.invoice_number_check import safe_check as _check_invoice_numbers
 
     if _check_invoice_numbers(db, job):
+        db.commit()
+        db.refresh(job)
+
+    # Product lines in kilograms without a weight, on an invoice that prints only its total: the
+    # packing list's rows added up (app/core/line_net_weight.py). Never stops a job.
+    from app.core.line_net_weight import safe_fill as _fill_line_weights
+
+    if _fill_line_weights(db, job):
         db.commit()
         db.refresh(job)
 
