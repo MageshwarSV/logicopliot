@@ -232,3 +232,48 @@ def test_ai_aided_box_keeps_its_own_conversion(db_session):
     db_session.commit()
     assert "Origin" not in er.master_by_label(g)
     assert er.master_by_label(g)["CountryOfOriginCode"] == "country"
+
+
+# ---- a product line with no goods description (RD-0052: "The web-entry got stuck", no reason) ----
+
+GOODS_CFG = {"sheets": [{"sheet": "ITEMS", "scope": "line", "columns": [
+    {"header": "ItemSrNo", "field": "#row"},
+    {"header": "Product_Description", "field": "product_description"},
+    {"header": "General_Description", "field": "product_description"},
+]}]}
+
+
+@pytest.mark.parametrize("header", ["Product_Description", "Product_Desc", "ITEM_DESCRIPTION"])
+def test_goods_description_columns_must_be_filled(header):
+    assert er.builtin_rule(header) == {"required": True, "builtin": True}
+
+
+@pytest.mark.parametrize("header", ["General_Description", "Info_Code_Description", "Import_Item_Description", "Desc"])
+def test_other_description_columns_are_left_alone(header):
+    assert er.builtin_rule(header) is None
+
+
+def test_a_line_without_a_description_is_stopped_and_named(db_session):
+    _t, g, job = _job(db_session, coo=("PL", "PL"))
+    g.excel_config = GOODS_CFG
+    fv = db_session.query(JobFieldValue).filter(JobFieldValue.job_id == job.id, JobFieldValue.row_index == 2,
+                                                JobFieldValue.label_name == "product_description").one()
+    fv.extracted_value = ""
+    db_session.commit()
+    found = er.check(db_session, job, g, *_values(db_session, job))
+    assert [(p["column"], p["product"], p["rule"]) for p in found] == [("Product_Description", 2, "This must not be empty.")]
+    card = er.pre_check(db_session, job, *_values(db_session, job))
+    assert card["kind"] == "pre_check" and "Not sent to the ERP" in er.summary(card)
+    fv.corrected_value = "EV RELAY"
+    db_session.commit()
+    assert er.pre_check(db_session, job, *_values(db_session, job)) is None
+
+
+def test_the_goods_rule_can_be_switched_off_for_a_template(db_session):
+    _t, g, job = _job(db_session, coo=("PL",))
+    g.excel_config = GOODS_CFG
+    g.erp_column_rules = {er.rule_key("ITEMS", "Product_Description"): {"off": True}}
+    db_session.query(JobFieldValue).filter(JobFieldValue.job_id == job.id,
+                                           JobFieldValue.label_name == "product_description").update({"extracted_value": ""})
+    db_session.commit()
+    assert er.check(db_session, job, g, *_values(db_session, job)) == []
