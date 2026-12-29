@@ -315,7 +315,8 @@ def _is_a_date_not_a_number(value: str | None) -> bool:
     return bool(value) and bool(_DATE_VALUE.search(value))
 
 
-def invoice_number_from_tokens(doc_type: str, tokens: list[dict] | None) -> str | None:
+def invoice_number_from_tokens(doc_type: str, tokens: list[dict] | None,
+                               under_title: bool = True) -> str | None:
     """The invoice number read off the page's LAYOUT: find the "Invoice No" label, then take
     the value printed directly under it (or immediately to its right).
 
@@ -354,7 +355,7 @@ def invoice_number_from_tokens(doc_type: str, tokens: list[dict] | None) -> str 
         # and the same invoice was filed as Invoice 1 AND Invoice 2 (production JOB-41EF33).
         # Tried LAST so a page that does carry "Invoice No" is read exactly as it was before.
         for head, _tails in labels:
-            got = _value_beside_bare_label(words, head)
+            got = _value_beside_bare_label(words, head, under_title)
             if got and not _is_a_date_not_a_number(got):
                 return got
     except Exception:  # noqa: BLE001 - geometry is a bonus, never a hard dependency: a token
@@ -559,7 +560,11 @@ _NOT_THE_NUMBER = frozenset({"date", "dt", "dated", "value", "total", "amount", 
                              "to", "from", "address", "type"})
 
 
-def _value_beside_bare_label(words: list[dict], head: str) -> str | None:
+# "4,562,353.91INR" under a title is a line's amount (JOB-977138, page 2), never the number.
+_AN_AMOUNT = re.compile(r"\d{1,3}(?:,\d{3})+(?:\.\d+)?[A-Za-z]{0,3}")
+
+
+def _value_beside_bare_label(words: list[dict], head: str, under: bool = True) -> str | None:
     """The number printed beside - or under - a ONE-word label, e.g. "Invoice  94286287".
 
     Only ever reached once every two-word label has failed (see invoice_number_from_tokens),
@@ -570,6 +575,8 @@ def _value_beside_bare_label(words: list[dict], head: str) -> str | None:
     looks_like_invoice_number does the rest of the work - it is what stops the date beside
     "Invoice Date", or the word after the title "COMMERCIAL INVOICE AND PACKING LIST", being
     taken for a number.
+
+    `under=False` reads only beside the label (see _number_is_only_under_the_title).
     """
     try:
         for i, tok in enumerate(words):
@@ -593,10 +600,11 @@ def _value_beside_bare_label(words: list[dict], head: str) -> str | None:
                 return (ly1 - 0.004 <= c["y0"] <= ly1 + 0.06
                         and c["x0"] < lx1 + 0.02 and c["x1"] > lx0 - 0.02)
 
-            for pick in (right, below):
+            for pick in (right, below) if under else (right,):
                 hits = [c for c in words
                         if c is not tok
                         and looks_like_invoice_number(c.get("text", "")) and pick(c)
+                        and not _AN_AMOUNT.fullmatch(c["text"].strip().strip(":;."))
                         and not _labelled_as_other_id(c, words)]
                 if hits:
                     hits.sort(key=lambda c: (round(c["y0"], 3), c["x0"]))
@@ -720,6 +728,22 @@ def page_invoice_number(doc_type: str, text: str, tokens: list[dict] | None = No
             or extract_invoice_number_from_text(doc_type, text))
 
 
+def _continues(before: str, text: str) -> bool:
+    """Does the page print "k of N" right after a page printing "k-1 of N"?"""
+    from app.core.page_counter import parse
+
+    a, b = parse(before), parse(text)
+    return bool(a and b and b[1] == a[1] and b[0] == a[0] + 1)
+
+
+def _number_is_only_under_the_title(doc_type: str, tokens: list[dict] | None) -> bool:
+    """Was the page's number taken from what stands under the bare word "Invoice" - usually the
+    title? The weakest reading there is: a supplier's own number on some papers, on others the
+    seller's postal code ("D-76669", Terex, JOB-DBFE25)."""
+    return bool(invoice_number_from_tokens(doc_type, tokens)
+                and not invoice_number_from_tokens(doc_type, tokens, under_title=False))
+
+
 def split_claim_pages_by_invoice_number(
     doc_type: str, page_texts: dict[int, str],
     page_tokens: dict[int, list[dict]] | None = None,
@@ -740,7 +764,9 @@ def split_claim_pages_by_invoice_number(
     different number is read directly off a page. A page with no number of its own (OCR noise,
     a blank-looking page, anything extract_invoice_number_from_text cannot read) stays
     attached to whichever invoice came immediately before it - it never starts a new group on
-    its own, since that would turn one unreadable page into a phantom extra invoice.
+    its own, since that would turn one unreadable page into a phantom extra invoice. Nor does a
+    page that prints "2 of 3" after "1 of 3" when its number has no label of its own: what stands
+    under the title there is the seller's address as often as a number.
 
     `page_texts` is this claim's own pages only, keyed by their 1-based page number within the
     claim - never the whole file's text, which may hold several invoices at once (exactly the
@@ -753,7 +779,11 @@ def split_claim_pages_by_invoice_number(
     current: list[int] = []
     current_number: str | None = None
     for p in pages:
-        number = page_invoice_number(doc_type, page_texts[p], (page_tokens or {}).get(p))
+        tokens = (page_tokens or {}).get(p)
+        number = page_invoice_number(doc_type, page_texts[p], tokens)
+        if (number and current and _continues(page_texts[current[-1]], page_texts[p])
+                and _number_is_only_under_the_title(doc_type, tokens)):
+            number = None
         if (
             number and current_number and current
             and not same_number(number, current_number)

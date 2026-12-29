@@ -482,3 +482,33 @@ def test_a_label_stacked_in_a_narrow_heading_is_still_read():
 
     page = [_w("Invoice", 0.10, 0.20, 0.15), _w("No", 0.11, 0.213, 0.13), _w("26E1182", 0.10, 0.23)]
     assert invoice_number_from_tokens("Invoice", page) == "26E1182"
+
+
+def _terex(counter, number=None):
+    """Terex Deutschland: the title, the seller's address under it, a label only on page 1."""
+    words = [_w("Commercial", 0.41, 0.05, 0.56), _w("Invoice", 0.57, 0.05, 0.68), _w("D-76669", 0.60, 0.11)]
+    if number:
+        words += [_w("Invoice", 0.49, 0.16, 0.53), _w("Number", 0.54, 0.16, 0.59), _w(number, 0.49, 0.17)]
+    return f"Commercial Invoice Print Date: Page: 07-DEC-2026 {counter}", words
+
+
+def test_page_two_of_three_is_not_a_new_invoice_for_what_stands_under_the_title():
+    """JOB-DBFE25: "2 of 3" read the seller's postal code D-76669 as its invoice number."""
+    from app.core.doc_sets import split_claim_pages_by_invoice_number
+
+    pages = [_terex("1 of 3", "992704115"), _terex("2 of 3"), _terex("3 of 3"),
+             _terex("1 of 2", "992704124"), _terex("2 of 2")]
+    texts = {n: t for n, (t, _k) in enumerate(pages, 1)}
+    tokens = {n: k for n, (_t, k) in enumerate(pages, 1)}
+    assert split_claim_pages_by_invoice_number("Invoice", texts, tokens) == [[1, 2, 3], [4, 5]]
+    # a number with its own label still starts a new invoice, whatever the counter says
+    texts[2], tokens[2] = _terex("2 of 3", "992704999")
+    assert split_claim_pages_by_invoice_number("Invoice", texts, tokens)[0] == [1]
+
+
+def test_an_amount_under_the_title_is_not_the_number():
+    """JOB-977138, page 2: the title "INVOICE" over the amount column."""
+    from app.core.doc_sets import invoice_number_from_tokens
+
+    page = [_w("INVOICE", 0.83, 0.03, 0.90), _w("4,562,353.91INR", 0.85, 0.07), _w("4,562,353.91", 0.85, 0.08)]
+    assert invoice_number_from_tokens("Invoice", page) is None
