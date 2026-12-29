@@ -56,6 +56,8 @@ export interface BondJobValues {
 export interface BondTyped {
   be_no: string;
   be_date: string;
+  /** The BE's own gross weight (KGS), from ICEGATE's first copy; empty = the job's Gross Wt. */
+  gross_weight: string;
   assessable_value: string;
   duty_amount: string;
   description_of_goods: string;

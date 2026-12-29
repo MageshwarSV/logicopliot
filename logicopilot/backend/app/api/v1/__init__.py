@@ -33,6 +33,7 @@ from app.api.v1.exbond_jobs import router as exbond_jobs_router
 from app.api.v1.mail_intake import router as mail_intake_router
 from app.api.v1.portal_intake import router as portal_intake_router
 from app.api.v1.ooc_copies import router as ooc_copies_router
+from app.api.v1.boe_first_copies import router as boe_first_copies_router
 from app.api.v1.checklist_compare import router as checklist_compare_router
 from app.api.v1.entry_browser import router as entry_browser_router
 from app.api.v1.pending_mail import router as pending_mail_router
@@ -121,6 +122,7 @@ api_router.include_router(exbond_jobs_router)
 api_router.include_router(mail_intake_router)
 api_router.include_router(portal_intake_router)
 api_router.include_router(ooc_copies_router)
+api_router.include_router(boe_first_copies_router)
 api_router.include_router(checklist_compare_router)
 api_router.include_router(entry_browser_router)
 api_router.include_router(pending_mail_router)

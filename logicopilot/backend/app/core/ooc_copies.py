@@ -827,6 +827,7 @@ def check(db: Session, mailbox, *, connect=None, smtp_factory=None, reader=None)
 
     counts: dict[str, int] = {}
     wanted = MAIL_KIND[mailbox.copy_kind]
+    first_copies = wanted == "ooc_boe" and (getattr(mailbox, "first_copy_mode", "off") or "off") != "off"
     from app.core import copy_reply as cr
 
     own, reader = reader is None, reader or cr.Reader(db)
@@ -856,6 +857,17 @@ def check(db: Session, mailbox, *, connect=None, smtp_factory=None, reader=None)
                     row = handle(db, mailbox, uid, _fetch_full(conn, uid), smtp_factory=smtp_factory, reader=reader)
                     if row is not None:
                         counts[row.status] = counts.get(row.status, 0) + 1
+                elif first_copies and ic.kind_of(subject) == "first_boe":
+                    # BoE first copy -> Bond Documents (app/core/boe_first_copy.py); sends nothing
+                    if sum(counts.values()) >= MAX_PER_CHECK:
+                        mailbox.last_check_at = datetime.now(timezone.utc)
+                        db.commit()
+                        return counts
+                    from app.core import boe_first_copy as bfc
+
+                    fc = bfc.handle_safely(db, mailbox, uid, _fetch_full(conn, uid))
+                    if fc is not None:
+                        counts[f"first_copy_{fc.status}"] = counts.get(f"first_copy_{fc.status}", 0) + 1
                 mailbox.last_uid = uid
             db.commit()
     finally:
@@ -865,6 +877,15 @@ def check(db: Session, mailbox, *, connect=None, smtp_factory=None, reader=None)
             conn.logout()
         except Exception:  # noqa: BLE001
             pass
+    if first_copies:
+        from app.core import boe_first_copy as bfc
+
+        try:
+            for st, n in bfc.rematch(db, mailbox).items():
+                counts[f"first_copy_{st}"] = counts.get(f"first_copy_{st}", 0) + n
+        except Exception:  # noqa: BLE001 - never stops the OOC reading
+            logger.exception("BoE first copy: matching again failed for %s", mailbox.email)
+            db.rollback()
     mailbox.last_check_at = datetime.now(timezone.utc)
     mailbox.last_error = ""
     db.commit()
