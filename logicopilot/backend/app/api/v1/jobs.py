@@ -9723,6 +9723,7 @@ def _classify_and_place_files(
                 # slot - email_puller's own call to this same function does the same.
                 per_page_vision=True,
                 tenant_id=job.tenant_id,
+                unread_titles=getattr(group, "unread_page_titles", None),
             )
             if prepared else []
         )

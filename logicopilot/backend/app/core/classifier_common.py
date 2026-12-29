@@ -147,6 +147,9 @@ def unread_title(text: str | None, titles: list[str] | None) -> str | None:
 _FIELD_LABEL_WORDS = {"NO", "NUMBER", "NUM", "DATE", "DT", "REF"}
 
 
+_TERMS_PAGE = {"TERMS AND CONDITIONS", "TERMS CONDITIONS", "GENERAL TERMS AND CONDITIONS"}
+
+
 def withhold_unread_title_pages(files: list[dict], claims_per_file: list[list[dict]],
                                 titles: list[str] | None) -> dict[int, dict[int, str]]:
     """Take every page titled with one of the template's unread titles out of every claim.
@@ -154,9 +157,12 @@ def withhold_unread_title_pages(files: list[dict], claims_per_file: list[list[di
     `files` / `claims_per_file` are assign_documents_detailed's input and output (pages in the
     file's KEPT numbering). A page counts when the title the page-image reader saw
     (remember_page_title) or one of its first printed lines is an unread title; a page printing
-    no title of its own straight after such a page continues it. Changes `claims_per_file` in
+    no title of its own straight after such a page continues it, and so does its "Terms and
+    Conditions" page or one printing "4 of 4" after "3 of 4" (JOB-B8BAD4). Changes `claims_per_file` in
     place and returns {file index: {page: title}} so the caller can head those pages
     "Not read: <title>" in Unclassified and cut them out of the file it places."""
+    from app.core import page_counter
+
     wanted = [t for t in (titles or []) if _norm_title(t)]
     held: dict[int, dict[int, str]] = {}
     if not wanted:
@@ -169,14 +175,21 @@ def withhold_unread_title_pages(files: list[dict], claims_per_file: list[list[di
         count = max(len(texts), max(images) if images else 0)
         pages: dict[int, str] = {}
         prev: str | None = None
+        before: tuple[int, int] | None = None
         for n in range(1, count + 1):
             read = _page_title_read(images.get(n))
+            counter = page_counter.parse(page_counter.recall(images[n])) if images.get(n) else None
             hit = unread_title(read, wanted) if read else None
             if hit is None and n <= len(texts):
                 head = [ln for ln in (texts[n - 1] or "").splitlines() if ln.strip()][:_UNREAD_HEADING_LINES]
                 hit = next((h for h in (unread_title(ln, wanted) for ln in head) if h), None)
             if hit is None and prev and read == "":
                 hit = prev
+            next_of_it = bool(counter and before and counter == (before[0] + 1, before[1]))
+            if (hit is None and prev and (next_of_it or _norm_title(read) in _TERMS_PAGE)
+                    and not re.search(r"\b(?:invoice|packing)\b", read or "", re.IGNORECASE)):
+                hit = prev
+            before = counter
             if hit:
                 pages[n] = hit
             prev = hit

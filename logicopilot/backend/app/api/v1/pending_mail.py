@@ -169,6 +169,7 @@ def resolve_pending_email(
     claims_per_file = classifier_module(group.mode).assign_documents_detailed(
         prepared, list(slot_meta.values()), engine=extraction_engine,
         vision_model=vision_engine_model, per_page_vision=True,
+        unread_titles=getattr(group, "unread_page_titles", None),
     )
     # Pages the template keeps but never reads (pharma EXPORT INVOICE / TAX INVOICE) go into no
     # slot - classifier_common.withhold_unread_title_pages. No setting = nothing changes.

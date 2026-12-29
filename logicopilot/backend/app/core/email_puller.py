@@ -2809,6 +2809,7 @@ def _process_one_message(
             # page just as easily arriving by mail as uploaded by hand.
             per_page_vision=True,
             tenant_id=job.tenant_id,
+            unread_titles=getattr(group, "unread_page_titles", None),
         ))
         # ---- consolidation rule: a zip with a MAIN folder and sub-folders (an air consol -
         # master waybill in the main folder, one sub-folder per house shipment). The Air Waybill
