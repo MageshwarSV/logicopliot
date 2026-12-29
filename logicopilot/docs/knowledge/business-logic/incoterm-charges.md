@@ -21,13 +21,10 @@ After extraction finishes, the term is read and any charge the term does not all
 | Incoterm | Freight | Miscellaneous |
 |---|---|---|
 | EXW, FCA, FOB, FAS | taken | taken |
-| CIF | **not taken** | taken |
-| CFR, CPT, CIP, DAP, DPU, DDP | not taken | not taken |
+| CIF, CFR, CPT, CIP, DAP, DPU, DDP | not taken | not taken |
 | anything else, or nothing printed | taken | taken |
 
-**CIF is the only term that takes one and not the other**, confirmed with the customer: the
-price already includes the carriage, but the other charges on the freight certificate still go
-into the assessable value.
+CIF took the miscellaneous charge until 29 Dec 2026; 4S asked for none on CIF (RD-0016).
 
 The last line is deliberate. An incoterm nobody has listed - a new one, or a term this template
 has never seen - is treated like EXW/FOB, so the charges are read and shown rather than silently
@@ -42,13 +39,10 @@ collapses eleven incoterms into three, and in doing so puts CIF and DAP in the s
 - CFR, CPT -> C&F
 - CIF, CIP, DAP, DPU, DDP -> CIF
 
-So TOI cannot tell CIF from DAP, which is exactly the pair this rule has to separate. The raw
-term is read from the invoice's own text instead.
+So TOI cannot name the term. The raw term is read from the invoice's own text instead.
 
 When the text does not settle it - several different terms printed, or none at all - the mapped
-TOI answers and its CIF bucket is read as CIF, so miscellaneous is taken. Chosen on purpose:
-taking a charge that was not due overstates the value slightly, while missing one that was due
-is a short payment, and customs treats those very differently.
+TOI answers; every term in its CIF bucket takes neither charge.
 
 ## A code is not always a delivery term
 `DDP` and `CIF` also appear on invoices as brand names, part numbers and trade marks. A term

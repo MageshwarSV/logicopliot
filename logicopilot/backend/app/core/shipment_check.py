@@ -136,10 +136,13 @@ class Known:
                 .filter(MailIntakeLog.tenant_id == tenant_id, MailIntakeLog.decision == "forwarded",
                         MailIntakeLog.created_at >= since).order_by(MailIntakeLog.created_at).all())
         ids = [r[0] for r in rows if r[0]]
-        no_job: set[str] = set()
+        no_job: dict[str, str] = {}
         for i in range(0, len(ids), 500):
-            no_job |= {m for m, verdict, job in db.query(EmailSeen.message_id, EmailSeen.verdict, EmailSeen.job_id)
-                       .filter(EmailSeen.message_id.in_(ids[i:i + 500])) if not job}
+            no_job.update({m: verdict for m, verdict, job in
+                           db.query(EmailSeen.message_id, EmailSeen.verdict, EmailSeen.job_id)
+                           .filter(EmailSeen.message_id.in_(ids[i:i + 500])) if not job})
+        # number -> why the forwarded mail that named it made no job ("no_documents" ...)
+        self.made_no_job: dict[str, str] = {}
         # number -> the other numbers of each forwarded mail that named it; shared = seen on different shipments
         self._with: dict[str, list[frozenset]] = {}
         self.shared: set[str] = set()
@@ -147,6 +150,7 @@ class Known:
             nums = numbers(subject)
             self._note(nums)                         # every forwarded mail shows which shipments a number sits on
             if mid in no_job:
+                self.made_no_job.update(dict.fromkeys(nums, no_job[mid]))
                 continue
             for n in nums:
                 self.sent.setdefault(n, (email, at.isoformat() if at else ""))
@@ -156,6 +160,35 @@ class Known:
                                                                  MailIntakeLog.flag == FLAG_NEW,
                                                                  MailIntakeLog.created_at >= since):
             self.flagged |= numbers(subject)
+
+    def read_as_job(self, db: Session, tenant_id: str, nums: set[str]) -> str | None:
+        """The job a mail naming one of these numbers became, however it reached Cargora - also one a person
+        forwarded by hand, which no log of this mailbox knows. An agent's reference (`shared`) is no shipment."""
+        from app.models.email_seen import EmailSeen
+        from app.models.job import Job
+
+        if not hasattr(self, "_read"):
+            self._read: dict[str, str] = {}
+            since = datetime.now(timezone.utc) - timedelta(days=DAYS)
+            for subject, ref in (db.query(EmailSeen.subject, Job.reference).join(Job, Job.id == EmailSeen.job_id)
+                                 .filter(Job.tenant_id == tenant_id, EmailSeen.created_at >= since)):
+                for n in numbers(subject):
+                    self._read.setdefault(n, ref)
+        return next((self._read[n] for n in sorted(nums - self.shared) if n in self._read), None)
+
+    def entered_in_erp(self, db: Session, tenant_id: str, nums: set[str]) -> str | None:
+        """The ERP job whose invoice number is one of these - a shipment a person already typed in by hand."""
+        from app.models.erp_job_register import ErpJobRegister
+
+        if not hasattr(self, "_erp"):
+            self._erp: dict[str, str] = {}
+            since = (datetime.now(timezone.utc) - timedelta(days=DAYS)).date()
+            for invoices, job_no in (db.query(ErpJobRegister.invoice_no, ErpJobRegister.erp_job_no)
+                                     .filter(ErpJobRegister.tenant_id == tenant_id, ErpJobRegister.job_date >= since,
+                                             ErpJobRegister.invoice_no.isnot(None))):
+                for n in numbers(invoices):
+                    self._erp.setdefault(n, job_no)
+        return next((self._erp[n] for n in sorted(nums) if n in self._erp), None)
 
     def find(self, nums: set[str]) -> str | None:
         """Why one of these numbers is already in Cargora, in words - or None."""
