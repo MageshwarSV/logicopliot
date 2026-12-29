@@ -20,6 +20,7 @@ columns of an export template, when the column reads a box that holds the bare 5
            goods for the Netherlands went out as ZHENGZHOU, the template's most used port)
 
 An empty country box takes the country of its port, and an open port of loading the exporter's usual one.
+A port read on another paper goes into the empty box of the paper the ERP column reads (from_document).
 
 A destination is only replaced together with an unsure discharge port (also when both boxes held the
 same code): an inland final destination
@@ -68,6 +69,17 @@ def _columns(config: dict | None, headers=_HEADERS) -> dict[str, str]:
             if head in headers and col.get("field"):
                 out.setdefault(head, col["field"])
     return out
+
+
+def stream_of(db: Session, job, group) -> str:
+    """"Air" or "Sea", as the ERP job register writes it."""
+    stream = "Air" if "air" in (getattr(group, "mode", "") or "").lower() else "Sea"
+    if any(c.get("by_mode") for s in (group.excel_config or {}).get("sheets") or [] for c in s.get("columns") or []):
+        from app.core.erp_script_pick import transport_code
+
+        # One template for sea and air (excel_entry._for_mode): the job says which.
+        stream = {"A": "Air", "S": "Sea"}.get(transport_code(db, job), stream)
+    return stream
 
 
 def abroad_labels(db: Session, job) -> set[str]:
@@ -185,6 +197,53 @@ def _settle_open(db: Session, job, group, by_label: dict, own: list, everyone: l
     return notes, settled
 
 
+def _from_other_paper(db: Session, job, group, by_label: dict, settled: set[str], items: list | None) -> list[str]:
+    """JOB-8B9E70: the column reads only the INVOICE's port box; that was empty and the port stood in the
+    packing list's, so the ERP got none. Only when the other papers agree on one port."""
+    from app.core.auto_erp_complete import _Fields
+    from app.core.auto_erp_items import field_item
+    from app.core.excel_entry import _code_in_brackets
+    from app.models.template_document import TemplateDocument
+
+    cols = [c for s in (group.excel_config or {}).get("sheets") or [] for c in s.get("columns") or []
+            if (c.get("header") or "").strip().lower() in _HEADERS and c.get("field") and c.get("from_document")]
+    if not cols:
+        return []
+    papers = {d.id: (d.name or "").strip() for d in
+              db.query(TemplateDocument).filter(TemplateDocument.group_id == group.id)}
+    options = _Fields(db, job).options
+    abroad = _columns(group.excel_config, tuple(_COUNTRY_HEADERS.values()))
+    notes: list[str] = []
+    for col in cols:
+        head = col["header"].strip().lower()
+        label, paper = col["field"], str(col["from_document"]).strip()
+        boxes = by_label.get(label, [])
+        own = [fv for fv in boxes if papers.get(fv.template_document_id) == paper]
+        found = {(v, papers.get(fv.template_document_id) or "") for fv in boxes
+                 if fv not in own and (v := (fv.value or "").strip())}
+        if label in settled or not own or len({v for v, _p in found}) != 1 or any(
+                (fv.value or "").strip() or fv.value_source == "skill" for fv in own):
+            continue
+        value, where = sorted(found)[0]
+        country = _country([v for lb in (abroad.get(_COUNTRY_HEADERS[head]), _COUNTRY_CODES[head])
+                            for fv in by_label.get(lb or "", []) if (v := (fv.value or "").strip())])
+        if (options.get(label) and value not in options[label]) or (
+                country and not _code_in_brackets(value).upper().startswith(country)):
+            continue
+        why = f"not on the {paper}; taken from the {where or 'job'} - please check"
+        for fv in own:
+            fv.extracted_value, fv.value_source, fv.source_note = value, SOURCE, why
+            fv.corrected_value = None              # a blank "correction" would hide it
+        settled.add(label)
+        notes.append(f"{label} = {value} ({why})")
+        if items is not None:
+            row = field_item(label, value, why, own)
+            row["status"] = "confirm"
+            items[:] = [i for i in items if i.get("label") != label]
+            items.append(row)
+    return notes
+
+
 def _is_sure(code: str, names: set[str], printed: list[str]) -> bool:
     """The papers name this port: the ERP's name of the code is in the printed text."""
     texts = [f" {_words(re.sub(r'[(].*?[)]', ' ', p))} " for p in printed]
@@ -227,12 +286,7 @@ def fill_ports(db: Session, job, items: list | None = None) -> list[str]:
         by_label.setdefault(fv.label_name, []).append(fv)
     exporter = next(((fv.value or "").strip() for fv in by_label.get("ERP Consignee Name", [])
                      if (fv.value or "").strip()), "")
-    stream = "Air" if "air" in mode else "Sea"
-    if any(c.get("by_mode") for s in (group.excel_config or {}).get("sheets") or [] for c in s.get("columns") or []):
-        from app.core.erp_script_pick import transport_code
-
-        # One template for sea and air (excel_entry._for_mode): the job says which.
-        stream = {"A": "Air", "S": "Sea"}.get(transport_code(db, job), stream)
+    stream = stream_of(db, job, group)
     register = db.query(ErpJobRegister.dest_port, ErpJobRegister.party_name, ErpJobRegister.load_port).filter(
         ErpJobRegister.tenant_id == job.tenant_id, ErpJobRegister.job_type == "Export",
         ErpJobRegister.trans_mode == stream, ErpJobRegister.dest_port != "").all()
@@ -253,6 +307,7 @@ def fill_ports(db: Session, job, items: list | None = None) -> list[str]:
             own.append(m.group(1))
 
     notes, settled = _settle_open(db, job, group, by_label, own, everyone, own_loading, items)
+    notes += _from_other_paper(db, job, group, by_label, settled, items)
     replaced = ""               # the port the unsure discharge box was given
     was = ""                    # ... and the code it held
     for head in _HEADERS:
