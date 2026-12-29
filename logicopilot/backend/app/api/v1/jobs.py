@@ -13896,7 +13896,14 @@ def run_extraction(
     job.extraction_finished_at = datetime.now(timezone.utc)
     db.commit()
     db.refresh(job)
+    after_extraction(db, job)
 
+
+def after_extraction(db: Session, job: Job) -> None:
+    """What follows a finished read: supporting documents, the owner, the checks, Auto ERP Submission.
+    On its own because a restart can fall between the read being saved and this - the job then sat in
+    Ready for Review and nothing sent it (JOB-E2B7ED, 28 Dec 2026, a deploy in the same second).
+    app/core/restart_resume.py calls it again for such a job."""
     # A line the document itself put on a scheme that calls for a supporting document (Scheme
     # Code 03 -> the DEEC declaration) gets it read from Unclassified now - before Auto ERP
     # Submission, so an auto-submitted job carries it too. See app/core/reference_document.py.
