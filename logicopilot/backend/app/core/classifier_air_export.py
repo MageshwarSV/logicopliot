@@ -24,6 +24,7 @@ from app.core.classifier_common import AIServiceUnavailable, headed_packing_list
 from app.core.config import get_settings
 from app.core import page_counter
 from app.core.doc_sets import GROUPABLE_DOC_TYPES, PAGE_INVOICE_NUMBER_QUESTION
+from app.core.invoice_slot_contest import own_invoice_number
 from app.core.scanned_invoice_numbers import remember as remember_number
 from app.core.page_turn import TURN_QUESTION, image_for_ai, record as record_turn
 from app.core.extraction_engines import DOCUMENT_TEXT, reads_page_images
@@ -1196,6 +1197,12 @@ def assign_documents_detailed(
                         "claims that slot outright",
                         files[i].get("name"), cand.get("name"),
                         " and ".join(str(files[w].get("name")) for w in winners))
+                number = own_invoice_number(files, i, claims, key, by_key)
+                if number:
+                    logger.info(
+                        "classify: %s keeps %r despite claiming %s slot(s) - invoice %s is on no "
+                        "other file", files[i].get("name"), cand.get("name"), breadth[i], number)
+                    continue
                 claims[i] = [m for m in claims[i] if m["key"] != key]
                 logger.info("classify: %s loses %r (it claimed %s slot(s); %s claimed only %s)",
                             files[i].get("name"), cand.get("name"), breadth[i],
