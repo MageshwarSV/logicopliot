@@ -65,7 +65,7 @@ def _mailbox_out(db: Session, m: OocMailbox) -> dict:
 
 @router.get("/mailboxes")
 def list_mailboxes(db: Session = Depends(get_db), _: User = Depends(require_role(SUPER_ADMIN))) -> list[dict]:
-    return [_mailbox_out(db, m) for m in db.query(OocMailbox).order_by(OocMailbox.email).all()]
+    return [_mailbox_out(db, m) for m in db.query(OocMailbox).filter(OocMailbox.copy_kind == "ooc").order_by(OocMailbox.email).all()]
 
 
 class ModeIn(BaseModel):

@@ -16,11 +16,14 @@ from app.models.mixins import TimestampMixin, UUIDPrimaryKeyMixin
 # filled (on: put on the pack) / would_fill (watch: what on would have put) / nothing_new (the pack already
 # says all of it) / no_pdf / unreadable (no BE value could be read off the PDF) / be_differs (the PDF's BE
 # number is not the subject's) / not_warehouse (a home-consumption or ex-bond BE - the pack is for a
-# warehouse BE) / no_job (no Cargora job yet - matched again for REMATCH_DAYS) / two_jobs (held, never
-# guessed) / not_bond (the job's customer has no bonded warehouse, or Bond documents are off) /
-# importer_differs (the BE's importer is not the job's customer) / error
-STATUSES = ("filled", "would_fill", "nothing_new", "no_pdf", "unreadable", "be_differs", "not_warehouse",
-            "no_job", "two_jobs", "not_bond", "importer_differs", "error")
+# warehouse BE) / no_job (no ERP job / Cargora job yet) / no_branch (the importer's ERP branch not known
+# yet) / no_cargora_job (the ERP job and warehouse are known, but the job is not a Cargora job) - these three
+# are matched again for REMATCH_DAYS / two_jobs (held, never guessed) / not_bond (the importer, or the importer
+# at that ERP branch, has no bonded warehouse, or Bond documents are off) / warehouse_differs (the ERP branch
+# and the BE's warehouse code name different warehouses) / importer_differs (the BE's importer is not the
+# warehouse's importer) / error
+STATUSES = ("filled", "would_fill", "nothing_new", "no_pdf", "unreadable", "be_differs", "not_warehouse", "no_branch",
+            "no_job", "no_cargora_job", "two_jobs", "not_bond", "warehouse_differs", "importer_differs", "error")
 FIRST_COPY_MODES = ("off", "watch", "on")
 
 

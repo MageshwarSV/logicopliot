@@ -32,6 +32,8 @@ class ProfileIn(BaseModel):
     consignee_key: str = Field(min_length=1, max_length=255)
     warehouse_code: str = Field(default="", max_length=60)
     branch_label: str = Field(default="", max_length=120)
+    #: The importer's ERP branch(es) this warehouse is, comma-separated (BoE first copy -> this pack).
+    erp_branch: str = Field(default="", max_length=255)
     importer_name: str = Field(default="", max_length=255)
     warehouse_address: str = Field(default="", max_length=2000)
     licence_no: str = Field(default="", max_length=120)
@@ -176,6 +178,8 @@ def update_profile(profile_id: str, payload: ProfileIn, db: Session = Depends(ge
     if p is None or p.tenant_id != user.tenant_id:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Not found")
     for f in FIELDS:
+        if f == "erp_branch" and f not in payload.model_fields_set:
+            continue        # a screen that does not send it yet never clears it
         value = getattr(payload, f)
         setattr(p, f, value if isinstance(value, bool) else value.strip())
     db.commit()

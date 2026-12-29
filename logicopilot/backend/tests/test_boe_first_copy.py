@@ -1,7 +1,8 @@
 """BoE first copy -> Bond Documents (app/core/boe_first_copy.py): only ICEGATE's first-copy mails are opened (a
 pre-alert in the same mailbox never is), only while the mailbox reads first copies; a warehouse BE fills the
-job's pack - WH B/E no + date, gross weight, box 6 = TOT.ASS VAL, box 7 = TOT. AMOUNT - when the BE's importer
-is the job's customer; watch fills nothing; a value a person typed is kept; unsure = held, never guessed.
+job's pack - WH B/E no + date, gross weight, box 6 = TOT.ASS VAL, box 7 = TOT. AMOUNT - of the bonded warehouse
+that the BE's ERP job's importer and ERP importer branch are (ERP job register); only those warehouses; watch fills
+nothing; a value a person typed is kept; unsure = held, never guessed.
 The PDF reading (AI) is stood in for."""
 from datetime import date
 from email.message import EmailMessage
@@ -61,10 +62,12 @@ def world(db_session, monkeypatch):
     db_session.add(JobFieldValue(tenant_id=t.id, job_id=job.id, label_name="ERP Consignee Name", extracted_value=FLEX))
     db_session.add(JobFieldValue(tenant_id=t.id, job_id=job.id, label_name="HBL No", extracted_value="1078860315"))
     db_session.add(BondProfile(tenant_id=t.id, consignee_key=FLEX, warehouse_code="CDL1R036", branch_label="Kancheepuram",
-                               importer_name="FLEXTRONICS TECHNOLOGIES INDIA PVT LTD", iec_no="0402001234",
+                               erp_branch="33", importer_name="FLEXTRONICS TECHNOLOGIES INDIA PVT LTD", iec_no="0402001234",
                                warehouse_address="PLOT NO.3 PHASE II SIPCOT ORAGADAM 602105"))
-    db_session.add(ErpJobRegister(tenant_id=t.id, erp_job_no="MAA/AI/39999/26-27", trans_mode="Air", party_name="FLEX",
-                                  be_sb_no="5473495", be_sb_date=date(2026, 12, 3), cargora_job_id=job.id))
+    db_session.add(ErpJobRegister(tenant_id=t.id, erp_job_no="MAA/AI/39999/26-27", trans_mode="Air",
+                                  party_name="FLEXTRONICS TECHNOLOGIES (INDIA) PRIVATELIMITED", party_branch="33",
+                                  doc_type="In-Bond", be_sb_no="5473495", be_sb_date=date(2026, 12, 3),
+                                  cargora_job_id=job.id))
     mb = OocMailbox(tenant_id=t.id, email="imp1@4s.com", provider="zoho", host="imap.zoho.in",
                     app_password_encrypted=encrypt_secret("pw"), mode="watch", last_uid=10, first_copy_mode="on")
     db_session.add(mb)
@@ -181,16 +184,94 @@ def test_no_job_yet_is_matched_again_later_from_the_house_bill(db_session, world
     assert _state(db_session, job)["duty_amount"] == "345678.00"
 
 
-def test_two_warehouses_the_be_warehouse_code_picks_one_else_the_operator(db_session, world):
+HONHAI = "FOXCONN HON HAI TECHNOLOGY INDIA MEGA DEVELOPMENT PRIVATE LIMITED"
+
+
+def _foxconn(db, t, job, *, party_branch="WH-7", quotation="JUSDA INDIA SUPPLY CHAIN MANAGEMENT PRIVATE LIMITED",
+             quotation_branch="Anna nagar"):
+    """Foxconn Hon Hai's two warehouses (Sriperumbudur = ERP branch WH-7, Devanahalli = 9); the job billed to JUSDA."""
+    for code, label, br in (("CDL1R019", "Sriperumbudur", "WH-7"), ("DEVANAHALLI", "Devanahalli (Bangalore)", "9")):
+        db.add(BondProfile(tenant_id=t.id, consignee_key=HONHAI, warehouse_code=code, branch_label=label, erp_branch=br,
+                           importer_name="FOXCONN HON HAI TECHNOLOGY INDIA MEGA DEVELOPMENT PVT LTD"))
+    reg = db.query(ErpJobRegister).one()
+    reg.party_name, reg.party_branch, reg.quotation, reg.quotation_branch = HONHAI, party_branch, quotation, quotation_branch
+    db.query(JobFieldValue).filter(JobFieldValue.label_name == "ERP Consignee Name").update({"extracted_value": HONHAI})
+    db.commit()
+    return reg
+
+
+def test_the_importers_erp_branch_picks_its_warehouse(db_session, world):
     t, mb, job, _ = world
-    second = BondProfile(tenant_id=t.id, consignee_key=FLEX, warehouse_code="CDL1R099", branch_label="Other",
-                         importer_name=FLEX, warehouse_address="SOMEWHERE 600001")
-    db_session.add(second)
+    _foxconn(db_session, t, job, party_branch="9")
+    d = bfc.decide(db_session, t.id, _read(importer_name=HONHAI, iec=""), mode="on")
     db_session.commit()
-    profiles = db_session.query(BondProfile).all()
-    assert bfc.pick_warehouse(profiles, _read(warehouse_code="CDL1R099")).warehouse_code == "CDL1R099"
-    assert bfc.pick_warehouse(profiles, _read()).warehouse_code == "CDL1R036"          # PIN 602105
-    assert bfc.pick_warehouse(profiles, _read(importer_address="CHENNAI")) is None
+    assert d["status"] == "filled" and d["warehouse_code"] == "DEVANAHALLI"     # branch 9 = Devanahalli
+    assert _state(db_session, job)["warehouse_code"] == "DEVANAHALLI" and "ERP branch 9" in d["reason"]
+
+
+@pytest.mark.parametrize("party_branch, quotation, quotation_branch, status, code", [
+    ("WH-7", "JUSDA INDIA SUPPLY CHAIN MANAGEMENT PRIVATE LIMITED", "Anna nagar", "would_fill", "CDL1R019"),
+    ("", HONHAI, "9", "no_branch", ""),                      # the quotation branch is who is billed: never used
+    ("", "JUSDA INDIA SUPPLY CHAIN MANAGEMENT PRIVATE LIMITED", "Anna nagar", "no_branch", ""),
+    ("WH - 2", "JUSDA INDIA SUPPLY CHAIN MANAGEMENT PRIVATE LIMITED", "Anna nagar", "not_bond", ""),  # not in the list
+])
+def test_only_the_listed_importer_branches_never_the_quotation_branch(db_session, world, party_branch, quotation,
+                                                                quotation_branch, status, code):
+    t, mb, job, _ = world
+    _foxconn(db_session, t, job, party_branch=party_branch, quotation=quotation, quotation_branch=quotation_branch)
+    d = bfc.decide(db_session, t.id, _read(importer_name=HONHAI, iec="", importer_address="CHENNAI"), mode="watch")
+    assert (d["status"], d["warehouse_code"]) == (status, code)
+    assert _state(db_session, job) == {}
+
+
+def test_no_branch_yet_the_bes_own_warehouse_code_decides_and_must_agree(db_session, world):
+    t, mb, job, _ = world
+    _foxconn(db_session, t, job, party_branch="", quotation_branch="")
+    d = bfc.decide(db_session, t.id, _read(importer_name=HONHAI, iec="", warehouse_code="CDL1R019"), mode="watch")
+    assert d["status"] == "would_fill" and d["warehouse_code"] == "CDL1R019"
+    reg = db_session.query(ErpJobRegister).one()
+    reg.party_branch = "9"
+    db_session.commit()
+    d = bfc.decide(db_session, t.id, _read(importer_name=HONHAI, iec="", warehouse_code="CDL1R019"), mode="watch")
+    assert d["status"] == "warehouse_differs"
+
+
+def test_an_erp_job_that_is_not_a_cargora_job_waits_and_is_matched_again(db_session, world):
+    t, mb, job, _ = world
+    reg = db_session.query(ErpJobRegister).one()
+    reg.cargora_job_id = None
+    db_session.query(JobFieldValue).filter(JobFieldValue.label_name == "HBL No").delete()
+    db_session.commit()
+    oc.check(db_session, mb, connect=lambda *a: FakeImap({12: _mail()}))
+    row = db_session.query(BoeFirstCopy).one()
+    assert row.status == "no_cargora_job" and row.erp_job_no == "MAA/AI/39999/26-27" and "Kancheepuram" in row.reason
+    reg.cargora_job_id, row.last_checked_at = job.id, None
+    db_session.commit()
+    assert bfc.rematch(db_session, mb) == {"filled": 1}
+
+
+def test_a_home_bill_in_the_erp_is_not_for_the_pack_when_the_be_type_is_not_read(db_session, world):
+    t, mb, job, _ = world
+    db_session.query(ErpJobRegister).update({"doc_type": "Home"})
+    db_session.commit()
+    assert bfc.decide(db_session, t.id, _read(be_type=""), mode="on")["status"] == "not_warehouse"
+
+
+def test_the_warehouse_screen_keeps_the_erp_branch_when_it_does_not_send_it(client, db_session, world):
+    from app.models.user import TENANT_ADMIN
+
+    t, mb, job, _ = world
+    make_user(db_session, email="ta@x.com", role=TENANT_ADMIN, tenant=t)
+    login(client, "ta@x.com")
+    p = client.get("/api/v1/master-data/bonded-warehouses").json()
+    p = (p["profiles"] if isinstance(p, dict) else p)[0]
+    assert p["erp_branch"] == "33"
+    body = {k: v for k, v in p.items() if k not in ("id", "erp_branch")}
+    assert client.put(f"/api/v1/master-data/bonded-warehouses/{p['id']}", json=body).status_code == 200
+    db_session.expire_all()
+    assert db_session.query(BondProfile).one().erp_branch == "33"
+    body["erp_branch"] = "33, 33 (33)"
+    assert client.put(f"/api/v1/master-data/bonded-warehouses/{p['id']}", json=body).json()["erp_branch"] == "33, 33 (33)"
 
 
 def test_the_operators_save_keeps_the_gross_weight_and_what_the_first_copy_filled(client, db_session, world):
