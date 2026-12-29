@@ -344,6 +344,9 @@ def invoice_number_from_tokens(doc_type: str, tokens: list[dict] | None) -> str 
         got = _value_under_short_invoice_label(words)
         if got and not _is_a_date_not_a_number(got):
             return got
+        got = _value_beside_hash_label(words)
+        if got and not _is_a_date_not_a_number(got):
+            return got
         # Nothing carried a TWO-word label. Some suppliers label the number with the single
         # word "Invoice" and print it straight after: Allison Transmission's "COMMERCIAL
         # INVOICE AND PACKING LIST" reads "Invoice  94286287", so neither the two-word layout
@@ -372,6 +375,10 @@ def _value_under_label(words: list[dict], head: str, tails: frozenset) -> str | 
                 continue
             after = (nxt.get("text") or "").strip().lower().rstrip(":.")
             if after not in tails:
+                continue
+            # Words of a sentence that merely follow each other are not a label, and neither is
+            # somebody else's number quoted in a remark (see _SOMEBODY_ELSES).
+            if not _side_by_side_or_stacked(tok, nxt) or _after_a_possessive(words, i):
                 continue
             # The label's own box - both words of it.
             lx0 = min(tok["x0"], nxt["x0"])
@@ -403,6 +410,51 @@ def _value_under_label(words: list[dict], head: str, tails: frozenset) -> str | 
                         return key
     except Exception:  # noqa: BLE001 - geometry is a bonus, never a hard dependency: a token
         # dict missing a coordinate must cost the layout read, not the classification.
+        pass
+    return None
+
+
+def _after_a_possessive(words: list[dict], i: int) -> bool:
+    """Is word `i` introduced as somebody else's ("Sansera's Invoice")? See _SOMEBODY_ELSES."""
+    return i > 0 and bool(_SOMEBODY_ELSES.search((words[i - 1].get("text") or "").strip()))
+
+
+def _side_by_side_or_stacked(a: dict, b: dict) -> bool:
+    """Are these two words one printed label: on one line next to each other ("Invoice No"), or
+    one under the other in a narrow heading ("Invoice" / "No")? A remark that breaks after
+    "Sansera's Invoice" and starts its next line with "No 491487995, ..." is neither - read as a
+    label it gave the last page of a 3-page invoice a number of its own, and the page became a
+    second invoice (JOB-2969BD and three more Richport invoices, Dec 2026)."""
+    if abs(a["y0"] - b["y0"]) < 0.012:
+        return True
+    return (0 < b["y0"] - a["y0"] <= 0.03
+            and b["x0"] < a["x1"] + 0.01 and b["x1"] > a["x0"] - 0.01)
+
+
+def _value_beside_hash_label(words: list[dict]) -> str | None:
+    """The number printed with "INVOICE#:" / "Invoice # ...", one word or two.
+
+    No other rule knows the "#". Tokyo Electron Device prints "INVOICE#:  80221502" in the corner
+    and the title "INVOICE" in the middle, so the one-word rule below read what stands under the
+    TITLE: the buyer's code on page 1 (B9071900Z), the ship-to code on page 2 (1100105442). Two
+    "numbers", so one 2-page invoice was entered as two (MAA/AI/39708/26-27, 29 Dec 2026)."""
+    try:
+        for i, tok in enumerate(words):
+            text = (tok.get("text") or "").strip().lower().rstrip(":.")
+            end = tok
+            if text == "invoice" and i + 1 < len(words):
+                nxt = words[i + 1]
+                if ((nxt.get("text") or "").strip().rstrip(":.") != "#"
+                        or abs(nxt["y0"] - tok["y0"]) >= 0.012):
+                    continue
+                end = nxt
+            elif text != "invoice#":
+                continue
+            got = _value_right_of([w for w in words if w is not tok and w is not end],
+                                  end["x1"], tok["y0"])
+            if got:
+                return got
+    except Exception:  # noqa: BLE001 - geometry is a bonus, never a hard dependency.
         pass
     return None
 
@@ -522,6 +574,8 @@ def _value_beside_bare_label(words: list[dict], head: str) -> str | None:
     try:
         for i, tok in enumerate(words):
             if (tok.get("text") or "").strip().lower().rstrip(":.") != head:
+                continue
+            if _after_a_possessive(words, i):
                 continue
             nxt = words[i + 1] if i + 1 < len(words) else None
             if nxt is not None and (

@@ -442,3 +442,43 @@ def test_a_same_length_swap_must_be_a_look_alike():
     # an L read as a 1 IS a look-alike, and is corrected
     assert fix("S26110001", "Invoice No: S261L0001 Date: 11-Nov-2026") == "S261L0001"
 
+
+# ---- one invoice's pages read as two invoices (failed jobs, Dec 2026) ------------------------
+
+def _w(text, x0, y0, x1=None):
+    return {"text": text, "x0": x0, "y0": y0, "x1": x1 if x1 is not None else x0 + 0.05, "y1": y0 + 0.01}
+
+
+def _hash_page(code_under_title):
+    """Tokyo Electron Device: the title in the middle, a party's code under it, the number in the corner."""
+    return [_w("INVOICE", 0.403, 0.046, 0.503), _w("INVOICE#:", 0.757, 0.090, 0.811), _w("80221502", 0.841, 0.091),
+            _w("CONSIGNEE/IMPORTER", 0.393, 0.093, 0.500), _w(code_under_title, 0.518, 0.093, 0.571),
+            _w("INVOICE", 0.757, 0.109, 0.798), _w("DATE:", 0.805, 0.109, 0.834), _w("28-Dec-2026", 0.841, 0.109)]
+
+
+def test_invoice_hash_label_is_read_before_what_stands_under_the_title():
+    from app.core.doc_sets import invoice_number_from_tokens, split_claim_pages_by_invoice_number
+
+    tokens = {1: _hash_page("B9071900Z"), 2: _hash_page("1100105442")}
+    assert {invoice_number_from_tokens("Invoice", t) for t in tokens.values()} == {"80221502"}
+    assert split_claim_pages_by_invoice_number("Invoice", {1: "", 2: ""}, tokens) == [[1, 2]]
+    apart = [_w("Invoice", 0.70, 0.09, 0.75), _w("#", 0.755, 0.09, 0.76), _w("IV-7781", 0.78, 0.09)]
+    assert invoice_number_from_tokens("Invoice", apart) == normalise_key("IV-7781")
+
+
+def test_a_customers_invoice_numbers_in_a_remark_are_not_the_pages_number():
+    """JOB-2969BD, page 3 of 3: "Remarks :Sansera's Invoice" / "No 491487995, 4914225207, ..."."""
+    from app.core.doc_sets import invoice_number_from_tokens, split_claim_pages_by_invoice_number
+
+    first = [_w("Invoice", 0.70, 0.10, 0.75), _w("No", 0.755, 0.10, 0.77), _w("M-2612002348", 0.79, 0.10)]
+    last = [_w("Remarks", 0.061, 0.326, 0.109), _w(":Sansera's", 0.112, 0.326, 0.166), _w("Invoice", 0.169, 0.326, 0.209),
+            _w("No", 0.061, 0.337, 0.078), _w("491487995,", 0.081, 0.337, 0.145), _w("4914177077,", 0.222, 0.337, 0.293)]
+    assert invoice_number_from_tokens("Invoice", last) is None
+    assert split_claim_pages_by_invoice_number("Invoice", {1: "", 2: ""}, {1: first, 2: last}) == [[1, 2]]
+
+
+def test_a_label_stacked_in_a_narrow_heading_is_still_read():
+    from app.core.doc_sets import invoice_number_from_tokens
+
+    page = [_w("Invoice", 0.10, 0.20, 0.15), _w("No", 0.11, 0.213, 0.13), _w("26E1182", 0.10, 0.23)]
+    assert invoice_number_from_tokens("Invoice", page) == "26E1182"

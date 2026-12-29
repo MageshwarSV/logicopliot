@@ -115,3 +115,132 @@ def test_usual_port_needs_enough_jobs():
     assert usual_port(["USCHI"] * 2) == ("", 0, 2)
     assert usual_port(["USCHI"] * 4 + ["USNYC"]) == ("USCHI", 4, 5)
     assert usual_port(["USCHI"] * 3 + ["USNYC"])[0] == ""
+
+
+# ---- boxes nothing usable was read for (Air Export, 29 Dec 2026) ----------------------------
+
+NOKIA = "NOKIA SOLUTIONS AND NETWORKS INDIA PRIVATE LIMITED"
+PORTS = ["ZHENGZHOU, CHINA (CNCGO)", "SHANGHAI - PU DONG, CHINA (CNPVG)", "AMSTERDAM, SCHIPHOL, NETHERLANDS (NLAMS)",
+         "WROCLAW, POLAND (PLWRO)"]
+MOST_USED = "most used on this template's jobs"
+
+
+def _air(db, values, *, own=("(NLAMS) Amsterdam",) * 5, others=(), guesses=(), mode="Air Export"):
+    from app.models.custom_field import CustomField
+
+    t = make_tenant(db)
+    cols = [("Loading_Port", "PORT OF LOADING"), ("Discharge_Port_Code", "PORT OF DISCHARGE"),
+            ("Discharge_Country_Code", "Discharge Country"), ("Destination_Port_Code", "Port of Destination"),
+            ("Destination_Country_Code", "country_of_final_destination")]
+    g = TemplateGroup(tenant_id=t.id, name="Air Export", status="approved", mode=mode, entry_mode="excel",
+                      excel_config={"sheets": [{"sheet": "GENERAL", "columns": [
+                          {"column": "A", "header": h, "field": f} for h, f in cols]}]})
+    db.add(g)
+    db.commit()
+    for label, opts in (("PORT OF DISCHARGE", PORTS), ("Port of Destination", PORTS),
+                        ("PORT OF LOADING", ["Bangalore (INBLR4)", "Chennai (INMAA4)"])):
+        db.add(CustomField(tenant_id=t.id, group_id=g.id, label_name=label, fixed_options=opts))
+    job = Job(tenant_id=t.id, group_id=g.id, reference="JOB-A1", status="extracted")
+    db.add(job)
+    db.commit()
+    base = {"ERP Consignee Name": NOKIA, **{f: None for _h, f in cols}}
+    for label, v in {**base, **values}.items():
+        db.add(JobFieldValue(tenant_id=t.id, job_id=job.id, label_name=label, extracted_value=v))
+    if guesses:
+        job.auto_erp_items = {"items": [{"key": lb, "label": lb, "value": v, "how": MOST_USED, "status": "default"}
+                                        for lb, v in guesses]}
+    for i, (party, p) in enumerate([(NOKIA, p) for p in own] + [("SOMEONE ELSE", p) for p in others]):
+        db.add(ErpJobRegister(tenant_id=t.id, erp_job_no=f"MAA/AE/{i:05d}/26-27", job_type="Export", trans_mode="Air",
+                              party_name=party, dest_port=p, load_port="(INMAA4) Chennai Air Cargo"))
+    db.commit()
+    return job
+
+
+def test_an_empty_port_follows_the_jobs_country_not_other_jobs(db_session):
+    """JOB-5B63CC: the invoice prints only "Country of Destination NL"; Zhengzhou was entered."""
+    job = _air(db_session, {"country_of_final_destination": "NL"})
+    items = []
+    fill_ports(db_session, job, items)
+    for label in ("PORT OF DISCHARGE", "Port of Destination"):
+        assert _val(db_session, job, label).value == "AMSTERDAM, SCHIPHOL, NETHERLANDS (NLAMS)"
+    assert _val(db_session, job, "Discharge Country").value == "NL"
+    assert _val(db_session, job, "PORT OF LOADING").value == "Chennai (INMAA4)"
+    status = {i["label"]: i["status"] for i in items}
+    assert status["PORT OF DISCHARGE"] == status["Port of Destination"] == status["PORT OF LOADING"] == "confirm"
+
+
+def test_a_retry_replaces_an_earlier_guess(db_session):
+    job = _air(db_session, {"Discharge Country Code": "NL", "PORT OF DISCHARGE": PORTS[0], "Port of Destination": PORTS[1],
+                            "PORT OF LOADING": "Bangalore (INBLR4)"},
+               guesses=[("PORT OF DISCHARGE", PORTS[0]), ("Port of Destination", PORTS[1]),
+                        ("PORT OF LOADING", "Bangalore (INBLR4)")])
+    refresh_for_retry(db_session, job)
+    assert _val(db_session, job, "PORT OF DISCHARGE").value == PORTS[2]
+    assert _val(db_session, job, "Port of Destination").value == PORTS[2]
+    assert _val(db_session, job, "PORT OF LOADING").value == "Chennai (INMAA4)"
+    assert MOST_USED not in {i["how"] for i in job.auto_erp_items["items"]}
+
+
+def test_a_port_that_was_read_stays_and_gives_its_country(db_session):
+    job = _air(db_session, {"PORT OF DISCHARGE": PORTS[3], "Port of Destination": PORTS[3],
+                            "country_of_final_destination": "NL"})
+    fill_ports(db_session, job, [])
+    assert _val(db_session, job, "PORT OF DISCHARGE").value == PORTS[3]
+    assert _val(db_session, job, "Discharge Country").value == "PL"
+
+
+def test_another_exporters_habit_helps_only_when_nearly_all_agree(db_session):
+    job = _air(db_session, {"country_of_final_destination": "NL"}, own=(), others=["(NLAMS) Amsterdam"] * 4)
+    fill_ports(db_session, job, [])
+    assert _val(db_session, job, "PORT OF DISCHARGE").value == PORTS[2]
+
+
+def test_without_a_habit_or_a_country_the_port_is_left_for_a_person(db_session):
+    job = _air(db_session, {"PORT OF DISCHARGE": PORTS[0]}, guesses=[("PORT OF DISCHARGE", PORTS[0])])
+    items = []
+    fill_ports(db_session, job, items)
+    assert not _val(db_session, job, "PORT OF DISCHARGE").value and not _val(db_session, job, "Discharge Country").value
+    row = next(i for i in items if i["label"] == "PORT OF DISCHARGE")
+    assert row["status"] == "confirm" and "please pick it" in row["how"]
+
+
+def test_a_persons_port_is_never_replaced(db_session):
+    job = _air(db_session, {"country_of_final_destination": "NL"})
+    fv = _val(db_session, job, "PORT OF DISCHARGE")
+    fv.corrected_value = PORTS[3]
+    db_session.commit()
+    fill_ports(db_session, job, [])
+    assert _val(db_session, job, "PORT OF DISCHARGE").value == PORTS[3]
+
+
+def test_auto_erp_never_fills_a_foreign_port_with_the_most_used_one(db_session):
+    from app.core.auto_erp_complete import complete_for_erp, fill_job_values
+
+    job = _air(db_session, {"country_of_final_destination": "NL"})
+    fill_job_values(db_session, job)
+    assert not _val(db_session, job, "PORT OF DISCHARGE").value
+    assert _val(db_session, job, "PORT OF LOADING").value          # an Indian port still gets its usual choice
+    g = db_session.get(TemplateGroup, job.group_id)
+    values, _rows, _notes = complete_for_erp(db_session, job, g.excel_config, {"PORT OF DISCHARGE": ""}, {})
+    assert not values.get("PORT OF DISCHARGE")
+
+
+def test_an_import_keeps_the_most_used_rule(db_session):
+    from app.core.export_ports import abroad_labels
+
+    assert abroad_labels(db_session, _air(db_session, {}, mode="Air Import")) == set()
+
+
+def test_a_printed_port_that_is_not_on_the_list_is_said_so(db_session):
+    job = _air(db_session, {"country_of_final_destination": "NL", "PORT OF DISCHARGE": "EINDHOVEN"})
+    items = []
+    fill_ports(db_session, job, items)
+    assert _val(db_session, job, "PORT OF DISCHARGE").value == PORTS[2]
+    assert "'EINDHOVEN' is not on the list" in next(i for i in items if i["label"] == "PORT OF DISCHARGE")["how"]
+
+
+def test_another_exporters_habit_never_replaces_a_printed_port(db_session):
+    other = _air(db_session, {"country_of_final_destination": "NL", "PORT OF DISCHARGE": "EINDHOVEN"},
+                 own=(), others=["(NLAMS) Amsterdam"] * 4)
+    fill_ports(db_session, other, [])
+    assert _val(db_session, other, "PORT OF DISCHARGE").value == "EINDHOVEN"

@@ -309,6 +309,13 @@ def _clean_text(value) -> str:
     return _CONTROL_CHARS.sub("", str(value or ""))
 
 
+def _turned(box, m) -> tuple[float, float, float, float]:
+    """A word's box moved by a page's rotation matrix, as (left, top, right, bottom) again."""
+    xs = [x * m.a + y * m.c + m.e for x in (box[0], box[2]) for y in (box[1], box[3])]
+    ys = [x * m.b + y * m.d + m.f for x in (box[0], box[2]) for y in (box[1], box[3])]
+    return min(xs), min(ys), max(xs), max(ys)
+
+
 def save_text_layer(page, image_path: Path) -> None:
     """OCR_ENGINE=pdftext only: the page's OWN text and word positions (a digital PDF carries
     them; a scan has none), read locally by PyMuPDF, saved next to its rendered image in the
@@ -319,6 +326,12 @@ def save_text_layer(page, image_path: Path) -> None:
     try:
         w, h = float(page.rect.width) or 1.0, float(page.rect.height) or 1.0
         words = page.get_text("words") or []
+        # A page the PDF turns when it is shown (/Rotate) hands its words over in the UNTURNED
+        # page's coordinates. The image is the turned page, and so must the words be: on Arrow's
+        # sideways invoices the "INVOICE NUMBER" 16605569 was read as "001" on every page, so a
+        # pack of eight invoices could not be told apart (29 Dec 2026).
+        if getattr(page, "rotation", 0):
+            words = [(*_turned(t, page.rotation_matrix), *t[4:]) for t in words]
         tokens = [{"text": _clean_text(t[4]), "x0": t[0] / w, "y0": t[1] / h, "x1": t[2] / w, "y1": t[3] / h}
                   for t in words if _clean_text(t[4]).strip()]
         text = _clean_text(page.get_text("text"))

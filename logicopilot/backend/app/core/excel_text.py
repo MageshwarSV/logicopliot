@@ -14,7 +14,8 @@ Text format, one block per visible sheet, only non-empty cells, each with its re
 so an extracted value can be pointed back to its cell ("Detail!D6").
 
 .xlsx/.xlsm via openpyxl (stored values, not formulas), .xls via xlrd. Hidden sheets are skipped, and so
-are the unused lines of a supplier's template (is_filler_row).
+are the unused lines of a supplier's template (is_filler_row) and a hidden block under the document
+(without_hidden_tail).
 A sheet is read up to MAX_ROWS rows; the rest is reported as truncated, never silently dropped.
 """
 from __future__ import annotations
@@ -104,6 +105,29 @@ def is_filler_row(cells: list[tuple[str, str]], hidden: bool = False) -> bool:
     return errors + zeros >= 3 and not any(ch in "123456789" for v in rest for ch in v)
 
 
+def without_hidden_tail(rows: list[tuple[int, list[tuple[str, str]]]],
+                        hidden: set[int]) -> list[tuple[int, list[tuple[str, str]]]]:
+    """The sheet's rows without a hidden block BELOW everything that is visible.
+
+    878MCC's invoice workbook shows its 4 lines and prints only those (rows 1-30); its own working
+    table - the same 4 items, one at another price - is hidden in rows 36-42 under it. Read as goods,
+    the job went to the ERP with 8 items (MAA/AI/39701/26-27, 29 Dec 2026). In a month of supplier
+    workbooks (633) every hidden block under the document was such a leftover.
+
+    Only below, and only when a visible row above holds figures: hidden rows between visible ones can
+    be lines of the same table, and a sheet with nothing else to read is kept as it is."""
+    last = max((i for i, (r, _c) in enumerate(rows) if r not in hidden), default=None)
+    if last is None or last == len(rows) - 1:
+        return rows
+    if not any(r not in hidden and len(cells) >= 3
+               and any(_is_number(v) and float(v.replace(",", "")) for _c, v in cells)
+               for r, cells in rows[:last + 1]):
+        return rows
+    logger.info("excel: %d hidden row(s) under the document left out (rows %d-%d)",
+                len(rows) - last - 1, rows[last + 1][0], rows[-1][0])
+    return rows[:last + 1]
+
+
 _EXCEL_ERRORS = {"#N/A", "#REF", "#VALUE", "#DIV/0", "#NAME", "#NUM", "#NULL"}
 
 
@@ -149,6 +173,7 @@ def _read_openpyxl(data: bytes, filename: str) -> Workbook:
                         for c in range(rng.min_col, min(rng.max_col, MAX_COLS) + 1):
                             merged[(r, c)] = top
             sheet = Sheet(name=ws.title)
+            hidden_rows: set[int] = set()
             for r_idx, row in enumerate(ws.iter_rows(values_only=True), start=1):
                 if r_idx > MAX_ROWS:
                     sheet.truncated = True
@@ -166,9 +191,13 @@ def _read_openpyxl(data: bytes, filename: str) -> Workbook:
                         cells.append((_col_letter(c_idx), text))
                         if not lent:
                             own.append(cells[-1])
-                if cells and not is_filler_row(own, not streaming and r_idx in ws.row_dimensions
-                                               and bool(ws.row_dimensions[r_idx].hidden)):
+                row_hidden = (not streaming and r_idx in ws.row_dimensions
+                              and bool(ws.row_dimensions[r_idx].hidden))
+                if cells and not is_filler_row(own, row_hidden):
                     sheet.rows.append((r_idx, cells))
+                    if row_hidden:
+                        hidden_rows.add(r_idx)
+            sheet.rows = without_hidden_tail(sheet.rows, hidden_rows)
             sheets.append(sheet)
     finally:
         try:
@@ -205,6 +234,7 @@ def _read_xlrd(data: bytes, filename: str) -> Workbook:
                 for c in range(clo, min(chi, MAX_COLS)):
                     merged[(r, c)] = top
         sheet = Sheet(name=sh.name)
+        hidden_rows: set[int] = set()
         if sh.nrows > MAX_ROWS or sh.ncols > MAX_COLS:
             sheet.truncated = True
         for r in range(min(sh.nrows, MAX_ROWS)):
@@ -229,8 +259,12 @@ def _read_xlrd(data: bytes, filename: str) -> Workbook:
                     if cell.ctype not in (xlrd.XL_CELL_EMPTY, xlrd.XL_CELL_BLANK):
                         own.append(cells[-1])
             info = (getattr(sh, "rowinfo_map", None) or {}).get(r)
-            if cells and not is_filler_row(own, bool(getattr(info, "hidden", 0))):
+            row_hidden = bool(getattr(info, "hidden", 0))
+            if cells and not is_filler_row(own, row_hidden):
                 sheet.rows.append((r + 1, cells))
+                if row_hidden:
+                    hidden_rows.add(r + 1)
+        sheet.rows = without_hidden_tail(sheet.rows, hidden_rows)
         sheets.append(sheet)
     return Workbook(sheets=sheets, hidden=hidden)
 

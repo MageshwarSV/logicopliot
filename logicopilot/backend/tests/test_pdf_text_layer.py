@@ -56,3 +56,23 @@ def test_other_engines_write_nothing(monkeypatch, tmp_path):
         assert not docai.text_layer_path(png).exists()
     _set(monkeypatch, "none", tmp_path)
     assert docai.ocr_page_image(png)["text"] == ""
+
+
+def test_words_of_a_turned_page_stand_where_the_picture_shows_them(monkeypatch, tmp_path):
+    """Arrow's invoices are stored sideways (/Rotate 90): the label and the number under it were
+    looked up in the unturned page and every invoice of a pack read "001" (Dec 2026)."""
+    from app.core.doc_sets import page_invoice_number
+
+    _set(monkeypatch, "pdftext", tmp_path)
+    doc = fitz.open()
+    page = doc.new_page(width=595, height=842)
+    page.set_rotation(90)
+    for text, x, y in (("INVOICE NUMBER", 60, 160), ("16605569", 60, 175), ("CUSTOMER NO.", 400, 160), ("001", 400, 175)):
+        page.insert_text(fitz.Point(x, y) * page.derotation_matrix, text, rotate=90)
+    png = tmp_path / "page_1.png"
+    page.get_pixmap(dpi=72).save(png)
+    docai.save_text_layer(page, png)
+    r = docai.ocr_page_image(png)
+    word = next(t for t in r["tokens"] if t["text"] == "16605569")
+    assert abs(word["x0"] - 60 / 842) < 0.02 and abs(word["y1"] - 175 / 595) < 0.03
+    assert page_invoice_number("Invoice", r["text"], r["tokens"]) == "16605569"
