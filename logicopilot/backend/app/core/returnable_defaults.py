@@ -65,6 +65,30 @@ def is_returnable_row(row: dict) -> bool:
     return any(str(v or "").strip().casefold().startswith(want) for v in row.values())
 
 
+#: How much fixed wording a rule must start with before a line can be recognised by it - "NOS" or
+#: "US" is on every line, "DURABLE CONTAINERS- FOR RE- EXPORT ..." is on a crate line only.
+_TELLING_WORDING = 12
+
+
+def is_crate_line(row: dict, rules: list) -> bool:
+    """A returnable-packaging line, before OR after the customer's rules renamed it.
+
+    is_returnable_row knows the reader's own marker, which the description rule replaces with the
+    customer's wording. The rule itself says what that wording is: the fixed text its pattern
+    starts with, before the first {field}.
+    """
+    if is_returnable_row(row):
+        return True
+    for rule in rules:
+        if getattr(rule, "skip_rows", False):
+            continue
+        lead = " ".join((rule.value_pattern or "").split("{", 1)[0].split()).casefold()
+        value = " ".join(str(row.get(rule.label_name) or "").split()).casefold()
+        if len(lead) >= _TELLING_WORDING and value.startswith(lead):
+            return True
+    return False
+
+
 def fill_pattern(pattern: str, row: dict) -> str:
     """`pattern` with {field label} replaced by this row's own value for that field.
 
