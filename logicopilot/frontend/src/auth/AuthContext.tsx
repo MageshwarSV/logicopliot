@@ -2,6 +2,7 @@ import { createContext, useCallback, useEffect, useRef, useState, type ReactNode
 import { useNavigate } from "react-router-dom";
 import * as authApi from "../api/auth";
 import type { User } from "../types/auth";
+import { endWindowSession, hasWindowSession, leaveWindowSession } from "./windowSession";
 import { resetSessionExpiredNotice, setSessionExpiredHandler, suppressSessionExpiredNotice } from "./sessionExpiry";
 
 interface AuthContextValue {
@@ -57,7 +58,8 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   }, []);
 
   useEffect(() => {
-    if (typeof BroadcastChannel === "undefined") return;
+    // A Job Buddy window with its own sign-in has nothing to do with the cookie the tabs share.
+    if (typeof BroadcastChannel === "undefined" || hasWindowSession()) return;
     const channel = new BroadcastChannel(AUTH_CHANNEL_NAME);
     channelRef.current = channel;
     channel.onmessage = (event: MessageEvent<AuthBroadcast>) => {
@@ -86,6 +88,12 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   // Login with where they were, so a successful sign-in can return them there.
   useEffect(() => {
     setSessionExpiredHandler(() => {
+      if (hasWindowSession()) {
+        endWindowSession();
+        window.alert("This window's sign-in has ended. Open the job again from Job Buddy.");
+        window.close();
+        return;
+      }
       setUser(null);
       channelRef.current?.postMessage({ type: "logout" } satisfies AuthBroadcast);
       const from = window.location.pathname + window.location.search;
@@ -95,6 +103,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   }, [navigate]);
 
   const login = useCallback(async (email: string, password: string) => {
+    if (hasWindowSession()) leaveWindowSession();
     const loggedInUser = await authApi.login(email, password);
     setUser(loggedInUser);
     channelRef.current?.postMessage({ type: "login", userId: loggedInUser.id } satisfies AuthBroadcast);

@@ -346,3 +346,53 @@ def test_failed_jobs_entered_by_hand_are_left_out(db_session):
     row = lambda i, inv: {"job_id": i, "invoice_no": inv, "customer": "Sample Pharma Limited", "shipment_type": "Sea Export"}
     rows = [row("same", "INV-1001"), row("party", "INV-1002"), row("direction", "INV-1003"), row("short", "77"), row("none", "")]
     assert _entered_by_hand(db_session, t.id, rows) == {"same"}
+
+
+def test_a_job_window_opens_as_the_extensions_person_beside_another_login(client, db_session):
+    """29 Dec 2026: Job Buddy a Tenant Admin, the website a Super Admin - the window came without Fix and Retry."""
+    t, g, op = _setup(client, db_session)
+    ex.set_enabled(db_session, t.id, True)
+    make_user(db_session, role="tenant_admin", tenant=t, email=f"ta-{uuid.uuid4().hex[:6]}@x.com")
+    _d, tok = ex.new_device(db_session, op, "Chrome", "1.4.5")
+    job = Job(tenant_id=t.id, group_id=g.id, reference="MAA/AI/36998/26-27", status="completed", assigned_operator_id=op.id)
+    db_session.add(job)
+    db_session.commit()
+
+    def link(window=True):
+        client.cookies.clear()
+        return client.post("/api/v1/ext/open-link", json={"erp_job_no": job.reference, "window": window},
+                           headers={"X-Cargora-Ext-Token": tok}).json()["path"]
+
+    me = lambda **h: client.get("/api/v1/auth/me", headers=h)
+    sa = make_user(db_session, role=SUPER_ADMIN, email=f"sa-{uuid.uuid4().hex[:6]}@x.com")
+    path = link()
+    login(client, sa.email)
+    where = client.get(path, follow_redirects=False).headers["location"]
+    page, once = where.split("#w=")
+    assert page == f"/fix/{job.id}"
+    r = client.post("/api/v1/auth/window", json={"t": once})
+    assert r.status_code == 200 and r.json()["user"]["email"] == op.email and "set-cookie" not in r.headers
+    own = r.json()["tokens"]
+    # the window is the extension's person, the browser stays who it was
+    assert me(**{"X-Cargora-Window": own["access_token"]}).json()["email"] == op.email
+    assert me().json()["email"] == sa.email
+    # a window without its sign-in is refused, never run as the browser's person
+    assert me(**{"X-Cargora-Window": "ended"}).status_code == 401
+    # renewed for itself, without touching the cookie; the link is spent
+    r = client.post("/api/v1/auth/refresh", json={"refresh_token": own["refresh_token"], "token_response": True, "window": True})
+    assert r.json()["user"]["email"] == op.email and r.json()["tokens"] and "set-cookie" not in r.headers
+    assert client.post("/api/v1/auth/refresh", json={"window": True}).status_code == 401
+    assert me().json()["email"] == sa.email
+    for bad in (once, "junk", link(window=False).split("t=")[1]):
+        assert client.post("/api/v1/auth/window", json={"t": bad}).status_code == 401
+    # the same person on both sides: as before, nothing handed over
+    path = link()
+    login(client, op.email)
+    assert client.get(path, follow_redirects=False).headers["location"] == f"/fix/{job.id}"
+    # switched off in between: refused
+    path = link()
+    login(client, sa.email)
+    once = client.get(path, follow_redirects=False).headers["location"].split("#w=")[1]
+    op.is_active = False
+    db_session.commit()
+    assert client.post("/api/v1/auth/window", json={"t": once}).status_code == 401

@@ -44,6 +44,15 @@ class RefreshRequest(BaseModel):
 
     refresh_token: str | None = None
     token_response: bool = False
+    # A Job Buddy window with a sign-in of its own (POST /auth/window): the token in this body is
+    # renewed, not the browser's cookie, and no cookie is set.
+    window: bool = False
+
+
+class WindowRequest(BaseModel):
+    """The one-time link of a job window, handed over by the window itself."""
+
+    t: str
 
 
 class LogoutRequest(BaseModel):

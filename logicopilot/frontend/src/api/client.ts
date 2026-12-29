@@ -1,5 +1,6 @@
 import axios, { type AxiosError, type InternalAxiosRequestConfig } from "axios";
 import { notifySessionExpired } from "../auth/sessionExpiry";
+import { hasWindowSession, refreshWindow, windowReady, windowToken } from "../auth/windowSession";
 
 const baseURL = import.meta.env.VITE_API_BASE_URL ?? "/api/v1";
 
@@ -11,6 +12,15 @@ export const apiClient = axios.create({
     // cannot set custom headers, so the backend can require this on mutating requests.
     "X-Requested-With": "XMLHttpRequest",
   },
+});
+
+// A Job Buddy window with a sign-in of its own (auth/windowSession.ts); nothing changes elsewhere.
+apiClient.interceptors.request.use(async (config) => {
+  if (!hasWindowSession()) return config;
+  await windowReady;
+  // Never empty: without its own token the window must be refused, not run as the browser's person.
+  config.headers.set("X-Cargora-Window", windowToken() ?? "ended");
+  return config;
 });
 
 interface RetryableConfig extends InternalAxiosRequestConfig {
@@ -42,7 +52,7 @@ apiClient.interceptors.response.use(
 
     try {
       if (!refreshPromise) {
-        refreshPromise = apiClient.post("/auth/refresh").then(
+        refreshPromise = (hasWindowSession() ? refreshWindow() : apiClient.post("/auth/refresh")).then(
           () => undefined,
           (refreshError) => {
             throw refreshError;
