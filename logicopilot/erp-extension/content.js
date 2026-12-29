@@ -7,7 +7,8 @@
 (async () => {
   // The ERP's login page: nothing of Job Buddy there. What failed is told on the first page after the login.
   if (/\/(login|logon|signin)(\.aspx)?\/?$/i.test(location.pathname) || (location.pathname === "/" && document.querySelector("input[type=password]"))) return;
-  const cfg = await chrome.runtime.sendMessage({ type: "config" }).catch(() => null);
+  const [cfg, saved] = await Promise.all([chrome.runtime.sendMessage({ type: "config" }).catch(() => null),
+    chrome.storage.local.get(["buddySpots", "buddyPanel"]).catch(() => ({}))]);
   if (!cfg || !cfg.enabled) return;
   const MAX_FIELDS = cfg.max_fields || 2000;
   const MAX_VALUE = cfg.max_value || 500;
@@ -112,64 +113,178 @@
       background: "none", border: "0", padding: "0", margin: "0", touchAction: "none", userSelect: "none" });
     document.documentElement.appendChild(buddy);
 
-    // The panel: the extension's own page in a frame, docked on the right. Not Chrome's side panel, which
+    // The panel: the extension's own page in a frame, with a slim bar above it. Not Chrome's side panel, which
     // does not exist in a pop-up window - and Live IMPEX always runs in one.
-    const PANEL = 300;
+    // Pinned (as it starts): beside the ERP page, which makes room, so no ERP button is ever under it.
+    // Not pinned: a window of its own that is moved by its bar. Both ways its left edge changes the width.
+    // What the person chose is remembered on this computer and used for every job.
+    const look = { pinned: true, width: 300, left: null, top: 56, height: 0, ...(saved.buddyPanel || {}) };
+    const remember = () => chrome.storage.local.set({ buddyPanel: look }).catch(() => {});
+    const between = (v, a, b) => Math.max(a, Math.min(v, Math.max(a, b)));
+    const panelWidth = () => between(look.width, 260, Math.min(560, window.innerWidth * 0.6));
     let panel = null;
-    let grown = 0, spacer = null;
+    let grown = 0, spacer = null, turn = 0;
     // How far the ERP's own content reaches under the panel (its job form has a fixed width).
     const hidden = () => {
       let right = 0;
-      for (const n of document.body.querySelectorAll("table, input, button, select, div")) {
+      for (const n of document.body.querySelectorAll("table, input, button, select, div, iframe")) {
+        if (n === spacer) continue;
         const b = n.getBoundingClientRect();
         if (b.width > 0 && b.height > 0 && b.right > right && b.right < window.innerWidth + 600) right = b.right;
       }
-      return Math.ceil(right + window.scrollX - (window.innerWidth - PANEL));
+      return Math.ceil(right + window.scrollX - (window.innerWidth - panelWidth()));
     };
-    // The ERP page makes room for the panel instead of being covered. A job window too narrow for both is
-    // made wider, as far as the screen allows; what still does not fit can be reached by scrolling sideways.
-    const keepRoom = async (on) => {
-      document.body.style.marginRight = on ? `${PANEL}px` : "";
+    // The ERP page makes room for the pinned panel. A job window too narrow for both is made wider, as far as
+    // the screen allows; what still does not fit is shown a little smaller, so every button stays in sight.
+    const keepRoom = async (on, widen = true) => {
+      const mine = ++turn, body = document.body, late = () => mine !== turn;
+      const fit = (zoom) => { body.style.zoom = zoom < 1 ? zoom : ""; body.style.marginRight = `${panelWidth() / zoom}px`; };
       spacer?.remove(); spacer = null;
-      if (on && openJob && hidden() > 0) {
-        grown = (await chrome.runtime.sendMessage({ type: "widen", by: hidden(), left: screen.availLeft || 0, max: screen.availWidth }).catch(() => 0)) || 0;
-        await new Promise((ok) => setTimeout(ok, 300));
-        const over = hidden();
-        if (panel && over > 0) {
-          spacer = document.createElement("div");
-          css(spacer, { position: "absolute", top: "0", height: "1px", width: "1px", left: `${window.innerWidth + over - 1}px`, visibility: "hidden" });
-          document.body.appendChild(spacer);
-        }
-      } else if (!on && grown) {
-        chrome.runtime.sendMessage({ type: "widen", by: -grown }).catch(() => {});
+      if (!on) {
+        body.style.zoom = body.style.marginRight = "";
+        if (grown) chrome.runtime.sendMessage({ type: "widen", by: -grown }).catch(() => {});
         grown = 0;
+      } else {
+        fit(1);
+        if (openJob && widen && hidden() > 0) {
+          grown += (await chrome.runtime.sendMessage({ type: "widen", by: hidden(), left: screen.availLeft || 0, max: screen.availWidth }).catch(() => 0)) || 0;
+          await new Promise((ok) => setTimeout(ok, 300));
+          if (late()) return;
+        }
+        let zoom = 1;
+        for (let k = 0; k < 3 && hidden() > 0 && zoom > 0.7; k += 1) {
+          const space = window.innerWidth - panelWidth();
+          zoom = Math.max(0.7, Math.floor(zoom * space / (space + hidden()) * 1000) / 1000);
+          fit(zoom);
+        }
+        const over = hidden();
+        if (over > 0) {                            // a very small screen: the rest is reached by scrolling sideways
+          spacer = document.createElement("div");
+          css(spacer, { position: "absolute", top: "0", height: "1px", width: "1px", left: `${(window.innerWidth + over - 1) / zoom}px`, visibility: "hidden" });
+          body.appendChild(spacer);
+        }
       }
-      window.dispatchEvent(new Event("resize"));
+      resizing = true;
+      window.dispatchEvent(new Event("resize"));   // the ERP lays its page out again
+      resizing = false;
+    };
+    let resizing = false, frame = null, pin = null;
+    const lay = () => {
+      if (!panel) return;
+      const w = panelWidth(), h = between(look.height || window.innerHeight - 150, 240, window.innerHeight);
+      css(panel, look.pinned
+        ? { left: "auto", right: "0", top: "0", width: `${w}px`, height: "100vh", borderRadius: "0" }
+        : { right: "auto", left: `${between(look.left ?? window.innerWidth - w - 16, 0, window.innerWidth - w)}px`,
+          top: `${between(look.top, 0, window.innerHeight - h)}px`, width: `${w}px`, height: `${h}px`, borderRadius: "12px" });
+      pin.textContent = look.pinned ? "Unpin" : "Pin to the side";
+      pin.title = look.pinned ? "Let it move freely over the page" : "Keep it beside the page, never over a button";
+    };
+    // Follow the mouse from a press on `grip` until it is let go; the panel's own page must not swallow it.
+    const pull = (grip, start, move) => {
+      let from = null;
+      grip.onpointerdown = (e) => {
+        if (e.button !== 0 || e.target === pin) return;
+        from = { x: e.clientX, y: e.clientY, moved: false, ...start() };
+        frame.style.pointerEvents = "none";
+        grip.setPointerCapture(e.pointerId);
+      };
+      grip.onpointermove = (e) => {
+        if (!from || (!from.moved && Math.hypot(e.clientX - from.x, e.clientY - from.y) < 5)) return;
+        from.moved = true;
+        move(from, e.clientX - from.x, e.clientY - from.y);
+        lay();
+      };
+      grip.onpointerup = grip.onpointercancel = () => {
+        if (!from) return;
+        const { moved } = from;
+        from = null;
+        frame.style.pointerEvents = "";
+        if (moved) { remember(); keepRoom(look.pinned); }
+      };
     };
     const openPanel = () => {
       if (panel) return;
-      panel = document.createElement("iframe");
-      panel.id = "cargora-buddy";
-      panel.title = "Cargora AI Job Buddy";
-      panel.src = chrome.runtime.getURL("sidepanel.html");
-      css(panel, { position: "fixed", top: "0", right: "0", width: `${PANEL}px`, height: "100vh", border: "0",
-        borderLeft: "1px solid #e2e8f0", zIndex: 2147483645, background: "#f8fafc", boxShadow: "-4px 0 16px rgba(9,21,58,.12)" });
+      panel = document.createElement("div");
+      panel.id = "cargora-buddy-panel";
+      css(panel, { all: "initial", display: "block", position: "fixed", zIndex: 2147483645, overflow: "hidden", background: "#f8fafc",
+        boxShadow: "0 0 16px rgba(9,21,58,.25)" });
+      // Its own shadow root: the ERP's style sheet stays outside.
+      const root = panel.attachShadow({ mode: "open" });
+      const style = document.createElement("style");
+      style.textContent = `*{box-sizing:border-box;margin:0;padding:0}
+        .all{display:flex;flex-direction:column;height:100%}
+        .bar{flex:none;height:26px;display:flex;align-items:center;justify-content:space-between;padding:0 8px 0 12px;background:#09153a;color:#fff;cursor:move;touch-action:none;user-select:none;font:12px/1 system-ui,sans-serif}
+        .dots{letter-spacing:2px;opacity:.7} .pin{border:1px solid rgba(255,255,255,.45);background:none;color:#fff;border-radius:6px;padding:3px 8px;font:600 11px/1.2 system-ui,sans-serif;cursor:pointer}
+        .pin:hover{background:rgba(255,255,255,.15)} .pin:focus-visible{outline:2px solid #7096f1;outline-offset:1px}
+        iframe{flex:1;width:100%;border:0;display:block;background:#f8fafc}
+        .edge{position:absolute;left:0;top:0;bottom:0;width:7px;cursor:ew-resize;touch-action:none} .edge:hover{background:rgba(44,101,235,.45)}
+        .foot{position:absolute;left:0;right:0;bottom:0;height:7px;cursor:ns-resize;touch-action:none} .foot:hover{background:rgba(44,101,235,.45)}`;
+      const part = (tag, cls, text) => { const e = document.createElement(tag); e.className = cls; if (text) e.textContent = text; return e; };
+      const all = part("div", "all"), bar = part("div", "bar"), dots = part("span", "dots", "⠿"), edge = part("div", "edge"), foot = part("div", "foot");
+      bar.title = "Drag to move";
+      edge.title = "Drag to change the width";
+      foot.title = "Drag to change the height";
+      pin = part("button", "pin");
+      pin.type = "button";
+      pin.onclick = () => { look.pinned = !look.pinned; foot.hidden = look.pinned; lay(); remember(); keepRoom(look.pinned); };
+      frame = document.createElement("iframe");
+      frame.id = "cargora-buddy";
+      frame.title = "Cargora AI Job Buddy";
+      frame.src = chrome.runtime.getURL("sidepanel.html");
+      foot.hidden = look.pinned;
+      const box = () => panel.getBoundingClientRect();
+      pull(bar, () => ({ left: box().left, top: box().top }), (f, x, y) => {
+        if (look.pinned) { look.pinned = false; foot.hidden = false; keepRoom(false); }
+        look.left = between(f.left + x, 0, window.innerWidth - panelWidth());
+        look.top = between(f.top + y, 0, window.innerHeight - 60);
+      });
+      pull(edge, () => ({ left: box().left, width: box().width }), (f, x) => {
+        look.width = between(f.width - x, 260, Math.min(560, window.innerWidth * 0.6));
+        if (!look.pinned) look.left = f.left + f.width - look.width;
+      });
+      pull(foot, () => ({ height: box().height }), (f, x, y) => { look.height = between(f.height + y, 240, window.innerHeight - look.top); });
+      bar.append(dots, pin);
+      all.append(bar, frame);
+      root.append(style, all, edge, foot);
       document.documentElement.appendChild(panel);
-      keepRoom(true);
+      lay();
+      keepRoom(look.pinned);
       showBuddy();
     };
     const closePanel = () => { panel?.remove(); panel = null; keepRoom(false); showBuddy(); };
-    // Where it stands: above the ERP's Close button in a job window, elsewhere left of the ERP's own helper
-    // (BoxyAI). Dragged somewhere else, it stays there: remembered apart for job windows and the other pages.
-    let spots = {}, drag = null, dragged = false;
+    let settle = 0;
+    window.addEventListener("resize", () => {
+      if (resizing || !panel) return;
+      lay();
+      clearTimeout(settle);
+      if (look.pinned) settle = setTimeout(() => { if (panel && look.pinned) keepRoom(true, false); }, 250);
+    });
+    // Where it stands: at the bottom right in a job window, elsewhere left of the ERP's own helper (BoxyAI), and
+    // higher up where that would be over a button or a box of the ERP. Dragged somewhere else, it stays there:
+    // remembered apart for job windows and the other pages.
+    const clear = (right, bottom) => {
+      const w = buddy.offsetWidth, h = buddy.offsetHeight, used = [];
+      if (!w) return bottom;
+      const x = window.innerWidth - right - w;
+      for (const n of document.body.querySelectorAll("input, button, select, textarea, a")) {
+        const b = n.getBoundingClientRect();
+        if (b.width > 0 && b.height > 0 && b.right > x - 6 && b.left < x + w + 6) used.push(b);
+      }
+      for (let up = bottom; up < window.innerHeight * 0.6; up += 8) {
+        const low = window.innerHeight - up, top = low - h;
+        if (!used.some((b) => b.bottom > top - 6 && b.top < low + 6)) return up;
+      }
+      return bottom;
+    };
+    let spots = saved.buddySpots || {}, drag = null, dragged = false;
     const place = () => {
-      const at = spots[openJob ? "job" : "page"] || (openJob ? { right: 10, bottom: 40 } : { right: 88, bottom: 48 });
+      const start = openJob ? { right: 10, bottom: 40 } : { right: 88, bottom: 48 };
+      const at = spots[openJob ? "job" : "page"] || { right: start.right, bottom: clear(start.right, start.bottom) };
       const keep = (v, room) => `${Math.max(0, Math.min(v, room))}px`;
       buddy.style.right = keep(at.right, window.innerWidth - buddy.offsetWidth);
       buddy.style.bottom = keep(at.bottom, window.innerHeight - buddy.offsetHeight);
       placeNews();
     };
-    chrome.storage.local.get("buddySpots").then((x) => { spots = x.buddySpots || {}; place(); }).catch(() => {});
     window.addEventListener("resize", place);
     buddy.onpointerdown = (e) => {
       if (e.button !== 0) return;
@@ -260,6 +375,7 @@
       const above = b.top - news.offsetHeight - 12;
       css(news, { left: `${left}px`, top: `${above >= 8 ? above : Math.min(b.bottom + 12, window.innerHeight - news.offsetHeight - 8)}px` });
     };
+    place();
     chrome.runtime.onMessage.addListener((msg) => {
       if (msg.type !== "failed") return;
       const next = { count: msg.count || 0, fresh: msg.fresh || [] };
@@ -291,7 +407,7 @@
         background: "#fff", color: C.ink, font: "13px/1.4 system-ui, sans-serif", border: `1px solid ${C.line}`,
         borderRadius: "14px", boxShadow: "0 12px 30px rgba(11,27,63,.2)", padding: "14px" });
       box.id = "cargora-approval";
-      if (panel) box.style.right = `${PANEL + 10}px`;
+      if (panel && look.pinned) box.style.right = `${panelWidth() + 10}px`;
       const head = el("div", "", { display: "flex", justifyContent: "space-between", alignItems: "center" });
       head.appendChild(el("div", "Send checklist to client", { fontWeight: "800", fontSize: "14px" }));
       const close = el("button", "✕", { border: "0", background: "transparent", cursor: "pointer", fontSize: "14px", color: C.sub });

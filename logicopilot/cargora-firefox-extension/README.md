@@ -21,6 +21,9 @@ press Save in Live IMPEX, it sends the values of that form to Cargora. Passwords
 6. Keep **Production** selected and sign in with your Cargora login.
 7. Reload the Live IMPEX page and open a job. The panel opens on the right.
 
+The panel is **pinned** beside the page: the page gets a little smaller, so no button is under it. Drag its left edge to
+change the width. Drag the dark bar at its top, or press **Unpin**, to move it freely. It remembers what you chose.
+
 **When Firefox is closed, the extension goes away.** Do steps 2 to 4 again after opening Firefox. This is
 Firefox's rule for an add-on that Mozilla has not signed yet.
 
