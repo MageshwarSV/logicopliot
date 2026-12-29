@@ -753,6 +753,15 @@ and is never touched. The value keeps the form it came in (DD-Mmm-YYYY stays DD-
 runs on the first read, on a field's own **recompute**, and on the AI computed fields (HAWB /
 MAWB Date), after the older HBL/MBL "never in the future" check.
 
+**Import invoice dates against the bill of lading.** 90 days is wide: 10 December read as 12 October stays inside
+it. Once the whole job is read, `invoice_date_by_bl.py` compares each invoice date that can be read two ways with the
+house bill's date (HBL / HAWB Date). It turns the date round only when, as read, the invoice is more than 30 days (Air
+Import) or 45 days (Sea Import) older than the bill or dated after it, and the other way round it is at most 21 days older.
+It leaves the date alone when an operator corrected it, when the bill's own date is missing or could itself be read two
+ways, and when the page proves the date: written out (12 Nov 2026, 2026-11-12), carried in the invoice number, or shown
+by the other dates on the page. A changed date is marked **to check**, with the reason. Exports have no bill yet and are
+not touched.
+
 ### Parallel extraction
 `parallel_extract.py` speeds up a job without changing its results:
 1. page OCR is fetched side by side;
@@ -861,6 +870,7 @@ a stored value, a request in flight or an old script keeps working. Ask
 | Parallel | `core/parallel_extract.py` (`Prefetch`, `workers_for`, `prefetch_page_ocr`), `core/parallel_ocr.py` |
 | Pairing / fallback | `core/doc_sets.py`, `core/line_fallback.py` (`apply_line_fallbacks`) |
 | Ambiguous document dates | `core/document_dates.py` (`settle_day_month`, `DOCUMENT_DATE_LABELS`, `LOOKBACK_DAYS`) |
+| Import invoice dates against the bill of lading | `core/invoice_date_by_bl.py` (`settle`, `bill_day`, `page_proves`, `NEAR`, `FAR`) |
 | Excel sheets | `core/excel_text.py` (`sheet_row_chunks`) |
 | Customs tariff step | `core/customs_tariff_jobs.py` (`apply_to_job`) |
 | Corrections | `core/field_edits.py`, `core/prompt_fix.py`, `api/v1/extraction_corrections.py`; screens `pages/super-admin/ExtractionCorrectionsPage.tsx`, `FixPromptModal.tsx` |
