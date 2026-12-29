@@ -13792,6 +13792,12 @@ def run_extraction(
 
     _dump_columns_tariff.refill_tariff_lines(db, job, _product_line_keys(db, job))
 
+    # An invoice date that can be read two ways (10/12/2026) against the house bill's date, now
+    # that both are read - before the fields below copy it. See app/core/invoice_date_by_bl.py.
+    from app.core.invoice_date_by_bl import safe_apply as _dates_by_bill
+
+    _dates_by_bill(db, job, group.mode)
+
     # Make sure every uploaded document's raw OCR is captured, including ones with no
     # marks of their own (a document can exist purely to be cross-checked against).
     for tdoc in group.documents:
@@ -16601,6 +16607,10 @@ def recompute_mark(
             existing.value_source, existing.source_note = second[mark.label_name]
         elif existing.value_source in (scan_second_read.SOURCE, scan_second_read.UNSURE):
             existing.value_source, existing.source_note = None, None
+        from app.core.invoice_date_by_bl import is_invoice_date, safe_apply as _dates_by_bill
+
+        if is_invoice_date(mark.label_name):
+            _dates_by_bill(db, job, tdoc.group.mode)
         existing.found_page = found[0] if found else None
         existing.found_x = found[1] if found else None
         existing.found_y = found[2] if found else None
