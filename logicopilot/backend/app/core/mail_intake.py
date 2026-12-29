@@ -39,7 +39,7 @@ from sqlalchemy.orm import Session
 logger = logging.getLogger(__name__)
 
 HEADER_FIELDS = ("BODY.PEEK[HEADER.FIELDS "
-                 "(FROM TO CC SUBJECT MESSAGE-ID DATE REFERENCES IN-REPLY-TO)]")
+                 "(FROM TO CC SUBJECT MESSAGE-ID DATE REFERENCES IN-REPLY-TO X-CARGORA)]")
 BATCH = 40                 # mails per IMAP fetch (big batches time out on Zoho)
 MAX_PER_CHECK = 400        # never more than this many mails in one check of one source
 ONE_JOB_PER_THREAD_DAYS = 30   # a reply to a pre-alert we already sent is the same shipment
@@ -368,7 +368,7 @@ def _parse_headers(raw: bytes) -> dict:
     refs = re.findall(r"<[^<>]+>", (m.get("References") or "") + " " + (m.get("In-Reply-To") or ""))
     return {"sender": (addr or "").lower(), "sender_name": name, "subject": _dec(m.get("Subject"))[:500],
             "message_id": (m.get("Message-ID") or "").strip()[:998], "date": _dec(m.get("Date")), "to": to,
-            "refs": [r.strip()[:998] for r in refs]}
+            "refs": [r.strip()[:998] for r in refs], "x_cargora": (m.get("X-Cargora") or "").strip()}
 
 
 def _login(host: str, user: str, password_encrypted: str) -> imaplib.IMAP4_SSL:
@@ -858,6 +858,8 @@ def check_source(db: Session, source, *, connect=None, connect_dest=None) -> dic
             counts["looked"] += 1
             _reading[source.id] = (uid, mid, h)
             why_ignored = ignored(getattr(source, "ignore_list", None), h["sender"], h["subject"])
+            if h.get("x_cargora") in ("ooc-copy", "leo-copy"):      # a copy Cargora sent itself: never a pre-alert
+                why_ignored = f"Cargora's own {h['x_cargora'][:3].upper()} copy mail"
             if why_ignored:
                 # on the ignore list: not downloaded, not shown to the AI, never sent on
                 db.add(MailIntakeLog(tenant_id=source.tenant_id, source_id=source.id, message_id=mid, uid=uid,

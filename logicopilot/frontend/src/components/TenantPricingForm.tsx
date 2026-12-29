@@ -206,7 +206,7 @@ export function TenantPricingForm() {
                     onChange={(e) => patchBillingDraft({ cargora_tier2_rate_per_page: Number(e.target.value) })}
                   />
                   <Input
-                    label="OOC copy forwarding (₹/copy sent + GST, 0 = free)"
+                    label="OOC / LEO copy forwarding (₹/copy sent + GST, 0 = free)"
                     type="number"
                     min={0}
                     step="0.01"

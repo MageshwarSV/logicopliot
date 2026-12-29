@@ -17,7 +17,7 @@ OocCharge          one OOC copy SENT to the customer (billing): one row per copy
 """
 from datetime import datetime
 
-from sqlalchemy import Boolean, DateTime, Float, Integer, String, Text, UniqueConstraint, true as sa_true
+from sqlalchemy import JSON, Boolean, DateTime, Float, Integer, String, Text, UniqueConstraint, true as sa_true
 from sqlalchemy.orm import Mapped, mapped_column
 
 from app.db.base_class import Base
@@ -30,9 +30,11 @@ MODES = ("watch", "test", "on", "paused")
 # error. hbl_differs: older rows only (the HBL check was removed 16 Dec 2026). duplicate: ICEGATE mailed the
 # same BE again after it was already sent - not sent again by itself, not charged (16 Dec 2026).
 STATUSES = ("would_send", "test_sent", "sent", "no_pdf", "no_job", "two_jobs", "no_quotation", "no_email", "error",
-            "hbl_differs", "duplicate")
+            "hbl_differs", "duplicate", "no_chain", "pick_chain")
+# no_chain / pick_chain: a "reply" mailbox found no mail conversation of the job yet / more than one that can be it
+SEND_HOW = ("emails", "reply")
 # Waiting copies, matched again after every register read and quotation read (and every 30 minutes)
-WAITING = ("no_job", "no_quotation", "no_email")
+WAITING = ("no_job", "no_quotation", "no_email", "no_chain", "pick_chain")
 SEND_FROM = ("own", "cargora")
 
 
@@ -66,6 +68,9 @@ class OocMailbox(Base, UUIDPrimaryKeyMixin, TimestampMixin):
     # as "<customer> via Cargora AI", Reply-To below (or this mailbox) - only once the customer agrees.
     send_from: Mapped[str] = mapped_column(String(10), nullable=False, default="own", server_default="own")
     reply_to: Mapped[str] = mapped_column(String(320), nullable=False, default="", server_default="")
+    # emails = a new mail to the customer emails of the job's quotation; reply = reply-all in the job's own mail
+    # conversation, where the checklist was sent (app/core/copy_reply.py; LEO mailboxes start with it).
+    send_how: Mapped[str] = mapped_column(String(10), nullable=False, default="emails", server_default="emails")
     # A line at the end of every OOC mail sent (16 Dec 2026); {company} = the customer's name. Empty text = the
     # standard line (FOOTER_DEFAULT in app/core/ooc_copies.py).
     footer_on: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True, server_default=sa_true())
@@ -113,6 +118,8 @@ class OocCopy(Base, UUIDPrimaryKeyMixin, TimestampMixin):
     quotation_branch: Mapped[str] = mapped_column(String(255), nullable=False, default="")
     quotation_from: Mapped[str] = mapped_column(String(20), nullable=False, default="")   # register / cargora_job
     emails: Mapped[str] = mapped_column(Text, nullable=False, default="")
+    # A "reply" mailbox: what copy_reply.find() found - the conversations, the chosen one, its To / Cc and why
+    reply: Mapped[dict | None] = mapped_column(JSON, nullable=True)
     status: Mapped[str] = mapped_column(String(20), nullable=False, index=True)
     reason: Mapped[str] = mapped_column(Text, nullable=False, default="")
     sent_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
