@@ -2417,7 +2417,7 @@ def _process_one_message(
     job = None
     slots: dict[str, JobDocument] = {}
     slot_meta: dict[str, dict] = {}
-    no_shipping_paper = False
+    no_shipping_paper = only_release_papers = False
     pull_started_at = time.time()
     try:
         import fitz  # PyMuPDF
@@ -2862,13 +2862,17 @@ def _process_one_message(
                                                    getattr(group, "unread_page_titles", None))
         # A filed Shipping Bill / Bill of Entry printout is never the invoice, and a mail whose
         # attachments hold no shipping paper at all is not a pre-alert - app/core/not_prealert.py.
-        from app.core.not_prealert import brings_no_shipping_paper, withhold_customs_copies
+        from app.core.not_prealert import (
+            brings_no_shipping_paper, brings_only_release_papers, withhold_customs_copies,
+        )
 
         for _i, _pages in withhold_customs_copies(prepared, claims_per_file, slot_meta).items():
             if _pages:
                 unread_pages[_i] = {**_pages, **unread_pages.get(_i, {})}
         no_shipping_paper = (bool(prepared) and not excel_files
                              and brings_no_shipping_paper(prepared, claims_per_file))
+        only_release_papers = (bool(prepared) and not excel_files
+                               and brings_only_release_papers(prepared, claims_per_file, slot_meta))
         for _idx, (item, claims, unmatched_rows) in enumerate(zip(prepared, claims_per_file, pages_by_file)):
             # The AI second-opinion pathway (_ai_verify_second_type, source
             # "ai_second") is the weakest signal assign_documents_detailed produces -
@@ -3234,6 +3238,19 @@ def _process_one_message(
                 group_id=group.id, evidence=who.get("evidence") or "")
         return {"from": sender, "subject": subject, "matched": group.name,
                 "reason": "no shipment documents attached (only the mail text) - no job created"}
+
+    if only_release_papers and resume_job is None:
+        # The carrier's Delivery Order and its bill, sent after the goods landed - not a pre-alert,
+        # also when the mail was split by waybill or a waybill was written from its text. Same
+        # handling as below: no job, not billed, kept under Pending mail.
+        _discard_pre_created_job(db, job, unbill=True)
+        names = ", ".join(i["name"] for i in prepared)[:300]
+        why = f"not a pre-alert: only the carrier's Delivery Order / D.O. charges bill ({names})"
+        _record(db, mid, sender, subject, "no_documents", why, group_id=group.id,
+                evidence=who.get("evidence") or "")
+        _save_pending_email(db, mid, sender, subject, why, group.name, prepared)
+        return {"from": sender, "subject": subject, "matched": group.name,
+                "reason": "not a pre-alert (only a Delivery Order / its bill) - no job created"}
 
     if (not filled and no_shipping_paper and resume_job is None and prealert_rec is None
             and not (prealert_on and msg.get(_ps.SHIPMENT_HEADER))):

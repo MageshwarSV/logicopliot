@@ -109,6 +109,46 @@ def brings_no_shipping_paper(files: list[dict], claims_per_file: list[list[dict]
     return not any(looks_like_shipping_paper(f) for f in files)
 
 
+_DO_CHARGES = re.compile(r"\b(?:D\.? ?O\.?|DELIVERY ORDER) (?:CHARGES?|FEES?)(?![A-Z])")
+_FREIGHT_CHARGE = re.compile(r"\b(?:AIR|OCEAN|SEA|INTERNATIONAL) ?FREIGHT\b|\bFREIGHT (?:CHARGES?|AMOUNT)\b")
+_DO_NUMBER = re.compile(r"\b(?:D\.? ?O\.?|DELIVERY ORDER) ?(?:NUMBER|NO|DATE)\b")
+
+
+def is_release_paper(text: str | None) -> bool:
+    """A carrier's Delivery Order, or its bill for one: a tax invoice with a D.O. charges line under
+    a transport service code (SAC 9967xx). A bill that also charges freight is not one - that is a
+    job's freight certificate."""
+    whole = " ".join((text or "").upper().split())
+    head = whole[:_HEAD_CHARS]
+    if "DELIVERY ORDER" in head and "DELIVER TO" in head and _DO_NUMBER.search(head):
+        return True
+    return bool("TAX INVOICE" in head and _DO_CHARGES.search(whole) and re.search(r"\b9967\d\d\b", whole)
+                and not _FREIGHT_CHARGE.search(whole))
+
+
+def brings_only_release_papers(files: list[dict], claims_per_file: list[list[dict]],
+                               slot_meta: dict[str, dict]) -> bool:
+    """True when the mail holds a Delivery Order or its bill, and no other page is (or looks like)
+    an invoice or packing list. A waybill beside them changes nothing: the goods are being released."""
+    found = False
+    for i, f in enumerate(files):
+        texts = f.get("kept_pages") or []
+        release = {n for n, t in enumerate(texts, start=1) if is_release_paper(t)}
+        found = found or bool(release)
+        if texts and len(release) == len(texts):
+            continue
+        claims = [c for c in (claims_per_file[i] if i < len(claims_per_file) else [])
+                  if c.get("source") != "ai_second"
+                  and (not c.get("pages") or set(c["pages"]) - release)]
+        kinds = {(slot_meta.get(c.get("key")) or {}).get("doc_type") for c in claims}
+        if kinds & {"Invoice", "PackingList"}:
+            return False
+        if not claims and looks_like_shipping_paper(
+                {**f, "kept_pages": [t for n, t in enumerate(texts, start=1) if n not in release]}):
+            return False
+    return found
+
+
 # ---- the same invoices again -------------------------------------------------------------------
 
 _INVOICE_LABELS = ("invoice no", "invoice number")
