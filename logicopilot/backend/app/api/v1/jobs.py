@@ -185,6 +185,11 @@ def _original_of(jd: JobDocument) -> Path | None:
     return path if path and path.exists() else None
 
 
+def _typed_pdf(jd: JobDocument, text: str | None) -> bool:
+    """A PDF whose own text is exact - not a scan, nor a scan with the scanner's guess of the text behind it."""
+    return has_text_layer(text) and not scan_second_read.scanner_text(_original_of(jd))
+
+
 def _custom_field_page_images(docs_by_tdoc: dict, src_ids: list[str], docs_text: str) -> list | None:
     """The page images an AI computed field reads when there is NO OCR text behind its
     documents (OCR_ENGINE=none, or Document AI returned nothing): first pages of every file
@@ -12205,7 +12210,8 @@ def run_extraction(
             else:
                 _pf.plan("fields_img", _imgs, _fields, model=_model, tenant_id=job.tenant_id)
                 _exact_specs = _exact_specs_for(_t, _fields)
-                if _force and _exact_specs and has_text_layer(_text):
+                _typed = bool(_force and _exact_specs) and _typed_pdf(_d, _text)
+                if _typed:
                     _pf.plan("exact", _imgs, _exact_specs, _text, model=_model,
                              tenant_id=job.tenant_id)
                 elif _force and _exact_specs:       # a scan: its number and date from the enlarged page
@@ -12357,7 +12363,8 @@ def run_extraction(
         # numbers on MAA/AI/39114 (1182969060 read as 118296060). A scan has no text and is
         # left as read; an empty answer keeps what the ordinary read found.
         _exact_specs = _exact_specs_for(tdoc, fields)
-        if engine_forces_vision and _exact_specs and has_text_layer(ocr_text):
+        _typed = bool(engine_forces_vision and _exact_specs) and _typed_pdf(jd, ocr_text)
+        if _typed:
             _exact = _pf_exact(image_paths, _exact_specs, ocr_text, model=model_override,
                                tenant_id=job.tenant_id)
             for _s in _exact_specs:
@@ -12370,7 +12377,7 @@ def run_extraction(
         # A scan has no text to copy from: its number and date are read again from the enlarged page, and a
         # difference is settled by a second model (app/core/scan_second_read.py).
         _second: dict[str, tuple[str, str]] = {}
-        if engine_forces_vision and _exact_specs and not has_text_layer(ocr_text):
+        if engine_forces_vision and _exact_specs and not _typed:
             _scan_specs = scan_second_read.specs_for(_exact_specs)
             if _scan_specs:
                 _second = scan_second_read.check(
@@ -16558,7 +16565,7 @@ def recompute_mark(
                 image_paths, [field_spec(mark)], model=model_override, tenant_id=job.tenant_id)
             # Same "copy exactly from the PDF text" read as run_extraction does.
             if (engine_forces_vision and getattr(mark, "copy_from_pdf_text", False)
-                    and not mark.is_multi_value and has_text_layer(ocr_text)):
+                    and not mark.is_multi_value and _typed_pdf(jd, ocr_text)):
                 exact = extract_exact_from_pdf_text(
                     image_paths, [field_spec(mark)], ocr_text, model=model_override,
                     tenant_id=job.tenant_id)

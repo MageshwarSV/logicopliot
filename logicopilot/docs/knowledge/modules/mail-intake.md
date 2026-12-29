@@ -95,6 +95,13 @@ those the rules catch, and the pre-alerts that were never forwarded. Use it to w
   shipments share their first 60 characters. Without this rule, 4S air cargo's 163 shipments over
   60 days arrived as 379 mails, and Cargora's own duplicate check could hold only 16 of the 216
   repeats because those subjects carry no house-bill number for it to read.
+- **An export agent's reply that brings the invoice (RD-0044, 29 Dec 2026).** Kuehne + Nagel books an
+  export first and sends the shipper's invoice later as a "RE:", which the rule skips. On an *export*
+  mailbox with the shipment check or AI check on, such a reply is sent when no number of its subject is
+  known to Cargora (a job, a sent mail, a mail forwarded by hand) and either a file is named as an
+  invoice, or the shipment's earlier mail made no job and this one has documents. Booking
+  confirmations, checklists, B/L copies, Scomet letters, quotes and an invoice already in the ERP
+  register stay skipped (`reply_with_invoice`). Replay of 14-29 Dec: 28 or fewer of 593 replies.
 - **Every mail in a thread is a new pre-alert (a setting on one rule, off by default).** Some agents
   keep even the subject: DHL sends each new Nokia pre-alert to Jagan (`airimport@`) inside one thread
   with the same subject, and the 17 Dec 2026 mail still said "16-12-2026". The rule above holds such

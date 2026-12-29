@@ -5,6 +5,9 @@ number and date were read once, from the whole page at 150 dpi, where a characte
 the ERP as J1ST2612W226-N / 23-Dec for a page printing JTST2612W226-N / Dec 25, 39492 as VGT926120058 for
 VGTT926120058, 39225 as 0820105654 for 6820105654. invoice_number_check only looks when a packing list disagrees.
 
+       A scanner that writes the text it recognised behind the picture makes a scan look typed, and its mistakes
+       were copied as exact: JREXPO992627 for a page printing JREXP0992627 (JOB-C2528A, Canon IJ Scan Utility).
+       scanner_text() tells such a PDF; it is read here like any other scan.
 WHICH  the same ticked fields ("copy exactly from the PDF text"), on a document read from its pictures without a
        text layer - and of those only document numbers and the document's own date.
 HOW    the page's upper half in two enlarged pictures plus the whole page, with the field's own instructions.
@@ -39,6 +42,29 @@ _NOTE = (
     " IMPORTANT: the first two pictures are the upper left and the upper right part of the page, enlarged; the last "
     "is the whole page. Copy the value character by character from the enlarged picture, keep every repeated "
     "character and every leading zero, and count the characters again before answering.")
+
+
+def scanner_text(original: Path | None) -> bool:
+    """Is the PDF's text what a scanner recognised - invisible, behind a picture of the whole page? A typed
+    page's text is drawn. Of 3,799 invoices of 15-29 Dec 2026, 31 are such scans. The first page with text decides."""
+    import pymupdf
+
+    if original is None or original.suffix.lower() != ".pdf":
+        return False
+    try:
+        with pymupdf.open(original) as doc:
+            for page in doc:
+                spans = page.get_texttrace()
+                total = sum(len(s["chars"]) for s in spans)
+                if total < 50:
+                    continue
+                hidden = sum(len(s["chars"]) for s in spans if s["type"] == 3 or s.get("opacity", 1) == 0)
+                area = abs(page.rect) or 1
+                picture = max((abs(pymupdf.Rect(i["bbox"]) & page.rect) for i in page.get_image_info()), default=0)
+                return hidden >= 0.9 * total and picture >= 0.8 * area
+    except Exception:  # noqa: BLE001 - then it counts as typed, as before
+        logger.warning("could not look at the text of %s", original, exc_info=True)
+    return False
 
 
 def specs_for(exact_specs: list[dict]) -> list[dict]:

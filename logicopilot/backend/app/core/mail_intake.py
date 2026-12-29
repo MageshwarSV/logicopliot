@@ -152,6 +152,53 @@ def reply_naming_new_shipment(db: Session, rules: list["RuleView"], sender: str,
                   f"and it carries documents ({', '.join(docs[:3])}) - sent as a new pre-alert")
 
 
+# A file its sender named as an invoice: "2627SJT31130 Invoice Copy.pdf", "INV1007960411 (1).pdf", "CAT CI-1059.pdf".
+_INVOICE_FILE = re.compile(r"(?<![a-z])(?:invoices?|inv|ci)(?![a-z])", re.IGNORECASE)
+# ... and not one about it.
+_NOT_THE_INVOICE = re.compile(r"check\s*list|booking|confirm|pro\s*-?forma|quot|freight|debit|credit|import|no\.?\s*list"
+                             r"|scomet|declaration|vgm|swb|b[_ /]?l copy", re.IGNORECASE)
+
+
+def reply_with_invoice(db: Session, rules: list["RuleView"], sender: str, subject: str, own: set[str], to, full,
+                       known, source_email: str, tenant_id: str, shipment_type: str) -> tuple["RuleView | None", str]:
+    """An export agent's reply that brings the shipment's invoice, for a shipment with no job: (rule, why) or (None, "").
+
+    Kuehne + Nagel books an export first and sends the shipper's invoice later, as a "RE:" in the same thread.
+    The rule skips every RE:, and the first mail had nothing attached, so no job was made (RD-0044, 29 Dec 2026:
+    1079714503 Husky, #TN#1079451679 Newall). Nearly all their other replies carry a booking confirmation, a
+    checklist or a B/L copy, and stay skipped. Taken when ALL hold: an EXPORT mailbox; a rule takes the subject
+    without its RE:; from outside the customer; no skip word, not about a quote; no number of the subject is a job,
+    a forwarded mail, or a mail that became a job any other way; and either a file is named as an invoice that is
+    not in the ERP yet, or an earlier mail on this number was sent, made no job, and this one has documents (Husky:
+    "20261229072323359.pdf"). 14-29 Dec 2026, 593 replies: 12 of those taken were typed into the ERP by hand."""
+    from app.core import shipment_check as sc
+
+    if known is None or not (shipment_type or "").lower().endswith("export"):
+        return None, ""
+    bare = _thread_subject(subject)
+    if not bare or bare == _norm(subject):
+        return None, ""
+    if not sc.outside(sender, source_email, own) or refused_by_skip_word(rules, sender, subject) or "QUOT" in bare:
+        return None, ""
+    nums = sc.numbers(subject) - known.shared
+    if not nums or known.find(nums) or known.read_as_job(db, tenant_id, nums):
+        return None, ""
+    rule, why = first_match(rules, sender, bare, own, to, full)
+    if rule is None:
+        return None, ""
+    files = (full() or {}).get("files", []) if full else []
+    docs = [n for n, kind in files if kind in DOCUMENT_KINDS and not _NOT_THE_INVOICE.search(n)]
+    invoices = [n for n in docs if _INVOICE_FILE.search(n.replace("_", " "))]
+    first = next((known.made_no_job[n] for n in sorted(nums) if known.made_no_job.get(n) in NO_JOB_VERDICTS), None)
+    if not invoices and not (docs and first):
+        return None, ""
+    if known.entered_in_erp(db, tenant_id, nums.union(*(sc.numbers(n) for n in docs))):
+        return None, ""
+    brings = "the invoice" if invoices else f"documents (the earlier mail made no job: {first.replace('_', ' ')})"
+    return rule, (f"{why} once its reply prefix is removed | a reply, but it brings {brings} "
+                  f"({', '.join((invoices or docs)[:3])}) of a shipment with no job in Cargora - sent as a new pre-alert")
+
+
 def new_in_thread(rule: "RuleView", date_header: str | None) -> bool:
     """The rule says every mail in a thread is a new pre-alert, and this mail is dated from the moment that
     was switched on. A mail from before (or with a date that cannot be read) is held as before - mail that
@@ -925,16 +972,21 @@ def check_source(db: Session, source, *, connect=None, connect_dest=None) -> dic
                 if rule is None and ai_left > 0 else None
             if skip_word:
                 log.reason = (log.reason + f" | AI check not asked: a skip word of {skip_word}")[:2000]
-            if rule is None and not answers:
+            if rule is None:
                 # A new pre-alert sent as a reply ("RE: ... BL <a number with no job>") - a fixed rule, before the AI.
-                new_rule, new_why = reply_naming_new_shipment(
+                new_rule, new_why = (None, "") if answers else reply_naming_new_shipment(
                     db, approved, h["sender"], h["subject"], own, h.get("to"), full, known, source.email,
                     source.tenant_id)
+                if new_rule is None:
+                    new_rule, new_why = reply_with_invoice(
+                        db, approved, h["sender"], h["subject"], own, h.get("to"), full, known, source.email,
+                        source.tenant_id, source.shipment_type or "")
                 if new_rule is not None:
                     rule = new_rule
                     log.rule_id, log.rule_name = new_rule.id, new_rule.name
                     log.destination_email = new_rule.destination_email
                     log.reason = new_why[:2000]
+                    answers = None          # not "Same shipment": the thread's earlier mail made no job
             if rule is None and ai_left > 0 and not answers and not skip_word \
                     and sc.outside(h["sender"], source.email, own) and not (nums and known.find(nums)):
                 parts = full()

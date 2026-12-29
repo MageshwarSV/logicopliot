@@ -2,8 +2,8 @@
 them out - and the incoterm is what says so.
 
     EXW, FCA, FOB (and FAS)          price is ex-origin      -> take freight AND misc
-    CIF                              price carries freight   -> take misc only
-    CFR, CPT, CIP, DAP, DPU, DDP     price carries freight   -> take neither
+    CIF, CFR, CPT, CIP, DAP, DPU,    price carries freight   -> take neither
+    DDP
     anything else, or nothing        unknown                 -> take both
 
 The last line is deliberate, and it is the customer's own rule: an incoterm nobody has listed
@@ -11,9 +11,7 @@ here - a new one, or a term this template has never seen - is treated like EXW/F
 charges are read and shown rather than silently dropped. An operator deleting a number they
 can see is a much smaller problem than one never being read at all.
 
-CIF is the only term that takes one and not the other, confirmed with the customer: the price
-already includes the carriage, but the other charges on the freight certificate are still
-added to the assessable value.
+CIF took the misc charge until 29 Dec 2026; 4S's Production Support asked for none on CIF (RD-0016).
 
 IMPORTS ONLY (TemplateGroup.mode ends "Import"). An export declaration's freight is a
 different question with different fields, and Sea Export has no misc charge at all.
@@ -26,15 +24,12 @@ and it collapses eleven incoterms into the three the customs Nature of Contract 
 
     EXW, FCA, FAS, FOB -> FOB        CFR, CPT -> C&F        CIF, CIP, DAP, DPU, DDP -> CIF
 
-So **the TOI field cannot tell CIF from DAP** - and those two are exactly the pair this rule
-has to separate. The raw term is taken from the invoice's own text instead, with INCOTERM_RE,
-the same closed set and the same exact-text search that the document-requirement rules already
-treat as reliable (see jobs.py).
+So the TOI field cannot tell CIF from DAP, and "why" names the term. The raw term is taken from the
+invoice's own text instead, with INCOTERM_RE, the same closed set and the same exact-text search that the
+document-requirement rules already treat as reliable (see jobs.py).
 
-When the text does not settle it - several different terms printed, or none - the mapped TOI
-is used as a fallback, and the CIF bucket is read as CIF: misc is taken. That direction is
-chosen on purpose. Taking a charge that was not due overstates the value slightly; missing one
-that was due is a short payment, and customs treats those very differently.
+When the text does not settle it - several different terms printed, or none - the mapped TOI is used as a
+fallback: every term in its CIF bucket takes neither charge.
 """
 import logging
 import re
@@ -54,18 +49,17 @@ CHARGES_BY_INCOTERM: dict[str, tuple[bool, bool]] = {
     "EXW": (True, True), "EXWORK": (True, True), "EXWORKS": (True, True),
     "EX-WORK": (True, True), "EX-WORKS": (True, True),
     "FCA": (True, True), "FOB": (True, True), "FAS": (True, True),
-    "CIF": (False, True),
+    "CIF": (False, False),
     "CFR": (False, False), "C&F": (False, False), "CPT": (False, False),
     "CIP": (False, False), "DAP": (False, False), "DPU": (False, False),
     "DDP": (False, False),
 }
 #: What the MAPPED TOI field can still tell us when the invoice text does not settle it.
-#: "CIF" there covers CIF, CIP and every D term, so it is read as the CIF rule - see the
-#: module docstring for why that direction rather than the other.
+#: "CIF" there covers CIF, CIP and every D term - none of them takes a charge.
 CHARGES_BY_TOI: dict[str, tuple[bool, bool]] = {
     "FOB": (True, True),
     "C&F": (False, False), "C & F": (False, False), "CNF": (False, False),
-    "CIF": (False, True),
+    "CIF": (False, False),
 }
 TAKE_BOTH = (True, True)
 
