@@ -22,6 +22,15 @@ other reading is what was printed. When the AI's reading is inside the span it i
 touched, so a supplier that really prints month first (Juniper, Kamaya) keeps working exactly
 as the prompt reads it.
 
+One more thing on the page settles it: many suppliers build the date into the invoice number.
+Cloud Network Technology's FVT20261210002 prints "Invoice Date 12/10/2026" (MAA/AI/39433, 24 Dec
+2026) - 10 December by its own number, read as 12-Oct-2026, and 12 October is inside the span so
+the calendar said nothing. When the number starts a run of digits with the OTHER reading written
+year first (20261210 or 261210), and not with the one that was read, the other reading is what was
+printed. Production, 25 Nov - 28 Dec 2026: 251 day/month-ambiguous dates whose number carries the
+date. 231 agreed with the reading; of the 20 that did not, the 16 on a typed page all print the
+month first (the other 4 are scans).
+
 Only a document's OWN date is judged (`DOCUMENT_DATE_LABELS`). An ETA, a due date or a licence
 expiry can legitimately be in the future or years back, and is left alone.
 """
@@ -42,6 +51,11 @@ DOCUMENT_DATE_LABELS = frozenset({
     "bl date", "b l date", "hbl date", "mbl date", "bill of lading date",
     "awb date", "hawb date", "mawb date",
 })
+
+# The invoice's own date, and what the number that may repeat it is called.
+_INVOICE_DATE_LABELS = frozenset({"invoice date", "inv date", "commercial invoice date"})
+_INVOICE_NUMBER_LABELS = frozenset({"invoice no", "invoice number", "inv no", "commercial invoice no",
+                                    "commercial invoice number"})
 
 # How far back a document's own date may sit before the job arrives and still be believed.
 # Measured on production (12 Dec 2026), see the extraction page in the Knowledge Hub.
@@ -81,11 +95,24 @@ def _parse(value: str) -> tuple[date, str] | None:
     return None
 
 
-def settle_day_month(label: str | None, value: str | None, received: date | None) -> str | None:
+def own_number(values: dict) -> str:
+    """The invoice number among one document's own readings ({label: value}), "" when none."""
+    return next((str(v).strip() for k, v in (values or {}).items()
+                 if _label_key(k) in _INVOICE_NUMBER_LABELS and str(v or "").strip()), "")
+
+
+def _number_starts_with(number: str | None, day: date) -> bool:
+    """The number holds this day, year first, at the start of a run of digits (FVT20261210002)."""
+    written = (day.strftime("%Y%m%d"), day.strftime("%y%m%d"))
+    return any(run.startswith(written) for run in re.findall(r"\d+", number or ""))
+
+
+def settle_day_month(label: str | None, value: str | None, received: date | None,
+                     number: str | None = None) -> str | None:
     """`value` as read, or - for a document's own date read the implausible way round - the
     same date with its day and month swapped. Anything that is not a document date, does not
     parse, cannot be read the other way round, or has no job date to judge by comes back
-    unchanged."""
+    unchanged. `number`: the same document's invoice number, which may spell the date out."""
     if not value or received is None or not is_document_date(label):
         return value
     text = value.strip()
@@ -105,9 +132,13 @@ def settle_day_month(label: str | None, value: str | None, received: date | None
     def plausible(d: date) -> bool:
         return earliest <= d <= latest
 
-    if plausible(as_read) or not plausible(other):
+    if not plausible(other):
+        return value
+    by_number = (_label_key(label) in _INVOICE_DATE_LABELS and _number_starts_with(number, other)
+                 and not _number_starts_with(number, as_read))
+    if plausible(as_read) and not by_number:
         return value
     swapped = other.strftime(fmt)
-    logger.info("%s %r read the other way round: %s (job came in %s)",
-                label, value, swapped, received.isoformat())
+    logger.info("%s %r read the other way round: %s (job came in %s%s)", label, value, swapped,
+                received.isoformat(), f", invoice {number}" if by_number else "")
     return swapped

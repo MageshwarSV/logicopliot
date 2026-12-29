@@ -2,7 +2,7 @@
 left exactly as read (app/core/document_dates.py)."""
 from datetime import date, datetime, timezone
 
-from app.core.document_dates import is_document_date, received_day, settle_day_month
+from app.core.document_dates import is_document_date, own_number, received_day, settle_day_month
 
 CAME_IN = date(2026, 12, 11)
 
@@ -60,3 +60,29 @@ def test_received_day_is_the_utc_calendar_day():
     assert received_day(datetime(2026, 12, 11, 5, 39, tzinfo=timezone.utc)) == CAME_IN
     assert received_day(datetime(2026, 12, 11, 5, 39)) == CAME_IN
     assert received_day(None) is None
+
+
+def test_the_invoices_own_number_settles_a_date_the_calendar_cannot():
+    """MAA/AI/39433: "Invoice Date 12/10/2026" on FVT20261210002 is 10 December. 12 October is inside
+    the 90 days too, so only the number can tell."""
+    came_in = date(2026, 12, 24)
+    assert settle_day_month("Invoice Date", "12-Oct-2026", came_in, "FVT20261210002") == "10-Dec-2026"
+    assert settle_day_month("Invoice Date", "12-Nov-2026", came_in, "EC261211FC") == "11-Dec-2026"
+    assert settle_day_month("Invoice Date", "12-Oct-2026", came_in, "P347612-20261210") == "10-Dec-2026"
+
+
+def test_a_number_that_agrees_or_says_nothing_leaves_the_date_as_read():
+    came_in = date(2026, 12, 24)
+    for number in ("FVT20261012002", "94306627", "", None, "7720261210", "1012202612",  # not at the start of the digits
+                   "20261012-20261210"):                                                # says both
+        assert settle_day_month("Invoice Date", "12-Oct-2026", came_in, number) == "12-Oct-2026", number
+    # Another document's date is not the invoice's.
+    assert settle_day_month("HBL Date", "12-Oct-2026", came_in, "FVT20261210002") == "12-Oct-2026"
+    # The other reading must be believable by itself: a date after the job came in is not.
+    assert settle_day_month("Invoice Date", "12-Oct-2026", date(2026, 11, 1), "FVT20261210002") == "12-Oct-2026"
+
+
+def test_own_number_finds_the_documents_invoice_number():
+    assert own_number({"Invoice Date": "12-Oct-2026", "invoice_no": " FVT20261210002 "}) == "FVT20261210002"
+    assert own_number({"Invoice No": "", "Commercial Invoice No.": "X1"}) == "X1"
+    assert own_number({"HAWB No": "1"}) == "" and own_number({}) == "" and own_number(None) == ""
