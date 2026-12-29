@@ -201,3 +201,47 @@ def test_a_second_house_under_the_same_master_goes_through(db_session, setup):
     assert rows[1].decision == "forwarded" and len(dest.appended) == 1
     # the first house itself is still held
     assert rows[2].decision == "repeat" and "SEC138542364" in rows[2].reason
+
+
+KN = "harini.m@kuehne-nagel.com"
+
+
+def test_an_agents_own_reference_on_every_subject_is_not_the_shipment(db_session, setup):
+    """29 Dec 2026: every Kuehne + Nagel export subject ends "(PM11-217754)"; read as a number it held each new K+N
+    pre-alert as the same shipment as the first one (J.R. Industries 28 Dec, Newall 29 Dec - no job)."""
+    from app.models.mail_intake import MailIntakeRule
+
+    t, _, src = setup
+    rule = db_session.query(MailIntakeRule).one()
+    rule.must_contain, rule.any_of = [], []          # as the arun@ rule: every K+N mail but replies
+    for i, subject in enumerate((
+            "#TN#1079459271: CRD 15-Dec/SB# BKG2031973 / Load ID 140167472/OCEAN /LCL/NEWALL ENGINEERING WORKS/SGSIN (PM11-217754)",
+            "#TN#1079539576: CRD 15-Dec/SB# BKG2110782 / Load ID 140167291/OCEAN /LCL/UNIFLEX PRECISION PRODUCTS PVT LTD/SGSIN (PM11-217754)",
+            "#TN#1079558211: CRD 17-Dec/SB# BKG2122121 / Load ID 140167480/OCEAN /LCL/HEF Durferrit Mechanical Elements Pvt. Ltd/SGSIN (PM11-217754)/ INV754")):
+        db_session.add(MailIntakeLog(tenant_id=t.id, source_id=src.id, message_id=f"<kn{i}@x>", sender=KN, subject=subject,
+                                     decision="forwarded", created_at=datetime.now(timezone.utc)))
+    db_session.commit()
+    _on(db_session, src)
+    dest = FakeIMAP({})
+    new1 = (KN, "#TN#1079709801: CRD 19-Dec/SB# BKG2120224 / Load ID 140169147/OCEAN /LCL/J.R.INDUSTRIES/SGSIN (PM11-217754)")
+    again = ("sham.kumar@kuehne-nagel.com",
+             "1079558211 // : CRD 17-Dec/SB# BKG2122121 / Load ID 140167480/OCEAN /LCL/HEF Durferrit Mechanical Elements Pvt. Ltd/SGSIN (PM11-217754)/ INV754")
+    new2 = (KN, "#TN#1079727546: CRD 21-Dec/SB# BKG2141982 / Load ID 140194605/OCEAN /LCL/NEWALL ENGINEERING WORKS/SGSIN (PM11-217754)")
+    _check(db_session, src, connect=lambda s: FakeIMAP({1: new1, 2: again, 3: new2}), connect_dest=lambda b: dest)
+    rows = {r.uid: r for r in db_session.query(MailIntakeLog).filter(MailIntakeLog.uid.isnot(None))}
+    assert rows[1].decision == "forwarded" and rows[3].decision == "forwarded" and len(dest.appended) == 2
+    # the real repeat (the same TN / SB / Load ID as 19 Dec) is still held - by its own number, not the reference
+    assert rows[2].decision == "repeat" and "PM11217754" not in rows[2].reason
+
+
+def test_one_earlier_mail_is_not_enough_to_call_a_number_shared():
+    """Shared only when two forwarded mails carry it with nothing else in common; a reminder that repeats the
+    house bill and adds an invoice number is still the same shipment."""
+    k = sc.Known.__new__(sc.Known)
+    k._with, k.shared, k.sent, k.jobs = {}, set(), {}, {}
+    k.add("PRE ALERT HAWB HEL0172433 NOKIA", "a@x")
+    k.add("PRE ALERT HAWB HEL0172433 INVOICE 98765432", "a@x")
+    assert "HEL0172433" not in k.shared and k.find({"HEL0172433"})
+    k.add("PRE ALERT PM11-217754 HAWB ABC1234567", "a@x")
+    k.add("PRE ALERT PM11-217754 HAWB XYZ7654321", "a@x")
+    assert k.shared == {"PM11217754"} and k.find({"PM11217754", "NEW1234567"}) is None

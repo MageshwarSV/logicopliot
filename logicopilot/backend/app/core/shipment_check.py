@@ -23,6 +23,11 @@ names a house too - 23 Dec 2026: the second Flex house under 217-10886573 / 160-
 first house's mail had named the same master) - except dates (17-12-2026, 20261217, and with the
 month's name: 22DEC26, 21DEC2026, 22-Dec-26), which different shipments share. A date read as a number held
 four real pre-alerts as "repeat" on 22 Dec 2026 ("ETD (22-Dec-26 ...)" -> "22DEC26").
+
+A number already forwarded on mails of DIFFERENT shipments - two forwarded mails that share it and no other
+number - is the agent's own reference, not a shipment, and never holds a mail as "already forwarded" (29 Dec
+2026: every Kuehne + Nagel export subject ends "(PM11-217754)"; read as "PM11217754" it held each new K+N
+pre-alert as the same shipment as the first one, 20-29 Dec). A real repeat still shares its TN / SB / HAWB.
 """
 from __future__ import annotations
 
@@ -135,10 +140,15 @@ class Known:
         for i in range(0, len(ids), 500):
             no_job |= {m for m, verdict, job in db.query(EmailSeen.message_id, EmailSeen.verdict, EmailSeen.job_id)
                        .filter(EmailSeen.message_id.in_(ids[i:i + 500])) if not job}
+        # number -> the other numbers of each forwarded mail that named it; shared = seen on different shipments
+        self._with: dict[str, list[frozenset]] = {}
+        self.shared: set[str] = set()
         for mid, subject, at, email in rows:
+            nums = numbers(subject)
+            self._note(nums)                         # every forwarded mail shows which shipments a number sits on
             if mid in no_job:
                 continue
-            for n in numbers(subject):
+            for n in nums:
                 self.sent.setdefault(n, (email, at.isoformat() if at else ""))
         # numbers already flagged as a possible missed pre-alert: each is flagged once, not on every reply
         self.flagged: set[str] = set()
@@ -153,7 +163,7 @@ class Known:
             if n in self.jobs:
                 return f"{n} is already job {self.jobs[n]}"
         for n in sorted(nums):
-            if n in self.sent:
+            if n in self.sent and n not in self.shared:
                 email, at = self.sent[n]
                 return f"{n} was already forwarded from {email}" + (f" ({at[:16].replace('T', ' ')} UTC)" if at else "")
         return None
@@ -166,9 +176,21 @@ class Known:
         self.flagged |= new
         return True
 
+    def _note(self, nums: set[str]) -> None:
+        """Remember which other numbers each number came with; one that came on two mails sharing nothing else
+        sits on different shipments (an agent's reference like K+N's PM11-217754) - shared."""
+        for n in nums:
+            others = frozenset(nums - {n})
+            seen = self._with.setdefault(n, [])
+            if others and n not in self.shared and any(p and not (p & others) for p in seen):
+                self.shared.add(n)
+            seen.append(others)
+
     def add(self, subject: str, email: str) -> None:
         stamp = datetime.now(timezone.utc).isoformat()
-        for n in numbers(subject):
+        nums = numbers(subject)
+        self._note(nums)
+        for n in nums:
             self.sent.setdefault(n, (email, stamp))
 
 
