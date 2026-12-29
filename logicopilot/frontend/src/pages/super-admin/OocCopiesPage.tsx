@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent, type ReactNode } from "react";
 import axios from "axios";
-import { Building2, CalendarClock, CalendarDays, CalendarRange, CheckCircle2, Clock, Download, FileCheck2, FileSearch, FlaskConical, History, Inbox, Mail, MapPin, PauseCircle, ScrollText, XCircle, Pause, Pencil, Play, Plus, RefreshCw, Reply, RotateCcw, Search, Send, Settings2, Trash2, Users } from "lucide-react";
+import { Building2, CalendarClock, CalendarDays, CalendarRange, CheckCircle2, Clock, Download, FileCheck2, FileSearch, FlaskConical, History, Inbox, Mail, MapPin, PauseCircle, ScrollText, XCircle, Pause, Pencil, Play, Plus, RefreshCw, RotateCcw, Search, Send, Settings2, Trash2, Users } from "lucide-react";
 import { AppShell } from "../../components/AppShell";
 import { Card, StatCard } from "../../components/ui/Card";
 import { Button } from "../../components/ui/Button";
@@ -48,17 +48,17 @@ const MODE_HELP: Record<api.OocMode, string> = {
 const STATUS_LABEL: Record<string, string> = {
   would_send: "Would send", test_sent: "Test sent", sent: "Sent", no_pdf: "No PDF", no_job: "No ERP job", hbl_differs: "HBL differs",
   two_jobs: "Two ERP jobs - held", no_quotation: "Waiting for quotation", no_email: "No customer email", error: "Send failed",
-  duplicate: "Duplicate - already sent", no_chain: "No mail found", pick_chain: "Pick the mail",
+  duplicate: "Duplicate - already sent", no_chain: "No mail found", pick_chain: "Pick the mail", branch_off: "Branch: don't send",
 };
 const STATUS_TONE: Record<string, Tone> = {
   would_send: "amber", test_sent: "brand", sent: "emerald", no_pdf: "rose", no_job: "amber", hbl_differs: "rose",
   two_jobs: "rose", no_quotation: "amber", no_email: "violet", error: "rose", duplicate: "slate",
-  no_chain: "amber", pick_chain: "violet",
+  no_chain: "amber", pick_chain: "violet", branch_off: "slate",
 };
 /** The copies grouped by what a person does next. Only the first group waits for someone here. */
 const COPY_GROUPS: { key: string; label: string; statuses: string[] }[] = [
   { key: "action", label: "Needs action", statuses: ["pick_chain", "error", "no_email", "hbl_differs", "two_jobs", "no_pdf"] },
-  { key: "waiting", label: "Waiting", statuses: ["no_quotation", "no_chain", "no_job", "would_send"] },
+  { key: "waiting", label: "Waiting", statuses: ["no_quotation", "no_chain", "no_job", "would_send", "branch_off"] },
   { key: "sent", label: "Sent", statuses: ["sent", "test_sent", "duplicate"] },
 ];
 const COPIES_PER_PAGE = 50;
@@ -392,7 +392,7 @@ function CopiesTab({ mailbox, onError, onInfo, onChanged }: TabProps) {
   };
 
   const mode = mailbox.mode;
-  const replying = mailbox.send_how === "reply";
+  const replying = mailbox.copy_kind === "leo";
   const canTest = (r: api.OocCopy) => Boolean(mailbox.test_email) && ["would_send", "test_sent", "error", "sent"].includes(r.status);
   const counts = data?.counts ?? {};
   const sum = (keys: string[]) => keys.reduce((n, k) => n + (counts[k] ?? 0), 0);
@@ -401,7 +401,7 @@ function CopiesTab({ mailbox, onError, onInfo, onChanged }: TabProps) {
     { header: "Status", render: (r) => <Pill tone={STATUS_TONE[r.status] ?? "slate"}>{STATUS_LABEL[r.status] ?? r.status}</Pill> },
     { header: `${w.no} No / date`, render: (r) => <div><p className="font-medium text-ink">{r.be_no || "-"}</p><p className="text-xs text-slate-500">{r.be_date}</p></div> },
     { header: "ERP job", render: (r) => <div className="text-xs"><p className="font-medium text-ink">{r.erp_job_no || "-"}</p><p className="text-slate-500">{[r.mode, r.port_code].filter(Boolean).join(" · ")}</p></div> },
-    ...(replying ? [{ header: "Reply to this mail", render: (r: api.OocCopy) => <ReplyCell row={r} onOpen={() => setOpen(r)} /> }] : [{ header: "Quotation / branch", render: (r: api.OocCopy) => (
+    ...(replying ? [{ header: "Goes to", render: (r: api.OocCopy) => <ReplyCell row={r} onOpen={() => setOpen(r)} /> }] : [{ header: "Quotation / branch", render: (r: api.OocCopy) => (
       <div className="max-w-64 whitespace-normal break-words text-xs">
         <p className="text-ink">{r.quotation || "-"}</p>
         <p className="text-slate-500">{[r.quotation_branch, FROM_LABEL[r.quotation_from] ?? r.quotation_from].filter(Boolean).join(" · ")}</p>
@@ -490,10 +490,29 @@ const CHECKLIST_LABEL: Record<api.MailChain["checklist"], string> = {
   sent: "Checklist sent here", mentioned: "Customer wrote about the checklist", "": "No checklist",
 };
 
+const HOW_LABEL: Record<api.SendHow, string> = {
+  reply: "Reply-all in the pre-alert mail",
+  emails: "Emails by quotation name",
+  off: "Don't send",
+};
+const HOW_ASK: Record<"reply" | "emails", string> = {
+  reply: "send its copies as a reply-all in the job's own mail?",
+  emails: "send its copies to the customer emails set for the quotation name + branch?",
+};
+
 /** The mail a LEO copy replies to, in the table. */
 function ReplyCell({ row, onOpen }: { row: api.OocCopy; onOpen: () => void }) {
   const chains = row.reply?.chains ?? [];
   const chosen = chains.find((c) => c.key === row.reply?.chain);
+  if (!row.reply) {       // a branch that sends by quotation, or one that does not send
+    return (
+      <div className="max-w-64 whitespace-normal break-words text-xs">
+        <p className="text-ink">{row.quotation || "-"}</p>
+        {row.quotation_branch && <p className="text-slate-500">{row.quotation_branch}</p>}
+        {row.party_name && <p className="text-slate-400">{row.party_name}</p>}
+      </div>
+    );
+  }
   return (
     <div className="max-w-72 whitespace-normal break-words text-xs">
       <p className="text-ink">{chosen?.subject ?? "-"}</p>
@@ -793,12 +812,11 @@ function SettingsTab({ mailbox, onError, onInfo, onChanged }: TabProps) {
     });
   };
 
-  const setSendHow = (send_how: "emails" | "reply") => run(async () => {
-    if (!window.confirm(send_how === "reply"
-      ? `Send ${w.copy} copies as a reply-all in the job's own mail conversation?`
-      : `Send ${w.copy} copies as a new mail to the customer emails in the list?`)) return;
-    const m = await api.updateMailbox(mailbox.id, { send_how });
-    onInfo(`${m.email}: ${w.copy} copies go ${m.send_how === "reply" ? "as a reply-all" : "to the customer emails in the list"}.`);
+  const setBranch = (branch: string, how: api.SendHow) => run(async () => {
+    if (how !== "off" && !window.confirm(`${branch}: ${HOW_ASK[how]}${mailbox.mode === "on"
+      ? " This mailbox is On, so its copies of the last 3 days that are ready go to the customers too." : ""}`)) return;
+    const m = await api.updateMailbox(mailbox.id, { branch_how: { [branch]: how } });
+    onInfo(`${branch}: ${HOW_LABEL[how]}.`);
     await onChanged(m);
   });
 
@@ -849,16 +867,20 @@ function SettingsTab({ mailbox, onError, onInfo, onChanged }: TabProps) {
         </div>
         <InfoNote className="mb-5">{MODE_HELP[mailbox.mode]}</InfoNote>
         {mailbox.copy_kind === "leo" && (
-          <div className="mb-5 flex flex-wrap items-center gap-2">
-            <span className="mr-1 text-sm font-medium text-ink">Send as</span>
-            <Button size="sm" variant={mailbox.send_how === "reply" ? "primary" : "secondary"} disabled={busy || mailbox.send_how === "reply"}
-              onClick={() => void setSendHow("reply")}>
-              <Reply className="h-4 w-4" /> Reply-all on the checklist mail{mailbox.send_how === "reply" && <CheckCircle2 className="h-4 w-4" />}
-            </Button>
-            <Button size="sm" variant={mailbox.send_how === "emails" ? "primary" : "secondary"} disabled={busy || mailbox.send_how === "emails"}
-              onClick={() => void setSendHow("emails")}>
-              <Mail className="h-4 w-4" /> New mail to the customer emails{mailbox.send_how === "emails" && <CheckCircle2 className="h-4 w-4" />}
-            </Button>
+          <div className="mb-5">
+            <p className="mb-2 text-sm font-medium text-ink">How each branch sends</p>
+            <div className="grid gap-3 sm:grid-cols-2">
+              {mailbox.branches.map((b) => (
+                <Select key={b} label={b} value={mailbox.branch_how[b] ?? mailbox.send_how} disabled={busy}
+                  onChange={(e) => void setBranch(b, e.target.value as api.SendHow)}>
+                  {(Object.keys(HOW_LABEL) as api.SendHow[]).map((h) => <option key={h} value={h}>{HOW_LABEL[h]}</option>)}
+                </Select>
+              ))}
+            </div>
+            {mailbox.branches.length === 0 && <p className="text-sm text-slate-500">No export jobs of this customer in the ERP job register yet.</p>}
+            <p className="mt-2 text-xs text-slate-500">
+              Saved at once. Customer emails: the robot does not read the quotation of export jobs yet, so those copies wait on "Waiting for quotation".
+            </p>
           </div>
         )}
         <div className="mb-5 flex flex-wrap items-center gap-2">
@@ -934,9 +956,11 @@ function SettingsTab({ mailbox, onError, onInfo, onChanged }: TabProps) {
           <ol className="flex flex-col gap-3">
             {[`Reads the ${w.copy} mails from this mailbox (every ${mailbox.check_every_minutes} minutes).`,
               `Finds the ERP job by the ${w.noLong} number and date in the mail's subject.`,
-              ...(mailbox.send_how === "reply"
-                ? ["Finds the job's mail where the checklist was sent (no checklist mail: the pre-alert), in the Mail intake mailboxes.",
-                  "Replies to everybody on its last mail with the customer, with the PDF. Internal mails are never used."]
+              ...(mailbox.copy_kind === "leo"
+                ? ["Looks up how the job's branch sends. A branch on \"Don't send\" sends nothing.",
+                  "Reply-all: finds the job's mail where the checklist was sent (no checklist mail: the pre-alert), in the Mail intake mailboxes.",
+                  "It replies to everybody on the last mail with the customer, with the PDF. Internal mails are never used.",
+                  "Customer emails: a new mail to the emails set for the job's quotation name + branch."]
                 : ["Takes the job's quotation name + branch, read from Live IMPEX.",
                   "Forwards the PDF to the customer emails set for that pair."])].map((t, i) => (
               <li key={t} className="flex items-start gap-3 text-sm text-slate-700">

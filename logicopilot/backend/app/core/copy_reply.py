@@ -1,6 +1,6 @@
 """Reply-all: a LEO copy goes into the shipment's own mail conversation (29 Dec 2026).
 
-A mailbox with send_how "reply" does not need the job's quotation: the copy is a reply to everybody on the
+A branch set to "reply" (OocMailbox.branch_how) does not need the job's quotation: the copy is a reply to everybody on the
 mail where the CHECKLIST was sent to the customer. How the mail is found, in this order:
 
   1. The mails Mail intake has seen (mail_intake_log) whose subject names the ERP job's invoice, HBL, reference

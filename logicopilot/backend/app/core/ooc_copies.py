@@ -22,7 +22,7 @@ rest wait for a person's Send. Plain text and positions - no AI.
 
 LEO copies (export, 29 Dec 2026) go the same way from their own mailboxes (copy_kind "leo"): ICEGATE's final LEO
 copy of a Shipping Bill -> the export job with that Shipping Bill number -> its quotation name + branch -> the
-customer emails set for LEO, which are a list of their own. A mailbox with send_how "reply" (LEO starts with it)
+customer emails set for LEO, which are a list of their own. A branch set to "reply" (OocMailbox.branch_how)
 does not need the quotation: the copy is a reply-all in the job's own mail conversation (app/core/copy_reply.py).
 A LEO copy sent is charged like an OOC copy, at the customer's same rate.
 """
@@ -486,20 +486,31 @@ def _job_row(db: Session, tenant_id: str, erp_job_no: str):
             if db is not None and erp_job_no else None)
 
 
+def how_for(mailbox, branch: str) -> str:
+    """How a copy of this branch goes out: "reply", "emails" or "off"."""
+    return (mailbox.branch_how or {}).get(branch) or mailbox.send_how or "emails"
+
+
 def _route(db: Session, mailbox, d: dict, *, received_at, reader=None, before: dict | None = None) -> dict:
-    """decide()'s answer, for a mailbox that sends by "reply": the job's conversation takes the place of the
-    quotation name and its emails. No conversation: the customer emails when they are set, else it waits."""
+    """decide()'s answer, by how the job's branch sends (how_for). "reply": the job's conversation takes the place of
+    the quotation name and its emails; no conversation: the customer emails when they are set, else it waits."""
     d["reply"] = None
-    if mailbox is None or (mailbox.send_how or "emails") != "reply" or not d["erp_job_no"] \
-            or d["status"] not in ("ready", "no_quotation", "no_email"):
+    if mailbox is None or not d["erp_job_no"] or d["status"] not in ("ready", "no_quotation", "no_email"):
+        return d
+    job = _job_row(db, mailbox.tenant_id, d["erp_job_no"])
+    branch = (job.branch if job else "") or ""
+    how = how_for(mailbox, branch)
+    if how == "off":
+        d.update(status="branch_off", emails=[], reason=f"Branch {branch or '(not known)'} is set to \"Don't send\" in Mailbox settings.")
+        return d
+    if how != "reply":
         return d
     from app.core import copy_reply as cr
 
     own = reader is None
     reader = reader or cr.Reader(db)
     try:
-        got = cr.find(db, mailbox, _job_row(db, mailbox.tenant_id, d["erp_job_no"]), received_at=received_at,
-                      reader=reader, before=before)
+        got = cr.find(db, mailbox, job, received_at=received_at, reader=reader, before=before)
     finally:
         if own:
             reader.close()
@@ -642,14 +653,13 @@ def _test_candidates(db: Session, mailbox, since: datetime):
     from app.models.erp_job_register import ErpJobRegister as R
     from app.models.ooc_copies import WAITING, OocCopy
 
-    replying = (mailbox.send_how or "emails") == "reply"
     has_q = exists().where(and_(R.tenant_id == OocCopy.tenant_id, R.erp_job_no == OocCopy.erp_job_no,
                                 R.quotation != "", R.quotation_branch != ""))
     return (db.query(OocCopy)
             .filter(OocCopy.mailbox_id == mailbox.id, OocCopy.received_at >= since, OocCopy.test_sent_at.is_(None),
                     OocCopy.uid.isnot(None), OocCopy.status.in_((*WAITING, "would_send", "error")),
-                    or_(OocCopy.status != "no_quotation", has_q),
-                    *([OocCopy.status.in_(("would_send", "error"))] if replying else []))
+                    OocCopy.status.notin_(("no_chain", "pick_chain", "branch_off")),
+                    or_(OocCopy.status != "no_quotation", has_q))
             .order_by(OocCopy.received_at))
 
 
@@ -740,7 +750,7 @@ def _rematch_one(db: Session, tenant_id: str, row, boxes: dict, reader, counts: 
     if d["status"] != "ready":
         row.status, row.reason = d["status"], d["reason"]
     else:
-        fresh = was not in ("no_email", "would_send", "no_chain", "pick_chain") or _age_days(row, now) <= AUTO_SEND_NO_EMAIL_DAYS
+        fresh = was not in ("no_email", "would_send", "no_chain", "pick_chain", "branch_off") or _age_days(row, now) <= AUTO_SEND_NO_EMAIL_DAYS
         live = mb is not None and mb.mode == "on" and fresh and (row.received_mode == "on" or _after_live_from(mb, row))
         test = mb is not None and mb.mode == "test" and row.received_mode == "test" and split_emails(mb.test_email or "")
         dup = sent_before(db, row) if live else None

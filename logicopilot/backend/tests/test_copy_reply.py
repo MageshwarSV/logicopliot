@@ -57,8 +57,9 @@ class Box:
 def leo(db_session, world):  # noqa: F811
     t, *_ = world
     mb = _leo_world(db_session, t, emails="", mode="on")
-    mb.send_how, mb.email = "reply", "leo@4s.com"
+    mb.send_how, mb.branch_how, mb.email = "off", {"MAA": "reply"}, "leo@4s.com"
     job = db_session.query(ErpJobRegister).filter_by(job_type="Export").one()
+    job.branch = "MAA"
     job.invoice_no, job.quotation, job.quotation_branch = "INV-2026-778", "", ""
     db_session.add(ConnectedMailbox(email="cargora@axiora.ai", provider="zoho", encrypted_app_password=encrypt_secret("x"))
                    if hasattr(ConnectedMailbox, "encrypted_app_password") else _connected())
@@ -194,3 +195,32 @@ def test_a_mailbox_that_does_not_open_never_falls_back_to_the_email_list(db_sess
     assert oc._route(db_session, mb, dict(ready), reader=cr.Reader(db_session, connect=broken), **kw)["status"] == "no_chain"
     db_session.query(MailIntakeLog).delete()                      # really no mail: the customer emails that are set
     assert oc._route(db_session, mb, dict(ready), reader=box.reader(), **kw)["emails"] == ["list@exporter.com"]
+
+
+def test_each_branch_sends_its_own_way(client, db_session, leo):
+    t, mb, box = leo
+    box.add("Pre alert INV-2026-778", CUST, [ARUN])
+    job = db_session.query(ErpJobRegister).filter_by(job_type="Export").one()
+    job.branch = "BLR"                                            # nobody chose for Bangalore: nothing goes
+    db_session.commit()
+    row = _run(db_session, mb, box)
+    assert row.status == "branch_off" and "BLR" in row.reason and FakeSmtp.sent == []
+    kw = {"connect": lambda *a: FakeImap({11: _leo()}), "smtp_factory": FakeSmtp, "reader": box.reader()}
+    oc.resend(db_session, row, **kw)                              # not by the Send button either
+    assert row.status == "branch_off" and FakeSmtp.sent == []
+    sa = make_user(db_session, role=SUPER_ADMIN, email="sa-branch@x.com")
+    assert login(client, sa.email).status_code == 200
+    url = f"/api/v1/ooc-copies/mailboxes/{mb.id}"
+    assert client.patch(url, json={"branch_how": {"BLR": "maybe"}}, headers=H).status_code == 422
+    assert client.patch(url, json={"branch_how": {"XXX": "reply"}}, headers=H).status_code == 400
+    got = client.patch(url, json={"branch_how": {"BLR": "emails"}}, headers=H).json()
+    assert got["branch_how"] == {"MAA": "reply", "BLR": "emails"} and got["branches"] == ["BLR", "MAA"]
+    db_session.refresh(mb)
+    oc.rematch(db_session, t.id, **kw)                            # by quotation: none read yet, so it waits
+    assert row.status == "no_quotation" and row.reply is None and FakeSmtp.sent == []
+    client.patch(url, json={"branch_how": {"BLR": "reply"}}, headers=H)
+    db_session.refresh(mb)
+    row.received_at = datetime.now(timezone.utc) - timedelta(days=5)
+    row.status = "branch_off"
+    oc.rematch(db_session, t.id, **kw)                            # switched on later: an old copy waits for a person
+    assert row.status == "would_send" and FakeSmtp.sent == []

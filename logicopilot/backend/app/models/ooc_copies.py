@@ -30,11 +30,12 @@ MODES = ("watch", "test", "on", "paused")
 # error. hbl_differs: older rows only (the HBL check was removed 16 Dec 2026). duplicate: ICEGATE mailed the
 # same BE again after it was already sent - not sent again by itself, not charged (16 Dec 2026).
 STATUSES = ("would_send", "test_sent", "sent", "no_pdf", "no_job", "two_jobs", "no_quotation", "no_email", "error",
-            "hbl_differs", "duplicate", "no_chain", "pick_chain")
+            "hbl_differs", "duplicate", "no_chain", "pick_chain", "branch_off")
 # no_chain / pick_chain: a "reply" mailbox found no mail conversation of the job yet / more than one that can be it
-SEND_HOW = ("emails", "reply")
+# branch_off: the job's branch is set to "Don't send"
+SEND_HOW = ("emails", "reply", "off")
 # Waiting copies, matched again after every register read and quotation read (and every 30 minutes)
-WAITING = ("no_job", "no_quotation", "no_email", "no_chain", "pick_chain")
+WAITING = ("no_job", "no_quotation", "no_email", "no_chain", "pick_chain", "branch_off")
 SEND_FROM = ("own", "cargora")
 
 
@@ -69,8 +70,11 @@ class OocMailbox(Base, UUIDPrimaryKeyMixin, TimestampMixin):
     send_from: Mapped[str] = mapped_column(String(10), nullable=False, default="own", server_default="own")
     reply_to: Mapped[str] = mapped_column(String(320), nullable=False, default="", server_default="")
     # emails = a new mail to the customer emails of the job's quotation; reply = reply-all in the job's own mail
-    # conversation, where the checklist was sent (app/core/copy_reply.py; LEO mailboxes start with it).
+    # conversation, where the checklist was sent (app/core/copy_reply.py); off = nothing is sent.
+    # Chosen per branch of the ERP job in branch_how {"MAA": "reply"}; send_how is what every other branch gets
+    # (LEO mailboxes: "off" - a branch sends nothing until somebody chooses).
     send_how: Mapped[str] = mapped_column(String(10), nullable=False, default="emails", server_default="emails")
+    branch_how: Mapped[dict | None] = mapped_column(JSON, nullable=True)
     # A line at the end of every OOC mail sent (16 Dec 2026); {company} = the customer's name. Empty text = the
     # standard line (FOOTER_DEFAULT in app/core/ooc_copies.py).
     footer_on: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True, server_default=sa_true())

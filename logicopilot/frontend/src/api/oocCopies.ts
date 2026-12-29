@@ -12,8 +12,8 @@ export interface OocMailbox {
   test_email: string; changed_by: string; updated_at: string | null; counts: Record<string, number>;
   footer_on: boolean; footer_text: string; footer_default: string; footer_preview: string;
   /** own = from this mailbox; cargora = "<customer> via Cargora AI" (only once Cargora's sending account is set up). */
-  /** emails = a new mail to the quotation's customer emails; reply = reply-all where the checklist was sent. */
-  send_how: "emails" | "reply";
+  /** LEO: how each branch's copies go out; a branch not in branch_how gets send_how. */
+  send_how: SendHow; branch_how: Record<string, SendHow>; branches: string[];
   send_from: "own" | "cargora"; reply_to: string; cargora_sender_ready: boolean;
 }
 export interface OocCopy {
@@ -24,6 +24,8 @@ export interface OocCopy {
   /** A reply-all copy: the mail conversation it goes into, why, and the others a person can pick. */
   reply: { why: string; chain: string; picked_by: string; chains: MailChain[] } | null;
 }
+/** reply = reply-all in the job's checklist / pre-alert mail; emails = the quotation's customer emails; off = not sent. */
+export type SendHow = "reply" | "emails" | "off";
 export interface MailChain {
   key: string; subject: string; mails: number; last_at: string; checklist: "sent" | "mentioned" | "";
   from: string; date: string; to: string[]; cc: string[];
@@ -54,7 +56,7 @@ export async function addMailbox(body: {
 export async function updateMailbox(id: string, body: {
   name?: string; mode?: OocMode; start_from?: string | null; clear_start?: boolean; live_from?: string | null; clear_live_from?: boolean;
   check_every_minutes?: number; app_password?: string; test_email?: string; footer_on?: boolean; footer_text?: string;
-  send_how?: "emails" | "reply"; send_from?: "own" | "cargora"; reply_to?: string;
+  branch_how?: Record<string, SendHow>; send_from?: "own" | "cargora"; reply_to?: string;
 }): Promise<OocMailbox> {
   const { data } = await apiClient.patch<OocMailbox>(`/ooc-copies/mailboxes/${id}`, body);
   return data;
