@@ -189,7 +189,7 @@ def tick() -> bool:
                 continue
             if bs["id"] in busy_branches:
                 continue
-            slot = branch_sessions.try_idle_slot(bs["id"], bs.get("max_tabs") or 1)
+            slot = branch_sessions.try_idle_slot(bs["id"], bs.get("max_tabs") or 1, whole=bool(bs.get("shared")))
             if slot is None:
                 busy_branches.add(bs["id"])        # busy with ERP entry - look again next pass
                 continue

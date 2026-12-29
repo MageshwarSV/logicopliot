@@ -45,9 +45,9 @@ def _tenant(db: Session, user: User, tenant_id: str) -> Tenant:
 def _out(db: Session, tenant: Tenant) -> dict:
     rules = tenant.auto_erp_rules or {}
     scripts = db.query(ErpScript).filter(ErpScript.tenant_id == tenant.id).all()
-    branches = sorted({(b.branch or "").strip() for b in db.query(ErpBranchSession).filter(
+    branches = sorted({name for b in db.query(ErpBranchSession).filter(
         ErpBranchSession.tenant_id == tenant.id, ErpBranchSession.enabled.is_(True)).all()
-        if (b.branch or "").strip()}, key=str.casefold)
+        for name in b.all_branches}, key=str.casefold)
     templates = []
     for g in db.query(TemplateGroup).filter(TemplateGroup.tenant_id == tenant.id).order_by(TemplateGroup.name).all():
         linked = [s for s in scripts if g.id in (s.template_ids or [])]

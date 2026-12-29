@@ -23,7 +23,7 @@ BS = {"id": "b1", "branch": "Chennai", "code": "MAA", "max_tabs": 3}
 def quiet(tmp_path, monkeypatch):
     monkeypatch.setattr(bsm, "_dir", lambda: tmp_path)
     monkeypatch.setattr(erp_redis_queue, "queue_depth", lambda: {"waiting": 0})
-    monkeypatch.setattr(bsm, "live_state", lambda _id: ({"cookies": []}, "https://erp.example/Home.aspx"))
+    monkeypatch.setattr(bsm, "live_state", lambda _id, _branch=None: ({"cookies": []}, "https://erp.example/Home.aspx"))
     return tmp_path
 
 
@@ -187,7 +187,7 @@ def erp(monkeypatch, tmp_path):
     monkeypatch.setattr(reg.ex, "pick_home_page", lambda _c, p: p)
     monkeypatch.setattr(br, "STEP_ASIDE_S", 0)
     monkeypatch.setattr(br, "IDLE_WAIT_S", 0)
-    monkeypatch.setattr(bsm, "live_state", lambda i: (i, "https://erp.example/Home.aspx") if i in shows else (None, None))
+    monkeypatch.setattr(bsm, "live_state", lambda i, branch=None: (i, "https://erp.example/Home.aspx") if i in shows else (None, None))
 
     def one(_page, _guard, kind, lo, _hi, _folder, _w, *, on_day, pick, before, **_k):
         names = pick(shows[_Pw.opened[-1]])

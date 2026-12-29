@@ -156,7 +156,7 @@ def robot(db_session, monkeypatch, world):
     monkeypatch.setattr(checklist_latest, "_values", lambda db, job: ({"ERP_Job_No": core.erp_job_no(job)}, []))
     monkeypatch.setattr(branch_sessions, "branch_for_job", lambda db, script, values: {"id": "bs1", "branch": "MAA", "max_tabs": 1})
     state = {"idle": True, "print": None}
-    monkeypatch.setattr(branch_sessions, "try_idle_slot", lambda bs_id, n: "slot" if state["idle"] else None)
+    monkeypatch.setattr(branch_sessions, "try_idle_slot", lambda bs_id, n, whole=False: "slot" if state["idle"] else None)
     monkeypatch.setattr(branch_sessions, "drop_slot", lambda got: None)
     monkeypatch.setattr(branch_sessions, "run_when_live", lambda bs, run: run({"state": {}, "url": ""}))
 

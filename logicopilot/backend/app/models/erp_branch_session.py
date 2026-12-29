@@ -39,9 +39,23 @@ class ErpBranchSession(Base, UUIDPrimaryKeyMixin, TimestampMixin):
     # NULL / empty = every branch-routed script of the tenant. Lets one branch have two logins
     # for different scripts (Chennai Air on one user, Chennai Sea on another).
     script_ids: Mapped[list | None] = mapped_column(JSON, nullable=True)
+    # Other branches this ERP user also enters jobs for (Mumbai: Tuticorin, Cochin - 29 Dec 2026).
+    # NULL / empty = this branch only. The ERP keeps one branch per login, so a login with other
+    # branches runs its jobs strictly one after another, whatever max_tabs says.
+    extra_branches: Mapped[list | None] = mapped_column(JSON, nullable=True)
     # How many jobs of this branch may run on the login at once.
     max_tabs: Mapped[int] = mapped_column(Integer, nullable=False, default=3, server_default="3")
     enabled: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True, server_default="true")
+
+    @property
+    def all_branches(self) -> list[str]:
+        """Its own branch first, then the others it serves; each once."""
+        out: list[str] = []
+        for name in [self.branch, *(self.extra_branches or [])]:
+            clean = " ".join(str(name or "").split())
+            if clean and clean.casefold() not in [o.casefold() for o in out]:
+                out.append(clean)
+        return out
 
     # Written by the keeper: starting | logging_in | live | error | off
     status: Mapped[str] = mapped_column(String(20), nullable=False, default="off", server_default="off")

@@ -458,7 +458,7 @@ def test_a_branch_lane_uses_the_saved_session_never_logs_in_and_gives_the_tab_ba
     from app.core import branch_sessions as bsm
 
     monkeypatch.setattr(bsm, "_dir", lambda: tmp_path)
-    monkeypatch.setattr(bsm, "live_state", lambda bs_id: ({"cookies": []}, "https://erp/home"))
+    monkeypatch.setattr(bsm, "live_state", lambda bs_id, branch=None: ({"cookies": []}, "https://erp/home"))
     monkeypatch.setattr(lq, "_branch_quiet", lambda *a: True)
     r = FakeRedis()
     lq.plan(r, "run1", [{**c, "lane": "branch-bs1"} for c in _cands("MAA/AI/1/26-27")])
@@ -481,7 +481,7 @@ def test_a_branch_lane_waits_while_a_submission_uses_the_login(monkeypatch, tmp_
     from app.core.erp_session import _drop, _take
 
     monkeypatch.setattr(bsm, "_dir", lambda: tmp_path)
-    monkeypatch.setattr(bsm, "live_state", lambda bs_id: ({"cookies": []}, "https://erp/home"))
+    monkeypatch.setattr(bsm, "live_state", lambda bs_id, branch=None: ({"cookies": []}, "https://erp/home"))
     busy = _take(str(tmp_path / "branch_bs1.tab1.lock"), wait_seconds=0)     # a submission holds a tab
     r = FakeRedis()
     lq.plan(r, "run1", [{**c, "lane": "branch-bs1"} for c in _cands("MAA/AI/1/26-27")])

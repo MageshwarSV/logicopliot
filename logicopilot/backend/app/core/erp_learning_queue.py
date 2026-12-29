@@ -137,7 +137,7 @@ def _branch_lane_config(db) -> list[dict]:
         why = ("" if code else f"no job-number code for branch {bs.branch}") or \
               ("only one tab - kept for ERP submissions" if tabs < 2 else "")
         out.append({"id": f"branch-{bs.id[:8]}", "kind": "branch", "label": f"Branch login {bs.branch}", "branch": code,
-                    "bs_id": bs.id, "max_tabs": tabs, "hours": "", "weekdays": [], "why_not": why})
+                    "bs_id": bs.id, "bs_branch": bs.branch, "max_tabs": tabs, "hours": "", "weekdays": [], "why_not": why})
     return out
 
 
@@ -653,7 +653,7 @@ def run_lane(db, r, run_id: str, *, lane: str = DEFAULT_LANE, pull=None, tell=la
             from app.core.erp_session import _drop
 
             slot = _branch_slot(lane_cfg["bs_id"], lane_cfg["max_tabs"])
-            state, burl = bsm.live_state(lane_cfg["bs_id"]) if slot else (None, None)
+            state, burl = bsm.live_state(lane_cfg["bs_id"], lane_cfg.get("bs_branch")) if slot else (None, None)
             if slot is None or state is None:
                 if slot is not None:
                     _drop(slot[0])
