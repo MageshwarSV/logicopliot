@@ -676,6 +676,10 @@ def maybe_auto_submit(db: Session, job) -> bool:
     from app.core.export_ports import safe_fill_ports
 
     filled += safe_fill_ports(db, job, items)
+    # An import's container number printed but not read, a package unit the ERP does not have.
+    from app.core.entry_checks import safe_fill_import
+
+    filled += safe_fill_import(db, job, items)
     # Invoice numbers read again or left to check (after extraction, app/core/invoice_number_check.py).
     from app.core.invoice_number_check import items_for as _number_items
 
