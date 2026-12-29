@@ -12,6 +12,8 @@ export interface BranchLogin {
   enabled: boolean;
   /** Stream scripts allowed to run their jobs on this login; empty = all scripts. */
   script_ids: string[];
+  /** Other branches this ERP user also enters jobs for; with any, its jobs run one after another. */
+  extra_branches: string[];
   /** starting | logging_in | live | error | off */
   status: string;
   status_note: string | null;
@@ -28,6 +30,7 @@ export interface BranchLoginInput {
   max_tabs: number;
   enabled: boolean;
   script_ids?: string[];
+  extra_branches?: string[];
 }
 
 /** Just the branch names set up under ERP Scripts > Branch logins (any signed-in user) - the

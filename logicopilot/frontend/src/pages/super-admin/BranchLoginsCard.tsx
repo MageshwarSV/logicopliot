@@ -46,6 +46,7 @@ export function BranchLoginsCard({ tenantId, scripts, onRows }: {
   const [password, setPassword] = useState("");
   const [maxTabs, setMaxTabs] = useState("3");
   const [enabled, setEnabled] = useState(true);
+  const [also, setAlso] = useState("");
   const [usedBy, setUsedBy] = useState<string[]>([]);
   const [usedByOpen, setUsedByOpen] = useState(false);
   const [saving, setSaving] = useState(false);
@@ -56,6 +57,7 @@ export function BranchLoginsCard({ tenantId, scripts, onRows }: {
   const [checked, setChecked] = useState<Record<string, string>>({});
 
   const loginScripts = scripts.filter((s) => s.checkpoint_index !== null && s.checkpoint_index !== undefined);
+  const alsoList = also.split(",").map((b) => b.trim()).filter(Boolean);
   const scriptName = new Map(scripts.map((s) => [s.id, s.name]));
 
   const load = useCallback(async () => {
@@ -78,6 +80,7 @@ export function BranchLoginsCard({ tenantId, scripts, onRows }: {
   function openNew() {
     setEditId(null);
     setBranch("");
+    setAlso("");
     setScriptId(loginScripts[0]?.id ?? "");
     setUsername("");
     setPassword("");
@@ -92,6 +95,7 @@ export function BranchLoginsCard({ tenantId, scripts, onRows }: {
   function openEdit(r: BranchLogin) {
     setEditId(r.id);
     setBranch(r.branch);
+    setAlso((r.extra_branches ?? []).join(", "));
     setScriptId(r.login_script_id);
     setUsername(r.username ?? "");
     setPassword("");
@@ -120,6 +124,7 @@ export function BranchLoginsCard({ tenantId, scripts, onRows }: {
         max_tabs: tabs,
         enabled,
         script_ids: usedBy,
+        extra_branches: alsoList,
         ...(password ? { password } : {}),
       };
       if (editId) await api.updateBranchLogin(editId, body);
@@ -227,9 +232,11 @@ export function BranchLoginsCard({ tenantId, scripts, onRows }: {
             <div key={r.id} className="flex items-center justify-between gap-4 px-5 py-3.5 transition-colors hover:bg-slate-50">
               <div className="min-w-0">
                 <div className="flex flex-wrap items-center gap-2">
-                  <span className="text-sm font-medium text-ink">{r.branch}</span>
+                  <span className="text-sm font-medium text-ink">{[r.branch, ...(r.extra_branches ?? [])].join(", ")}</span>
                   <Pill tone={st.tone}>{st.label}</Pill>
-                  <span className="text-xs text-slate-500">up to {r.max_tabs} job{r.max_tabs === 1 ? "" : "s"} at once</span>
+                  <span className="text-xs text-slate-500">
+                    {r.extra_branches?.length ? "one job after another" : `up to ${r.max_tabs} job${r.max_tabs === 1 ? "" : "s"} at once`}
+                  </span>
                 </div>
                 <p className="mt-0.5 text-xs text-slate-500">
                   User: {r.username || "the login script's own"} · Logs in with: {scriptName.get(r.login_script_id) ?? "—"} ·
@@ -268,6 +275,11 @@ export function BranchLoginsCard({ tenantId, scripts, onRows }: {
         <form className="flex flex-col gap-4" onSubmit={save}>
           <Input label="Branch" value={branch} onChange={(e) => setBranch(e.target.value)} placeholder="e.g. Chennai" required />
           <p className="-mt-3 text-xs text-slate-400">Exactly as the job's branch field carries it. It is also what the login picks as the branch.</p>
+          <Input label="Also used for these branches" value={also} onChange={(e) => setAlso(e.target.value)} placeholder="e.g. Tuticorin, Cochin" />
+          <p className="-mt-3 text-xs text-slate-400">
+            Only for an ERP user that can choose these branches at login. Separate them with a comma. The login
+            changes branch between jobs, so its jobs then run one after another.
+          </p>
           <Select label="Logs in with (steps up to the checkpoint)" value={scriptId} onChange={(e) => setScriptId(e.target.value)}>
             {loginScripts.map((s) => <option key={s.id} value={s.id}>{s.name}</option>)}
           </Select>
@@ -325,7 +337,8 @@ export function BranchLoginsCard({ tenantId, scripts, onRows }: {
             </p>
           </div>
           <div className="grid grid-cols-2 items-end gap-3">
-            <Input label="Jobs at once" type="number" min={1} max={20} value={maxTabs} onChange={(e) => setMaxTabs(e.target.value)} />
+            <Input label="Jobs at once" type="number" min={1} max={20} value={alsoList.length ? "1" : maxTabs}
+              disabled={alsoList.length > 0} onChange={(e) => setMaxTabs(e.target.value)} />
             <label className="flex items-center gap-2 pb-2.5 text-sm text-slate-700 dark:text-slate-300">
               <input type="checkbox" checked={enabled} onChange={(e) => setEnabled(e.target.checked)} />
               Keep this branch logged in

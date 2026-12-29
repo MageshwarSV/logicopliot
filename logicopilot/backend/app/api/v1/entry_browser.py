@@ -276,6 +276,12 @@ def stepped_start(job_id: str, db: Session = Depends(get_db), _=Depends(require_
     branch = branch_sessions.branch_for_job(db, script, values)
     if branch is not None and branch.get("missing"):
         raise HTTPException(status_code=422, detail=branch["missing"])
+    if branch is not None and branch.get("shared"):
+        # Step by step keeps the ERP open for as long as the person takes, and this login changes
+        # branch for the next job: the open entry would change branch with it.
+        raise HTTPException(status_code=409, detail=(
+            f"The ERP login for {branch['branch']} is shared between branches and enters one job at a "
+            "time, so step by step is not available on it. Use Rerun instead."))
     if branch is not None:
         # On the job's branch login, starting at the page after the flag - a duplicate of the
         # step-7 screen, like a queued job: nothing running is paused or logged out.

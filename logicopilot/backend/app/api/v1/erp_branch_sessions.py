@@ -28,6 +28,8 @@ class BranchSessionIn(BaseModel):
     enabled: bool = True
     # Stream scripts allowed to use this login; empty = all.
     script_ids: list[str] = []
+    # Other branches this ERP user also enters jobs for, one job after another.
+    extra_branches: list[str] = []
 
 
 class BranchSessionPatch(BaseModel):
@@ -39,6 +41,7 @@ class BranchSessionPatch(BaseModel):
     max_tabs: int | None = None
     enabled: bool | None = None
     script_ids: list[str] | None = None
+    extra_branches: list[str] | None = None
 
 
 class BranchSessionOut(BaseModel):
@@ -53,6 +56,7 @@ class BranchSessionOut(BaseModel):
     max_tabs: int
     enabled: bool
     script_ids: list[str]
+    extra_branches: list[str]
     status: str
     status_note: str | None
     last_check_at: datetime | None
@@ -63,7 +67,8 @@ def _out(bs: ErpBranchSession) -> BranchSessionOut:
     return BranchSessionOut(
         id=bs.id, tenant_id=bs.tenant_id, branch=bs.branch, login_script_id=bs.login_script_id,
         username=bs.username, has_password=bool(bs.password_encrypted), max_tabs=bs.max_tabs,
-        enabled=bs.enabled, script_ids=list(bs.script_ids or []), status=bs.status, status_note=bs.status_note,
+        enabled=bs.enabled, script_ids=list(bs.script_ids or []),
+        extra_branches=bs.all_branches[1:], status=bs.status, status_note=bs.status_note,
         last_check_at=bs.last_check_at, live_since=bs.live_since,
     )
 
@@ -72,8 +77,14 @@ def _bad(msg: str) -> HTTPException:
     return HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=msg)
 
 
+def _extras(branch: str, names: list[str] | None) -> list[str] | None:
+    """The other branches as saved: trimmed, each once, never the login's own. None when there are none."""
+    return ErpBranchSession(branch=branch, extra_branches=names or []).all_branches[1:] or None
+
+
 def _validate(db: Session, tenant_id: str, *, branch: str, login_script_id: str, username: str | None,
-              max_tabs: int, script_ids: list[str] | None = None, own_id: str | None = None) -> None:
+              max_tabs: int, script_ids: list[str] | None = None, own_id: str | None = None,
+              extra_branches: list[str] | None = None) -> None:
     if not branch.strip():
         raise _bad("Enter the branch name exactly as the job's branch field carries it, e.g. Chennai.")
     if not (1 <= max_tabs <= MAX_TABS):
@@ -84,6 +95,13 @@ def _validate(db: Session, tenant_id: str, *, branch: str, login_script_id: str,
     if script.checkpoint_index is None:
         raise _bad(f"{script.name!r} has no checkpoint. Mark the step where the login ends "
                    "(the flag) in its recorder first - the branch login replays up to there.")
+    if extra_branches:
+        field = (script.branch_field or "Destination").strip().casefold()
+        if not any((s.get("field_label") or "").strip().casefold() == field
+                   for s in (script.steps or [])[: script.checkpoint_index + 1]):
+            raise _bad(f"{script.name!r} does not pick a branch while logging in, so this login cannot serve "
+                       "other branches.")
+    names = {b.casefold() for b in [branch.strip(), *(extra_branches or [])]}
     mine = set(script_ids or [])
     for sid in mine:
         sc = db.get(ErpScript, sid)
@@ -93,14 +111,15 @@ def _validate(db: Session, tenant_id: str, *, branch: str, login_script_id: str,
     for o in others:
         if o.id == own_id:
             continue
-        if o.branch.strip().casefold() == branch.strip().casefold():
+        shared = [b for b in o.all_branches if b.casefold() in names]
+        if shared:
             # Two logins may share a branch only for DIFFERENT scripts - otherwise a job could
             # not tell which one to use. Empty = all scripts, which overlaps with anything.
             theirs = set(o.script_ids or [])
             if not mine or not theirs or (mine & theirs):
                 clash = sorted(mine & theirs) if (mine and theirs) else []
                 names = ", ".join((db.get(ErpScript, c).name if db.get(ErpScript, c) else c) for c in clash)
-                raise _bad(f"The {o.branch} branch already has a login for "
+                raise _bad(f"The {shared[0]} branch already has a login for "
                            + (f"the {names} script(s)." if names else "the same scripts (empty = all scripts).")
                            + " Tick different scripts on each login of the same branch.")
         if username and (o.username or "").strip().casefold() == username.strip().casefold():
@@ -122,12 +141,14 @@ def list_branch_sessions(tenant_id: str, db: Session = Depends(get_db),
 def create_branch_session(tenant_id: str, payload: BranchSessionIn, db: Session = Depends(get_db),
                           _=Depends(require_role(SUPER_ADMIN))) -> BranchSessionOut:
     _validate(db, tenant_id, branch=payload.branch, login_script_id=payload.login_script_id,
-              username=payload.username, max_tabs=payload.max_tabs, script_ids=payload.script_ids)
+              username=payload.username, max_tabs=payload.max_tabs, script_ids=payload.script_ids,
+              extra_branches=_extras(payload.branch, payload.extra_branches))
     bs = ErpBranchSession(
         tenant_id=tenant_id, branch=payload.branch.strip(), login_script_id=payload.login_script_id,
         username=(payload.username or "").strip() or None,
         password_encrypted=encrypt_secret(payload.password) if payload.password else None,
         max_tabs=payload.max_tabs, enabled=payload.enabled, script_ids=payload.script_ids or None,
+        extra_branches=_extras(payload.branch, payload.extra_branches),
         status="starting" if payload.enabled else "off",
     )
     db.add(bs)
@@ -148,13 +169,15 @@ def update_branch_session(bs_id: str, payload: BranchSessionPatch, db: Session =
     username = upd["username"] if "username" in upd else bs.username
     max_tabs = upd.get("max_tabs", bs.max_tabs) or bs.max_tabs
     script_ids = upd["script_ids"] if upd.get("script_ids") is not None else (bs.script_ids or [])
+    extra = _extras(branch, upd["extra_branches"] if upd.get("extra_branches") is not None else bs.extra_branches)
     _validate(db, bs.tenant_id, branch=branch, login_script_id=script_id, username=username,
-              max_tabs=max_tabs, script_ids=script_ids, own_id=bs.id)
+              max_tabs=max_tabs, script_ids=script_ids, own_id=bs.id, extra_branches=extra)
     bs.branch = branch.strip()
     bs.login_script_id = script_id
     bs.username = (username or "").strip() or None
     bs.max_tabs = max_tabs
     bs.script_ids = list(script_ids) or None
+    bs.extra_branches = extra
     if "password" in upd and upd["password"] is not None:
         bs.password_encrypted = encrypt_secret(upd["password"]) if upd["password"] else None
     if "enabled" in upd and upd["enabled"] is not None:
@@ -264,14 +287,13 @@ def branch_names(db: Session = Depends(get_db), user: User = Depends(get_current
     Branch filter - every branch is offered there, not only the ones today's jobs happen to use.
     Names only (no logins, users or status), so any signed-in user may read them; the user's own
     company's, or every company's for a user with none (Super Admin)."""
-    q = db.query(ErpBranchSession.branch)
+    q = db.query(ErpBranchSession)
     if user.tenant_id:
         q = q.filter(ErpBranchSession.tenant_id == user.tenant_id)
     seen: dict[str, str] = {}
-    for (name,) in q.all():
-        clean = " ".join((name or "").split())
-        if clean and clean.lower() not in seen:
-            seen[clean.lower()] = clean
+    for bs in q.all():
+        for clean in bs.all_branches:
+            seen.setdefault(clean.lower(), clean)
     return sorted(seen.values(), key=str.lower)
 
 

@@ -131,7 +131,7 @@ def live(bs: dict) -> dict:
     """The login's saved session, for a browser of our own. NotNow when it is not logged in."""
     from app.core.branch_sessions import live_state
 
-    state, url = live_state(bs["id"])
+    state, url = live_state(bs["id"], bs["branch"])
     if state is None:
         raise NotNow(f"The {bs['branch']} branch login is not live now - read at the next turn")
     return {"state": state, "url": url, "name": bs.get("code") or bs["branch"]}

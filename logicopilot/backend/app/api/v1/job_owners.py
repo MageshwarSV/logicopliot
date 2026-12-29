@@ -47,7 +47,8 @@ def _operator(db: Session, user: User, user_id: str) -> User:
 def _branches(db: Session, tenant_id: str) -> list[str]:
     from app.models.erp_branch_session import ErpBranchSession
 
-    names = {(b.branch or "").strip() for b in db.query(ErpBranchSession).filter(ErpBranchSession.tenant_id == tenant_id).all()}
+    names = {name for b in db.query(ErpBranchSession).filter(ErpBranchSession.tenant_id == tenant_id).all()
+             for name in b.all_branches}
     return sorted(n for n in names if n)
 
 

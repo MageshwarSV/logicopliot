@@ -22,6 +22,14 @@ ErpBranchSession row is one of them. This module:
      slot, so it holds across uvicorn processes). A job that finds the login dead hands it
      back to the keeper, waits for it to come back, and goes again.
 
+  3. SHARES a login between branches when the row names extra_branches (one Mumbai user for
+     Mumbai, Tuticorin and Cochin). Because the branch belongs to the login, a job on such a
+     login takes the WHOLE login: it waits until nothing else runs on it, asks the keeper for
+     its branch (branch_<id>.want), and starts only when the keeper has logged in on that
+     branch and written so (branch_<id>.on). One job after another, never two at once. Left
+     idle on another branch, the keeper goes back to the row's own. A row without
+     extra_branches never touches any of this.
+
 Nothing here logs in from a job. The keeper is the only thing that ever logs a branch's user
 in, which is what keeps one job from logging out every other job on its branch.
 """
@@ -43,6 +51,8 @@ SUPERVISE_SECONDS = 10       # how often the supervisor syncs keepers with the t
 RELOGIN_BACKOFF = (60, 120, 300)  # wait after a failed login: 1, 2, then every 5 minutes
 LIVE_WAIT_SECONDS = 300      # how long a job waits for its branch's login to come (back)
 SLOT_WAIT_SECONDS = 3600     # how long a job waits for a free tab on its branch
+
+ALL_TABS = 20                # a shared login's job holds every tab a login can have (API's MAX_TABS)
 
 _keepers: dict[str, "_Keeper"] = {}
 _keepers_guard = threading.Lock()
@@ -68,13 +78,49 @@ def _relogin_flag(bs_id: str) -> Path:
     return _dir() / f"branch_{bs_id}.relogin"
 
 
-def live_state(bs_id: str) -> tuple[dict | None, str | None]:
+def _want_file(bs_id: str) -> Path:
+    """The branch a shared login should stand on - written by whoever holds the whole login."""
+    return _dir() / f"branch_{bs_id}.want"
+
+
+def _on_file(bs_id: str) -> Path:
+    """The branch a shared login's saved state is for - written by its keeper only."""
+    return _dir() / f"branch_{bs_id}.on"
+
+
+def _read(f: Path) -> str:
+    try:
+        return f.read_text(encoding="utf-8").strip()
+    except OSError:
+        return ""
+
+
+def _same(a: str, b: str) -> bool:
+    return (a or "").strip().casefold() == (b or "").strip().casefold()
+
+
+def ask_branch(bs_id: str, branch: str) -> None:
+    """Have the keeper put a shared login on this branch. Only for a holder of the whole login."""
+    from app.core.erp_session import atomic_write
+
+    if not _same(_read(_want_file(bs_id)), branch):
+        atomic_write(_want_file(bs_id), branch)
+
+
+def live_state(bs_id: str, branch: str | None = None) -> tuple[dict | None, str | None]:
     """The branch's saved logged-in state and the URL it stood on, or (None, None).
+
+    `branch`: the branch the caller works on. A shared login standing on another branch is not
+    live for it. A login of one branch has no such files, so nothing changes for it.
 
     load_checkpoint_session ignores a file older than 30 minutes; the keeper re-saves it on
     every health check, so an old file means the keeper itself is gone - not usable."""
     from app.core.browser import load_checkpoint_session
 
+    # Read before the state: the keeper removes this first and writes it last.
+    on, want = _read(_on_file(bs_id)), _read(_want_file(bs_id))
+    if (on or want) and not (_same(on, want or on) and _same(on, branch or on)):
+        return None, None
     return load_checkpoint_session(session_file(bs_id))
 
 
@@ -94,10 +140,10 @@ def request_relogin(bs_id: str) -> None:
     report_lost(bs_id)
 
 
-def wait_live(bs_id: str, timeout: float = LIVE_WAIT_SECONDS) -> tuple[dict | None, str | None]:
+def wait_live(bs_id: str, timeout: float = LIVE_WAIT_SECONDS, branch: str | None = None) -> tuple[dict | None, str | None]:
     deadline = time.monotonic() + timeout
     while True:
-        state, url = live_state(bs_id)
+        state, url = live_state(bs_id, branch)
         if state is not None or time.monotonic() >= deadline:
             return state, url
         time.sleep(3)
@@ -121,19 +167,44 @@ def _priority_waiting(bs_id: str) -> bool:
     return False
 
 
+def _rest_of_login(bs_id: str, wait_seconds: float) -> list | None:
+    """Every tab after tab 0, which the caller already holds - so nobody else is on the login.
+
+    Tab 0 is the gate: a second job for the whole login stops there. The others are kept as
+    they come free, so read-only work on the login sees it is wanted and steps aside."""
+    from app.core.erp_session import _drop, _take
+
+    got: list = []
+    deadline = time.monotonic() + wait_seconds
+    for k in range(1, ALL_TABS):
+        g = None
+        while g is None:
+            g = _take(str(_dir() / f"branch_{bs_id}.tab{k}.lock"), wait_seconds=0)
+            if g is None and time.monotonic() >= deadline:
+                for x in got:
+                    _drop(x)
+                return None
+            if g is None:
+                time.sleep(1)
+        got.append(g)
+    return got
+
+
 @contextmanager
 def tab_slot(bs_id: str, max_tabs: int, wait_seconds: float = SLOT_WAIT_SECONDS, *,
-             priority: bool = False, on_wait=None):
+             priority: bool = False, on_wait=None, whole: bool = False):
     """Hold one of the branch's `max_tabs` run slots for the length of one entry.
 
     priority: this run goes first - the moment any slot frees it takes it, ahead of queued
     jobs (which hold back while a priority run is waiting). on_wait(message) is called when the
-    branch turns out to be full, and on_wait(None) once a slot is taken."""
+    branch turns out to be full, and on_wait(None) once a slot is taken.
+    whole: take the login for this run alone (a login shared between branches). Yields False
+    when that was not possible in time - such a run must not start."""
     import uuid as _uuid
 
     from app.core.erp_session import _drop, _take
 
-    n = max(1, int(max_tabs or 1))
+    n = 1 if whole else max(1, int(max_tabs or 1))
     deadline = time.monotonic() + wait_seconds
     marker = _dir() / f"branch_{bs_id}.prio.{_uuid.uuid4().hex[:10]}" if priority else None
     told = False
@@ -161,7 +232,10 @@ def tab_slot(bs_id: str, max_tabs: int, wait_seconds: float = SLOT_WAIT_SECONDS,
     finally:
         if marker is not None:
             marker.unlink(missing_ok=True)
-    if got is None:
+    rest: list | None = []
+    if whole:
+        rest = _rest_of_login(bs_id, max(0.0, deadline - time.monotonic())) if got is not None else None
+    elif got is None:
         logger.warning("branch session %s: no free tab after %ss - running anyway", bs_id, wait_seconds)
     if told and on_wait is not None:
         try:
@@ -169,8 +243,10 @@ def tab_slot(bs_id: str, max_tabs: int, wait_seconds: float = SLOT_WAIT_SECONDS,
         except Exception:  # noqa: BLE001
             pass
     try:
-        yield
+        yield rest is not None
     finally:
+        for g in rest or []:
+            _drop(g)
         if got is not None:
             _drop(got)
 
@@ -198,10 +274,15 @@ def branch_for_job(db, script, values: dict) -> dict | None:
 
     same_branch = [bs for bs in db.query(ErpBranchSession).filter(
         ErpBranchSession.tenant_id == script.tenant_id, ErpBranchSession.enabled.is_(True)).all()
-        if (bs.branch or "").strip().casefold() == want]
-    # A login ticked for this script beats one left on "all scripts".
-    for bs in sorted(same_branch, key=lambda b: 0 if b.script_ids else 1):
+        if any(b.casefold() == want for b in bs.all_branches)]
+    # A branch's own login beats one that only also serves it; then a login ticked for this
+    # script beats one left on "all scripts".
+    for bs in sorted(same_branch, key=lambda b: (0 if _same(b.branch, want) else 1, 0 if b.script_ids else 1)):
         if not bs.script_ids or script.id in bs.script_ids:
+            names = bs.all_branches
+            if len(names) > 1:
+                return {"id": bs.id, "branch": next(b for b in names if b.casefold() == want),
+                        "max_tabs": 1, "shared": True}
             return {"id": bs.id, "branch": bs.branch, "max_tabs": bs.max_tabs}
     if same_branch:
         return {"missing": f"The {raw} branch login is not ticked for the {script.name} script. "
@@ -217,9 +298,16 @@ def play_on_branch(bs: dict, run, *, priority: bool = False, on_wait=None) -> di
     (session_lost) reports it, waits for the keeper's new login and runs again - twice at most,
     so an ERP that keeps refusing us ends as a failed job with a reason, not a loop."""
     res: dict = {}
-    with tab_slot(bs["id"], bs.get("max_tabs") or 1, priority=priority, on_wait=on_wait):
+    shared = bool(bs.get("shared"))
+    with tab_slot(bs["id"], bs.get("max_tabs") or 1, priority=priority, on_wait=on_wait, whole=shared) as held:
+        if shared and not held:
+            return {"status": "failed", "stopped": False, "log": [], "steps_done": 0, "steps_total": 0, "captured": {},
+                    "reason": (f"The ERP login that serves {bs['branch']} stayed busy with other jobs. "
+                               "It enters one job at a time - press Retry.")}
         for _attempt in range(3):
-            state, url = wait_live(bs["id"])
+            if shared:
+                ask_branch(bs["id"], bs["branch"])
+            state, url = wait_live(bs["id"], **({"branch": bs["branch"]} if shared else {}))
             if state is None:
                 note = _status_note(bs["id"])
                 return {
@@ -239,17 +327,20 @@ def play_on_branch(bs: dict, run, *, priority: bool = False, on_wait=None) -> di
     return res
 
 
-def try_idle_slot(bs_id: str, max_tabs: int):
+def try_idle_slot(bs_id: str, max_tabs: int, whole: bool = False):
     """LOW priority (2026-12-12, checklist downloads - app/core/checklist_latest.py): a tab on this branch's
     login only while the branch is idle, never waiting for one. Idle = no ERP entry waiting in the queue, no
     priority run waiting for a tab, and - when the login has more than one tab - another tab still free for
     the next entry. Returns what drop_slot() releases, or None (not now; try again later). Entry jobs never
-    wait behind it: they take tabs the normal way (tab_slot) and this only takes what is left over."""
+    wait behind it: they take tabs the normal way (tab_slot) and this only takes what is left over.
+    whole: the login is shared between branches, so only all of it will do."""
     from app.core.erp_redis_queue import queue_depth
     from app.core.erp_session import _drop, _take
 
     if queue_depth().get("waiting") or _priority_waiting(bs_id):
         return None
+    if whole:
+        return _whole_if_idle(bs_id)
     n = max(1, int(max_tabs or 1))
     need = 2 if n > 1 else 1
     got = []
@@ -268,11 +359,28 @@ def try_idle_slot(bs_id: str, max_tabs: int):
     return got[0]
 
 
+def _whole_if_idle(bs_id: str) -> list | None:
+    """Every tab of the login when nothing runs on it, else None - at once."""
+    from app.core.erp_session import _drop, _take
+
+    first = _take(str(_dir() / f"branch_{bs_id}.tab0.lock"), wait_seconds=0)
+    if first is None:
+        return None
+    rest = _rest_of_login(bs_id, 0)
+    if rest is None:
+        _drop(first)
+        return None
+    return [first, *rest]
+
+
 def drop_slot(got) -> None:
     """Release a tab taken with try_idle_slot()."""
     from app.core.erp_session import _drop
 
-    if got is not None:
+    if isinstance(got, list):
+        for g in got:
+            _drop(g)
+    elif got is not None:
         _drop(got)
 
 
@@ -281,7 +389,9 @@ def run_when_live(bs: dict, run) -> dict:
     to be live, run, and on a dropped login have the keeper log in again - twice at most."""
     res: dict = {}
     for _attempt in range(3):
-        state, url = wait_live(bs["id"])
+        if bs.get("shared"):
+            ask_branch(bs["id"], bs["branch"])
+        state, url = wait_live(bs["id"], **({"branch": bs["branch"]} if bs.get("shared") else {}))
         if state is None:
             note = _status_note(bs["id"])
             return {"status": "failed", "stopped": False, "log": [], "steps_done": 0, "steps_total": 0, "captured": {},
@@ -314,8 +424,12 @@ _USER_HINT = re.compile(r"user|login|email|uname", re.I)
 _PASS_HINT = re.compile(r"pass|pwd", re.I)
 
 
-def login_plan(script, bs) -> tuple[list[dict], dict, dict | None]:
+def login_plan(script, bs, branch: str | None = None) -> tuple[list[dict], dict, dict | None]:
     """(steps to replay, values, probe step) for logging this branch's user in.
+
+    `branch`: for a login shared between branches, the one to pick now. Its user always sees
+    the branch box, so there the step stays required: a branch the user cannot pick fails the
+    login instead of quietly landing on another one.
 
     Steps are the login script's up to and including its checkpoint. The branch's own user ID
     and password replace the recorded ones: the fill step whose selector/label says password
@@ -347,7 +461,7 @@ def login_plan(script, bs) -> tuple[list[dict], dict, dict | None]:
         if pwd and pstep is not None:
             pstep.update({"value": pwd, "field_label": None, "prompt": None})
     bfield = getattr(script, "branch_field", None) or "Destination"
-    values = {bfield: bs.branch}
+    values = {bfield: branch or bs.branch}
     # The step that picks the branch at login is only there for a user with several branches.
     # A user with ONE branch (a branch's own bot user - "4SCDCBILLING" sees Chennai as plain
     # text, no dropdown) has nothing to pick, and the step would fail the whole login. So it is
@@ -362,6 +476,8 @@ def login_plan(script, bs) -> tuple[list[dict], dict, dict | None]:
     for i, s in enumerate(steps):
         if (s.get("field_label") or "").strip().casefold() != bfield.strip().casefold():
             continue
+        if branch:
+            break
         s["is_optional"] = True
         # Everything the dialog brings with it: its Submit, the OK that follows, and the new
         # TAB the ERP opens when that Submit is pressed. A user with one branch gets none of
@@ -412,7 +528,8 @@ def _config_key(bs, script) -> tuple:
     # NOT the script's updated_at: a keeper restart is a fresh login, which logs out every job
     # running on the branch - so only a change to how it logs in may cause one.
     return (bs.branch, bs.login_script_id, bs.username, bs.password_encrypted,
-            script.url if script else None, script.checkpoint_index if script else None)
+            script.url if script else None, script.checkpoint_index if script else None,
+            tuple(bs.all_branches[1:]))
 
 
 class _Keeper:
@@ -441,8 +558,14 @@ class _Keeper:
             script = db.get(ErpScript, bs.login_script_id) if bs else None
             if bs is None or script is None:
                 return None
-            steps, values, probe = login_plan(script, bs)
-            return {"branch": bs.branch, "url": script.url, "steps": steps, "values": values,
+            names = bs.all_branches
+            shared = len(names) > 1
+            branch = bs.branch
+            if shared:
+                want = _read(_want_file(self.bs_id))
+                branch = next((b for b in names if _same(b, want)), names[0])
+            steps, values, probe = login_plan(script, bs, branch if shared else None)
+            return {"branch": branch, "home": names[0] if shared else None, "url": script.url, "steps": steps, "values": values,
                     "probe": probe, "has_ckpt": script.checkpoint_index is not None}
         finally:
             db.close()
@@ -454,6 +577,43 @@ class _Keeper:
             except Exception:  # noqa: BLE001
                 pass
             self._ses = None
+
+    # -- a login shared between branches (all no-ops for any other login) -------------------
+    def _forget(self):
+        """The login is not usable now: no job may be handed it."""
+        from app.core.browser import discard_checkpoint_session
+
+        _on_file(self.bs_id).unlink(missing_ok=True)
+        discard_checkpoint_session(session_file(self.bs_id))
+
+    def _switch_asked(self, plan) -> bool:
+        """A job holds the login and wants another branch than the one it stands on."""
+        if not plan["home"]:
+            return False
+        want = _read(_want_file(self.bs_id))
+        return bool(want) and not _same(want, plan["branch"])
+
+    def _go_home_when_idle(self, plan) -> None:
+        """Nobody needs the other branch any more: back to the login's own, which the read-only
+        work on this login (ERP job register, OOC) counts on."""
+        if not plan["home"] or _same(plan["branch"], plan["home"]):
+            return
+        got = _whole_if_idle(self.bs_id)
+        if got is None:
+            return
+        try:
+            ask_branch(self.bs_id, plan["home"])
+        finally:
+            drop_slot(got)
+
+    def _wait_retry(self, plan, seconds: float) -> None:
+        """The pause after a failed login - cut short when another branch is asked for, so a
+        branch that cannot be opened never holds up the others."""
+        until = time.monotonic() + seconds
+        while time.monotonic() < until and not self.stop_event.wait(min(3, max(0.01, until - time.monotonic()))):
+            self._go_home_when_idle(plan)
+            if self._switch_asked(plan):
+                return
 
     def _probe_ok(self, plan) -> bool:
         from app.core.browser import _scoped
@@ -511,6 +671,10 @@ class _Keeper:
                     "check that this user is set up for it")
         if not self._save():
             return "logged in, but the session could not be saved"
+        if plan["home"]:
+            from app.core.erp_session import atomic_write
+
+            atomic_write(_on_file(self.bs_id), plan["branch"])
         return None
 
     def _check(self, plan) -> bool:
@@ -525,8 +689,6 @@ class _Keeper:
 
     # -- the loop -------------------------------------------------------------------------
     def _run(self):
-        from app.core.browser import discard_checkpoint_session
-
         fails = 0
         while not self.stop_event.is_set():
             plan = self._load()
@@ -534,18 +696,28 @@ class _Keeper:
                 return
             _set_status(self.bs_id, "logging_in", f"logging in to {plan['branch']}")
             _relogin_flag(self.bs_id).unlink(missing_ok=True)
+            if plan["home"]:
+                self._forget()
+            else:
+                _on_file(self.bs_id).unlink(missing_ok=True)      # it was shared before
+                _want_file(self.bs_id).unlink(missing_ok=True)
             try:
                 why = self._login(plan)
             except Exception as exc:  # noqa: BLE001
                 why = f"login crashed: {exc}"
             if why:
                 self._close()
-                discard_checkpoint_session(session_file(self.bs_id))
+                self._forget()
                 wait = RELOGIN_BACKOFF[min(fails, len(RELOGIN_BACKOFF) - 1)]
                 fails += 1
                 logger.warning("branch session %s (%s): %s - next try in %ss",
                                self.bs_id, plan["branch"], why, wait)
                 _set_status(self.bs_id, "error", f"{why} - trying again in {wait // 60 or 1} min")
+                if plan["home"]:
+                    self._wait_retry(plan, wait)
+                    if self._switch_asked(plan):
+                        fails = 0
+                    continue
                 if self.stop_event.wait(wait):
                     break
                 continue
@@ -556,6 +728,10 @@ class _Keeper:
             # Live: check every CHECK_SECONDS, or at once when a job / the Super Admin says
             # the login is gone.
             while not self.stop_event.wait(3):
+                self._go_home_when_idle(plan)
+                if self._switch_asked(plan):
+                    self._forget()
+                    break
                 flagged = _relogin_flag(self.bs_id).exists()
                 if not flagged and time.monotonic() < next_check:
                     continue
@@ -569,11 +745,11 @@ class _Keeper:
                     _set_status(self.bs_id, "live", None, checked=True, live=True)
                     next_check = time.monotonic() + CHECK_SECONDS
                     continue
-                discard_checkpoint_session(session_file(self.bs_id))
+                self._forget()
                 _set_status(self.bs_id, "logging_in", "the login dropped - logging in again")
                 break
         self._close()
-        discard_checkpoint_session(session_file(self.bs_id))
+        self._forget()
         _set_status(self.bs_id, "off", None)
 
 
@@ -635,8 +811,9 @@ def start() -> None:
     # keeper is about to log its branch in afresh - which ends those sessions on the ERP side.
     # A job handed one now would start on a login seconds from being replaced, so jobs wait
     # for the new one instead.
-    for f in _dir().glob("branch_*.json"):
-        f.unlink(missing_ok=True)
+    for pattern in ("branch_*.json", "branch_*.on", "branch_*.want"):
+        for f in _dir().glob(pattern):
+            f.unlink(missing_ok=True)
 
     def loop():
         while not _stop.is_set():
