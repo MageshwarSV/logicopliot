@@ -45,6 +45,8 @@ PAGE = f"""<html><body><table><tr><td>Job Number</td><td><input id="txtJobNo" va
  <tr><td>12-Dec-2026 05:49:30 AM</td><td>Gate Pass</td><td>Gatepass received</td></tr>
  <tr><td>12-Dec-2026 05:49:23 AM</td><td>Out of Charge</td><td>Out of Charge received ChallanNo=1 TotAmount=310</td></tr></table></div>
 <script>function go(t) {{ window.seen = (window.seen || []).concat(t);
+ if (window.stuck && (t === 'Tracking' || t === 'Icegate')) return;
+ if (t === 'Product' || t === 'Invoice') window.stuck = true;
  document.querySelectorAll('.t').forEach(d => d.style.display = d.id === t ? '' : 'none'); }} go('General'); window.seen = [];</script>
 </body></html>"""
 
@@ -87,6 +89,16 @@ def test_the_light_look_opens_two_tabs_only_and_another_job_is_never_read(page):
     assert page.evaluate("window.seen") == ["Tracking", "Icegate"] and "be_no" not in got["data"]
     got = read.read_tabs(page, read.FULL, "MAA/SI/09999/26-27")
     assert got["data"] == {} and "does not show job" in got["error"]
+
+
+def test_a_tab_whose_content_does_not_come_is_missed_not_read_as_empty(page):
+    page.evaluate("window.stuck = true")           # Live IMPEX after the Invoice tab: the click is taken, nothing loads
+    got = read.read_tabs(page, read.LIGHT, JOB)
+    assert got["missed"] == ["Tracking", "Icegate"] and got["data"] == {}
+
+
+def test_a_branch_shown_by_its_number_only_is_no_delivery_place():
+    assert [dsr.place(x) for x in ("BRANCH # 1 (1)", "9 (9)", "ORAGADAM - BR-0 (0)")] == ["", "", "ORAGADAM"]
 
 
 def _q(**k):

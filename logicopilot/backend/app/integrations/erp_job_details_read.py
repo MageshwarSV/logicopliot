@@ -28,11 +28,12 @@ import re
 from pathlib import Path
 
 TOTALS = "Value Totals(Calculated)"
-# The order matters: the Product tab cannot be clicked any more once Value Totals is open (29 Dec 2026).
+# The order matters (29 Dec 2026): the Product tab cannot be clicked any more once Value Totals is open, and the two icon
+# tabs do not open any more after the Product / Invoice tabs (their click is taken, nothing loads) - so those come first.
 TABS = ("Shipment", "Product", "Bond/Cert.", "Invoice", TOTALS)
 ICON_TABS = ("Tracking", "Icegate")          # no text on them, only a title
-FULL = TABS + ICON_TABS                      # a DSR job
-BOND = ("Shipment", "Invoice", TOTALS, "Icegate")   # a bonded-warehouse importer's job
+FULL = ICON_TABS + TABS                      # a DSR job
+BOND = ("Icegate", "Shipment", "Invoice", TOTALS)   # a bonded-warehouse importer's job
 LIGHT = ICON_TABS                            # the nightly look at a job read in full before
 
 # The Tracking tab: each milestone is a row holding small tables of its own (so DUMP_JS and tracking_erp_look.TABLES_JS,
@@ -130,6 +131,15 @@ def _click_icon(job, title: str) -> bool:
     return False
 
 
+def _opened(tab: str, cap: dict) -> bool:
+    """The tab's own content is on the screen - a click alone does not say so."""
+    if tab == "Tracking":
+        return bool(cap["milestones"])
+    if tab == "Icegate":
+        return any("Trans Type" in [_clean(c) for c in row] for tb in cap["tables"] for row in tb)
+    return tab != TOTALS or bool(_totals(cap))
+
+
 def read_tabs(job, tabs, jno: str = "") -> dict:
     """The tabs of an open job: {"tabs": [read], "missed": [not found], "raw", "data"}. The window must show job `jno`
     before AND after - else nothing of it is kept."""
@@ -153,9 +163,11 @@ def read_tabs(job, tabs, jno: str = "") -> dict:
             continue
         ex._settle(job, 2500)
         got = _capture(job)
-        if tab == "Tracking" and not got["milestones"]:
-            job.wait_for_timeout(2500)         # the list comes in a moment after the tab
+        if not _opened(tab, got):
+            job.wait_for_timeout(2500)         # its content can come in a moment after the tab
             got = _capture(job)
+            if not _opened(tab, got):
+                continue                       # missed: what was read before is kept
         raw[tab] = got
         clicked.append(tab)
     if not is_job():
