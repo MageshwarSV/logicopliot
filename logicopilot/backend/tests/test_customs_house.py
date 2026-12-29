@@ -69,3 +69,67 @@ def test_unknown_city_or_mode_stays_empty(db_session, job):
     assert ch.fill(db_session, job, "") == []
     db_session.query(JobFieldValue).filter_by(job_id=job.id).delete()
     assert ch.fill(db_session, job, "Chennai") == []
+
+
+# ---- an export's customs house: the branch's, not the sea port on the invoice (JOB-87B7F0) ----
+
+HETERO = "HETERO LABS LIMITED"
+
+
+def _export(db, held, *, own=("INSNF6",) * 5, others=("INSNF6",) * 60, branch="HYD", options=None, mode="Sea Export"):
+    from app.models.erp_job_register import ErpJobRegister
+    from app.models.template_group import TemplateGroup
+    from tests.conftest import make_tenant
+
+    t = make_tenant(db)
+    g = TemplateGroup(tenant_id=t.id, name="Pharma", status="approved", mode=mode, entry_mode="excel",
+                      excel_config={"sheets": [{"sheet": "GENERAL", "columns": [
+                          {"column": "B", "header": "CustomHouseCode", "field": "Customs House Code"}]}]})
+    db.add(g)
+    db.commit()
+    if options:
+        db.add(CustomField(tenant_id=t.id, group_id=g.id, label_name="Customs House Code", fixed_options=options))
+    j = Job(tenant_id=t.id, group_id=g.id, reference="JOB-H1", status="extracted")
+    db.add(j)
+    db.commit()
+    _put(db, j, **{"ERP Consignee Name": HETERO, "Customs House Code": held})
+    for i, (party, code) in enumerate([(HETERO, c) for c in own] + [("SOMEONE ELSE", c) for c in others]):
+        db.add(ErpJobRegister(tenant_id=t.id, erp_job_no=f"{branch}/SE/{i:05d}/26-27", job_type="Export",
+                              trans_mode="Sea", branch=branch, party_name=party, load_port=f"({code}) Some house"))
+    db.commit()
+    return j
+
+
+def _house(db, j):
+    return [fv.value for fv in db.query(JobFieldValue).filter_by(job_id=j.id, label_name="Customs House Code")]
+
+
+def test_a_house_the_branch_never_uses_gives_way_to_the_exporters_usual_one(db_session):
+    j, items = _export(db_session, "INNSA1"), []
+    assert ch.safe_fill(db_session, j, "Hyderabad", items) and _house(db_session, j) == ["INSNF6"]
+    assert items[0]["status"] == "confirm" and "5 of this exporter's 5" in items[0]["how"]
+
+
+@pytest.mark.parametrize("case", [
+    dict(held="INSNF6", own=("INFMA6",) * 5),                                # the branch does use it
+    dict(held=None),                                                         # nothing read: air or sea?
+    dict(held="INNSA4"),                                                     # an air house on a sea job
+    dict(held="INNSA1", others=("INSNF6",) * 10),                            # too few jobs to say "never"
+    dict(held="INNSA1", own=("INSNF6", "INFMA6", "INSNF6", "INFMA6")),       # no habit of this exporter
+    dict(held="INNSA1", own=()),
+    dict(held="INNSA1", branch="MUM"),                                       # another branch's jobs say nothing
+    dict(held="INNSA1", mode="Sea Import"),
+    dict(held="INNSA1", options=["Nhava Sheva (INNSA1)"]),                   # not a value the box can hold
+    dict(held=["INNSA1", "INMAA1"]),
+])
+def test_otherwise_the_house_is_left_as_it_is(db_session, case):
+    j = _export(db_session, **case)
+    before = _house(db_session, j)
+    assert ch.safe_fill(db_session, j, "Hyderabad") == [] and _house(db_session, j) == before
+
+
+def test_a_house_a_person_typed_is_never_replaced(db_session):
+    j = _export(db_session, "INMAA1")
+    db_session.query(JobFieldValue).filter_by(job_id=j.id, label_name="Customs House Code").one().corrected_value = "INNSA1"
+    db_session.commit()
+    assert ch.safe_fill(db_session, j, "Hyderabad") == [] and _house(db_session, j) == ["INNSA1"]

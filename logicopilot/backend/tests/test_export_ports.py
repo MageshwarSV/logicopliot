@@ -244,3 +244,49 @@ def test_another_exporters_habit_never_replaces_a_printed_port(db_session):
                  own=(), others=["(NLAMS) Amsterdam"] * 4)
     fill_ports(db_session, other, [])
     assert _val(db_session, other, "PORT OF DISCHARGE").value == "EINDHOVEN"
+
+
+def _two_papers(db, invoice, packing):
+    """The Air Export template: the ERP column reads the INVOICE's own box (from_document)."""
+    from app.models.template_document import TemplateDocument
+
+    job = _air(db, {"PORT OF DISCHARGE": invoice, "country_of_final_destination": "NL"}, own=())
+    g = db.get(TemplateGroup, job.group_id)
+    cfg = {"sheets": [{"sheet": "GENERAL", "columns": [
+        {**c, **({"from_document": "INVOICE"} if c["header"] == "Discharge_Port_Code" else {})}
+        for c in g.excel_config["sheets"][0]["columns"]]}]}
+    g.excel_config = cfg
+    papers = [TemplateDocument(tenant_id=job.tenant_id, group_id=g.id, name=n, doc_type=t)
+              for n, t in (("INVOICE", "Invoice"), ("Packing List", "PackingList"))]
+    db.add_all(papers)
+    db.flush()
+    own = _val(db, job, "PORT OF DISCHARGE")
+    own.template_document_id = papers[0].id
+    db.add(JobFieldValue(tenant_id=job.tenant_id, job_id=job.id, label_name="PORT OF DISCHARGE",
+                         template_document_id=papers[1].id, extracted_value=packing))
+    db.commit()
+    return job, own
+
+
+def test_a_port_only_on_the_packing_list_goes_into_the_invoices_box(db_session):
+    """JOB-8B9E70: the ERP said Discharge_Port_Code is mandatory while the packing list's box held it."""
+    job, own = _two_papers(db_session, None, PORTS[2])
+    items = []
+    fill_ports(db_session, job, items)
+    assert own.value == PORTS[2] and "Packing List" in own.source_note
+    assert [i["status"] for i in items if i["label"] == "PORT OF DISCHARGE"] == ["confirm"]
+
+
+def test_the_invoices_own_port_is_never_replaced_by_another_papers(db_session):
+    job, own = _two_papers(db_session, PORTS[1], PORTS[2])
+    fill_ports(db_session, job, [])
+    assert own.value == PORTS[1]
+
+
+def test_a_port_in_another_country_than_the_jobs_is_not_taken_over(db_session):
+    job, own = _two_papers(db_session, None, PORTS[2])
+    for fv in db_session.query(JobFieldValue).filter_by(job_id=job.id, label_name="Discharge Country"):
+        fv.extracted_value = "US"
+    db_session.commit()
+    fill_ports(db_session, job, [])
+    assert not own.value

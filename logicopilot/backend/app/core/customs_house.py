@@ -9,6 +9,13 @@ up at all. Auto ERP then worked the branch out, sent the job, and the ERP refuse
 So, for a field still empty: the same table is asked again with any port the job does hold, else with the
 branch the job goes in at (Chennai + A -> INMAA4). A city with several houses (Chennai by sea: INMAA1,
 INENR1, INKAT1) takes the one this template's jobs use most. Always shown on the job to check.
+
+An export's customs house (export_house): the papers print the sea port the goods leave from (NHAVA SHEVA),
+the entry is filed at the house of the branch (ICD Hyderabad). JOB-87B7F0 was sent from Hyderabad with INNSA1:
+"The selected custom house is not available" - none of that branch's 373 sea exports in the ERP used it, and
+4S had the same mistake put right by hand the day before (MUM/SE/0936 -> HYD/SE/1764). So a house its branch
+has never used, by air or sea, gives way to the one this exporter's ERP jobs at that branch use. An empty box
+is left alone: a job with too little read may not even say whether it goes by air or sea.
 """
 from __future__ import annotations
 
@@ -22,6 +29,8 @@ logger = logging.getLogger(__name__)
 LABEL = "CustomsHouseCode"
 PORT = "port_of_entry"
 SOURCE = "branch_port"          # JobFieldValue.value_source of a code filled here
+EXPORT_HEADER = "customhousecode"
+MIN_BRANCH_JOBS = 50            # the branch's own exports in the ERP before "never used" means anything
 
 
 def _codes(db: Session, cf, keys: list[str]) -> list[str]:
@@ -87,14 +96,89 @@ def fill(db: Session, job, branch: str, items: list | None = None) -> list[str]:
     return []
 
 
-def safe_fill(db: Session, job, branch: str, items: list | None = None) -> list[str]:
-    """fill, which can never stop an ERP entry."""
-    try:
-        with db.begin_nested():
-            return fill(db, job, branch, items)
-    except Exception:  # noqa: BLE001
-        logger.exception("job %s: customs house code not filled", getattr(job, "reference", ""))
+def _branch_code(db: Session, branch: str) -> str:
+    """The branch as the ERP's job numbers write it: Hyderabad -> HYD."""
+    from app.core.branch_reads import MORE_CODES
+    from app.core.erp_learning import schedule
+    from app.core.erp_learning_queue import BRANCH_CODES
+
+    codes = {**BRANCH_CODES, **MORE_CODES, **{str(k).strip().upper(): str(v).strip().upper()
+                                              for k, v in (schedule(db).get("branch_codes") or {}).items()}}
+    return codes.get((branch or "").strip().upper(), "")
+
+
+def export_house(db: Session, job, branch: str, items: list | None = None) -> list[str]:
+    """An export's customs house its branch never uses (see the module text)."""
+    from app.core.auto_erp_complete import _Fields
+    from app.core.auto_erp_items import field_item
+    from app.core.excel_entry import _code_in_brackets
+    from app.core.export_ports import _REG_LOAD, _columns, _words, stream_of, usual_port
+    from app.models.erp_job_register import ErpJobRegister as Reg
+    from app.models.job import JobFieldValue
+    from app.models.template_group import TemplateGroup
+
+    group = db.get(TemplateGroup, job.group_id) if job.group_id else None
+    if group is None or "export" not in (group.mode or "").lower():
         return []
+    label = _columns(group.excel_config, (EXPORT_HEADER,)).get(EXPORT_HEADER)
+    at = _branch_code(db, branch)
+    if not label or not at:
+        return []
+    fvs = db.query(JobFieldValue).filter(JobFieldValue.job_id == job.id, JobFieldValue.row_index.is_(None),
+                                         JobFieldValue.label_name.in_([label, "ERP Consignee Name"])).all()
+    boxes = [fv for fv in fvs if fv.label_name == label]
+    exporter = _words(next((v for fv in fvs if fv.label_name != label and (v := (fv.value or "").strip())), ""))
+    if not boxes or not exporter or any(fv.corrected_value is not None or fv.value_source == "skill" for fv in boxes):
+        return []
+    held = {_code_in_brackets(v).strip().upper() for fv in boxes if (v := (fv.value or "").strip())}
+    if len(held) != 1:
+        return []
+    code = held.pop()
+    stream = stream_of(db, job, group)
+    # An air house ends in 4. A code of the other kind means the job's transport mode is in doubt.
+    if not _REG_LOAD.match(f"({code})") or (stream == "Air") != code.endswith("4"):
+        return []
+    used: list[tuple[str, bool]] = []
+    for load, party, by in db.query(Reg.load_port, Reg.party_name, Reg.trans_mode).filter(
+            Reg.tenant_id == job.tenant_id, Reg.job_type == "Export", Reg.branch == at).all():
+        if not (m := _REG_LOAD.match(load or "")):
+            continue
+        if m.group(1) == code:
+            return []
+        if by == stream:
+            used.append((m.group(1), _words(party) == exporter))
+    if len(used) < MIN_BRANCH_JOBS:
+        return []
+    house, n, total = usual_port([c for c, mine in used if mine])
+    if not house:
+        return []
+    choices = _Fields(db, job).options.get(label)
+    value = next((o for o in choices if _code_in_brackets(o).upper() == house), "") if choices else house
+    if not value:
+        return []
+    why = (f"{code} is not a customs house the {branch} branch uses; {n} of this exporter's {total} ERP jobs "
+           f"there use {house} - please check")
+    for fv in boxes:
+        fv.extracted_value, fv.value_source, fv.source_note = value, SOURCE, why
+    db.flush()
+    if items is not None:
+        row = field_item(label, value, why, boxes)
+        row["status"] = "confirm"
+        items[:] = [i for i in items if i.get("label") != label]
+        items.append(row)
+    return [f"{label} = {value} ({why})"]
+
+
+def safe_fill(db: Session, job, branch: str, items: list | None = None) -> list[str]:
+    """fill and export_house, which can never stop an ERP entry."""
+    notes: list[str] = []
+    for step in (fill, export_house):
+        try:
+            with db.begin_nested():
+                notes += step(db, job, branch, items)
+        except Exception:  # noqa: BLE001
+            logger.exception("job %s: customs house code not filled", getattr(job, "reference", ""))
+    return notes
 
 
 def refresh_for_retry(db: Session, job) -> list[str]:
