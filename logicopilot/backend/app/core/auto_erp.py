@@ -622,6 +622,10 @@ def maybe_auto_submit(db: Session, job) -> bool:
         # The branch was not on the documents; say so in the job's note with everything else
         # that was filled in for it.
         filled = [branch_note] + list(filled)
+    # The customs house code the papers did not give: from the port, or the branch just settled.
+    from app.core.customs_house import safe_fill as _customs_house
+
+    filled += _customs_house(db, job, branch, items)
     # Every dropdown field on the job (header and product lines) gets a value too, so the screen
     # shows what goes to the ERP - Total Quantity Unit, each line's unit, ...
     from app.core.auto_erp_complete import fill_job_values, fill_tariff_units, tariff_unit_labels
