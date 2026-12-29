@@ -39,7 +39,7 @@ from pathlib import Path
 from sqlalchemy import func
 from sqlalchemy.orm import Session
 
-from app.core import email_progress
+from app.core import email_progress, shipment_kind
 from app.core.billing import record_billable_pages
 from app.core.config import get_settings
 from sqlalchemy.exc import IntegrityError
@@ -2301,6 +2301,19 @@ def _process_one_message(
         attachment_notes = dict(attachment_notes or {})
         attachment_notes["unlocked"] = unpacked.unlocked
 
+    # ---- a sea shipment on the air mailbox, an export on the import one (app/core/shipment_kind.py)?
+    # Decided here, before the job exists: from here on it is as if the mail had come in on the
+    # right mailbox. A held job being resumed already has its template.
+    moved_why = ""
+    if single_group is not None and resume_job is None:
+        moved = shipment_kind.right_template(db, single_group, unpacked.files, subject)
+        if moved is not None:
+            logger.info("mail %s: %s -> %s (%s)", mid[:60], single_group.name, moved[0].name, moved[1])
+            moved_why = f"came in on {single_group.name}'s mailbox - {moved[1]}"
+            single_group = moved[0]
+            by_id = {single_group.id: single_group}
+            prealert_on = prealert_on and bool(getattr(single_group, "prealert_shipments", False))
+
     # ---- a password-protected zip no saved password opens: HOLD the whole job, read nothing.
     # Big consolidations take a long time to read, so they are read ONCE, with everything in
     # them, once the password is given (on the job, or saved for the customer) - not half now
@@ -2450,6 +2463,9 @@ def _process_one_message(
                 )
                 db.add(job)
                 db.flush()
+                if moved_why:
+                    db.add(JobEvent(tenant_id=job.tenant_id, job_id=job.id, status="draft",
+                                    stage="Document Capture", note=f"This mail {moved_why}."))
             for tdoc in (
                 db.query(TemplateDocument)
                 .filter(TemplateDocument.group_id == group.id)
@@ -2595,7 +2611,7 @@ def _process_one_message(
         # unless this mailbox only ever answers that question one way.
         if single_group is not None:
             who = {"keys": [single_group.id],
-                   "reason": "the only template connected to this mailbox",
+                   "reason": moved_why or "the only template connected to this mailbox",
                    "evidence": ""}
         else:
             who = identify_customer(subject, _body_text(msg), doc_texts, candidates)
