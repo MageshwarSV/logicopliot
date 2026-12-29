@@ -382,9 +382,9 @@ def department(heading: str) -> str:
 
 
 def place(importer_branch: str) -> str:
-    """"ORAGADAM - BR-0 (0)" -> "ORAGADAM"; a branch shown only by its number ("9 (9)") -> ""."""
+    """"ORAGADAM - BR-0 (0)" -> "ORAGADAM"; a branch shown only by its number ("9 (9)", "BRANCH # 1 (1)") -> ""."""
     name = re.split(r"\s+-\s+|\s*\(", (importer_branch or "").strip())[0].strip()
-    return "" if name.isdigit() else name
+    return "" if re.fullmatch(r"(?:BRANCH|BR)?[\s#.:-]*\d+", name, re.I) else name
 
 
 def sheet_for(sheets: list[dict], importer: str, also_text: str) -> dict:
@@ -694,7 +694,7 @@ def to_read(db: Session, tenant_id: str, profile_id: str = "") -> tuple[list, di
     for no in rows:
         d = seen.get(no)
         if no in dsr_nos:
-            kinds[no] = jd.FULL if jd.needs_full(d) or not (d.data or {}).get("milestones") else jd.LIGHT
+            kinds[no] = jd.FULL if jd.needs_full(d) else jd.LIGHT
         else:
             kinds[no] = jd.BOND
     never = datetime.min.replace(tzinfo=timezone.utc)
