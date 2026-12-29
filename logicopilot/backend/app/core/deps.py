@@ -12,6 +12,10 @@ from app.models.user import ADMIN, DEVELOPER, GK2, MANAGER, OPERATOR, SALES, SAA
 
 ACCESS_TOKEN_COOKIE = "access_token"
 REFRESH_TOKEN_COOKIE = "refresh_token"
+# Job Buddy's job window opened in a browser where SOMEBODY ELSE is signed in to the website: the
+# window carries the extension's person in this header (POST /auth/window), and nobody else's cookie
+# is touched. Only the website's own code can send it; it holds an ordinary access token.
+WINDOW_HEADER = "x-cargora-window"
 
 ModelT = TypeVar("ModelT")
 
@@ -47,7 +51,8 @@ def _bearer_token(request: Request) -> str | None:
 
 
 def get_current_user(request: Request, db: Session = Depends(get_db)) -> User:
-    token = request.cookies.get(ACCESS_TOKEN_COOKIE) or _bearer_token(request)
+    token = (request.headers.get(WINDOW_HEADER) or request.cookies.get(ACCESS_TOKEN_COOKIE)
+             or _bearer_token(request))
     if not token:
         raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Not authenticated")
 

@@ -30,6 +30,7 @@ from app.schemas.auth import (
     LogoutRequest,
     RefreshRequest,
     TokenPair,
+    WindowRequest,
 )
 from app.schemas.user import UserOut
 
@@ -95,7 +96,7 @@ def _token_pair(access_token: str, raw_refresh: str, app: bool = False) -> Token
     )
 
 
-def _issue_tokens(db: Session, user: User, response: Response, app: bool = False,
+def _issue_tokens(db: Session, user: User, response: Response | None, app: bool = False,
                   long_cookie: bool = False) -> tuple[str, str]:
     """Mints a token pair, persists the refresh token, sets the cookies, and returns the raw
     pair so a caller can ALSO hand it back in the body. Cookies are still set either way -
@@ -111,7 +112,8 @@ def _issue_tokens(db: Session, user: User, response: Response, app: bool = False
         )
     )
     db.commit()
-    _set_auth_cookies(response, access_token, raw_refresh, long=long_cookie)
+    if response is not None:        # None: a job window's own sign-in, which leaves the cookies alone
+        _set_auth_cookies(response, access_token, raw_refresh, long=long_cookie)
     return access_token, raw_refresh
 
 
@@ -208,7 +210,8 @@ def refresh(
     # app has no cookie, so it sends the token it was given at login. Rotation, reuse
     # detection and family revocation below are shared by both: a stolen app token is killed
     # by exactly the same check that kills a stolen browser one.
-    cookie_token = request.cookies.get(REFRESH_TOKEN_COOKIE)
+    window = body is not None and body.window
+    cookie_token = None if window else request.cookies.get(REFRESH_TOKEN_COOKIE)
     raw_token = cookie_token or (body.refresh_token if body else None)
     if not raw_token:
         raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Not authenticated")
@@ -261,7 +264,7 @@ def refresh(
     # An app session stays an app session across rotations. A token issued before the "app"
     # claim existed (installed apps on the 60-minute session) is upgraded on its next renewal,
     # because the apps - and only the apps - post token_response=true here.
-    app_session = bool(payload.get("app")) or (body is not None and body.token_response)
+    app_session = bool(payload.get("app")) or (body is not None and body.token_response and not window)
     new_raw_refresh, new_jti, new_expires_at = create_refresh_token(user_id=user.id, app=app_session)
 
     if not rotation_race:
@@ -279,8 +282,9 @@ def refresh(
     db.commit()
 
     # the same long cookie again for Sales on a home screen; the phone apps keep their token themselves
-    _set_auth_cookies(response, new_access_token, new_raw_refresh,
-                      long=app_session and user.role == SALES and not (body is not None and body.token_response))
+    if not window:
+        _set_auth_cookies(response, new_access_token, new_raw_refresh,
+                          long=app_session and user.role == SALES and not (body is not None and body.token_response))
     return LoginResponse(
         user=_user_out(user),
         tokens=(
@@ -291,8 +295,8 @@ def refresh(
     )
 
 
-def _browser_signed_in(request: Request, db: Session) -> bool:
-    """Is anybody signed in to Cargora in this browser (a live access or refresh cookie)?"""
+def _browser_signed_in(request: Request, db: Session) -> str | None:
+    """The id of who is signed in to Cargora in this browser (a live access or refresh cookie), or None."""
     for name, kind in ((ACCESS_TOKEN_COOKIE, TokenType.ACCESS), (REFRESH_TOKEN_COOKIE, TokenType.REFRESH)):
         try:
             payload = decode_token(request.cookies.get(name) or "")
@@ -303,15 +307,25 @@ def _browser_signed_in(request: Request, db: Session) -> bool:
             continue
         if kind is TokenType.ACCESS or db.query(RefreshToken).filter(
                 RefreshToken.jti == payload.get("jti"), RefreshToken.revoked_at.is_(None)).first():
-            return True
-    return False
+            return user.id
+    return None
+
+
+def _use_once(db: Session, payload: dict) -> bool:
+    """Spend a one-time link. One UPDATE, so two requests with the same link can never both get in."""
+    used = db.query(RefreshToken).filter(
+        RefreshToken.jti == payload.get("jti"), RefreshToken.revoked_at.is_(None),
+    ).update({"revoked_at": datetime.now(timezone.utc)}, synchronize_session=False)
+    db.commit()
+    return bool(used)
 
 
 @router.get("/open-job", include_in_schema=False)
 def open_job(request: Request, t: str = "", db: Session = Depends(get_db)) -> RedirectResponse:
     """Job Buddy's "Open in Cargora" (POST /ext/open-link made the link): signs this browser in as the
     person of the extension and goes to the job. A browser where somebody is already signed in keeps that
-    sign-in. A used, old or wrong link only leads to the job page, which then asks for the login."""
+    sign-in; a job window of ANOTHER person then signs in by itself (POST /auth/window). A used,
+    old or wrong link only leads to the job page, which then asks for the login."""
     try:
         payload = decode_token(t)
     except jwt.PyJWTError:
@@ -322,12 +336,12 @@ def open_job(request: Request, t: str = "", db: Session = Depends(get_db)) -> Re
     to_job = RedirectResponse(f"/{page}/{payload.get('job')}", status_code=303)
     to_job.headers["Referrer-Policy"] = "no-referrer"
     to_job.headers["Cache-Control"] = "no-store"
-    # One UPDATE, so two requests with the same link can never both get in.
-    first_use = db.query(RefreshToken).filter(
-        RefreshToken.jti == payload.get("jti"), RefreshToken.revoked_at.is_(None),
-    ).update({"revoked_at": datetime.now(timezone.utc)}, synchronize_session=False)
-    db.commit()
-    if not first_use or _browser_signed_in(request, db):
+    signed_in = _browser_signed_in(request, db)
+    if page == "fix" and signed_in and signed_in != payload.get("sub"):
+        # Not spent here: the window hands it back. After "#", so it is never sent or logged as an address.
+        to_job.headers["Location"] = f"/fix/{payload.get('job')}#w={t}"
+        return to_job
+    if not _use_once(db, payload) or signed_in:
         return to_job
     user = db.get(User, payload.get("sub"))
     if user is None:
@@ -339,6 +353,27 @@ def open_job(request: Request, t: str = "", db: Session = Depends(get_db)) -> Re
     user.last_login_at = datetime.now(timezone.utc)
     _issue_tokens(db, user, to_job)
     return to_job
+
+
+@router.post("/window", response_model=LoginResponse)
+def window_sign_in(body: WindowRequest, db: Session = Depends(get_db)) -> LoginResponse:
+    """A job window's sign-in as the person of the extension, while the browser stays signed in as somebody
+    else (29 Dec 2026: Job Buddy signed in as a Tenant Admin, the website as a Super Admin - the window opened
+    as the Super Admin, without Fix and Retry). Sets no cookie. The link works once, within a minute."""
+    wrong = HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Open the job again from Job Buddy.")
+    try:
+        payload = decode_token(body.t)
+    except jwt.PyJWTError:
+        raise wrong
+    if payload.get("type") != TokenType.OPEN_JOB.value or payload.get("page") != "fix" or not _use_once(db, payload):
+        raise wrong
+    user = db.get(User, payload.get("sub"))
+    if user is None:
+        raise wrong
+    _refuse_blocked(db, user)
+    user.last_login_at = datetime.now(timezone.utc)
+    access_token, raw_refresh = _issue_tokens(db, user, None)
+    return LoginResponse(user=_user_out(user), tokens=_token_pair(access_token, raw_refresh))
 
 
 @router.post("/logout", status_code=status.HTTP_204_NO_CONTENT)
