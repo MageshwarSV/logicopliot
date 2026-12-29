@@ -639,6 +639,10 @@ def maybe_auto_submit(db: Session, job) -> bool:
     from app.core.invoice_number_check import items_for as _number_items
 
     items += _number_items(db, job)
+    # Net weights added up from the packing list (after extraction, app/core/line_net_weight.py).
+    from app.core.line_net_weight import items_for as _weight_items
+
+    items += _weight_items(db, job)
     if unsure:
         # An importer branch left for the operator stays EMPTY: the "fill every dropdown" step
         # above (fill_job_values) may have put its most used / first choice there - take it out
