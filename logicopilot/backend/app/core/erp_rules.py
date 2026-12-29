@@ -23,6 +23,8 @@ Built in (no setup): every column whose header names a country code (Country_of_
 COO_Issuing_Country, CountryOfOriginCode, CountryOfShipmentCode, MFG_Country,
 Supplier_Country_Code ...) must be a 2-letter ISO country code - the rule SOFTLINK enforced on
 JOB-E6C19F and again the next day. A stored rule replaces the built-in one; "off" removes it.
+The goods description of a product line (Product_Description, Product_Desc, ITEM_DESCRIPTION)
+must not be empty - see builtin_rule.
 
 Two effects:
   effective_config()  - a copy of the template's Excel config where a country-code column
@@ -119,7 +121,17 @@ def builtin_rule(header: str | None) -> dict | None:
     # IATA airport (PVG, HKG) for air, a UN/LOCODE (CNSHA) for sea.
     if n == "portofshipmentcode":
         return {"length_when": dict(PORT_BY_MODE), "builtin": True}
+    # What the goods are, on every product line. SOFTLINK takes the workbook without it, then
+    # refuses the save in a popup of its own ("Data Validation Failure - 1 Invoice have been found
+    # with empty product description", JOB-56C429, JOB-17E1FB, JOB-5AB0AC, 21-26 Dec 2026), and the
+    # job was left as "The web-entry got stuck" with no reason. Of the jobs sent since 25 Nov, none
+    # with an empty one was accepted.
+    if n in GOODS_COLUMNS:
+        return {"required": True, "builtin": True}
     return None
+
+
+GOODS_COLUMNS = ("productdescription", "productdesc", "itemdescription")
 
 
 PORT_BY_MODE = {"column": "TransportModeCode", "lengths": {"A": 3, "AIR": 3, "S": 5, "SEA": 5}}
