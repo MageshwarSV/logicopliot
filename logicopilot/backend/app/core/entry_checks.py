@@ -1,0 +1,200 @@
+"""Last checks on what a job sends to the ERP (29 Dec 2026, 4S failed jobs).
+
+Export product lines (export_lines, read by jobs.entry_values_and_rows - the job screen keeps every line):
+  * a line with no rate and no amount is text of the line above it, not a product (B225C5: the fabric of a
+    garment; 316A91: a heading);
+  * a line with an amount but no quantity and no rate whose text names a charge ("Packing Charges", C2528A)
+    is the invoice's charge - only when the job's Packing FOB Amount already carries it.
+Both only when the invoice's own total proves it: the products left (and the charge, less the job's discount)
+add up to it to the cent. A product whose price was merely not read breaks the sum, so it stays and is asked for.
+
+On a job of several invoices the job's packing / discount amount is the sum of all of them, and each INVOICES
+row carried that whole sum. When the invoices' own figures add up to exactly it, each row gets its own part.
+
+sample_sheet_sets: a filled-in example of an upload form ("Sample CSV FILE.xls", JOB-0A5BDF and 92986D: the
+same two lines on both) is not an invoice of the shipment.
+
+fill_import: a container number printed on the bill of lading but not read, and a package unit that only
+counts pieces (NOS), which the ERP does not have as a package unit.
+"""
+from __future__ import annotations
+
+import logging
+import os
+import re
+
+from sqlalchemy.orm import Session
+
+from app.core.invoice_set_copies import _cents, _is_money
+
+logger = logging.getLogger(__name__)
+
+SOURCE = "entry_check"
+_QTY, _RATE, _AMOUNT, _DESC, _TOTAL = "quantity", "Rate", "Product Amount", "description", "total_amount"
+_PACKING, _DISCOUNT = "Packing FOB Amount", "Discount Amount"
+_CHARGE = re.compile(r"^\W*(?:packing|packaging|forwarding|handling|p\s*&\s*f)\b.{0,30}$", re.I)
+_CONTAINER = re.compile(r"(?<![A-Z])([A-Z]{3}[UJZ])[\s./-]*(\d{6})[\s./-]*(\d)(?!\d)")
+
+
+def _number(text) -> float | None:
+    try:
+        return float(re.sub(r"[^\d.\-]", "", str(text or "")))
+    except ValueError:
+        return None
+
+
+def export_lines(job_fvs: list, invoice_sets: set) -> tuple[set, dict[int, dict[str, str]]]:
+    """(lines that are not products as (set, row), {set: {label: this invoice's own part}})."""
+    lines: dict[int, dict[int, dict[str, str]]] = {}
+    totals: dict[int, int | None] = {}
+    whole: dict[str, int] = {}
+    for fv in job_fvs:
+        s, v = fv.set_index or 1, (fv.value or "").strip()
+        if fv.row_index is not None:
+            row = lines.setdefault(s, {}).setdefault(fv.row_index, {})
+            if fv.label_name in (_QTY, _RATE, _AMOUNT, _DESC) and v:
+                row.setdefault(fv.label_name, v)
+        elif fv.label_name == _TOTAL and v:
+            totals.setdefault(s, _cents(v))
+        elif fv.label_name in (_PACKING, _DISCOUNT) and v and not fv.set_index:
+            whole[fv.label_name] = _cents(v) or 0
+    sets = sorted(invoice_sets or {1})
+    text: dict[int, set] = {}
+    charge_rows: dict[int, set] = {}
+    charge: dict[int, int] = {}
+    less: dict[int, int] = {}
+    for s in sets:
+        good, c, total = 0, 0, totals.get(s)
+        t_rows, c_rows = set(), set()
+        for r, row in (lines.get(s) or {}).items():
+            q, rate, amount = _number(row.get(_QTY)), _number(row.get(_RATE)), _cents(row.get(_AMOUNT))
+            if q and rate and amount and abs(q * rate * 100 - amount) <= max(2, amount * 0.001):
+                good += amount
+            elif not row.get(_RATE) and not row.get(_AMOUNT):
+                if row:
+                    t_rows.add((s, r))
+            elif amount and not row.get(_RATE) and not row.get(_QTY) and _CHARGE.match(row.get(_DESC, "")):
+                c += amount
+                c_rows.add((s, r))
+            else:
+                return set(), {}        # a line half read: nothing is judged on this job
+        if not good or total is None or total > good + c:
+            return set(), {}
+        text[s], charge_rows[s], charge[s], less[s] = t_rows, c_rows, c, good + c - total
+    if sum(less.values()) != 0 and sum(less.values()) != whole.get(_DISCOUNT, 0):
+        return set(), {}
+    dead = set().union(*text.values())
+    own: dict[int, dict[str, str]] = {}
+    if sum(charge.values()) and sum(charge.values()) == whole.get(_PACKING, 0):
+        dead |= set().union(*charge_rows.values())
+        for s in sets:
+            own.setdefault(s, {})[_PACKING] = f"{charge[s] / 100:.2f}"
+    if sum(less.values()):
+        for s in sets:
+            own.setdefault(s, {})[_DISCOUNT] = f"{less[s] / 100:.2f}"
+    return dead, (own if len(sets) > 1 else {})
+
+
+def sample_sheet_sets(db: Session, job_fvs: list, invoice_sets: set) -> set[int]:
+    """Invoice sets read from an Excel sheet of a file named "sample" that states no money at all, beside
+    an invoice that does."""
+    from app.models.job import JobDocument
+
+    money: set[int] = set()
+    docs: dict[int, set] = {}
+    for fv in job_fvs:
+        if fv.set_index not in invoice_sets:
+            continue
+        if fv.job_document_id:
+            docs.setdefault(fv.set_index, set()).add(fv.job_document_id)
+        if _is_money(fv.label_name) and _cents(fv.value):
+            money.add(fv.set_index)
+    out = set()
+    for s in (invoice_sets - money) if money else ():
+        files = db.query(JobDocument).filter(JobDocument.id.in_(docs.get(s) or [""])).all()
+        if files and all(d.sheet_name and re.search(r"(?<![a-z])sample(?![a-z])", (d.original_name or "").lower())
+                         for d in files):
+            out.add(s)
+    return out
+
+
+def container_ok(number: str) -> bool:
+    """ISO 6346: the last digit is worked out from the ten characters before it."""
+    values, n = {}, 10
+    for ch in "ABCDEFGHIJKLMNOPQRSTUVWXYZ":
+        n += 1 if n % 11 == 0 else 0
+        values[ch] = n
+        n += 1
+    total = sum((values.get(ch) if ch.isalpha() else int(ch)) * 2 ** i for i, ch in enumerate(number[:10]))
+    return total % 11 % 10 == int(number[10])
+
+
+def containers_in(text: str) -> list[str]:
+    found = ["".join(m.groups()) for m in _CONTAINER.finditer((text or "").upper())]
+    return [n for n in dict.fromkeys(found) if container_ok(n)]
+
+
+def _pdf_text(path: str) -> str:
+    if not path or not path.lower().endswith(".pdf") or not os.path.exists(path):
+        return ""
+    import fitz
+
+    with fitz.open(path) as doc:
+        return "\n".join(page.get_text() for page in doc)
+
+
+def _fill_import(db: Session, job, items: list | None) -> list[str]:
+    from app.core.auto_erp_items import field_item
+    from app.models.job import JobDocument, JobFieldValue
+    from app.models.template_group import TemplateGroup
+
+    group = db.get(TemplateGroup, job.group_id) if job.group_id else None
+    if group is None or "import" not in (group.mode or "").lower():
+        return []
+    notes: list[str] = []
+
+    def put(fvs: list, value: str, why: str) -> None:
+        for fv in fvs:
+            fv.extracted_value, fv.value_source, fv.source_note = value, SOURCE, why
+        notes.append(f"{fvs[0].label_name} = {value} ({why})")
+        if items is not None:
+            row = field_item(fvs[0].label_name, value, why, fvs)
+            row["status"] = "confirm"
+            items[:] = [i for i in items if i.get("label") != fvs[0].label_name]
+            items.append(row)
+
+    fvs = db.query(JobFieldValue).filter(JobFieldValue.job_id == job.id, JobFieldValue.label_name.in_(
+        ["Package Unit", "container_number"])).all()
+    unit = [fv for fv in fvs if fv.label_name == "Package Unit"]
+    if unit and all(fv.corrected_value is None and (fv.value or "").strip().upper() in ("NOS", "UNT") for fv in unit):
+        put(unit, "PKG", f"the ERP has no package unit {unit[0].value.strip()} - please check")
+    boxes = [fv for fv in fvs if fv.label_name == "container_number"]
+    if len(boxes) == 1 and boxes[0].corrected_value is None and not (boxes[0].value or "").strip():
+        doc = db.get(JobDocument, boxes[0].job_document_id) if boxes[0].job_document_id else None
+        found = containers_in(_pdf_text(doc.file_path)) if doc else []
+        if len(found) == 1:
+            put(boxes, found[0], "printed on the bill of lading, not read the first time - please check")
+    if notes:
+        db.flush()
+    return notes
+
+
+def safe_fill_import(db: Session, job, items: list | None = None) -> list[str]:
+    """_fill_import, which can never stop an ERP entry."""
+    try:
+        with db.begin_nested():
+            return _fill_import(db, job, items)
+    except Exception:  # noqa: BLE001
+        logger.exception("job %s: import values not checked", getattr(job, "reference", ""))
+        return []
+
+
+def refresh_for_retry(db: Session, job) -> list[str]:
+    """The same before a failed Auto ERP job is sent again."""
+    data = dict(job.auto_erp_items or {})
+    items = [dict(i) for i in (data.get("items") or [])]
+    notes = safe_fill_import(db, job, items)
+    if notes:
+        data["items"] = items
+        job.auto_erp_items = data
+    return notes
