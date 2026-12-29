@@ -1,45 +1,40 @@
 """BoE first copy -> Bond Documents (29 Dec 2026, 4S imp1@).
 
 ICEGATE mails the customs broker "Electronic first copy of BoE for Bill of Entry No5473495Dt03122026" once a
-Bill of Entry is assessed. The Bond Documents pack (app/core/bond_documents.py) of a warehoused import needs
-what only that copy has: the WH B/E number and date, the BE's gross weight, box 6 "Value of goods U/r" = the
-BE's TOT.ASS VAL and box 7 "Duty amount involved" = the BE's TOT. AMOUNT. Until now the operator typed them.
+Bill of Entry is assessed. That is the moment the Bond Documents pack (app/core/bond_documents.py) of a warehoused
+import needs the WH B/E number and date, the gross weight, box 6 "Value of goods U/r" = the total assessable value and
+box 7 "Duty amount involved" = the total duty. Until now the operator typed them.
+
+The mail only says WHICH Bill of Entry; its PDF is not read and no AI is asked (29 Dec 2026, Senthil). Every value is
+the ERP job's own: erp_job_details (app/core/job_details.py: the quotation robot reads them in its visit), else the
+ERP job register. The duty is right when ICEGATE's challan agrees, see 5.
 
 Read by OOC Copy Automation's own mailbox reading (app/core/ooc_copies.check: read-only, the mails stay unread;
 only these first-copy mails are opened - pre-alerts and every other mail are never opened), when the mailbox's
 first_copy_mode is not "off" (Super Admin, /ooc-copies/first-copies/mailboxes/{id}):
 
-  1. BE number + date from the subject (as OOC does); the PDF - its text and its first pages as images - read
-     by AI for the BE type, importer name + address + IEC, gross weight, TOT.ASS VAL, TOT. AMOUNT, warehouse
-     code and the master / house bill numbers. Only copied, never worked out; a number that is not a number
-     is dropped.
-  2. Only a WAREHOUSE BE (type W) is for the pack; a home-consumption or ex-bond BE is left (not_warehouse).
-  3. The ERP job: the ERP job register row with that BE number (read from the ERP's reports and Senthil's
-     job-list / quotation robots); more than one: held (two_jobs). Its Cargora job: the register's link, the
-     job that went into the ERP as that number, else the Cargora job whose house bill (the master only when
-     there is no house) is on the BE. Not in the register yet: that house-bill job alone.
-  4. The bonded warehouse (Master Data - Bonded Warehouses, 29 Dec 2026): the ERP job's IMPORTER and the
-     importer's ERP BRANCH - the register's party branch, else the Cargora job's "ERP Importer Address /
-     Branch Code" (never the quotation branch: that is who is billed) - must be one
-     warehouse's customer / importer name and its "ERP branch" (bond_profiles.erp_branch: Foxconn Hon Hai
-     "WH-7" = Sriperumbudur, "9" = Devanahalli; Yuzhan "ORAGADAM - BR-0" = B-04, "BR-SL - 1" = A-block;
-     Flextronics "33" = Kancheepuram - each branch's Party Master address names the warehouse). Any other
-     importer or branch: not_bond - only those warehouses' packs are filled. No branch known yet: the BE's
-     own warehouse code, else the PIN of its importer address, when it names exactly one of the importer's
-     warehouses; else no_branch (matched again). The BE's importer must be that warehouse's importer - its
-     IEC when both have one, else the name (company-form words levelled, consignee_match_key). A warehouse
-     found but no Cargora job: no_cargora_job (the pack is on Cargora jobs).
-  5. watch: the row records what WOULD be filled. on: the boxes are filled on the job's pack - a box that is
+  1. BE number + date from the subject (as OOC does), the port from the attachment's file name.
+  2. The ERP job: the ERP job register row with that BE number; more than one: held (two_jobs); none yet: no_job.
+     Its Cargora job: the register's link, the job that went into the ERP as that number, else the Cargora job whose
+     house bill (the master only when there is no house) is the ERP job's.
+  3. Only a warehouse BE (In-Bond) is for the pack; a home-consumption or ex-bond BE is left (not_warehouse).
+  4. The bonded warehouse (Master Data - Bonded Warehouses): the ERP job's IMPORTER and the importer's ERP BRANCH -
+     the register's party branch, else the one on the job's screen, else the Cargora job's "ERP Importer Address /
+     Branch Code" (never the quotation branch: that is who is billed) - must be one warehouse's customer / importer
+     name and its "ERP branch" (bond_profiles.erp_branch). Any other importer or branch: not_bond. No branch known
+     yet: the ERP job's warehouse code, else the PIN of its importer address, when it names exactly one of the
+     importer's warehouses; else no_branch. A warehouse found but no Cargora job: no_cargora_job.
+  5. The values: gross weight, assessable value or duty not read from the ERP yet: no_values. The job's BE number in
+     the ERP is another one: be_differs. ICEGATE's OOC message is there and its TotAmount is not the ERP's total
+     duty: duty_differs. The last two are held, never filled.
+  6. watch: the row records what WOULD be filled. on: the boxes are filled on the job's pack - a box that is
      empty, or holds what this reader put there before; a value a person typed is kept (and listed).
 
-One row per mail (mailbox + Message-ID). A no_job / no_branch / no_cargora_job copy is matched again for
-REMATCH_DAYS without reading the mail again (the register is read a few times a day; the BE can reach it after
-its first copy).
+One row per mail (mailbox + Message-ID). A copy that waits (WAITING) is matched again for REMATCH_DAYS without reading
+the mail again.
 """
 from __future__ import annotations
 
-import base64
-import json
 import logging
 import re
 from datetime import datetime, timedelta, timezone
@@ -53,11 +48,9 @@ logger = logging.getLogger(__name__)
 
 REMATCH_DAYS = 10
 REMATCH_EVERY_MIN = 30
-MAX_PAGES_TEXT = 3
-MAX_PAGES_IMAGE = 2
 BY = "BoE first copy"
 
-#: What is read off the BE (all strings, "" when not printed).
+#: What is known of the BE (all strings, "" when not known yet).
 FIELDS = ("be_no", "be_date", "be_type", "port_code", "importer_name", "importer_address", "iec",
           "gross_weight", "packages", "total_assessable_value", "total_amount", "warehouse_code",
           "master_bill", "house_bill")
@@ -65,26 +58,6 @@ FIELDS = ("be_no", "be_date", "be_type", "port_code", "importer_name", "importer
 #: Bond Documents box (bond_documents.TYPED_FIELDS) <- what is read.
 BOXES = {"be_no": "be_no", "be_date": "be_date", "gross_weight": "gross_weight",
          "assessable_value": "total_assessable_value", "duty_amount": "total_amount"}
-
-_SYSTEM = (
-    "You copy values off an Indian Customs Bill of Entry (the ICEGATE print of a BE - 'first copy'). "
-    "Copy each value exactly as printed; never calculate, convert or guess. A value that is not printed is "
-    "an empty string. Reply with JSON only, with exactly these keys:\n"
-    '  "be_no": the BE No,\n'
-    '  "be_date": the BE Date as printed,\n'
-    '  "be_type": the BE Type code (H = home consumption, W = warehouse, X = ex-bond ...), the letter only,\n'
-    '  "port_code": the Port Code (like INMAA4),\n'
-    '  "importer_name": the importer\'s name from the IMPORTER NAME & ADDRESS box - the name only,\n'
-    '  "importer_address": the address lines under that name, in one line,\n'
-    '  "iec": the importer\'s IEC code,\n'
-    '  "gross_weight": the gross weight (G.WT) in KGS, the number only,\n'
-    '  "packages": the number of packages (PKG), the number only,\n'
-    '  "total_assessable_value": the TOT.ASS VAL (total assessable value) of the whole BE, the number only,\n'
-    '  "total_amount": the TOT. AMOUNT of the whole BE (the total amount, not one duty), the number only,\n'
-    '  "warehouse_code": the warehouse code (WH CODE / WAREHOUSE CODE) when printed,\n'
-    '  "master_bill": the MAWB NO (air) or MBL / MASTER BL NO (sea),\n'
-    '  "house_bill": the HAWB NO (air) or HBL / HOUSE BL NO (sea).'
-)
 
 _NUM = re.compile(r"^\d+(\.\d+)?$")
 
@@ -94,7 +67,7 @@ def _alnum(s: str) -> str:
 
 
 def number(value) -> str:
-    """A printed amount / weight as a plain number ("1,23,456.00" -> "123456.00"); "" when it is not one."""
+    """An amount / weight as a plain number ("1,23,456.00" -> "123456.00"); "" when it is not one."""
     s = re.sub(r"[,\s]", "", str(value or ""))
     s = re.sub(r"(?i)(KGS?|INR|RS\.?)$", "", s).strip(".")
     return s if _NUM.match(s) else ""
@@ -108,60 +81,55 @@ def be_date(value: str) -> str:
     return ""
 
 
-def clean(read: dict) -> dict:
-    """What the AI gave, made safe to put on a customs form: every key there, numbers only where a number
-    belongs, the BE type one letter."""
-    out = {k: " ".join(str((read or {}).get(k) or "").split()) for k in FIELDS}
-    for k in ("gross_weight", "total_assessable_value", "total_amount"):
-        out[k] = number(out[k])
-    out["packages"] = number(out["packages"])
-    out["be_no"] = re.sub(r"\D", "", out["be_no"])
-    out["be_date"] = be_date(out["be_date"])
-    t = re.sub(r"[^A-Z]", "", out["be_type"].upper())
-    out["be_type"] = t[:1] if t else ""
-    out["port_code"] = _alnum(out["port_code"])[:10]
-    return out
-
-
-# --- reading the PDF --------------------------------------------------------------------------------------
-
-def pdf_text_and_images(pdf: bytes) -> tuple[str, list[bytes]]:
-    import fitz
-
-    doc = fitz.open(stream=pdf, filetype="pdf")
-    try:
-        text = "\n".join(doc[i].get_text("text") for i in range(min(MAX_PAGES_TEXT, doc.page_count)))
-        images = [doc[i].get_pixmap(dpi=160).tobytes("png") for i in range(min(MAX_PAGES_IMAGE, doc.page_count))]
-    finally:
-        doc.close()
-    return text, images
-
-
-def read_pdf(pdf: bytes, tenant_id: str | None = None) -> dict:
-    """Everything FIELDS names, read off the BE PDF (its text and page images) by the vision model."""
-    from app.core.config import get_settings
-    from app.core.llm import create_chat_completion_with_retry, reasoning_safe_chat_params
-
-    text, images = pdf_text_and_images(pdf)
-    settings = get_settings()
-    model = settings.vision_engine_model
-    content: list[dict] = [{"type": "text", "text": "The Bill of Entry's text (may be out of order - the page "
-                            "images are the paper):\n" + text[:20000]}]
-    for png in images:
-        content.append({"type": "image_url",
-                        "image_url": {"url": "data:image/png;base64," + base64.b64encode(png).decode()}})
-    resp = create_chat_completion_with_retry(
-        timeout=150, tenant_id=tenant_id, model=model,
-        **reasoning_safe_chat_params(model, temperature=0, max_tokens=1200),
-        response_format={"type": "json_object"},
-        messages=[{"role": "system", "content": _SYSTEM}, {"role": "user", "content": content}])
-    return clean(json.loads(resp.choices[0].message.content or "{}"))
-
-
 # --- the ERP job, its Cargora job, the importer and its warehouse ------------------------------------------
 
-#: Copies matched again later: the BE, the importer's branch or the Cargora job can reach the register after.
-WAITING = ("no_job", "no_branch", "no_cargora_job")
+NO_VALUES = "no_values"
+#: Copies matched again later: the BE, the importer's branch, the Cargora job or the ERP's values can come after.
+WAITING = ("no_job", "no_branch", "no_cargora_job", NO_VALUES)
+#: ... of these, the ones a look at the ERP job can settle (the night turn reads them, app/core/dsr.py to_read)
+ERP_CAN_TELL = (NO_VALUES, "no_branch")
+_TYPES = {"IN-BOND": "W", "HOME": "H", "EX-BOND": "X"}
+
+
+def erp_values(db: Session, tenant_id: str, read: dict, reg) -> tuple[dict, dict]:
+    """(`read` with everything the ERP job knows of this BE, the job's screen values). Only the BE number, date and
+    port are the mail's; a value the ERP does not have yet is "". No AI."""
+    from app.core import job_details
+
+    data = job_details.get(db, tenant_id, reg.erp_job_no) if reg is not None else {}
+    out = {k: "" for k in FIELDS}
+    out.update({k: read.get(k) or "" for k in ("be_no", "be_date", "port_code")})
+    if reg is None:
+        return out, data
+    kind = (data.get("be_type") or reg.doc_type or "").strip().upper()
+    pieces = re.match(r"\s*(\d+)", str(data.get("packages") or reg.no_of_packages or ""))
+    out.update(be_type=_TYPES.get(kind, "S" if kind.startswith("SEZ") else ""),
+               importer_name=data.get("importer") or reg.party_name or "", importer_address=data.get("importer_address", ""),
+               iec=data.get("iec", ""), gross_weight=number(data.get("gross_wt") or reg.gross_wt),
+               packages=pieces.group(1) if pieces else "",
+               total_assessable_value=number(data.get("assessable_value")), total_amount=number(data.get("duty_total")),
+               warehouse_code=data.get("warehouse_code", ""), master_bill=data.get("mbl_no") or reg.mbl_no or "",
+               house_bill=data.get("hbl_no") or reg.hbl_no or "")
+    if float(out["gross_weight"] or 0) <= 0:           # 0.000 KGS on the screen = not entered yet
+        out["gross_weight"] = ""
+    return out, data
+
+
+def _held(read: dict, data: dict, reg) -> tuple[str, str]:
+    """("", "") when the ERP's values can go on the pack, else (status, why)."""
+    erp_be = re.sub(r"\D", "", data.get("be_no") or "")
+    if erp_be and read.get("be_no") and erp_be != read["be_no"]:
+        return "be_differs", f"ERP job {reg.erp_job_no} has BE {erp_be}, the mail says {read['be_no']} - held."
+    missing = [label for k, label in (("gross_weight", "gross weight"), ("total_assessable_value", "assessable value"),
+                                      ("total_amount", "duty")) if not read.get(k)]
+    if missing:
+        return NO_VALUES, (f"ERP job {reg.erp_job_no}: {', '.join(missing)} not read from the ERP yet - matched again "
+                           "later.")
+    challan = number(data.get("challan_amount"))
+    if challan and abs(float(challan) - float(read["total_amount"])) >= 1:
+        return "duty_differs", (f"ICEGATE's challan says {challan}, the ERP's total duty is {read['total_amount']} - held, "
+                                "nothing filled.")
+    return "", ""
 
 
 def _key(name: str) -> str:
@@ -208,8 +176,8 @@ def _house_bill_jobs(db: Session, tenant_id: str, read: dict) -> list:
 
 
 def find_job(db: Session, tenant_id: str, read: dict) -> dict:
-    """{status, reason, reg, job, how}: the ERP job register row with this BE number and its Cargora job; not in
-    the register yet, the Cargora job whose house bill is on the BE. status "" = found (job may be None)."""
+    """{status, reason, reg, job, how}: the ERP job register row with this BE number and its Cargora job - by its link,
+    else by the ERP job's house bill. status "" = found (job may be None)."""
     from app.core import ooc_copies as oc
 
     out = {"status": "", "reason": "", "reg": None, "job": None, "how": ""}
@@ -222,24 +190,24 @@ def find_job(db: Session, tenant_id: str, read: dict) -> dict:
     reg = regs[0] if regs else None
     job = cargora_job(db, tenant_id, reg) if reg is not None else None
     how = "register" if job is not None else ""
-    if job is None:
-        jobs = _house_bill_jobs(db, tenant_id, read)
+    if job is None and reg is not None:
+        jobs = _house_bill_jobs(db, tenant_id, erp_values(db, tenant_id, read, reg)[0])
         if len(jobs) > 1:
             out.update(status="two_jobs", reason=f"BE {read.get('be_no')} fits {len(jobs)} jobs ("
                        + ", ".join(j.reference for j in jobs[:4]) + ") - held, nothing filled.")
             return out
-        job, how = (jobs[0], "house_bill") if jobs else (None, how or ("register" if reg is not None else ""))
-    if reg is None and job is None:
-        out.update(status="no_job", reason=f"No ERP job with BE {read.get('be_no')} in the ERP job register yet, and no "
-                                           f"Cargora job with house bill {read.get('house_bill') or '-'}.")
+        job, how = (jobs[0], "house_bill") if jobs else (None, "register")
+    if reg is None:
+        out.update(status="no_job", reason=f"No ERP job with BE {read.get('be_no')} in the ERP job register yet - "
+                                           "matched again later.")
         return out
     out.update(reg=reg, job=job, how=how)
     return out
 
 
-def importer_and_branch(db: Session, reg, job) -> tuple[list[str], str, str]:
+def importer_and_branch(db: Session, reg, job, data: dict | None = None) -> tuple[list[str], str, str]:
     """([the importer's names, best first], its ERP branch, where the branch came from): the ERP job register
-    (the ERP's reports and the job-list robot), else the Cargora job's own "ERP Importer Address / Branch Code".
+    (the ERP's reports and the job-list robot), else the job's own screen (data), else the Cargora job's own "ERP Importer Address / Branch Code".
     Never the quotation branch: that is who is billed - Flextronics is billed at KANCHIPURAM while its bonded
     warehouse is importer branch 33 (production register, 29 Dec 2026)."""
     from app.core.returnable_defaults import job_branch, job_consignee
@@ -249,6 +217,8 @@ def importer_and_branch(db: Session, reg, job) -> tuple[list[str], str, str]:
     branch, src = "", ""
     if reg is not None and (reg.party_branch or "").strip():
         branch, src = reg.party_branch.strip(), "register"
+    if not branch and (data or {}).get("importer_branch"):
+        branch, src = data["importer_branch"].strip(), "ERP job"
     if not branch and job is not None:
         branch = job_branch(db, job.id)
         src = "job" if branch else ""
@@ -321,7 +291,7 @@ def warehouse_for(db: Session, tenant_id: str, names: list[str], branch: str, re
 def be_importer_check(read: dict, profile, names: list[str]) -> str:
     """"" when the BE's importer is this warehouse's importer (IEC when both have one, else the name), else why not."""
     iec, piec = _alnum(read.get("iec")), _alnum(profile.iec_no)
-    if iec and piec:
+    if iec and piec and iec.isdigit() == piec.isdigit():      # an old number and a PAN can be the same importer
         return "" if iec == piec else f"The BE's IEC {read.get('iec')} is not the IEC of {profile.importer_name or profile.consignee_key}."
     name = _key(read.get("importer_name"))
     if name and name in (_names_of(profile) | {_key(n) for n in names}):
@@ -365,19 +335,15 @@ def apply_fill(job, fill: dict, row_meta: dict) -> None:
 
 
 def decide(db: Session, tenant_id: str, read: dict, *, mode: str, job=None) -> dict:
-    """Everything matched for one read BE: status, reason, job, warehouse, what is (to be) filled. Writes the
+    """Everything matched for one BE (`read`: its number, date and port): status, reason, job, warehouse, what is (to be) filled. Writes the
     pack only when mode == "on". `job` given (a hand try): only that job (and its register row) is checked."""
     from app.core import bond_documents as bonds
     from app.core.returnable_defaults import job_consignee
 
     out = {"status": "", "reason": "", "job": None, "erp_job_no": "", "matched_by": "", "warehouse_code": "",
            "filled": {}, "kept": {}}
-    if not any(read.get(k) for k in ("total_assessable_value", "total_amount", "gross_weight", "importer_name")):
-        out.update(status="unreadable", reason="Nothing could be read off the BE PDF.")
-        return out
-    if read.get("be_type") and read["be_type"] != "W":
-        out.update(status="not_warehouse", reason=f"BE type {read['be_type']} - the Bond Documents pack is for a "
-                                                  "warehouse BE (W).")
+    if not read.get("be_no"):
+        out.update(status="unreadable", reason="No BE number in the mail's subject.")
         return out
     if not bonds.is_enabled(db, tenant_id):
         out.update(status="not_bond", reason="Bond documents are switched off for this customer.")
@@ -395,12 +361,21 @@ def decide(db: Session, tenant_id: str, read: dict, *, mode: str, job=None) -> d
             return out
     reg, j = found["reg"], found["job"]
     out.update(job=j, matched_by=found["how"], erp_job_no=(reg.erp_job_no if reg is not None else ""))
-    if not read.get("be_type") and reg is not None and (reg.doc_type or "") and reg.doc_type != "In-Bond":
-        out.update(status="not_warehouse", reason=f"ERP job {reg.erp_job_no} is {reg.doc_type} - the Bond Documents "
-                                                  "pack is for an In-Bond (warehouse) BE.")
+    if reg is None:
+        out.update(status="no_job", reason=f"{j.reference} is not in the ERP job register yet - matched again later.")
         return out
-    names, branch, src = importer_and_branch(db, reg, j)
+    read, data = erp_values(db, tenant_id, read, reg)
+    out["read"] = read
+    if read["be_type"] and read["be_type"] != "W":
+        out.update(status="not_warehouse", reason=f"ERP job {reg.erp_job_no} is {data.get('be_type') or reg.doc_type} - "
+                                                  "the Bond Documents pack is for an In-Bond (warehouse) BE.")
+        return out
+    names, branch, src = importer_and_branch(db, reg, j, data)
     w = warehouse_for(db, tenant_id, names, branch, read)
+    if w["status"] == "not_bond" and w["mine"] and src == "ERP job":
+        # the screen writes a branch its own way ("CITY - BR-2 (2)"): the ERP job's warehouse code can still name it
+        by_code = warehouse_for(db, tenant_id, names, "", read)
+        w = by_code if by_code["profile"] is not None else w
     if w["status"]:
         out.update(status=w["status"], reason=w["reason"])
         return out
@@ -409,6 +384,10 @@ def decide(db: Session, tenant_id: str, read: dict, *, mode: str, job=None) -> d
     differs = be_importer_check(read, p, names)
     if differs:
         out.update(status="importer_differs", reason=differs)
+        return out
+    held, why = _held(read, data, reg)
+    if held:
+        out.update(status=held, reason=why)
         return out
     where = f"{p.branch_label or p.warehouse_code} ({w['how']}" + (f", from the {src}" if src else "") + ")"
     if j is None:
@@ -442,26 +421,20 @@ def decide(db: Session, tenant_id: str, read: dict, *, mode: str, job=None) -> d
 
 # --- one mail ----------------------------------------------------------------------------------------------
 
-def read_mail(mail: dict, tenant_id: str | None) -> tuple[dict, str, str]:
-    """(read values, status when it stops here, reason) for one parsed mail (ooc_copies.parse_mail)."""
-    s_no, s_date = ic.number_and_date(mail["subject"])
-    base = {k: "" for k in FIELDS}
-    base.update(be_no=s_no, be_date=be_date(s_date))
-    if not mail["pdfs"]:
-        return base, "no_pdf", "The mail has no PDF attached."
+def read_mail(mail: dict) -> dict:
+    """{be_no, be_date, port_code} of one parsed mail (ooc_copies.parse_mail), the other FIELDS empty."""
     from app.core.ooc_copies import from_filename
 
-    read = read_pdf(mail["pdfs"][0][1], tenant_id)
-    if s_no and read.get("be_no") and read["be_no"] != s_no:
-        merged = {**read, "be_no": s_no, "be_date": base["be_date"] or read.get("be_date", "")}
-        return merged, "be_differs", f"The PDF says BE {read['be_no']}, the subject {s_no} - held."
-    read["be_no"] = s_no or read.get("be_no", "")
-    read["be_date"] = base["be_date"] or read.get("be_date", "")
-    read["port_code"] = read.get("port_code") or from_filename(mail["pdfs"][0][0]).get("port_code", "")
-    return read, "", ""
+    s_no, s_date = ic.number_and_date(mail["subject"])
+    file = from_filename(mail["pdfs"][0][0]) if mail["pdfs"] else {}
+    read = {k: "" for k in FIELDS}
+    # only the port from the file name: a first copy's has one digit more, its number cannot be cut out safely
+    read.update(be_no=s_no, be_date=be_date(s_date), port_code=file.get("port_code", ""))
+    return read
 
 
 def _row_from(row, read: dict, d: dict, mode: str) -> None:
+    read = d.get("read") or read
     row.be_no, row.be_date = (read.get("be_no") or "")[:20], (read.get("be_date") or "")[:10]
     row.be_type, row.port_code = (read.get("be_type") or "")[:5], (read.get("port_code") or "")[:10]
     row.importer_name = (read.get("importer_name") or "")[:255]
@@ -490,8 +463,8 @@ def handle(db: Session, mailbox, uid: int | None, raw: bytes):
                        subject=mail["subject"][:500], received_at=mail["received_at"],
                        pdf_name=(mail["pdfs"][0][0] if mail["pdfs"] else "")[:255], status="error")
     try:
-        read, stop, why = read_mail(mail, mailbox.tenant_id)
-        d = ({"status": stop, "reason": why} if stop else decide(db, mailbox.tenant_id, read, mode=mode))
+        read = read_mail(mail)
+        d = decide(db, mailbox.tenant_id, read, mode=mode)
     except Exception as exc:  # noqa: BLE001 - one bad mail never stops the mailbox
         logger.exception("BoE first copy %s failed", mid)
         db.rollback()
@@ -518,7 +491,7 @@ def handle_safely(db: Session, mailbox, uid: int | None, raw: bytes):
 
 
 def recheck(db: Session, row, mode: str):
-    """Match one stored copy again from what was read before (no mail, no AI)."""
+    """Match one stored copy again (no mail): the ERP's values are taken new."""
     d = decide(db, row.tenant_id, dict(row.read or {}), mode=mode)
     _row_from(row, dict(row.read or {}), d, mode)
     db.commit()
@@ -526,7 +499,7 @@ def recheck(db: Session, row, mode: str):
 
 
 def rematch(db: Session, mailbox, *, now: datetime | None = None) -> dict:
-    """The mailbox's waiting copies (no_job / no_branch / no_cargora_job) of the last REMATCH_DAYS, matched again -
+    """The mailbox's waiting copies (WAITING) of the last REMATCH_DAYS, matched again -
     each at most every REMATCH_EVERY_MIN minutes."""
     from sqlalchemy import or_
 
@@ -551,17 +524,17 @@ def rematch(db: Session, mailbox, *, now: datetime | None = None) -> dict:
     return counts
 
 
-def try_pdf(db: Session, tenant_id: str, pdf: bytes, *, subject: str = "", pdf_name: str = "", job=None,
+def try_copy(db: Session, tenant_id: str, *, subject: str = "", pdf_name: str = "", job=None,
             apply: bool = False, who: str = "") -> dict:
-    """A Super Admin's hand try with a BE PDF: read + match, nothing written unless apply (then one row
+    """A Super Admin's hand try with a first copy's subject: matched, nothing written unless apply (then one row
     under mailbox "upload")."""
     from app.models.boe_first_copy import BoeFirstCopy
 
-    mail = {"subject": subject or "", "pdfs": [(pdf_name or "boe.pdf", pdf)], "received_at": None}
-    read, stop, why = read_mail(mail, tenant_id)
+    mail = {"subject": subject or "", "pdfs": [(pdf_name, b"")] if pdf_name else [], "received_at": None}
+    read = read_mail(mail)
     mode = "on" if apply else "watch"
-    d = {"status": stop, "reason": why} if stop else decide(db, tenant_id, read, mode=mode, job=job)
-    out = {"read": read, "status": d["status"], "reason": d.get("reason", ""),
+    d = decide(db, tenant_id, read, mode=mode, job=job)
+    out = {"read": d.get("read") or read, "status": d["status"], "reason": d.get("reason", ""),
            "job_reference": d["job"].reference if d.get("job") else "", "erp_job_no": d.get("erp_job_no", ""),
            "matched_by": d.get("matched_by", ""), "warehouse_code": d.get("warehouse_code", ""),
            "filled": d.get("filled") or {}, "kept": d.get("kept") or {}}

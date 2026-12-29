@@ -14,6 +14,8 @@ then this robot reads it). The report reads never fill or clear these fields - o
   Steps      (app/integrations/erp_quotation_read.quotation_step) the spare read-only login, search the
              job, open it, Entity tab > Customer row > Edit, read Name and the Address drop-down, Cancel,
              the job's own Close. Never Save: only the Edit and Cancel posts pass the guard.
+  Other tabs in the same visit, once the quotation is kept: the values a switched-on DSR or the Bond Documents
+             pack needs (app/core/job_details.py). A failure there never touches the quotation.
   Runs       on the ERP server's learning scheduler, never beside a register read (they share the spare
              login and the run lock): after each register read, every quotation_every_hours (2) in the
              daytime, at once when an OOC copy waits, and "Read quotation now". DAY_BATCH jobs per run in
@@ -303,23 +305,38 @@ def run(db: Session, tenant_id: str, *, now: datetime | None = None, daytime: bo
     lock = threading.Lock()                        # several branches write their counts and rows
 
     def one_group(sess: Session, branch: str, mode: str, items: list) -> None:
+        kept: set[str] = set()                 # quotations saved in the middle of their visit
+
+        def save(row, got: dict, err: str = "") -> None:
+            if save_result(sess, row, got, err):
+                out["found"] += 1
+            elif err or got.get("error"):
+                out["failed"] += 1
+            else:
+                out["not_yet"] += 1
+            sess.commit()
+
+        by_no = {r.erp_job_no: r for r in items}
+
+        def keep(job_no: str, got: dict) -> None:
+            with lock:
+                save(by_no[job_no], got)
+                kept.add(job_no)
+
         def on_done(row, result: dict) -> None:
             got = (result or {}).get("show_me") or {}
-            err = (result or {}).get("error") or ""
             with lock:
-                if save_result(sess, row, got, err):
-                    out["found"] += 1
-                elif err or got.get("error"):
-                    out["failed"] += 1
-                else:
-                    out["not_yet"] += 1
-                sess.commit()
+                if row.erp_job_no not in kept:
+                    save(row, got, (result or {}).get("error") or "")
+                if got.get("details"):
+                    _save_details(sess, row, got["details"], out)
 
         try:
+            step = _step(sess, tenant_id, items, keep, lock)
             if reader is None and logins is not None:
-                _read_on_branch(sess, logins[_code(items[0].erp_job_no)], mode, items, on_done, today)
+                _read_on_branch(sess, logins[_code(items[0].erp_job_no)], mode, items, on_done, today, step=step)
             else:
-                (reader or _read_from_erp)(sess, branch, mode, items, on_done, today)
+                (reader or _read_from_erp)(sess, branch, mode, items, on_done, today, **({} if reader else {"step": step}))
         except NotNow as exc:                      # busy or not logged in: the jobs keep their place, no try used
             logger.info("quotation read %s %s: %s", branch, mode, exc)
             with lock:
@@ -365,6 +382,35 @@ def run(db: Session, tenant_id: str, *, now: datetime | None = None, daytime: bo
     return out
 
 
+def _step(sess: Session, tenant_id: str, items: list, keep, lock):
+    """The visit's step: the quotation, then the other tabs of the jobs that need them. Choosing those jobs must
+    never stop the quotation read."""
+    from app.core import job_details
+    from app.integrations.erp_quotation_read import quotation_step
+
+    kinds: dict = {}
+    try:
+        with lock:
+            kinds = job_details.wanted(sess, tenant_id, items)
+    except Exception:  # noqa: BLE001
+        logger.warning("job details: the jobs to read could not be chosen", exc_info=True)
+        with lock:
+            sess.rollback()
+    return job_details.visit(quotation_step(live=True, fast=True), kinds, keep)
+
+
+def _save_details(sess: Session, row, got: dict, out: dict) -> None:
+    from app.core import job_details
+
+    tid, no = row.tenant_id, row.erp_job_no
+    try:
+        ok = job_details.save(sess, tid, no, got)
+        out["details" if ok else "details_failed"] = out.get("details" if ok else "details_failed", 0) + 1
+    except Exception:  # noqa: BLE001 - the quotation is saved already
+        logger.warning("job details of %s not saved", no, exc_info=True)
+        sess.rollback()
+
+
 def forgive_login_failures(db: Session, tenant_id: str) -> int:
     """A try that failed only because the robot could not log in says nothing about the job: it does not count."""
     from app.models.erp_job_register import ErpJobRegister as R
@@ -375,7 +421,8 @@ def forgive_login_failures(db: Session, tenant_id: str) -> int:
     return n
 
 
-def _read_on_branch(db: Session, bs: dict, mode: str, rows: list, on_done, today: date, *, turn=None) -> None:
+def _read_on_branch(db: Session, bs: dict, mode: str, rows: list, on_done, today: date, *, turn=None,
+                    step=None, stop=None) -> None:
     """One group on its branch login (branch_reads.py): no login, no logout, one job at a time, and an ERP entry
     that has come goes first. Jobs not reached stay in the queue."""
     from app.core import branch_reads as br
@@ -394,6 +441,8 @@ def _read_on_branch(db: Session, bs: dict, mode: str, rows: list, on_done, today
         def next_job():
             if not todo or state["errors"] >= 2:       # two in a row: the session, not the jobs
                 return None
+            if stop is not None and stop():
+                return None
             if not state["first"] and not turn.again():
                 return None
             state["first"] = False
@@ -405,7 +454,8 @@ def _read_on_branch(db: Session, bs: dict, mode: str, rows: list, on_done, today
             state["errors"] = state["errors"] + 1 if (jr or {}).get("error") else 0
             on_done(by_no[item["job_no"]], jr)
 
-        rep = run_final_pull(db, next_job=next_job, mode=mode, show_me=quotation_step(live=True, fast=True), on_job_done=job_done,
+        rep = run_final_pull(db, next_job=next_job, mode=mode, show_me=step or quotation_step(live=True, fast=True),
+                             on_job_done=job_done,
                              discover=False, accept_portal_prompt=False, end_other_session=False, branch_session=ses)
     finally:
         turn.release()
@@ -415,7 +465,8 @@ def _read_on_branch(db: Session, bs: dict, mode: str, rows: list, on_done, today
         raise br.NotNow(rep["error"])
 
 
-def _read_from_erp(db: Session, branch: str, mode: str, rows: list, on_done, today: date) -> None:
+def _read_from_erp(db: Session, branch: str, mode: str, rows: list, on_done, today: date, *, step=None,
+                   stop=None) -> None:
     from app.core.erp_final_pull import run_final_pull
     from app.integrations.erp_quotation_read import quotation_step
 
@@ -423,7 +474,7 @@ def _read_from_erp(db: Session, branch: str, mode: str, rows: list, on_done, tod
     by_no = {r.erp_job_no: r for r in todo}
 
     def next_job():
-        if not todo:
+        if not todo or (stop is not None and stop()):
             return None
         r = todo.pop(0)
         age = (today - r.job_date).days if r.job_date else 30
@@ -432,7 +483,8 @@ def _read_from_erp(db: Session, branch: str, mode: str, rows: list, on_done, tod
     # discover=False: a queue of known jobs (the default True is the one-job explorer - it refused the
     # queue on production, 16 Dec 2026); the spare login is Cargora's own, so its old session (a run cut
     # off by a restart) is ended, as the register and learning robots do
-    rep = run_final_pull(db, next_job=next_job, mode=mode, branch=branch, show_me=quotation_step(live=True, fast=True),
+    rep = run_final_pull(db, next_job=next_job, mode=mode, branch=branch,
+                         show_me=step or quotation_step(live=True, fast=True),
                          on_job_done=lambda item, jr: on_done(by_no[item["job_no"]], jr),
                          discover=False, accept_portal_prompt=True, end_other_session=True)
     if rep.get("error") and not rep.get("jobs"):

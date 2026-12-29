@@ -533,8 +533,8 @@ def ooc_quotation_run(run_id: str = typer.Option(..., help="The quotation read r
 
 @cli.command("dsr-run")
 def dsr_run(run_id: str = typer.Option(..., help="The DSR read run (requested or scheduled)")) -> None:
-    """DSR: read every live job of the customer's Daily Status Report from Live IMPEX with the spare read-only
-    login (General / Shipment / Invoice / Product / Bond tabs - never Save) into erp_job_details."""
+    """The quotation robot's night turn: the open jobs of the switched-on Daily Status Reports, read only, into
+    erp_job_details - Tracking + Icegate, or every tab of a job never read in full (app/core/dsr.py run)."""
     import json
 
     from app.core.dsr import run as run_dsr
@@ -543,7 +543,7 @@ def dsr_run(run_id: str = typer.Option(..., help="The DSR read run (requested or
     db = SessionLocal()
     try:
         row = db.get(ErpLearningRun, run_id)
-        out = run_dsr(db, row.tenant_id)
+        out = run_dsr(db, row.tenant_id, profile_id=(row.report or {}).get("profile_id") or "")
         typer.echo(json.dumps(out, indent=2, default=str))
     finally:
         db.close()

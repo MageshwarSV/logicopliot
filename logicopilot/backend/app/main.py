@@ -283,6 +283,13 @@ def create_app() -> FastAPI:
             start_ooc_copies()
         except Exception:  # noqa: BLE001
             logging.getLogger(__name__).exception("could not start OOC copy automation")
+        try:
+            # The DSR mails go out from the same mailboxes (app/core/dsr_mail.py); off per DSR until switched on.
+            from app.core.dsr_mail import start_scheduler as start_dsr_mail
+
+            start_dsr_mail()
+        except Exception:  # noqa: BLE001
+            logging.getLogger(__name__).exception("could not start the DSR mails")
 
     @app.on_event("startup")
     def _resume_parked_sessions() -> None:

@@ -1,24 +1,21 @@
 """DSR - Daily Status Report: one paying customer's open shipments and where each stands, as the customer's own Excel.
 
-Built 17 Dec 2026 for ONE customer first - JUSDA, Sea Import, Chennai - copying JUSDA's own DSR layout
-(sheets FHH MAA / FHH BLR / YT / OTHER SHIPMENT + CLEARED, 34 columns, 35 on YT). Other customers come after
-what is learned from this one, so the layout here is JUSDA's; the job choice, sheet rules and fixed values are
-settings (Tenant Admin > DSR, app/models/dsr.py DsrProfile).
+Many per company (29 Dec 2026): one per customer and branch, each with its own columns, sheets, mail and typed values.
+The customers' layouts are data (app/core/dsr_formats.py); a DSR starts from one and is its own after that.
 
-Where each value comes from:
-  * the ERP job register (erp_job_register, the robot's Pending Jobs reads): job number + date, importer,
-    BE number + date, MBL / HBL, invoice, packages, weight, the job's stage ("Pending for");
-  * the job's own screen in Live IMPEX (erp_job_details, read every night by run() below - spare login, read
-    only): Importer Ref No (JUSDA's Batch No), B/E Heading (MOOWR + department), warehouse code, FCL/LCL,
-    vessel, GLD (inward date), IGM, supplier, description + CTH, bond;
-  * OOC Copy Automation (ooc_copies): the OOC date;
-  * rules: SIMS / NFMIMS from the CTH chapter, the liner from the MBL's carrier prefix, "MOOWR-<warehouse
-    code>" as the BoE type, the department from the B/E Heading;
-  * the sheet's fixed values: consignee name, department, delivery place.
-Left blank for now (no source yet): supplier (its Live IMPEX sub-tab loads through an "edit" post the guard blocks),
-vessel name (Live IMPEX has only the call sign), ETD, ETA, forwarder,
-incoterms (Live IMPEX's term differs from the customer's), CFS (empty in Live IMPEX), container numbers,
-container in/out.
+Where each value comes from, the first that has one:
+  * what the staff typed for that job and column (dsr_cells) - it wins and survives every rebuild;
+  * the job's own screen in Live IMPEX (erp_job_details, app/core/job_details.py - read only): General, Shipment,
+    Invoice with the duty split, Product, Bond, the milestones of its Tracking tab, ICEGATE's messages;
+  * the ERP job register (erp_job_register): job number + date, importer, BE number + date, MBL / HBL, stage;
+  * the linked Cargora job (what was read from its papers): supplier, vessel name + voyage, containers;
+  * OOC Copy Automation (ooc_copies): the OOC date, else the Tracking / Icegate tab's;
+  * rules: SIMS / NFMIMS from the CTH chapter, the liner from the MBL's carrier prefix, "MOOWR-<warehouse code>";
+  * the sheet's and the column's fixed values.
+A heading without a sure source (ETA, ETD, forwarder, checklist date ...) stays empty until it is typed.
+
+No robot of its own: the quotation robot reads a job in full in its own visit, and its night turn (run() below) looks
+at the open jobs of the switched-on DSRs again. On the branch logins, an ERP entry always goes first.
 
 A job is CLEARED once its OOC date is known or its stage is Delivery / Docket Closed. CLEARED keeps only jobs
 cleared on or after the profile's cleared_from (the DSR's history starts when it goes live).
@@ -32,6 +29,8 @@ from datetime import date, datetime, timezone
 
 from sqlalchemy.orm import Session
 
+from app.core.dsr_formats import FORMATS, JUSDA_SHEETS, SOURCES, start
+
 logger = logging.getLogger(__name__)
 
 KIND = "dsr"
@@ -39,33 +38,8 @@ MAINTENANCE = ("00:30", "01:30")            # Live IMPEX is down for maintenance
 DONE_STAGES = ("DELIVERY", "DOCKET CLOSED", "DELIVERED", "COMPLETED")
 RUN_TIME = re.compile(r"^([01]\d|2[0-3]):[0-5]\d$")
 
-# JUSDA's DSR columns, in its order, with its own headings (from "13.12.2026 -JUSDA of DSR 26-27.xlsx").
-COLUMNS: list[tuple[str, str]] = [
-    ("sno", "S.no"), ("pre_alert", "Pre-alert \nDate"), ("ref", "Our Ref#"), ("consignee", "Consignee Name"),
-    ("supplier", "Suppliers Name"), ("batch", "BATCH NO "), ("department", "Department\nFATP / MLB"),
-    ("description", "Description"), ("liner", "LINER"), ("mbl", "MBL NO"), ("hbl", "House BL No"),
-    ("sims", "SIMS /NFIMIS"), ("fcl_lcl", "FCL / LCL"), ("containers", "No of Container"),
-    ("container_type", "Type of Container"), ("container_no", "Container NO"), ("vessel", "Vessel Name/Voyage"),
-    ("etd", "ETD Date"), ("eta", "ETA Date"), ("packages", "No of pkgs"), ("gross_wt", "Gross Weight"),
-    ("forwarder", "Forwarder"), ("incoterms", "Inco terms"), ("invoice_no", "Invoice Number"),
-    ("invoice_date", "Invoice Date"), ("invoice_value", "Invoice Value"), ("currency", "Invoice Currency"),
-    ("be_no", "BOE No"), ("be_date", "BOE Date"), ("boe_type", "Type of BoE\n Bond\n MOOWR"), ("cfs", "CFS"),
-    ("cntr_in_out", "CNTR - IN/OUT"), ("ooc_date", "OOC DATE"), ("status", "Daywise Process Shipment Status"),
-    ("delivery_place", "DELIVERY PLACE "),
-]
 EXTRA_COLUMNS = {"cntr_in_out"}             # only on a sheet whose rule lists it in "extra" (JUSDA: YT)
-
-JUSDA_SHEETS = [
-    {"name": "FHH MAA SHIPMENT", "importer_contains": ["FOXCONN HON HAI"],
-     "not_contains": ["BLR", "BENGALURU", "BANGALORE", "DEVANAHALLI"], "consignee": "FOXCONN HON HAI",
-     "delivery_place": "SUNGUVARCHATRAM"},
-    {"name": "FHH BLR SHIPMENT", "importer_contains": ["FOXCONN HON HAI"],
-     "also_contains": ["BLR", "BENGALURU", "BANGALORE", "DEVANAHALLI"], "consignee": "FOXCONN HON HAI - BLR",
-     "delivery_place": "BLR"},
-    {"name": "YT SHIPMENT", "importer_contains": ["YUZHAN"], "consignee": "YUZHAN TECHNOLOGY", "department": "YT",
-     "extra": ["cntr_in_out"]},
-    {"name": "OTHER SHIPMENT"},
-]
+RUN_LIMIT_S = 110 * 60                      # the night turn stops by itself; what is left is read first next time
 
 # The carrier code at the start of a container line's MBL number (the BIC / SCAC prefix)
 LINERS = {
@@ -81,25 +55,41 @@ NFMIMS_CHAPTERS = {"74", "75", "76", "78", "79", "80", "81"}
 
 # ------------------------------------------------------------------------------------------- settings
 
-def default_profile() -> dict:
-    """A new DSR's starting settings: JUSDA's (the first customer, 17 Dec 2026)."""
-    return {"name": "JUSDA", "enabled": False, "run_time": "22:00", "customer": "JUSDA", "stream": "Sea Import",
-            "branches": ["MAA"], "jobs_from": "2026-11-01", "cleared_from": None, "sheets": JUSDA_SHEETS,
-            "cleared_sheet": "CLEARED"}
+SETTINGS = ("name", "enabled", "run_time", "match_by", "customer", "stream", "branches", "format", "columns", "cleared_columns",
+            "sheets", "cleared_sheet", "mail_mode", "mailbox_id", "mail_to", "mail_cc", "send_time", "send_days",
+            "mail_subject", "mail_body", "hold_after_hours")
+
+
+def default_profile(fmt: str = "jusda") -> dict:
+    """A new DSR's starting settings, from one of the layouts."""
+    return start(fmt)
 
 
 def profile_out(p) -> dict:
-    return {"id": p.id, "name": p.name, "enabled": p.enabled, "run_time": p.run_time, "customer": p.customer,
-            "stream": p.stream, "branches": p.branches or [], "jobs_from": p.jobs_from.isoformat() if p.jobs_from else None,
-            "cleared_from": p.cleared_from.isoformat() if p.cleared_from else None, "sheets": p.sheets or [],
-            "cleared_sheet": p.cleared_sheet, "changed_by": p.changed_by,
-            "updated_at": p.updated_at.isoformat() if p.updated_at else None}
+    out = {k: getattr(p, k) for k in SETTINGS}
+    out.update(id=p.id, branches=p.branches or [], sheets=p.sheets or [], columns=columns_of(p),
+               cleared_columns=p.cleared_columns or [], send_days=p.send_days if p.send_days is not None else [0, 1, 2, 3, 4, 5],
+               jobs_from=p.jobs_from.isoformat() if p.jobs_from else None,
+               cleared_from=p.cleared_from.isoformat() if p.cleared_from else None, changed_by=p.changed_by,
+               updated_at=p.updated_at.isoformat() if p.updated_at else None)
+    return out
 
 
-def get_profile(db: Session, tenant_id: str):
+def columns_of(p) -> list[dict]:
+    return p.columns or (FORMATS.get(p.format) or FORMATS["jusda"])["columns"]
+
+
+def profiles(db: Session, tenant_id: str) -> list:
     from app.models.dsr import DsrProfile
 
-    return db.query(DsrProfile).filter(DsrProfile.tenant_id == tenant_id).order_by(DsrProfile.created_at).first()
+    return db.query(DsrProfile).filter(DsrProfile.tenant_id == tenant_id).order_by(DsrProfile.created_at).all()
+
+
+def get_profile(db: Session, tenant_id: str, profile_id: str):
+    from app.models.dsr import DsrProfile
+
+    p = db.get(DsrProfile, profile_id)
+    return p if p is not None and p.tenant_id == tenant_id else None
 
 
 def valid_run_time(t: str) -> str:
@@ -111,14 +101,26 @@ def valid_run_time(t: str) -> str:
     return ""
 
 
-def save_profile(db: Session, tenant_id: str, data: dict, *, by: str):
+def same_jobs(db: Session, tenant_id: str, data: dict, but: str = "") -> str:
+    """The name of another DSR of the same customer at one of these branches, "" when there is none: one DSR per
+    customer and branch."""
+    mine = {b.upper() for b in data.get("branches") or []}
+    for o in profiles(db, tenant_id):
+        theirs = {b.upper() for b in o.branches or []}
+        if (o.id != but and o.stream == data.get("stream") and o.match_by == data.get("match_by")
+                and (o.customer or "").strip().upper() == (data.get("customer") or "").strip().upper()
+                and (not mine or not theirs or mine & theirs)):
+            return o.name
+    return ""
+
+
+def save_profile(db: Session, tenant_id: str, data: dict, *, by: str, p=None):
     from app.models.dsr import DsrProfile
 
-    p = get_profile(db, tenant_id)
     if p is None:
         p = DsrProfile(tenant_id=tenant_id, cleared_from=_ist(_now()).date())
         db.add(p)
-    for k in ("name", "enabled", "run_time", "customer", "stream", "branches", "sheets", "cleared_sheet"):
+    for k in SETTINGS:
         if k in data:
             setattr(p, k, data[k])
     if "jobs_from" in data:
@@ -128,6 +130,44 @@ def save_profile(db: Session, tenant_id: str, data: dict, *, by: str):
     p.changed_by = by
     db.commit()
     return p
+
+
+def delete_profile(db: Session, p) -> None:
+    """The DSR and what was typed on it. Its mail log stays."""
+    from app.models.dsr import DsrCell
+
+    db.query(DsrCell).filter(DsrCell.profile_id == p.id).delete(synchronize_session=False)
+    db.delete(p)
+    db.commit()
+
+
+# ------------------------------------------------------------------------------------------- typed values
+
+def typed(db: Session, p) -> dict[str, dict[str, str]]:
+    """{job number: {column key: what the staff typed}}"""
+    from app.models.dsr import DsrCell
+
+    out: dict[str, dict[str, str]] = {}
+    for c in db.query(DsrCell).filter(DsrCell.profile_id == p.id).all():
+        out.setdefault(c.erp_job_no, {})[c.column_key] = c.value
+    return out
+
+
+def type_cell(db: Session, p, job_no: str, key: str, value: str, *, by: str) -> None:
+    """Keep what a person typed; an empty value gives the cell back to what is read."""
+    from app.models.dsr import DsrCell
+
+    c = (db.query(DsrCell).filter(DsrCell.profile_id == p.id, DsrCell.erp_job_no == job_no, DsrCell.column_key == key)
+         .first())
+    value = (value or "").strip()
+    if not value:
+        if c is not None:
+            db.delete(c)
+    elif c is None:
+        db.add(DsrCell(tenant_id=p.tenant_id, profile_id=p.id, erp_job_no=job_no, column_key=key, value=value, changed_by=by))
+    else:
+        c.value, c.changed_by = value, by
+    db.commit()
 
 
 # ------------------------------------------------------------------------------------------- the jobs
@@ -142,12 +182,24 @@ def _ist(d: datetime) -> datetime:
     return (d if d.tzinfo else d.replace(tzinfo=timezone.utc)).astimezone(ZoneInfo("Asia/Kolkata"))
 
 
-def scope_rows(db: Session, p) -> list:
-    """The register's jobs of this DSR: its customer, shipment type and branches, job date on or after jobs_from."""
+def _aware(d: datetime | None) -> datetime | None:
+    return d.replace(tzinfo=timezone.utc) if d is not None and d.tzinfo is None else d
+
+
+def scope_rows(db: Session, p, nos=None) -> list:
+    """The register's jobs of this DSR: its customer, shipment type and branches, job date on or after jobs_from.
+    nos: only among these job numbers."""
     from app.models.erp_job_register import ErpJobRegister
 
+    name = (p.customer or "").strip()
+    if not name:
+        return []
+    col = {"importer": ErpJobRegister.party_name, "quotation": ErpJobRegister.quotation}.get(p.match_by, ErpJobRegister.customer)
+
     q = db.query(ErpJobRegister).filter(ErpJobRegister.tenant_id == p.tenant_id, ErpJobRegister.stream == p.stream,
-                                        ErpJobRegister.customer.ilike(f"{(p.customer or '').strip()}%"))
+                                        col.istartswith(name, autoescape=True))
+    if nos is not None:
+        q = q.filter(ErpJobRegister.erp_job_no.in_(list(nos)))
     if p.branches:
         q = q.filter(ErpJobRegister.branch.in_([b.upper() for b in p.branches]))
     if p.jobs_from:
@@ -181,14 +233,91 @@ def details(db: Session, tenant_id: str, nos) -> dict:
                                                                    ErpJobDetail.erp_job_no.in_(nos)).all()}
 
 
+# DSR value -> the Tracking tab's milestone (compared without case; the ERP admin can rename them)
+STONES = {"assessed_date": "assessed", "duty_paid_date": "duty paid", "do_date": "do collect", "exam_date": "examined",
+          "ooc_milestone": "out of charge", "delivery_date": "delivery", "empty_date": "empty container received",
+          "cfs_arrival_date": "cfs container arrival", "destuff_date": "destuffing"}
+
+
+def stone(data: dict, key: str) -> str:
+    """The date of one milestone as the screen has it, "" when it has none."""
+    want = STONES[key]
+    return next((v for k, v in (data.get("milestones") or {}).items() if k.strip().lower() == want), "") or ""
+
+
+def screen_date(v) -> date | None:
+    try:
+        return datetime.strptime(str(v or "").split(" ")[0], "%d-%b-%Y").date()
+    except ValueError:
+        return None
+
+
+def all_ooc_dates(db: Session, tenant_id: str, rows: list, det: dict) -> dict[str, date]:
+    """ooc_dates(), and for a job without an OOC mail: the ERP's Out of charge milestone, else ICEGATE's message."""
+    out = ooc_dates(db, tenant_id, rows)
+    for r in rows:
+        d = det.get(r.erp_job_no)
+        if r.erp_job_no not in out and d is not None and d.data:
+            when = screen_date(stone(d.data, "ooc_milestone")) or screen_date(d.data.get("ooc_message"))
+            if when:
+                out[r.erp_job_no] = when
+    return out
+
+
+# What a linked Cargora job read from its papers -> its field names there, best first
+LINKED = {"supplier": ("Supplier Name", "shipper"), "vessel": ("vessel_name",), "voyage": ("voyage_number",),
+          "container_no": ("container_number",), "container_type": ("container_type", "ContainerTypeCode")}
+
+
+def linked_values(db: Session, tenant_id: str, rows: list) -> dict[str, dict]:
+    """{ERP job number: {supplier, vessel, voyage: text; container_no, container_type: [..]}} of the linked Cargora
+    jobs - what a person corrected wins over what was read."""
+    from app.models.job import JobFieldValue as V
+
+    jobs = {r.cargora_job_id: r.erp_job_no for r in rows if r.cargora_job_id}
+    if not jobs:
+        return {}
+    labels = [x for names in LINKED.values() for x in names]
+    found: dict[str, dict[str, list]] = {}
+    for v in (db.query(V).filter(V.tenant_id == tenant_id, V.job_id.in_(list(jobs)), V.label_name.in_(labels))
+              .order_by(V.set_index, V.row_index).all()):
+        text = " ".join((v.corrected_value or v.extracted_value or "").split())
+        if text:
+            found.setdefault(jobs[v.job_id], {}).setdefault(v.label_name, []).append(text)
+    out: dict[str, dict] = {}
+    for no, got in found.items():
+        o = out[no] = {}
+        for key, names in LINKED.items():
+            vals = next((got[n] for n in names if n in got), [])
+            if key == "container_no":
+                o[key] = list(dict.fromkeys(vals))
+            elif key == "container_type":
+                o[key] = vals
+            elif vals:
+                o[key] = vals[0]
+    return out
+
+
+def container_sizes(numbers: list, types: list) -> tuple:
+    """(number of containers, 20 ft, 40 ft) - the sizes only when every container's size is known."""
+    n = len(numbers)
+    if not n:
+        return None, None, None
+    per = types if len(types) == n else (types * n if len(set(types)) == 1 and len(types) == 1 else [])
+    sizes = [m.group(0)[0] if (m := re.search(r"[24][025]", t)) else "" for t in per]
+    if not sizes or not all(sizes):
+        return n, None, None
+    return n, sizes.count("2"), sizes.count("4")
+
+
 def is_cleared(row, ooc: date | None) -> bool:
     return ooc is not None or (row.pending_for or "").strip().upper() in DONE_STAGES
 
 
 def live_jobs(db: Session, p) -> list:
-    """The jobs still open (not cleared): the ones the night read opens."""
+    """The jobs still open (not cleared): the ones the night turn opens."""
     rows = scope_rows(db, p)
-    ooc = ooc_dates(db, p.tenant_id, rows)
+    ooc = all_ooc_dates(db, p.tenant_id, rows, details(db, p.tenant_id, [r.erp_job_no for r in rows]))
     return [r for r in rows if not is_cleared(r, ooc.get(r.erp_job_no))]
 
 
@@ -288,8 +417,28 @@ def status_text(be_no: str, be_date, gld, ooc: date | None, cleared: bool) -> st
     return ", ".join(parts)
 
 
-def job_row(reg, data: dict, ooc: date | None, sheet: dict, cleared: bool) -> dict:
-    """One DSR row (column key -> value) from the register row, the job's screen values and the OOC date."""
+def station(job_no: str) -> str:
+    from app.integrations.erp_quotation_read import job_branch
+
+    return (job_branch(job_no) or job_no.split("/")[0]).upper()
+
+
+def port_code(text: str) -> str:
+    """"(INMAA1) Chennai Sea" -> "INMAA1"."""
+    m = re.search(r"\((IN[A-Z0-9]{3,4})\)", text or "")
+    return m.group(1) if m else ""
+
+
+def _joined(*parts, by: str = " / ") -> str:
+    return by.join(str(x) for x in parts if x not in (None, ""))
+
+
+def job_row(reg, data: dict, ooc: date | None, sheet: dict, cleared: bool, linked: dict | None = None) -> dict:
+    """One DSR row (column key -> value) from the register row, the job's screen values, the linked Cargora job's and
+    the OOC date."""
+    linked = linked or {}
+    boxes = linked.get("container_no") or []
+    n_boxes, n20, n40 = container_sizes(boxes, linked.get("container_type") or [])
     invs = data.get("invoices") or []
     inv_no = "/".join(i["no"] for i in invs) or (reg.invoice_no or "")
     currencies = {i.get("currency") for i in invs if i.get("currency")}
@@ -301,11 +450,12 @@ def job_row(reg, data: dict, ooc: date | None, sheet: dict, cleared: bool) -> di
     be_date = data.get("be_date") or reg.be_sb_date
     mbl = data.get("mbl_no") or (reg.mbl_no or "")
     heading = data.get("be_heading", "")
+    packages = data.get("packages") or (reg.no_of_packages or "")
     return {
         "pre_alert": dmy(data.get("job_received") or reg.job_date),
         "ref": reg.erp_job_no,
         "consignee": sheet.get("consignee") or data.get("importer") or reg.party_name or "",
-        "supplier": data.get("supplier", ""),
+        "supplier": linked.get("supplier", ""),
         "batch": data.get("importer_ref_no", ""),
         "department": sheet.get("department") or department(heading),
         "description": data.get("description", ""),
@@ -314,7 +464,7 @@ def job_row(reg, data: dict, ooc: date | None, sheet: dict, cleared: bool) -> di
         "hbl": data.get("hbl_no") or (reg.hbl_no or ""),
         "sims": sims(data.get("cths") or ([data["cth"]] if data.get("cth") else [])),
         "fcl_lcl": data.get("consignment", ""),
-        "packages": data.get("packages") or (reg.no_of_packages or ""),
+        "packages": packages,
         "gross_wt": number(data.get("gross_wt") or reg.gross_wt),
         "invoice_no": inv_no,
         "invoice_date": dmy(invs[0]["date"] if invs else reg.invoice_date),
@@ -326,19 +476,60 @@ def job_row(reg, data: dict, ooc: date | None, sheet: dict, cleared: bool) -> di
         "cfs": data.get("cfs", ""),
         "ooc_date": dmy(ooc),
         "status": status_text(be_no, be_date, data.get("gld"), ooc, cleared),
+        "job_date": dmy(reg.job_date),
+        "stream": (reg.stream or "").upper(),
+        "station": station(reg.erp_job_no),
+        "port_code": port_code(reg.dest_port),
+        "port_of_shipment": re.sub(r"\s*\([A-Z]{5}\)$", "", data.get("port_of_shipment", "")),
+        "country_of_origin": data.get("country_of_origin", ""),
+        "hbl_date": dmy(data.get("hbl_date")),
+        "containers": n_boxes, "c20": n20, "c40": n40,
+        "container_no": ", ".join(boxes),
+        "container_type": ", ".join(dict.fromkeys(linked.get("container_type") or [])),
+        "vessel": _joined(linked.get("vessel"), linked.get("voyage") or (data.get("voyage") if linked.get("vessel") else "")),
+        "pkg_weight": _joined(packages, data.get("gross_wt") or reg.gross_wt, by=" - "),
+        "igm_no": data.get("igm_no", ""), "igm_date": dmy(data.get("igm_date")),
+        "be_no_date": _joined(be_no, dmy(be_date)) if be_no else "",
+        "be_type": data.get("be_type") or (reg.doc_type or ""),
+        "bcd": number(data.get("bcd")), "sws": number(data.get("sws")), "igst": number(data.get("igst")),
+        "ass_value": number(data.get("assessable_value")), "duty_total": number(data.get("duty_total")),
+        "inward_date": dmy(data.get("gld") or stone(data, "cfs_arrival_date")),
+        "duty_came": f"DUTY CAME ON : {dmy(stone(data, 'assessed_date'))}" if stone(data, "assessed_date") else "",
+        **{k: dmy(stone(data, k)) for k in STONES if k != "ooc_milestone"},
+        "gate_pass_date": dmy(data.get("gate_pass")),
+        "cleared_date": dmy(stone(data, "delivery_date") or ooc) if cleared else "",
+        "erp_remarks": data.get("remarks", ""), "customer_remark": data.get("customer_remark", ""),
         "delivery_place": sheet.get("delivery_place") or place(data.get("importer_branch", "")),
     }
 
 
+def sheet_columns(p, rule: dict | None, cleared: bool = False) -> list[dict]:
+    """The columns of one sheet: its own, else the DSR's (the cleared sheet can have its own list)."""
+    cols = (rule or {}).get("columns") or (p.cleared_columns if cleared else None) or columns_of(p)
+    extra = set((rule or {}).get("extra") or [])
+    return [c for c in cols if c["key"] not in EXTRA_COLUMNS or c["key"] in extra]
+
+
+def editable_keys(p) -> set[str]:
+    """Every column a person may type in (all of them, but the serial and job numbers)."""
+    rules = [(s, False) for s in p.sheets or JUSDA_SHEETS] + [(None, True)]
+    return {c["key"] for s, cl in rules for c in sheet_columns(p, s, cl)} - {"sno", "ref"}
+
+
 def build(db: Session, p) -> dict:
-    """The whole DSR: {"sheets": [{"name", "columns": [keys], "rows": [row dicts]}], "jobs": [...] for the screen}."""
+    """The whole DSR: {"sheets": [{"name", "columns": [keys], "heads": {key: heading}, "rows": [row dicts]}],
+    "jobs": [...] for the screen, "typed": {job: {key: value}}}."""
     rows = scope_rows(db, p)
-    ooc = ooc_dates(db, p.tenant_id, rows)
     det = details(db, p.tenant_id, [r.erp_job_no for r in rows])
+    ooc = all_ooc_dates(db, p.tenant_id, rows, det)
+    linked = linked_values(db, p.tenant_id, rows)
+    hand = typed(db, p)
     sheets = p.sheets or JUSDA_SHEETS
-    order = [s["name"] for s in sheets] + [p.cleared_sheet or "CLEARED"]
-    out: dict[str, list] = {n: [] for n in order}
-    rule_of = {s["name"]: s for s in sheets}
+    own = [s for s in sheets if not s.get("every_job")]
+    cleared_name = (p.cleared_sheet or "").strip()
+    out: dict[str, list] = {s["name"]: [] for s in sheets}
+    if cleared_name:
+        out[cleared_name] = []
     jobs = []
     for r in rows:
         d = det.get(r.erp_job_no)
@@ -346,44 +537,61 @@ def build(db: Session, p) -> dict:
         o = ooc.get(r.erp_job_no)
         cleared = is_cleared(r, o)
         importer = data.get("importer") or r.party_name or ""
-        s = sheet_for(sheets, importer, " ".join([data.get("be_heading", ""), data.get("importer_branch", ""), importer]))
+        s = sheet_for(own, importer, " ".join([data.get("be_heading", ""), data.get("importer_branch", ""), importer]))
         if cleared:
             when = o or r.job_date            # no OOC date (cleared by stage): the job's own date
             if p.cleared_from and when and when < p.cleared_from:
                 continue
-        row = job_row(r, data, o, s, cleared)
-        out[(p.cleared_sheet or "CLEARED") if cleared else s["name"]].append(row)
-        jobs.append({"ref": r.erp_job_no, "job_date": r.job_date.isoformat() if r.job_date else None,
-                     "sheet": (p.cleared_sheet or "CLEARED") if cleared else s["name"], "consignee": row["consignee"],
-                     "be_no": row["be_no"], "ooc_date": row["ooc_date"], "status": row["status"],
-                     "read_at": d.read_at.isoformat() if d and d.read_at else None, "read_error": d.error if d else ""})
+        row = job_row(r, data, o, s, cleared, linked.get(r.erp_job_no))
+        mine = hand.get(r.erp_job_no) or {}
+        name = cleared_name if cleared and cleared_name else s["name"]
+        for sheet_name in [name] + [x["name"] for x in sheets if x.get("every_job")]:
+            rule = None if cleared and sheet_name == cleared_name else next((x for x in sheets if x["name"] == sheet_name), None)
+            cols = sheet_columns(p, rule, cleared=rule is None)
+            fixed = {c["key"]: c["value"] for c in cols if c.get("value")}
+            out.setdefault(sheet_name, []).append({**row, **fixed, **{k: v for k, v in mine.items() if v}, "ref": r.erp_job_no})
+        shown = {**row, **mine}
+        jobs.append({"ref": r.erp_job_no, "job_date": r.job_date.isoformat() if r.job_date else None, "sheet": name,
+                     "cleared": cleared, "consignee": shown["consignee"], "be_no": shown["be_no"], "ooc_date": shown["ooc_date"],
+                     "status": shown["status"], "read_at": _aware(d.read_at).isoformat() if d and d.read_at else None,
+                     "read_error": d.error if d else ""})
     result = []
-    for n in order:
-        extra = set((rule_of.get(n) or {}).get("extra") or [])
-        cols = [k for k, _ in COLUMNS if k not in EXTRA_COLUMNS or k in extra]
-        for i, row in enumerate(out[n], 1):
+    for n, rows_ in out.items():
+        rule = next((x for x in sheets if x["name"] == n), None)
+        cols = sheet_columns(p, rule, cleared=rule is None)
+        for i, row in enumerate(rows_, 1):
             row["sno"] = i
-        result.append({"name": n, "columns": cols, "rows": out[n]})
-    return {"sheets": result, "jobs": jobs}
+        result.append({"name": n, "columns": [c["key"] for c in cols], "heads": {c["key"]: c["label"] for c in cols},
+                       "rows": rows_})
+    return {"sheets": result, "jobs": jobs, "typed": hand}
 
 
-def to_excel(built: dict) -> bytes:
-    """The DSR workbook: one sheet per DSR sheet, the customer's headings, one row per job."""
+def to_excel(built: dict, company: str = "") -> bytes:
+    """The DSR workbook: one sheet per DSR sheet, the customer's headings, one row per job. Text is written as text:
+    a typed or printed value that starts with "=" never becomes a formula."""
     from openpyxl import Workbook
     from openpyxl.styles import Alignment, Font, PatternFill
 
-    heads = dict(COLUMNS)
     wb = Workbook()
     wb.remove(wb.active)
+    wb.properties.creator = company or "DSR"
     bold, fill = Font(bold=True), PatternFill("solid", fgColor="FFF2CC")
     for sh in built["sheets"]:
-        ws = wb.create_sheet(sh["name"][:31])
-        ws.append([heads[k] for k in sh["columns"]])
+        ws = wb.create_sheet(re.sub(r"[\[\]:*?/\\]", "-", sh["name"])[:31])
+        lines = [[sh["heads"][k] for k in sh["columns"]]]
+        lines += [["" if row.get(k) is None else row[k] for k in sh["columns"]] for row in sh["rows"]]
+        for y, line in enumerate(lines, 1):
+            for x, v in enumerate(line, 1):
+                if v == "":
+                    continue
+                if isinstance(v, str):
+                    v = re.sub(r"[\x00-\x08\x0b\x0c\x0e-\x1f]", "", v)
+                c = ws.cell(row=y, column=x, value=v)
+                if isinstance(v, str):
+                    c.data_type = "s"
         for c in ws[1]:
             c.font, c.fill = bold, fill
             c.alignment = Alignment(wrap_text=True, vertical="center", horizontal="center")
-        for row in sh["rows"]:
-            ws.append([row.get(k, "") if row.get(k) is not None else "" for k in sh["columns"]])
         ws.freeze_panes = "A2"
         ws.row_dimensions[1].height = 45
         for i, k in enumerate(sh["columns"], 1):
@@ -398,38 +606,53 @@ def file_name(p, today: date | None = None) -> str:
     return f"{today:%d.%m.%Y} -{(p.name or 'Customer').strip()} of DSR.xlsx"
 
 
-# ------------------------------------------------------------------------------------------- the night read
+# ------------------------------------------------------------------------------------------- the night turn
 
 def in_maintenance(now: datetime | None = None) -> bool:
     """Live IMPEX's nightly maintenance window (India time): no read starts, and a running read stops."""
     return MAINTENANCE[0] <= _ist(now or _now()).strftime("%H:%M") < MAINTENANCE[1]
 
 
+def _bond_tenants(db: Session) -> list[str]:
+    from datetime import timedelta
+
+    from app.core.boe_first_copy import ERP_CAN_TELL, REMATCH_DAYS
+    from app.models.boe_first_copy import BoeFirstCopy
+
+    since = _now() - timedelta(days=REMATCH_DAYS)
+    return [t for (t,) in db.query(BoeFirstCopy.tenant_id).filter(BoeFirstCopy.status.in_(ERP_CAN_TELL),
+                                                                  BoeFirstCopy.created_at >= since).distinct()]
+
+
 def due(db: Session, now: datetime | None = None) -> list[dict]:
-    """DSRs whose night read is due: switched on, India time at or past run_time today, not run yet today, and
-    not inside Live IMPEX's maintenance window."""
+    """Companies whose night turn is due: a switched-on DSR (the earliest run time counts) or a bonded job waiting for
+    its values, India time at or past it, not run yet today, and not inside Live IMPEX's maintenance window."""
     from app.models.dsr import DsrProfile
     from app.models.erp_learning import ErpLearningRun
 
     ist = _ist(now or _now())
-    hm = ist.strftime("%H:%M")
     if in_maintenance(now):
         return []
-    out = []
+    times: dict[str, str] = {}
     for p in db.query(DsrProfile).filter(DsrProfile.enabled.is_(True)).all():
-        if valid_run_time(p.run_time) or hm < p.run_time:
+        if not valid_run_time(p.run_time):
+            times[p.tenant_id] = min(times.get(p.tenant_id, p.run_time), p.run_time)
+    for tid in _bond_tenants(db):
+        times.setdefault(tid, "22:00")
+    slot, out = ist.date().isoformat(), []
+    for tid, at in times.items():
+        if ist.strftime("%H:%M") < at:
             continue
-        slot = ist.date().isoformat()
-        done = (db.query(ErpLearningRun).filter(ErpLearningRun.kind == KIND, ErpLearningRun.tenant_id == p.tenant_id)
+        done = (db.query(ErpLearningRun).filter(ErpLearningRun.kind == KIND, ErpLearningRun.tenant_id == tid)
                 .order_by(ErpLearningRun.created_at.desc()).limit(10).all())
-        if any((r.report or {}).get("slot") == slot for r in done):
-            continue
-        out.append({"tenant_id": p.tenant_id, "slot": slot})
+        if not any((r.report or {}).get("slot") == slot for r in done):
+            out.append({"tenant_id": tid, "slot": slot})
     return out
 
 
-def request(db: Session, *, tenant_id: str, by: str) -> dict:
-    """"Read now": a requested run for the ERP server's scheduler (one at a time)."""
+def request(db: Session, *, tenant_id: str, by: str, profile_id: str = "") -> dict:
+    """"Read now": a requested run for the ERP server's scheduler (one at a time). profile_id: only that DSR, also when
+    its night read is off."""
     from app.models.erp_learning import ErpLearningRun
 
     if in_maintenance():
@@ -440,7 +663,7 @@ def request(db: Session, *, tenant_id: str, by: str) -> dict:
     if busy is not None:
         return {"error": f"A DSR read is already {busy.status}."}
     run = ErpLearningRun(kind=KIND, tenant_id=tenant_id, status="requested", counts={},
-                         report={"trigger": "manual", "by": by})
+                         report={"trigger": "manual", "by": by, "profile_id": profile_id})
     db.add(run)
     db.commit()
     return {"run": {"id": run.id, "status": run.status}}
@@ -456,98 +679,118 @@ def runs(db: Session, tenant_id: str, limit: int = 8) -> list[dict]:
              "finished_at": r.finished_at.isoformat() if r.finished_at else None} for r in q]
 
 
-def save_detail(db: Session, tenant_id: str, job_no: str, data: dict | None, error: str = "") -> None:
-    from app.models.dsr import ErpJobDetail
+def to_read(db: Session, tenant_id: str, profile_id: str = "") -> tuple[list, dict[str, str]]:
+    """(register rows, {job number: full / bond / light}): the open jobs of the switched-on DSRs (or of the one DSR
+    asked for), and the bonded jobs a first copy waits on. The one read longest ago first."""
+    from app.core import job_details as jd
 
-    d = db.query(ErpJobDetail).filter(ErpJobDetail.tenant_id == tenant_id, ErpJobDetail.erp_job_no == job_no).first()
-    if d is None:
-        d = ErpJobDetail(tenant_id=tenant_id, erp_job_no=job_no, data={})
-        db.add(d)
-    if data:                                   # a failed read keeps the values read before
-        d.data, d.read_at, d.error, d.tries = data, _now(), "", 0
-    else:
-        d.error, d.tries = (error or "nothing could be read")[:500], (d.tries or 0) + 1
-    db.commit()
-
-
-def run(db: Session, tenant_id: str, *, reader=None) -> dict:
-    """Read every live job of the tenant's DSR from Live IMPEX: one login per Live IMPEX branch + Air/Sea list
-    (spare login, read only). `reader(branch, mode, rows, on_done)` replaces the ERP visit (tests)."""
-    from app.core.erp_learning import schedule
-    from app.core.ooc_quotation_read import login_branch
-    from app.integrations.erp_quotation_read import job_mode
-
-    p = get_profile(db, tenant_id)
-    if p is None:
-        return {"error": "no DSR set up"}
-    sch = schedule(db)
-    rows = live_jobs(db, p)
-    seen = details(db, tenant_id, [r.erp_job_no for r in rows])
+    mine = [p for p in profiles(db, tenant_id) if (p.id == profile_id if profile_id else p.enabled)]
+    rows = {r.erp_job_no: r for p in mine for r in live_jobs(db, p)}
+    dsr_nos = set(rows)
+    if not profile_id:
+        rows.update({r.erp_job_no: r for r in jd.waiting_bond_jobs(db, tenant_id) if r.erp_job_no not in rows})
+    seen = details(db, tenant_id, rows)
+    kinds = {}
+    for no in rows:
+        d = seen.get(no)
+        if no in dsr_nos:
+            kinds[no] = jd.FULL if jd.needs_full(d) or not (d.data or {}).get("milestones") else jd.LIGHT
+        else:
+            kinds[no] = jd.BOND
     never = datetime.min.replace(tzinfo=timezone.utc)
+    order = sorted(rows.values(), key=lambda r: _aware(seen[r.erp_job_no].read_at) or never if r.erp_job_no in seen else never)
+    return order, kinds
 
-    def last_read(r) -> datetime:              # never read first, then the oldest read: a cut-short read goes on next time
-        at = seen[r.erp_job_no].read_at if r.erp_job_no in seen else None
-        return (at if at.tzinfo else at.replace(tzinfo=timezone.utc)) if at else never
 
-    rows.sort(key=last_read)
-    out = {"jobs": len(rows), "read": 0, "failed": 0, "no_branch_login": 0, "left_for_maintenance": 0}
+def run(db: Session, tenant_id: str, *, profile_id: str = "", reader=None) -> dict:
+    """The quotation robot's night turn over to_read()'s jobs: one list per branch + Air/Sea, on the branch logins (each
+    branch at the same time, one job at a time, an ERP entry always first) or the spare login, as the quotation read.
+    `reader(branch, mode, rows, on_done, stop)` replaces the ERP visit (tests)."""
+    import threading
+    import time
+    from concurrent.futures import ThreadPoolExecutor
+
+    from app.core import job_details as jd
+    from app.core import ooc_quotation_read as oq
+    from app.core.branch_reads import NotNow
+    from app.core.erp_learning import schedule
+    from app.integrations.erp_quotation_read import job_mode
+    from app.models.erp_job_register import ErpJobRegister as R
+
+    sch = schedule(db)
+    logins = oq.branch_logins(db, tenant_id)
+    rows, kinds = to_read(db, tenant_id, profile_id)
+    out = {"jobs": len(rows), "read": 0, "failed": 0, "no_branch_login": 0, "left": 0}
     groups: dict[tuple[str, str], list] = {}
     for r in rows:
-        br = login_branch(r.erp_job_no, sch)
+        if logins is not None:
+            br = (logins.get(oq._code(r.erp_job_no)) or {}).get("branch", "")
+        else:
+            br = oq.login_branch(r.erp_job_no, sch)
         if not br:
             out["no_branch_login"] += 1
             continue
         groups.setdefault((br, job_mode(r.erp_job_no)), []).append(r)
+    ends, lock, today = time.monotonic() + RUN_LIMIT_S, threading.Lock(), _ist(_now()).date()
 
-    def on_done(row, result: dict) -> None:
-        got = (result or {}).get("show_me") or {}
-        data = got.get("data") or {}
-        err = (result or {}).get("error") or got.get("error") or ""
-        save_detail(db, tenant_id, row.erp_job_no, data, err)
-        out["read" if data else "failed"] += 1
+    def stop() -> bool:                        # maintenance, or long enough: the rest is read first next time
+        return in_maintenance() or time.monotonic() > ends
 
-    def stop() -> bool:                        # Live IMPEX goes down for maintenance: stop, the rest wait for next time
-        return in_maintenance()
-
-    for (branch, mode), items in groups.items():
+    def one_group(sess: Session, branch: str, mode: str, items: list) -> None:
         if stop():
-            out["left_for_maintenance"] += len(items)
-            continue
+            return
+        done: set[str] = set()
+
+        def on_done(row, result: dict) -> None:
+            result = result or {}
+            with lock:
+                ok = jd.save(sess, tenant_id, row.erp_job_no, result.get("show_me"), result.get("error") or "")
+                done.add(row.erp_job_no)
+                out["read" if ok else "failed"] += 1
+
         try:
-            (reader or _read_from_erp)(branch, mode, items, on_done, stop)
+            if reader is not None:
+                reader(branch, mode, items, on_done, stop)
+            elif logins is not None:
+                oq._read_on_branch(sess, logins[oq._code(items[0].erp_job_no)], mode, items, on_done, today,
+                                   step=jd.look(kinds), stop=stop)
+            else:
+                oq._read_from_erp(sess, branch, mode, items, on_done, today, step=jd.look(kinds), stop=stop)
+        except NotNow as exc:                  # busy with ERP entries or not logged in: nothing wrong with the jobs
+            logger.info("DSR read %s %s: %s", branch, mode, exc)
+            with lock:
+                sess.rollback()
+                out["not_now"] = out.get("not_now", 0) + 1
         except Exception as exc:  # noqa: BLE001 - one branch never stops the others
             logger.warning("DSR read %s %s failed", branch, mode, exc_info=True)
-            db.rollback()
-            for r in items:
-                save_detail(db, tenant_id, r.erp_job_no, None, f"{type(exc).__name__}: {str(exc)[:300]}")
-                out["failed"] += 1
-    out["left_for_maintenance"] += max(out["jobs"] - out["no_branch_login"] - out["read"] - out["failed"]
-                                       - out["left_for_maintenance"], 0)
+            with lock:
+                sess.rollback()
+                for r in items:
+                    if r.erp_job_no not in done:
+                        jd.save(sess, tenant_id, r.erp_job_no, None, f"{type(exc).__name__}: {str(exc)[:300]}")
+                        out["failed"] += 1
+
+    branches = list(dict.fromkeys(b for b, _m in groups))
+    if reader is None and logins is not None and len(branches) > 1:
+        ids = {k: [r.id for r in v] for k, v in groups.items()}
+        db.commit()
+
+        def one_branch(branch: str) -> None:
+            with Session(bind=db.get_bind()) as sess:
+                for (b, mode), rid in ids.items():
+                    if b == branch:
+                        with lock:
+                            got = {r.id: r for r in sess.query(R).filter(R.id.in_(rid)).all()}
+                        one_group(sess, b, mode, [got[i] for i in rid if i in got])
+
+        with ThreadPoolExecutor(max_workers=len(branches), thread_name_prefix="dsr") as pool:
+            for f in [pool.submit(one_branch, b) for b in branches]:
+                f.result()
+        db.expire_all()
+    else:
+        for (branch, mode), items in groups.items():
+            one_group(db, branch, mode, items)
+    out["left"] = max(out["jobs"] - out["no_branch_login"] - out["read"] - out["failed"], 0)
+    if out["jobs"] and not out["read"]:
+        out["error"] = "no job could be read" + (" - the ERP login was busy or not live" if out.get("not_now") else "")
     return out
-
-
-def _read_from_erp(branch: str, mode: str, rows: list, on_done, stop=lambda: False) -> None:
-    from app.core.erp_final_pull import run_final_pull
-    from app.db.session import SessionLocal
-    from app.integrations.erp_job_details_read import details_step
-
-    today = _ist(_now()).date()
-    todo = list(rows)
-    by_no = {r.erp_job_no: r for r in todo}
-
-    def next_job():
-        if not todo or stop():
-            return None
-        r = todo.pop(0)
-        return {"job_no": r.erp_job_no, "age_days": max((today - r.job_date).days, 0) if r.job_date else 30}
-
-    db = SessionLocal()                         # run_final_pull logs its own pull on this session
-    try:
-        rep = run_final_pull(db, next_job=next_job, mode=mode, branch=branch, show_me=details_step(),
-                             on_job_done=lambda item, jr: on_done(by_no[item["job_no"]], jr),
-                             discover=False, accept_portal_prompt=True, end_other_session=True)
-    finally:
-        db.close()
-    if rep.get("error") and not rep.get("jobs"):
-        raise RuntimeError(rep["error"])
-

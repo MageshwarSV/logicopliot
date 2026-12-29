@@ -5,8 +5,9 @@ GET  /ooc-copies/first-copies                       every first copy read: the B
                                                     (watch: would be) filled, status and why.
 GET  /ooc-copies/first-copies/mailboxes             the OOC mailboxes and whether each reads first copies.
 PUT  /ooc-copies/first-copies/mailboxes/{id}        {"mode": "off" | "watch" | "on"} for one mailbox.
-POST /ooc-copies/first-copies/{id}/recheck          match one copy again now (from what was read; no mail, no AI).
-POST /ooc-copies/first-copies/try                   a BE PDF tried by hand: read + match; "apply" fills the pack.
+POST /ooc-copies/first-copies/{id}/recheck          match one copy again now with the ERP's values.
+POST /ooc-copies/first-copies/try                   a first copy tried by hand (its subject; the file only gives the port): match; "apply"
+                                                    fills the pack. The PDF itself is not read.
 """
 from datetime import datetime
 
@@ -24,8 +25,6 @@ from app.models.tenant import Tenant
 from app.models.user import SUPER_ADMIN, User
 
 router = APIRouter(prefix="/ooc-copies/first-copies", tags=["boe first copy"])
-
-MAX_PDF_BYTES = 15 * 1024 * 1024
 
 
 def _iso(t: datetime | None) -> str | None:
@@ -93,22 +92,22 @@ def recheck(row_id: str, db: Session = Depends(get_db), _: User = Depends(requir
     if r is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Not found")
     if not r.read:
-        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Nothing was read off this mail.")
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="No BE number was found in this mail.")
     m = db.get(OocMailbox, r.mailbox_id)
     mode = (m.first_copy_mode if m is not None else "watch") or "watch"
     return _row_out(bfc.recheck(db, r, "watch" if mode == "off" else mode))
 
 
 @router.post("/try")
-async def try_pdf(tenant_id: str = Form(...), file: UploadFile = File(...), subject: str = Form(default=""),
+def try_copy(tenant_id: str = Form(...), file: UploadFile | None = File(default=None), subject: str = Form(default=""),
                   job_ref: str = Form(default=""), apply: bool = Form(default=False),
                   db: Session = Depends(get_db), user: User = Depends(require_role(SUPER_ADMIN))) -> dict:
     """job_ref (a job number or ERP job number) checks only that job instead of looking it up."""
     if db.get(Tenant, tenant_id) is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Customer not found")
-    pdf = await file.read()
-    if not pdf or len(pdf) > MAX_PDF_BYTES:
-        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Send one BE PDF (up to 15 MB).")
+    name = (file.filename if file is not None else "") or ""
+    if not subject.strip():
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Give the mail's subject.")
     job = None
     if job_ref.strip():
         from app.core.erp_extension import cargora_job_for
@@ -118,5 +117,5 @@ async def try_pdf(tenant_id: str = Form(...), file: UploadFile = File(...), subj
                or cargora_job_for(db, tenant_id, ref.upper()))
         if job is None:
             raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=f"No job {ref} for this customer")
-    return bfc.try_pdf(db, tenant_id, pdf, subject=subject, pdf_name=file.filename or "", job=job, apply=apply,
+    return bfc.try_copy(db, tenant_id, subject=subject, pdf_name=name, job=job, apply=apply,
                        who=user.full_name or user.email or "")

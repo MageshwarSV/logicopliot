@@ -3,7 +3,7 @@ read's schedule and turn, and the Tenant Admin endpoints."""
 import io
 from datetime import date, datetime, timezone
 
-from app.core import dsr
+from app.core import dsr, dsr_formats
 from app.core import erp_learning_scheduler as sched
 from app.integrations.erp_job_details_read import parse
 from app.models.dsr import DsrProfile, ErpJobDetail
@@ -63,7 +63,7 @@ def test_rules():
     assert dsr.place("ORAGADAM - BR-0 (0)") == "ORAGADAM" and dsr.place("9 (9)") == ""
     assert dsr.dmy("21-Nov-2026 16:57") == "21.11.2026" and dsr.dmy(date(2026, 12, 1)) == "01.12.2026"
     assert dsr.number("3269.000 KGS") == 3269 and dsr.number("57735.30") == 57735.3
-    sheets = dsr.JUSDA_SHEETS
+    sheets = dsr_formats.JUSDA_SHEETS
     assert dsr.sheet_for(sheets, "FOXCONN HON HAI TECH", "MOOWR -BLR-FATP")["name"] == "FHH BLR SHIPMENT"
     assert dsr.sheet_for(sheets, "FOXCONN HON HAI TECH", "MOOWR - FATP SUNGUVARCHATRAM")["name"] == "FHH MAA SHIPMENT"
     assert dsr.sheet_for(sheets, "YUZHAN TECHNOLOGY (INDIA)", "")["name"] == "YT SHIPMENT"
@@ -74,7 +74,7 @@ def _setup(db):
     t = make_tenant(db, name="4S")
     p = DsrProfile(tenant_id=t.id, name="JUSDA", enabled=True, run_time="22:00", customer="JUSDA", stream="Sea Import",
                    branches=["MAA"], jobs_from=date(2026, 11, 1), cleared_from=date(2026, 12, 1),
-                   sheets=dsr.JUSDA_SHEETS, cleared_sheet="CLEARED")
+                   sheets=dsr_formats.JUSDA_SHEETS, cleared_sheet="CLEARED")
     db.add(p)
 
     def reg(no, party, **kw):
@@ -181,9 +181,10 @@ def test_run_saves_what_was_read(db_session, monkeypatch):
                     else {"error": "job not found"})
 
     out = dsr.run(db_session, t.id, reader=reader)
+    db_session.expire_all()
     # never read first, then the oldest read (04225 was read on the 16th, 04224 later)
     assert seen == [("Chennai", "Sea", ["MAA/SI/04171/26-27", "MAA/SI/04225/26-27", "MAA/SI/04224/26-27"])]
-    assert out == {"jobs": 3, "read": 1, "failed": 2, "no_branch_login": 0, "left_for_maintenance": 0}
+    assert out == {"jobs": 3, "read": 1, "failed": 2, "no_branch_login": 0, "left": 0}
     got = {d.erp_job_no: d for d in db_session.query(ErpJobDetail).all()}
     assert got["MAA/SI/04171/26-27"].data == {"importer_ref_no": "B-71"}
     assert got["MAA/SI/04224/26-27"].data["importer_ref_no"] == "INB820261208000003"   # a failed read keeps old values
@@ -204,7 +205,7 @@ def test_maintenance_window_stops_and_waits(db_session, monkeypatch):
         assert stop() is True
 
     out = dsr.run(db_session, t.id, reader=reader)
-    assert out["read"] == 1 and out["failed"] == 0 and out["left_for_maintenance"] == 2
+    assert out["read"] == 1 and out["failed"] == 0 and out["left"] == 2
     assert "maintenance" in dsr.request(db_session, tenant_id=t.id, by="x")["error"]
     db_session.add(ErpLearningRun(kind="dsr", tenant_id=t.id, status="requested"))
     db_session.commit()
@@ -219,15 +220,23 @@ def test_endpoints(client, db_session, monkeypatch):
     t = make_tenant(db_session, name="4S")
     admin = make_user(db_session, role=TENANT_ADMIN, tenant=t)
     assert login(client, admin.email).status_code == 200
-    h: dict = {}
-    r = client.get("/api/v1/dsr", headers=h)
-    assert r.status_code == 200 and r.json()["profile"] is None and r.json()["defaults"]["customer"] == "JUSDA"
-    body = dsr.default_profile() | {"run_time": "00:45"}
-    assert client.put("/api/v1/dsr", json=body, headers=h).status_code == 400          # maintenance window
-    r = client.put("/api/v1/dsr", json=dsr.default_profile() | {"enabled": True}, headers=h)
+    r = client.get("/api/v1/dsr").json()
+    assert r["profiles"] == [] and r["formats"][0]["key"] == "jusda" and len(r["formats"]) == 7
+    start = next(f["start"] for f in r["formats"] if f["key"] == "jusda")
+    assert client.post("/api/v1/dsr", json=start | {"run_time": "00:45"}).status_code == 400          # maintenance window
+    r = client.post("/api/v1/dsr", json=start | {"enabled": True})
     assert r.status_code == 200 and r.json()["profile"]["enabled"] is True and r.json()["profile"]["cleared_from"]
-    assert client.get("/api/v1/dsr", headers=h).json()["live"] == 0
-    x = client.get("/api/v1/dsr/excel", headers=h)
+    pid = r.json()["profile"]["id"]
+    assert client.post("/api/v1/dsr", json=start | {"name": "Second"}).status_code == 409   # one per customer and branch
+    assert client.post("/api/v1/dsr", json=start | {"name": "Second", "branches": ["BLR"]}).status_code == 200
+    assert client.put(f"/api/v1/dsr/{pid}", json=start | {"enabled": True, "mail_mode": "auto"}).status_code == 400   # no To
+    assert client.put(f"/api/v1/dsr/{pid}", json=start | {"mail_subject": "Your Cargora report"}).status_code == 400
+    assert client.get(f"/api/v1/dsr/{pid}").json()["live"] == 0
+    x = client.get(f"/api/v1/dsr/{pid}/excel")
     assert x.status_code == 200 and "JUSDA of DSR.xlsx" in x.headers["content-disposition"]
-    assert client.post("/api/v1/dsr/read-now", headers=h).status_code == 200
-    assert client.post("/api/v1/dsr/read-now", headers=h).status_code == 409             # one at a time
+    assert client.post(f"/api/v1/dsr/{pid}/read-now").status_code == 200
+    assert client.post(f"/api/v1/dsr/{pid}/read-now").status_code == 409             # one at a time
+    other = make_user(db_session, email="x@other.com", role=TENANT_ADMIN, tenant=make_tenant(db_session, name="Other"))
+    login(client, other.email)
+    assert client.get(f"/api/v1/dsr/{pid}").status_code == 404                        # their own company only
+    assert client.delete(f"/api/v1/dsr/{pid}").status_code == 404

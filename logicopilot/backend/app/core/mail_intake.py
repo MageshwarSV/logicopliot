@@ -905,7 +905,7 @@ def check_source(db: Session, source, *, connect=None, connect_dest=None) -> dic
             counts["looked"] += 1
             _reading[source.id] = (uid, mid, h)
             why_ignored = ignored(getattr(source, "ignore_list", None), h["sender"], h["subject"])
-            if h.get("x_cargora") in ("ooc-copy", "leo-copy"):      # a copy Cargora sent itself: never a pre-alert
+            if h.get("x_cargora") in ("ooc-copy", "leo-copy", "dsr"):      # a copy / DSR Cargora sent itself: never a pre-alert
                 why_ignored = f"Cargora's own {h['x_cargora'][:3].upper()} copy mail"
             if why_ignored:
                 # on the ignore list: not downloaded, not shown to the AI, never sent on
