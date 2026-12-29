@@ -69,10 +69,14 @@ def save_bond_pack(
     state = {k: str(body.state.get(k) or "")[:500] for k in bonds.TYPED_FIELDS}
     if len(json.dumps(state)) > MAX_STATE_BYTES:
         raise HTTPException(status_code=400, detail="Too much to save on this job")
+    old = job.bond_state or {}
     job.bond_state = {
         "state": state,
         "saved_at": datetime.now(timezone.utc).isoformat(),
         "saved_by": user.full_name or user.email,
+        # what ICEGATE's first copy filled (app/core/boe_first_copy.py) - kept so a later copy can tell
+        # its own values from what a person typed
+        **({"first_copy": old["first_copy"]} if old.get("first_copy") else {}),
     }
     db.add(job)
     db.commit()

@@ -36,6 +36,7 @@ from app.models.wa_cloud import WaCloudMessage, WaCloudStatusEvent  # noqa: F401
 from app.models.support_whatsapp import SupportWaChannel, SupportWaGroup, SupportWaMessage, SupportWaQuestion, SupportWaReport  # noqa: F401
 from app.models.addon_usage import AddonUsage  # noqa: F401
 from app.models.ooc_copies import OocCharge, OocCopy, OocMailbox, OocQuotationEmail, OocSendLog  # noqa: F401
+from app.models.boe_first_copy import BoeFirstCopy  # noqa: F401
 from app.models.dsr import DsrProfile, ErpJobDetail  # noqa: F401
 from app.models.erp_extension import ErpObservation, ExtDevice, ExtSettings  # noqa: F401
 from app.models.sales import SalesActivity, SalesAppointment, SalesContact, SalesCollectRun, SalesCustomer, SalesDailyPick, SalesErp, SalesFollowUp, SalesGoal, SalesLead, SalesMember, SalesProposal, SalesPushLog, SalesPushSubscription, SalesTarget  # noqa: F401

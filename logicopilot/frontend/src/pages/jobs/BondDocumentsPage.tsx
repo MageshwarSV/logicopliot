@@ -22,7 +22,7 @@ import type { BondPack, BondTyped } from "../../api/bond";
  */
 
 const EMPTY: BondTyped = {
-  be_no: "", be_date: "", assessable_value: "", duty_amount: "", description_of_goods: "",
+  be_no: "", be_date: "", gross_weight: "", assessable_value: "", duty_amount: "", description_of_goods: "",
   marks_and_numbers: "", warehouse_code: "", tb_no: "", t_no: "", space_cert_ref: "",
   space_cert_date: "", letter_date: "", q9_same_importer: "", q10_other_importer: "",
   q11_bond_sale_file: "", q12_bond_sale_date: "", q13_eou_dta: "", q15_bank_guarantee: "",
@@ -32,6 +32,11 @@ const EMPTY: BondTyped = {
 
 const or = (v: string | undefined | null) => (v || "").trim();
 const money = (v: string) => (or(v) ? `${or(v)}/-` : "");
+/** Gross weight as the forms print it: the BE's own (ICEGATE first copy, KGS) when the pack has it,
+ *  else the job's Gross Wt with its unit. */
+const grossWt = (j: BondPack["job"], typed: BondTyped) =>
+  or(typed.gross_weight) ? `${or(typed.gross_weight)} KGS`
+    : or(j.gross_weight) ? `${or(j.gross_weight)} ${or(j.gross_weight_unit) || "KGS"}` : "";
 
 type Setter = (key: keyof BondTyped, value: string) => void;
 
@@ -144,7 +149,7 @@ function NoteForOrder({ pack, typed, set }: { pack: BondPack; typed: BondTyped; 
   const j = pack.job;
   const importer = or(p.importer_name) || or(j.consignee);
   const qty = [or(j.packages) && `${or(j.packages)} PKG`,
-               or(j.gross_weight) && `GR. WT ${or(j.gross_weight)} ${or(j.gross_weight_unit) || "KGS"}`]
+               grossWt(j, typed) && `GR. WT ${grossWt(j, typed)}`]
     .filter(Boolean).join("  / ");
 
   /** A numbered question: Hindi line, English line, and either a value or a box to type in. */
@@ -298,7 +303,7 @@ function TransferForm({ pack, typed, set }: { pack: BondPack; typed: BondTyped; 
     or(typed.description_of_goods),
     or(j.packages) && `${or(j.packages)} PKG`,
     <Edit key="marks" w={70} v={typed.marks_and_numbers} on={(x) => set("marks_and_numbers", x)} />,
-    or(j.gross_weight) && `${or(j.gross_weight)} ${or(j.gross_weight_unit) || "KGS"}`,
+    grossWt(j, typed),
     or(typed.assessable_value),
     [`A/o ${importer}`, or(p.licence_no), or(p.warehouse_address)].filter(Boolean).join("\n"),
     <Edit key="exp" w={80} v={typed.form_export_station} on={(x) => set("form_export_station", x)} />,
@@ -398,7 +403,7 @@ function SpaceCertificate({ pack, typed, set }: { pack: BondPack; typed: BondTyp
   const importer = or(p.importer_name) || or(j.consignee);
   const asTable = or(p.space_cert_style) === "table";
   const qty = [or(j.packages) && `${or(j.packages)} PKG`,
-               or(j.gross_weight) && `Gross Weight: ${or(j.gross_weight)} ${or(j.gross_weight_unit) || "KGS"}`]
+               grossWt(j, typed) && `Gross Weight: ${grossWt(j, typed)}`]
     .filter(Boolean).join("  ");
 
   const letterhead = or(p.letterhead_footer);
@@ -442,7 +447,7 @@ function SpaceCertificate({ pack, typed, set }: { pack: BondPack; typed: BondTyp
             <tbody>
               <tr>
                 {["1", or(typed.be_no), or(typed.be_date), or(j.hbl_no), or(typed.description_of_goods),
-                  or(j.packages), or(j.gross_weight), or(typed.assessable_value), or(typed.duty_amount)]
+                  or(j.packages), or(typed.gross_weight) || or(j.gross_weight), or(typed.assessable_value), or(typed.duty_amount)]
                   .map((c, i) => <td key={i} style={{ ...CELL, height: 34 }}>{c}</td>)}
               </tr>
             </tbody>

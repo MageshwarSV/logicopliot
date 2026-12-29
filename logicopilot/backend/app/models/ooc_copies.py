@@ -64,6 +64,9 @@ class OocMailbox(Base, UUIDPrimaryKeyMixin, TimestampMixin):
     # standard line (FOOTER_DEFAULT in app/core/ooc_copies.py).
     footer_on: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True, server_default=sa_true())
     footer_text: Mapped[str] = mapped_column(String(500), nullable=False, default="", server_default="")
+    # BoE first copy -> Bond Documents (29 Dec 2026, app/core/boe_first_copy.py): off / watch (record what would be
+    # filled) / on (fill the job's pack). Separate from `mode` - it never sends anything to anybody.
+    first_copy_mode: Mapped[str] = mapped_column(String(10), nullable=False, default="off", server_default="off")
 
 
 class OocQuotationEmail(Base, UUIDPrimaryKeyMixin, TimestampMixin):

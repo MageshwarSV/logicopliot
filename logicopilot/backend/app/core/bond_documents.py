@@ -69,8 +69,13 @@ JOB_FIELDS: dict[str, tuple[str, ...]] = {
 #:
 #: Every one of them is an editable box ON the printed form, so it can be typed before
 #: printing or left blank to be written in by hand.
+#:
+#: be_no, be_date, gross_weight, assessable_value (box 6, the BE's TOT.ASS VAL) and duty_amount
+#: (box 7, the BE's TOT. AMOUNT) are also filled by ICEGATE's first copy of the BE when its
+#: mailbox reads first copies (app/core/boe_first_copy.py, 29 Dec 2026). gross_weight is the
+#: BE's own; empty, the forms print the job's Gross Wt as before.
 TYPED_FIELDS = (
-    "be_no", "be_date", "assessable_value", "duty_amount",
+    "be_no", "be_date", "gross_weight", "assessable_value", "duty_amount",
     "description_of_goods", "marks_and_numbers", "warehouse_code", "tb_no", "t_no",
     "space_cert_ref", "space_cert_date", "letter_date",
     "q9_same_importer", "q10_other_importer", "q11_bond_sale_file", "q12_bond_sale_date",
