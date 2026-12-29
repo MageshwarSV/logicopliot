@@ -10,6 +10,8 @@ export interface BondProfile {
   consignee_key: string;
   warehouse_code: string;
   branch_label: string;
+  /** The importer's ERP branch(es) this warehouse is - BoE first copy (comma-separated). */
+  erp_branch: string;
   importer_name: string;
   warehouse_address: string;
   licence_no: string;

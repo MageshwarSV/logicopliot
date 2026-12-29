@@ -42,6 +42,10 @@ class BondProfile(Base, UUIDPrimaryKeyMixin, TimestampMixin):
     warehouse_code: Mapped[str] = mapped_column(String(60), nullable=False, default="")
     #: What to call this one on screen when a customer has more than one, e.g. "Kancheepuram".
     branch_label: Mapped[str] = mapped_column(String(120), nullable=False, default="")
+    #: The importer's branch in the ERP that this warehouse is - "WH-7", "33", "ORAGADAM - BR-0" (several:
+    #: comma-separated). ICEGATE's first copy of a BE fills this warehouse's pack when the BE's ERP job
+    #: (ERP job register) is this importer at this branch (app/core/boe_first_copy.py). Empty: never by branch.
+    erp_branch: Mapped[str] = mapped_column(String(255), nullable=False, default="", server_default="")
     #: The importer's name exactly as the forms print it (not necessarily the ERP's spelling).
     importer_name: Mapped[str] = mapped_column(String(255), nullable=False, default="")
     #: Address of the importer's warehouse where the goods are to be sent (form field 2).

@@ -15,7 +15,7 @@ function errorText(err: unknown, fallback: string): string {
 }
 
 const BLANK: BondProfileInput = {
-  consignee_key: "", warehouse_code: "", branch_label: "", importer_name: "",
+  consignee_key: "", warehouse_code: "", branch_label: "", erp_branch: "", importer_name: "",
   warehouse_address: "", licence_no: "", licence_date: "", iec_no: "", permission_text: "",
   bond_no: "", bond_date: "", bond_section: "59(2)", request_section: "65",
   transfer_section: "65", bond_year: "",
@@ -241,6 +241,9 @@ export function BondedWarehousesPage() {
               <L label="Warehouse code"><input value={f.warehouse_code} onChange={(e) => set("warehouse_code", e.target.value)} className={`${FIELD_CLASS} w-full font-mono`} placeholder="CDL1R036" /></L>
               <L label="Branch name (shown on screen)"><input value={f.branch_label} onChange={(e) => set("branch_label", e.target.value)} className={`${FIELD_CLASS} w-full`} placeholder="Kancheepuram" /></L>
               <L label="Importer name as printed"><input value={f.importer_name} onChange={(e) => set("importer_name", e.target.value)} className={`${FIELD_CLASS} w-full`} /></L>
+              <div className="sm:col-span-2">
+                <L label="Importer's ERP branch (BoE first copy fills this pack; several: comma-separated)"><input value={f.erp_branch ?? ""} onChange={(e) => set("erp_branch", e.target.value)} className={`${FIELD_CLASS} w-full font-mono`} placeholder="WH-7" /></L>
+              </div>
             </div>
             <L label="Permission sentence on the Space Certificate (who granted it, under which file)">
               <textarea value={f.permission_text} rows={2} onChange={(e) => set("permission_text", e.target.value)} className={`${FIELD_CLASS} w-full`}
