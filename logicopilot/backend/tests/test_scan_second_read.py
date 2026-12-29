@@ -98,3 +98,28 @@ def test_pictures_come_from_the_pdf_and_are_removed(tmp_path):
         c.clean_up(tmp_path)
         assert not pics[0].exists() and images[0].exists()
     assert c.pictures(tmp_path, pdf, []) == []
+
+
+def _pdf(path, *, render_mode, picture):
+    doc = pymupdf.open()
+    page = doc.new_page()
+    if picture:
+        pix = pymupdf.Pixmap(pymupdf.csGRAY, pymupdf.IRect(0, 0, 60, 80), False)
+        pix.clear_with(255)
+        page.insert_image(page.rect, pixmap=pix)
+    for i in range(12):
+        page.insert_text((40, 60 + 20 * i), "INVOICE No.: JREXPO992627 DATE 28/12/2026", render_mode=render_mode)
+    doc.save(path)
+    return path
+
+
+@pytest.mark.parametrize("render_mode,picture,scan", [(3, True, True), (0, True, False), (0, False, False), (3, False, False)])
+def test_the_text_a_scanner_wrote_is_not_exact(tmp_path, render_mode, picture, scan):
+    """JOB-C2528A: a scan whose hidden text says JREXPO992627 where the page prints JREXP0992627 (RD-0017)."""
+    assert c.scanner_text(_pdf(tmp_path / "a.pdf", render_mode=render_mode, picture=picture)) is scan
+
+
+def test_a_file_that_cannot_be_opened_counts_as_typed(tmp_path):
+    (tmp_path / "b.pdf").write_bytes(b"not a pdf")
+    assert c.scanner_text(tmp_path / "b.pdf") is False
+    assert c.scanner_text(None) is False and c.scanner_text(tmp_path / "x.xlsx") is False
