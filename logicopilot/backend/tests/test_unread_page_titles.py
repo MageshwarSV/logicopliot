@@ -113,3 +113,60 @@ def test_the_page_reader_keeps_the_title_even_for_a_page_no_slot_takes(tmp_path)
                                      "m", None)
     assert result is None
     assert (tmp_path / "page_1.png.title.txt").read_text(encoding="utf-8") == "TAX INVOICE"
+
+
+# ---- the unread pages leave before the files compete for a slot (JOB-B8BAD4, 29 Dec 2026) ----
+
+SLOTS = [{"key": "inv", "name": "INVOICE", "doc_type": "Invoice", "fields": []},
+         {"key": "pl", "name": "Packing List", "doc_type": "PackingList", "fields": []}]
+
+
+def _annora(tmp_path):
+    """The commercial invoice with its packing list in one PDF, and the scanned GST "EXPORT
+    INVOICE": 3 copies and a "Terms and Conditions" page, printed "1 of 4" to "4 of 4"."""
+    from app.core import page_counter
+
+    (tmp_path / "si").mkdir()
+    (tmp_path / "gst").mkdir()
+    si = {"name": "SI3626403080.pdf", "kept_pages": ["COMMERCIAL INVOICE"] * 3 + ["PACKING LIST"],
+          "page_images": _pages(tmp_path / "si", ["COMMERCIAL INVOICE"] * 3 + ["PACKING LIST"])}
+    gst = {"name": "INV-3080.pdf", "kept_pages": [""] * 4,
+           "page_images": _pages(tmp_path / "gst", ["EXPORT INVOICE"] * 3 + ["Terms and Conditions"])}
+    for n, path in gst["page_images"]:
+        page_counter.remember(path, f"{n} of 4")
+    claims = {"SI3626403080.pdf": [{"key": "inv", "pages": [1, 2, 3], "evidence": "e", "source": "model"},
+                                   {"key": "pl", "pages": [4], "evidence": "e", "source": "model"}],
+              "INV-3080.pdf": [{"key": "inv", "pages": [1, 2, 3, 4], "evidence": "e", "source": "model"}]}
+    return [si, gst], claims
+
+
+@pytest.mark.parametrize("mode", ["air_import", "air_export", "sea_import", "sea_export"])
+def test_an_unread_export_invoice_does_not_push_the_real_invoice_out(mode, tmp_path):
+    clf = __import__(f"app.core.classifier_{mode}", fromlist=["x"])
+    files, claims = _annora(tmp_path)
+
+    def run(titles):
+        with patch.object(clf, "classify_pages_from_images",
+                          side_effect=lambda name, *a, **k: [dict(c) for c in claims[name]]):
+            got = clf.assign_documents_detailed(files, SLOTS, engine="page_images", vision_model="m",
+                                                per_page_vision=True, unread_titles=titles)
+        return [[(c["key"], c["pages"]) for c in cl] for cl in got]
+
+    assert run(TITLES) == [[("inv", [1, 2, 3]), ("pl", [4])], []]
+    if mode != "air_import":     # there an invoice sent with its own packing list keeps its slot (9 Dec)
+        assert run(None) == [[("pl", [4])], [("inv", [1, 2, 3, 4])]]      # no setting: as before
+
+
+def test_the_next_page_of_an_unread_paper_goes_with_it_unless_it_has_a_title_of_its_own(tmp_path):
+    from app.core import page_counter
+
+    files, claims = _annora(tmp_path)
+    per_file = [claims["SI3626403080.pdf"], claims["INV-3080.pdf"]]
+    assert withhold_unread_title_pages(files, per_file, TITLES)[1][4] == "EXPORT INVOICE"
+    page_counter.remember(files[1]["page_images"][3][1], "")                # by its title alone
+    assert withhold_unread_title_pages(files, [[], []], TITLES)[1][4] == "EXPORT INVOICE"
+    page_counter.remember(files[1]["page_images"][3][1], "4 of 4")
+    remember_page_title(files[1]["page_images"][3][1], "PACKING LIST")
+    per_file = [[], [{"key": "pl", "pages": [4], "evidence": "e", "source": "model"}]]
+    assert 4 not in withhold_unread_title_pages(files, per_file, TITLES)[1]
+    assert per_file[1][0]["pages"] == [4]

@@ -1044,6 +1044,7 @@ def assign_documents_detailed(
     # do, and refusing it crashes every harvested email with a TypeError - which is exactly
     # what happened when this file was restored without it.
     tenant_id: str | None = None,
+    unread_titles: list[str] | None = None,
 ) -> list[list[dict]]:
     """Same as assign_documents, but keeps each match's page numbers instead of collapsing
     to a bare key: [{"key", "pages": [int], "evidence": str}] per file.
@@ -1118,6 +1119,14 @@ def assign_documents_detailed(
             used |= set(m["pages"])
             kept.append(m)
         claims[i] = kept
+
+    # Pages the template never reads (unread_page_titles) leave BEFORE the files compete for a slot:
+    # on JOB-B8BAD4 five "EXPORT INVOICE" scans won the Invoice slot from the five commercial
+    # invoices, were then not read, and the job had no invoice at all.
+    if unread_titles:
+        from app.core.classifier_common import withhold_unread_title_pages
+
+        withhold_unread_title_pages(files, claims, unread_titles)
 
     # 2. A slot may hold SEVERAL files — a shipment covered by three invoices is three files
     #    in the Invoice slot — but only files that claimed it just as specifically. Specificity
