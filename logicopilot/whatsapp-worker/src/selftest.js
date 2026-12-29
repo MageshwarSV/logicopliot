@@ -152,4 +152,18 @@ assert.equal(sentByInbox.length, 1)
 assert.deepEqual(ev2().map(e => [e.type, e.send_id]), [['failed', 'S9'], ['sent', 'R1'], ['failed', 'R2'], ['failed', 'R3'], ['failed', 'R4'], ['failed', 'R5']])
 assert.equal((r2.l[keys.sending(INBOX_ID)] ?? []).length, 0)
 
+// ... and a question about a job, to a ticked group only, once
+remind = '3@g.us'
+box.sock.sendMessage = async (...a) => { sentByInbox.push(a); return { key: { id: 'WA7' } } }
+await job('Q1', '1@g.us', { kind: 'question', text: 'Which branch?', mentions: undefined }); await go()
+assert.deepEqual(sentByInbox[1], ['1@g.us', { text: 'Which branch?', mentions: [] }])
+assert.deepEqual([ev2().at(-1).type, ev2().at(-1).wa_id], ['sent', 'WA7'])
+await job('Q1', '1@g.us', { kind: 'question' }); await go()       // the same one again
+await job('Q2', '3@g.us', { kind: 'question' }); await go()       // our own group: not ticked
+await job('Q3', '2@g.us', { kind: 'question' }); await go()       // a group nobody ticked
+await job('Q4', '9@s.whatsapp.net', { kind: 'question' }); await go()
+await job('Q5', '1@g.us', { kind: 'question', at: sec - 3600 }); await go()
+assert.equal(sentByInbox.length, 2)
+assert.deepEqual(ev2().slice(-4).map(e => [e.type, e.send_id]), [['failed', 'Q2'], ['failed', 'Q3'], ['failed', 'Q4'], ['failed', 'Q5']])
+
 console.log('selftest ok')

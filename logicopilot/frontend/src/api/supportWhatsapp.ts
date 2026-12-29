@@ -13,7 +13,7 @@ export interface InboxGroup {
 export interface TeamMember { id: string; name: string }
 export interface InboxReport {
   id: string; group: string; sender_id: string; sender: string; sent_at: string; text: string;
-  result: "ticket" | "comment" | "draft" | "ignored" | "team"; reason: string; photos: string[];
+  result: "ticket" | "comment" | "draft" | "ignored" | "team" | "answer"; reason: string; photos: string[];
   item_id: string | null; item_key: string; item_title: string;
   draft_title: string; draft_details: string; draft_job: string; draft_comment_on: string;
 }

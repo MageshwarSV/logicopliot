@@ -2,13 +2,15 @@
 
 One person's own WhatsApp (settings.support_whatsapp_owner), linked once by QR. Kept apart from the
 customers' BI Snapshots tables (app/models/bi_whatsapp.py): that side only sends, this side reads (and
-sends one thing: the late ticket reminder to our own group).
+sends two things: the late ticket reminder to our own group, and a question about a job to the
+customer's ticked group).
 
 SupportWaChannel  the link: status, number, the login keys (encrypted), who is on our own team.
 SupportWaGroup    a group the owner ticked. Groups never ticked are not stored at all.
 SupportWaMessage  a message from a ticked group, kept until it is dealt with and as the record.
 SupportWaReport   what one person's burst of messages became: a ticket, a comment on a ticket, a
                   draft waiting for a yes, or not a problem.
+SupportWaQuestion a question about one job we asked in the customer's group, and the answers to it.
 """
 from datetime import datetime
 
@@ -78,8 +80,24 @@ class SupportWaReport(Base, UUIDPrimaryKeyMixin, TimestampMixin):
     sent_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
     text: Mapped[str] = mapped_column(Text, nullable=False, default="")
     message_ids: Mapped[list | None] = mapped_column(JSON, nullable=True)     # support_wa_messages ids
-    # ticket | comment | draft | ignored | team
+    # ticket | comment | draft | ignored | team | answer
     result: Mapped[str] = mapped_column(String(10), nullable=False, default="ignored")
     reason: Mapped[str] = mapped_column(Text, nullable=False, default="")
     item_id: Mapped[str | None] = mapped_column(String(36), nullable=True, index=True)
     draft: Mapped[dict | None] = mapped_column(JSON, nullable=True)
+
+
+class SupportWaQuestion(Base, UUIDPrimaryKeyMixin, TimestampMixin):
+    """app/core/support_questions.py. Its id is also the send id the WhatsApp worker gets."""
+
+    __tablename__ = "support_wa_questions"
+
+    group_id: Mapped[str] = mapped_column(String(36), nullable=False, index=True)
+    job_id: Mapped[str] = mapped_column(String(36), nullable=False, index=True)
+    topic: Mapped[str] = mapped_column(String(60), nullable=False)          # "branch", "invoice date" ...
+    text: Mapped[str] = mapped_column(Text, nullable=False)
+    asked_by: Mapped[str] = mapped_column(String(255), nullable=False, default="")
+    status: Mapped[str] = mapped_column(String(10), nullable=False, default="sending")   # sending | sent | failed | answered
+    wa_id: Mapped[str] = mapped_column(String(128), nullable=False, default="", index=True)
+    error: Mapped[str] = mapped_column(Text, nullable=False, default="")
+    answers: Mapped[list | None] = mapped_column(JSON, nullable=True)       # [{"by", "text", "at", "message_ids"}]
