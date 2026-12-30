@@ -1,6 +1,7 @@
 import logging
 
 from fastapi import APIRouter, Depends, HTTPException, status
+from pydantic import BaseModel
 from sqlalchemy import func
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
@@ -558,3 +559,47 @@ def get_user_templates(
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="User not found")
     rows = db.query(UserTemplateAssignment).filter(UserTemplateAssignment.user_id == user_id).all()
     return {"template_ids": [r.group_id for r in rows]}
+
+
+# ------------------------------------------------------------------ what a manager looks after (30 Dec 2026)
+class LooksAfterIn(BaseModel):
+    streams: list[str] = []
+    branches: list[str] = []          # none = every branch
+
+
+def _lead_user(user_id: str, db: Session, scope: TenantScope) -> User:
+    user = scoped_query(db, User, scope).filter(User.id == user_id, User.role.in_((MANAGER, TENANT_ADMIN))).first()
+    if user is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Manager not found")
+    return user
+
+
+@router.get("/{user_id}/looks-after")
+def looks_after(user_id: str, db: Session = Depends(get_db), scope: TenantScope = Depends(get_tenant_scope),
+                _a: User = Depends(require_role(SUPER_ADMIN, TENANT_ADMIN))) -> dict:
+    """What this manager / tenant admin looks after, and the shipment types and branches to pick from."""
+    from app.core import manager_desk
+
+    user = _lead_user(user_id, db, scope)
+    c = manager_desk.choices(db, user.tenant_id)
+    view = manager_desk.clean_view(user.manager_view) or {"streams": [], "branches": []}
+    branches = c["branches"] + [b for b in view["branches"] if b not in c["branches"]]
+    return {**view, "options": {"streams": list(manager_desk.STREAMS), "branches": [
+        {"code": b, "name": c["branch_names"].get(b, b)} for b in branches]}}
+
+
+@router.put("/{user_id}/looks-after", response_model=UserOut)
+def save_looks_after(user_id: str, payload: LooksAfterIn, db: Session = Depends(get_db),
+                     scope: TenantScope = Depends(get_tenant_scope),
+                     _a: User = Depends(require_role(SUPER_ADMIN, TENANT_ADMIN))) -> UserOut:
+    """Saves it. A Tenant Admin may set it for a manager and for a Tenant Admin (themselves too): it only
+    narrows the phone app. No shipment type = cleared (a Tenant Admin then sees everything again)."""
+    from app.core import manager_desk
+
+    user = _lead_user(user_id, db, scope)
+    if payload.branches and not payload.streams:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Pick at least one shipment type.")
+    user.manager_view = manager_desk.clean_view(payload.model_dump())
+    db.commit()
+    db.refresh(user)
+    return _user_out(user)

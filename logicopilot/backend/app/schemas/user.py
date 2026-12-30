@@ -49,6 +49,8 @@ class UserOut(BaseModel):
     user_type_name: str | None = None
     # Super Admin's switch: the "Ex-Bond Jobs" page under Duplicate Jobs (app/api/v1/exbond_jobs.py).
     exbond_access: bool = False
+    # What a manager / tenant admin looks after: {"streams": [...], "branches": [...]} (User.manager_view).
+    manager_view: dict | None = None
 
 
 class UserCreate(BaseModel):

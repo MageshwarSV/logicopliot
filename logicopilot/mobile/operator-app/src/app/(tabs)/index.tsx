@@ -1,11 +1,13 @@
 // Home (Cargora AI app): today at a glance for the jobs I follow (mine + My work), each number opens
 // its list in Jobs; what I follow (opens My work); Help. A manager sees the whole company and the jobs
-// with no owner.
+// with no owner - or, where the managers' screens are on, opens on Clearance.
 import { router } from "expo-router";
 import { Pressable, RefreshControl, ScrollView, Text, View } from "react-native";
 
 import { BUILD_LABEL } from "../../lib/api";
 import { useAuth } from "../../lib/auth";
+import { ClearanceScreen } from "../../lib/ClearanceScreen";
+import { useManager } from "../../lib/manager";
 import { shade, usePortalColour } from "../../lib/portalColour";
 import type { Todo } from "../../lib/types";
 import { Card, ErrorLine, IconBox, s, useColors } from "../../lib/ui";
@@ -37,7 +39,11 @@ function picks(w: Todo["my_work"]): string {
   return [part(w.streams, "All Shipment Types"), part(w.branches, "all branches"), part(w.clients, "all clients")].join(" · ");
 }
 
-export default function HomeScreen() {
+export default function FirstScreen() {
+  return useManager().on ? <ClearanceScreen /> : <HomeScreen />;
+}
+
+function HomeScreen() {
   const c = useColors();
   const portal = usePortalColour();
   const { email, server, pushProblem, signOut } = useAuth();

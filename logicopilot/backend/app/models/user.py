@@ -150,6 +150,11 @@ class User(Base, UUIDPrimaryKeyMixin, TimestampMixin):
     # operator on the phone as "My work" (19 Dec 2026) - it also decides which jobs they see there
     # (app/core/my_work.py).
     job_owner_rule: Mapped[dict | None] = mapped_column(JSON, nullable=True)
+    # What a MANAGER or TENANT ADMIN looks after (30 Dec 2026): {"streams": ["Sea Export"], "branches": ["MAA"]},
+    # no branches = every branch. The Cargora AI phone app shows them only that (app/core/manager_desk.py,
+    # my_work.py). NULL = a Tenant Admin sees the whole company; a Manager sees nothing on the managers'
+    # screens until it is set. The website is not touched by it (a Manager there works its templates).
+    manager_view: Mapped[dict | None] = mapped_column(JSON, nullable=True)
     # Super Admin's switch (18 Dec 2026): this person sees "Ex-Bond Jobs" under Duplicate Jobs -
     # the Ex-Bond mails THEY sent and each BOE's job number / reason (app/api/v1/exbond_jobs.py).
     exbond_access: Mapped[bool] = mapped_column(Boolean, default=False, server_default=sa_false(),

@@ -762,6 +762,7 @@ def due_scheduled(db: Session, now: datetime | None = None) -> list[dict]:
     still a pending job, and 30 days of both reports held the spare login from 06:00 to about 08:40);
     before those days, the days up to register_number_days (21) back that still have a job without its BE /
     Shipping Bill number are read again too (30 Dec 2026), the others of them are in `skip`;
+    and register_open_days (0) still older days that have an open job, in turn (the managers' app);
     every later time reads today so far, both reports (4S: 06:00 the 7 days, 13:30 and 20:00 today; today is never marked read, so the 20:00 read takes it
     again and the next morning reads it in full)."""
     from zoneinfo import ZoneInfo
@@ -798,5 +799,15 @@ def due_scheduled(db: Session, now: datetime | None = None) -> list[dict]:
             if want:
                 lo = min(want)
                 skip = [d.isoformat() for d in old if d > lo and d not in want]
+        if first and int(sch.get("register_open_days") or 0):
+            from app.core.manager_desk import old_open_days
+
+            edge = ist.date() - timedelta(days=max(far, back))
+            old_days = old_open_days(db, tid, edge, int(sch["register_open_days"]))
+            if old_days:                                   # further back than the days above: skip the days between
+                keep, start = old_days | {lo + timedelta(days=n) for n in range((hi - lo).days + 1)} - {
+                    date.fromisoformat(d) for d in skip}, min(old_days)
+                lo = start
+                skip = [d.isoformat() for d in (lo + timedelta(days=n) for n in range((hi - lo).days + 1)) if d not in keep]
         out.append({"tenant_id": tid, "from": lo, "to": hi, "slot": slot, "reread": first, "skip": skip})
     return out

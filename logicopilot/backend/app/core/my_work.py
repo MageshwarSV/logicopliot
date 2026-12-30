@@ -9,7 +9,8 @@ Decided 19 Dec 2026:
   * Everyone whose picks fit a job sees it (no "Take it" button); the job's owner always sees it.
   * Before they pick anything = what they can do today: the Shipment Types of their login
     (User.assigned_modes), all branches, all clients.
-  * A manager / customer admin sees every job of the company.
+  * A manager / customer admin sees every job of the company - or, once Users & Access says what they look
+    after (User.manager_view, 30 Dec 2026), only those Shipment Types and branches.
   * The Shipment Types offered are only those the login is allowed (assigned_modes, when set).
   * Pushes follow the picks (step 3): "new job in ERP" / "a job needs you" go to the owner and to
     every operator whose picks fit (app/core/operator_todo.py).
@@ -32,6 +33,11 @@ def allowed_streams(user) -> list[str]:
 
 def effective(user) -> tuple[dict, bool]:
     """(the picks in force, whether the person chose them). Nothing chosen = today's access."""
+    if user.role in LEAD_ROLES:
+        from app.core.manager_desk import BRANCH_NAMES, clean_view
+
+        v = clean_view(user.manager_view) or {"streams": [], "branches": []}
+        return {"clients": [], "streams": v["streams"], "branches": v["branches"] + [BRANCH_NAMES[b] for b in v["branches"] if b in BRANCH_NAMES]}, bool(v["streams"])
     rule = clean_rule(user.job_owner_rule)
     if not is_empty(rule):
         return rule, True
@@ -56,8 +62,8 @@ class Seer:
 
     def __init__(self, db: Session, user):
         self.db, self.user = db, user
-        self.lead = user.role in LEAD_ROLES
         self.rule, self.chosen = effective(user)
+        self.lead = user.role in LEAD_ROLES and not self.chosen       # sees the whole company
         self.facts: dict[str, dict] = {}
         self.modes: dict[str, str] = {}
 

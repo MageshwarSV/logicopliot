@@ -107,5 +107,8 @@ class Tenant(Base, UUIDPrimaryKeyMixin, TimestampMixin):
     # "address_lines": [...], "email", "website", "phone", "logo": "data:image/...;base64,..."}.
     # NULL = the docket's own built-in letterhead (4S's), exactly as before (5WAY, 24 Dec 2026).
     docket_letterhead: Mapped[dict | None] = mapped_column(JSON, nullable=True)
+    # The managers' screens of the Cargora AI phone app (app/core/manager_desk.py): {"on": true, "limits": {...},
+    # "words": {...}}. NULL = off, a manager keeps the operator screens.
+    manager_app: Mapped[dict | None] = mapped_column(JSON, nullable=True)
 
     users: Mapped[list["User"]] = relationship(back_populates="tenant")
