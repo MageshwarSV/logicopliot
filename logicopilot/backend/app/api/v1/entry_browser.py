@@ -147,7 +147,7 @@ def rerun_live(job_id: str, db: Session = Depends(get_db), _=Depends(require_rol
     out_dir = Path(get_settings().uploads_dir) / "jobs" / "_erp_captured" / job.id
     out_dir.mkdir(parents=True, exist_ok=True)
     try:
-        uploads = entry_uploads(db, job, values, rows, out_dir)
+        uploads = entry_uploads(db, job, values, rows, out_dir, script.steps)
     except Exception as exc:  # noqa: BLE001
         raise HTTPException(
             status_code=422,
@@ -311,7 +311,7 @@ def stepped_start(job_id: str, db: Session = Depends(get_db), _=Depends(require_
     out_dir = Path(get_settings().uploads_dir) / "jobs" / "_erp_captured" / job.id
     out_dir.mkdir(parents=True, exist_ok=True)
     try:
-        uploads = entry_uploads(db, job, values, rows, out_dir)
+        uploads = entry_uploads(db, job, values, rows, out_dir, script.steps)
     except Exception:  # noqa: BLE001
         uploads = {}
     s.load_steps(script.steps or [], values, uploads=uploads)

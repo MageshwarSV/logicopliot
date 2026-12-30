@@ -1,0 +1,163 @@
+"""A job's own documents, one ERP form each (app/core/job_papers.py)."""
+from pathlib import Path
+from types import SimpleNamespace as NS
+
+import pytest
+
+from app.core import job_papers as jp
+
+FORM = [
+    {"action": "click", "selector": "#add"},
+    {"action": "select", "selector": "#type", "value": "380000"},
+    {"action": "fill", "selector": "#ref", "value": "[[Document > Invoice No]]"},
+    {"action": "upload", "selector": "#file", "value": "Invoice"},
+    {"action": "click", "selector": "#save"},
+]
+
+
+class _Db:
+    """Answers db.query(Model).filter(...).all() with the rows given for that model."""
+
+    def __init__(self, **rows):
+        self.rows = rows
+
+    def query(self, model):
+        got = self.rows.get(model.__name__, [])
+        return NS(filter=lambda *a: NS(all=lambda: list(got)))
+
+
+def _doc(i, tdoc, path, s=1, idx=0):
+    return NS(id=i, template_document_id=tdoc, file_path=str(path), file_index=idx, set_index=s,
+              original_name=Path(path).name, sheet_name=None)
+
+
+def _fv(doc, label, value):
+    return NS(job_document_id=doc, template_document_id=None, set_index=None, row_index=None,
+              label_name=label, corrected_value=None, extracted_value=value)
+
+
+def _pdf(p: Path, size=2000):
+    p.write_bytes(b"%PDF-1.4\n" + b"0" * size)
+    return p
+
+
+def _job(tmp_path):
+    docs = [_doc("i2", "TI", _pdf(tmp_path / "b.pdf"), 2, 1), _doc("i1", "TI", _pdf(tmp_path / "a.pdf"), 1, 0),
+            _doc("p1", "TP", _pdf(tmp_path / "p.pdf")), _doc("b1", "TB", _pdf(tmp_path / "bl.pdf"))]
+    fvs = [_fv("i1", "Invoice No", "A-1"), _fv("i1", "Invoice Date", "01-Dec-2026"),
+           _fv("i2", "Invoice No", "A-2"), _fv("i2", "Invoice Date", "02-Dec-2026"),
+           _fv("p1", "Invoice No", "A 2"), _fv("b1", "HBL No", "H9")]
+    names = [NS(id="TI", name="Invoice"), NS(id="TP", name="Packing List"), NS(id="TB", name="Bill of lading")]
+    return _Db(JobDocument=docs, JobFieldValue=fvs, TemplateDocument=names)
+
+
+def _each(label, steps=FORM, **kw):
+    return {"action": "each_document", "value": label, "then_steps": steps, **kw}
+
+
+JOB = NS(id="j", group_id="g", reference="JOB-1")
+
+
+def test_only_the_documents_the_job_has(tmp_path):
+    steps = [_each("Invoice"), _each("Packing List"), _each("Fright Certificate")]
+    uploads, values = {"excel_import": "x.xlsx", "Invoice": "raw.pdf"}, {"Invoice No": "JOB"}
+    jp.prepare(_job(tmp_path), JOB, steps, uploads, values, tmp_path / "out")
+    assert set(uploads) == {"excel_import", "Invoice", "Invoice #2", "Packing List"}
+    first, said = jp.copies(steps[0], uploads, values)
+    assert said == "Invoice: 2 documents to attach" and len(first) == 2 * len(FORM)
+    assert [s["value"] for s in first if s["action"] == "upload"] == ["Invoice", "Invoice #2"]
+    refs = [values[s["value"][2:-2]] for s in first if s["action"] == "fill"]
+    assert refs == ["A-1", "A-2"]
+    # The packing list prints "A 2": it takes the date of invoice A-2, not of the first one.
+    assert values["Packing List > Invoice Date"] == "02-Dec-2026"
+    assert jp.copies(steps[2], uploads, values) == ([], "Fright Certificate: none to attach on this job")
+
+
+def test_a_field_no_document_prints_comes_from_the_job(tmp_path):
+    steps = [_each("Bill of lading", [{"action": "fill", "selector": "#d", "value": "[[Document > HBL Date]]"},
+                                      {"action": "fill", "selector": "#r", "field_label": "Document > HBL No"}])]
+    uploads, values = {}, {"HBL Date": "12-Nov-2026"}
+    jp.prepare(_job(tmp_path), JOB, steps, uploads, values, tmp_path / "out")
+    got, _ = jp.copies(steps[0], uploads, values)
+    assert got[0]["value"] == "[[HBL Date]]"
+    assert values[got[1]["field_label"]] == "H9"
+
+
+def test_a_script_without_the_step_is_left_alone(tmp_path):
+    uploads, values = {"Invoice": "raw.pdf"}, {}
+    jp.prepare(None, JOB, [{"action": "upload", "value": "Invoice"}], uploads, values, tmp_path)
+    assert uploads == {"Invoice": "raw.pdf"} and values == {}
+
+
+def test_a_file_that_cannot_be_made_to_fit_is_left_out_and_said(tmp_path, monkeypatch):
+    monkeypatch.setattr(jp, "_smaller", lambda *a: None)
+    steps = [_each("Invoice", max_mb=0.001)]
+    uploads, values = {}, {}
+    jp.prepare(_job(tmp_path), JOB, steps, uploads, values, tmp_path / "out")
+    assert uploads == {}
+    got, said = jp.copies(steps[0], uploads, values)
+    assert got == [] and "a.pdf not attached" in said and "b.pdf not attached" in said
+
+
+def test_an_excel_becomes_a_pdf(tmp_path, monkeypatch):
+    src = tmp_path / "inv.xlsx"
+    src.write_bytes(b"xl")
+    monkeypatch.setattr(jp, "_office_to_pdf", lambda s, sheet, work: _pdf(tmp_path / "made.pdf"))
+    out = jp.fit_file(src, "Invoice #2", tmp_path / "out", 4 * 1024 * 1024)
+    assert out.name == "Invoice_2.pdf" and out.read_bytes().startswith(b"%PDF")
+
+
+ERP = """<html><body><input id=job value="MAA/SI/1"><a id=add href="#">Add</a>
+<div id=pop style="display:none"><select id=type><option>380000</option><option>271000</option></select>
+<input id=ref><input id=file type=file><button id=save>Save</button><button id=close>Close</button></div>
+<ul id=grid></ul><button id=done>Save & Close</button><p id=end></p><script>
+const $=i=>document.getElementById(i);
+$('add').onclick=()=>{$('pop').style.display='block';$('ref').value='';$('file').value='';return false};
+$('close').onclick=()=>{$('pop').style.display='none'};
+$('save').onclick=()=>{const li=document.createElement('li');
+ li.textContent=[$('type').value,$('ref').value,$('file').files[0]?$('file').files[0].name:'NO FILE'].join('|');
+ $('grid').append(li);$('pop').style.display='none'};
+$('done').onclick=()=>{$('end').textContent=[...document.querySelectorAll('li')].map(x=>x.textContent).join(' ')};
+</script></body></html>"""
+
+
+@pytest.fixture()
+def erp(tmp_path):
+    pytest.importorskip("playwright")
+    page = tmp_path / "erp.html"
+    page.write_text(ERP, encoding="utf8")
+    return page.as_uri()
+
+
+def _run(url, steps, uploads, values):
+    from app.core.browser import play_steps
+
+    tail = [{"action": "click", "selector": "#done"},
+            {"action": "get_text", "selector": "#end", "capture_as": "grid"}]
+    return play_steps(url, None, steps + tail, values, headless=True, uploads=uploads)
+
+
+def test_the_robot_fills_one_form_per_document(tmp_path, erp):
+    steps = [_each("Invoice"), _each("Fright Certificate"),
+             _each("Packing List", [{**s, "value": {"380000": "271000", "Invoice": "Packing List"}.get(
+                 s.get("value"), s.get("value"))} if s.get("value") else s for s in FORM])]
+    uploads, values = {}, {}
+    jp.prepare(_job(tmp_path), JOB, steps, uploads, values, tmp_path / "out")
+    got = _run(erp, steps, uploads, values)
+    assert got["captured"]["grid"]["value"] == (
+        "380000|A-1|Invoice.pdf 380000|A-2|Invoice_2.pdf 271000|A 2|Packing_List.pdf"), got["log"]
+    said = got["captured"]["documents_in_erp"]["value"]
+    assert said.startswith("Attached: Invoice, Invoice #2, Packing List") and "Fright Certificate: none" in said
+
+
+def test_a_form_that_fails_is_never_saved_half_filled(tmp_path, erp):
+    bad = [FORM[0], FORM[1], {"action": "upload", "selector": "#nothere", "value": "Invoice"}, FORM[4],
+           {"action": "if_else", "cond": "element", "selector": "#close", "timeout": 1,
+            "then_steps": [{"action": "click", "selector": "#close"}]}]
+    uploads, values = {}, {}
+    steps = [_each("Invoice", bad), _each("Packing List", [
+        {**s, "value": "Packing List"} if s["action"] == "upload" else s for s in FORM])]
+    jp.prepare(_job(tmp_path), JOB, steps, uploads, values, tmp_path / "out")
+    got = _run(erp, steps, uploads, values)
+    assert got["captured"]["grid"]["value"] == "380000|A 2|Packing_List.pdf", got["log"]
+    assert "Not attached, add by hand: Invoice, Invoice #2" in got["captured"]["documents_in_erp"]["value"]

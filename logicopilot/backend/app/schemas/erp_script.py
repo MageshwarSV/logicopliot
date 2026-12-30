@@ -133,6 +133,14 @@ class ErpStep(BaseModel):
     #   else_steps  run when it fails;         else_goto  afterwards - empty = the next step.
     cond: str | None = None
     match: str | None = None
+    # action "each_document" (core/job_papers.py): run then_steps once for every document of the
+    # job with this template document label (`value`) - none when the job has none.
+    #   max_mb          the ERP's limit for one file (default 4); a bigger one is made smaller
+    #   match_document  the document that lends its fields ("[[Document > Invoice No]]") to one
+    #   match_field     that does not print them: the "Invoice" with the same "Invoice No"
+    max_mb: float | None = None
+    match_document: str | None = None
+    match_field: str | None = None
     # Switched off in the script editor (eye closed): kept in the script, never performed.
     disabled: bool | None = None
     # RECORDING ONLY: the example value typed for a Manual Entry field while recording, kept on
