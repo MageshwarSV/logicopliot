@@ -700,6 +700,32 @@ def _free_sample_values(db: Session, script: ErpScript) -> dict[str, str]:
     return out
 
 
+def _sample_documents(db: Session, script: ErpScript) -> dict[str, str]:
+    """The documents to attach while RECORDING an upload of a pre-alert document, by label.
+
+    A job's own document is found by its template document label (jobs.py up_map), so an
+    upload step recorded with the value "Invoice" attaches each job's invoice. While recording
+    there is no job: the sample uploaded for that label at template creation stands in, so the
+    ERP takes a real file and the steps after it can be recorded. First template wins a label.
+    """
+    from pathlib import Path
+
+    from app.models.template_document import TemplateDocument
+
+    out: dict[str, str] = {}
+    for gid in script.template_ids or []:
+        for d in db.query(TemplateDocument).filter(TemplateDocument.group_id == gid).all():
+            if d.name and d.file_path and Path(d.file_path).exists():
+                out.setdefault(str(d.name), str(d.file_path))
+    return out
+
+
+def _recording_uploads(db: Session, script: ErpScript) -> dict[str, str]:
+    """Every file an upload step may name while recording: the sample workbook and the
+    template's sample documents. The workbook's own keys win."""
+    return {**_sample_documents(db, script), **_sample_workbook(db, script)}
+
+
 def _sample_workbook(db: Session, script: ErpScript) -> dict[str, str]:
     """The workbook to attach while RECORDING, keyed the way an upload step resolves it.
 
@@ -845,7 +871,7 @@ def recorder_apply_step(
     # Only an upload step needs the workbook. Building it for every fill and click was pure
     # waiting - and it happened again after each backend restart, because the cache is in memory.
     needs_book = (step.get("action") or "").strip().lower() == "upload"
-    uploads = _sample_workbook(db, script) if (script is not None and needs_book) else {}
+    uploads = _recording_uploads(db, script) if (script is not None and needs_book) else {}
     res = s.apply_step(step, values, uploads=uploads)
     return {**res, "element": None, "screenshot": s.screenshot_b64(), "dialogs": s.dialogs()}
 
@@ -964,7 +990,7 @@ def recorder_replay(
     # Same for a replay: only when the steps about to run include an upload.
     will_upload = any((st.get("action") if isinstance(st, dict) else getattr(st, "action", ""))
                       == "upload" for st in (needed or []))
-    uploads = _sample_workbook(db, script) if (script is not None and will_upload) else {}
+    uploads = _recording_uploads(db, script) if (script is not None and will_upload) else {}
     if mode == "next":
         res = s.replay_next(body.steps, body.values, keep_going=body.keep_going, uploads=uploads)
     elif mode in ("prev", "back"):
