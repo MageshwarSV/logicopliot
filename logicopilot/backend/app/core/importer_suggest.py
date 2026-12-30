@@ -77,6 +77,12 @@ def address_score(doc_address: str | None, erp_address: str | None, company: str
     return score
 
 
+def same_address(a: str | None, b: str | None) -> bool:
+    """The same address printed twice: most words of the two are the same (line breaks and commas differ)."""
+    x, y = _tokens(a, set()), _tokens(b, set())
+    return bool(x and y) and len(x & y) / len(x | y) >= 0.7
+
+
 def nearest_branch(addresses: dict[str, str], doc_address: str | None,
                    company: str | None = None) -> tuple[str | None, float]:
     """(branch, score) whose address is nearest to the document's; (None, best score) when none
