@@ -61,3 +61,22 @@ def test_the_team_is_told_when_it_cannot_go(db_session, out):
     assert cr.send_due(db_session, AT - timedelta(minutes=60)) == 0
     assert [t[1] for t in out.told] == ["Customer not reminded - please call"] * 2 and out.told[0][0] == ["giver", "booker"]
     assert "no meeting link" in out.told[0][2]
+
+
+def test_who_joins_every_demo_is_reminded_of_every_demo(db_session, out):
+    from app.core.system_settings import get_system_settings
+    get_system_settings(db_session).sales_config = {"join_name": "Divya", "join_phone": "98400 00009"}
+    db_session.commit()
+    _demo(db_session, remind=None, with_name="Senthil")
+    _demo(db_session, remind=None, demo_type="in_person", place="")
+    assert cr.send_due(db_session, AT - timedelta(hours=7)) == 0                       # 8 AM
+    assert cr.send_due(db_session, AT - timedelta(hours=6)) == 1                       # 9 AM: the day in one message
+    assert cr.send_due(db_session, AT - timedelta(hours=5)) == 0
+    assert out.sent.pop() == ("919840000009", "cargora_ai_demo_team_day",
+                              ["Divya", "Thursday, 31 Dec", "2", "3:00 PM Sun Cargo (online); 3:00 PM Sun Cargo (at their office)"])
+    assert cr.send_due(db_session, AT - timedelta(minutes=60)) == 2 and cr.send_due(db_session, AT - timedelta(minutes=55)) == 0
+    assert sorted(x[2][-2:] for x in out.sent) == [["Senthil", "https://meet.google.com/abc"], ["the team", "At their office"]]
+    assert {(x[0], x[1], *x[2][:4]) for x in out.sent} == {("919840000009", "cargora_ai_demo_team", "Divya", "Sun Cargo", "Thursday, 31 Dec", "3:00 PM")}
+    out.fail = True
+    _demo(db_session, remind=None)
+    assert cr.send_due(db_session, AT - timedelta(minutes=58)) == 0 and out.told[-1][1] == "Divya not reminded - please tell them"

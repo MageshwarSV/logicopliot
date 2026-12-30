@@ -2,6 +2,9 @@
 (Meta Cloud API) an hour before, when the person who booked it left "WhatsApp reminder" on. The two texts are
 templates Meta approves; nothing else can be sent to someone who has not written to us first.
 
+The teammate who joins every demo (Sales > Team) needs no login: at 09:00 one WhatsApp with
+all of today's demos, and one an hour before each.
+
 Claimed before it is sent, so it never goes twice. When it cannot go (no link, not approved yet, Meta refuses),
 who conducts and who booked the demo get a phone notification to call the customer instead."""
 from __future__ import annotations
@@ -17,6 +20,7 @@ from app.core import sales_push, wa_cloud
 log = logging.getLogger(__name__)
 IST = ZoneInfo("Asia/Kolkata")
 ONLINE, OFFICE = "cargora_ai_demo_online", "cargora_ai_demo_office"
+TEAM, TEAM_DAY = "cargora_ai_demo_team", "cargora_ai_demo_team_day"
 EARLIEST, LATEST = timedelta(minutes=62), timedelta(minutes=45)      # the text says "in 1 hour"
 CONTACT = "Viswa"                                                    # who the customer calls; Sales > Team changes it
 
@@ -24,19 +28,54 @@ CONTACT = "Viswa"                                                    # who the c
 def contact(db: Session) -> dict:
     from app.core.system_settings import get_system_settings
     c = get_system_settings(db).sales_config or {}
-    return {"contact_name": c.get("contact_name") or CONTACT, "contact_phone": c.get("contact_phone") or ""}
+    return {"contact_name": c.get("contact_name") or CONTACT, "contact_phone": c.get("contact_phone") or "",
+            "join_name": c.get("join_name") or "", "join_phone": c.get("join_phone") or ""}
+
+
+def _when(a) -> list[str]:
+    at = (a.at if a.at.tzinfo else a.at.replace(tzinfo=timezone.utc)).astimezone(IST)
+    return [f"{at:%A}, {at.day} {at:%b}", at.strftime("%I:%M %p").lstrip("0")]
 
 
 def message(db: Session, a) -> tuple[str, list[str]]:
     """The template and its values for one demo."""
-    at = a.at if a.at.tzinfo else a.at.replace(tzinfo=timezone.utc)
-    at = at.astimezone(IST)
     c = contact(db)
     call = c["contact_name"] + (f": {c['contact_phone']}" if c["contact_phone"] else "")
-    values = [a.remind.get("name") or "Sir / Madam", f"{at:%A}, {at.day} {at:%b}", at.strftime("%I:%M %p").lstrip("0")]
+    values = [a.remind.get("name") or "Sir / Madam", *_when(a)]
     if a.demo_type == "online":
         return ONLINE, [*values, a.place.strip(), call]
     return OFFICE, [*values, call]
+
+
+def _send(db: Session, to: str, template: str, values: list[str], key: str, client) -> str:
+    """"" when Meta accepted it, else why not."""
+    try:
+        m = wa_cloud.send_template(
+            db, to=wa_number(to), template=template, purpose="demo_reminder", dedupe_key=key, client=client,
+            components=[{"type": "body", "parameters": [{"type": "text", "text": wa_cloud.clean_param(v, 600)} for v in values]}])
+    except wa_cloud.WaCloudError as e:
+        log.warning("%s not sent (%s): %s", template, key, e)
+        return "WhatsApp is not open for this number"
+    return "WhatsApp did not accept it" if m.status == "failed" else ""
+
+
+def _day(db: Session, now: datetime, join: dict, client) -> int:
+    """From 09:00: today's demos in one message, once a day. A day without demos sends nothing."""
+    from app.models.sales import SalesAppointment, SalesLead
+
+    start, end = sales_push._day_bounds(now)
+    if not join["join_phone"] or now.astimezone(IST).hour < sales_push.DIGEST_HOUR:
+        return 0
+    rows = db.query(SalesAppointment).filter(SalesAppointment.status == "planned", SalesAppointment.at > now,
+                                             SalesAppointment.at < end).order_by(SalesAppointment.at).all()
+    day = now.astimezone(IST)
+    if not rows or not sales_push.claim(db, f"joins-day:{day.date().isoformat()}"):
+        return 0
+    names = dict(db.query(SalesLead.id, SalesLead.company).filter(SalesLead.id.in_({a.lead_id for a in rows})).all())
+    # one line: a template's value may not hold line breaks
+    text = "; ".join(f"{_when(a)[1]} {names.get(a.lead_id, 'a lead')} ({'online' if a.demo_type == 'online' else 'at their office'})" for a in rows)
+    return int(not _send(db, join["join_phone"], TEAM_DAY, [join["join_name"] or "Team", f"{day:%A}, {day.day} {day:%b}", str(len(rows)), text],
+                         f"joins-day:{day.date().isoformat()}", client))
 
 
 def send_due(db: Session, now: datetime | None = None, client=None) -> int:
@@ -44,35 +83,36 @@ def send_due(db: Session, now: datetime | None = None, client=None) -> int:
     from app.models.sales import SalesAppointment, SalesLead
 
     now = now or datetime.now(timezone.utc)
-    sent = 0
+    join = contact(db)
+    sent = _day(db, now, join, client)
     for a in db.query(SalesAppointment).filter(SalesAppointment.status == "planned", SalesAppointment.at > now + LATEST,
                                                SalesAppointment.at <= now + EARLIEST).all():
+        at = a.at if a.at.tzinfo else a.at.replace(tzinfo=timezone.utc)
+        lead = db.get(SalesLead, a.lead_id)
+        company = lead.company if lead else "A lead"
+        if join["join_phone"] and sales_push.claim(db, f"joins:{a.id}:{at.isoformat()}"):
+            where = (a.place.strip() or "Online, no link yet") if a.demo_type == "online" else (a.place.strip() or "At their office")
+            why = _send(db, join["join_phone"], TEAM,
+                        [join["join_name"] or "Team", company, *_when(a), a.with_name or "the team", where],
+                        f"joins:{a.id}:{int(at.timestamp())}", client)
+            sent += not why
+            if why:
+                sales_push.notify(db, [a.with_id, a.booked_by_id], f"{join['join_name'] or 'Your teammate'} not reminded - please tell them",
+                                  f"{company}: {why}.", f"/sales/lead/{a.lead_id}", f"joins-{a.id}", now=now)
         if not a.remind or not a.remind.get("phone"):
             continue
-        at = a.at if a.at.tzinfo else a.at.replace(tzinfo=timezone.utc)
         if not sales_push.claim(db, f"customer:{a.id}:{at.isoformat()}"):
             continue
         why = ""
         if a.demo_type == "online" and not a.place.strip().startswith("https://"):
             why = "the demo has no meeting link"
         else:
-            template, values = message(db, a)
-            try:
-                m = wa_cloud.send_template(
-                    db, to=wa_number(a.remind["phone"]), template=template, purpose="demo_reminder",
-                    components=[{"type": "body", "parameters": [{"type": "text", "text": wa_cloud.clean_param(v, 300)} for v in values]}],
-                    dedupe_key=f"demo:{a.id}:{int(at.timestamp())}", client=client)
-                if m.status == "failed":
-                    why = "WhatsApp did not accept it"
-            except wa_cloud.WaCloudError as e:
-                log.warning("demo reminder for %s not sent: %s", a.id, e)
-                why = "WhatsApp is not open for this number"
+            why = _send(db, a.remind["phone"], *message(db, a), f"demo:{a.id}:{int(at.timestamp())}", client)
         if not why:
             sent += 1
             continue
-        lead = db.get(SalesLead, a.lead_id)
         sales_push.notify(db, [a.with_id, a.booked_by_id], "Customer not reminded - please call",
-                          f"{lead.company if lead else 'A demo'}: {why}.", f"/sales/lead/{a.lead_id}", f"customer-{a.id}", now=now)
+                          f"{company}: {why}.", f"/sales/lead/{a.lead_id}", f"customer-{a.id}", now=now)
     return sent
 
 

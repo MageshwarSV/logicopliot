@@ -527,6 +527,8 @@ class MeetLinkIn(BaseModel):
     link: str = ""
     contact_name: str | None = None      # who a customer calls to change a demo; None = as it is
     contact_phone: str | None = None
+    join_name: str | None = None         # the teammate who joins every demo
+    join_phone: str | None = None
 
 
 @router.put("/meet-link")
@@ -540,8 +542,9 @@ def set_meet_link(payload: MeetLinkIn, db: Session = Depends(get_db), ctx: Ctx =
     if link and not re.fullmatch(r"https://[^\s/]+\.[^\s/]+/\S+", link):
         raise HTTPException(status_code=400, detail="Paste the whole link, starting with https://")
     row = get_system_settings(db)
-    contact = {k: v.strip()[:80] for k, v in (("contact_name", payload.contact_name), ("contact_phone", payload.contact_phone)) if v is not None}
-    if contact.get("contact_phone") and len(re.sub(r"\D", "", contact["contact_phone"])) < 10:
+    contact = {k: v.strip()[:80] for k, v in (("contact_name", payload.contact_name), ("contact_phone", payload.contact_phone),
+                                              ("join_name", payload.join_name), ("join_phone", payload.join_phone)) if v is not None}
+    if any(contact.get(k) and len(re.sub(r"\D", "", contact[k])) < 10 for k in ("contact_phone", "join_phone")):
         raise HTTPException(status_code=400, detail="Enter a mobile number with 10 digits.")
     row.sales_config = {**(row.sales_config or {}), "meet_link": link[:500], **contact}
     filled = 0

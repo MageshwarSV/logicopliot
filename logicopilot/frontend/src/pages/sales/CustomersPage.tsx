@@ -204,13 +204,15 @@ function MeetLink({ saved, canEdit }: { saved: S.Me; canEdit: boolean }) {
   const [link, setLink] = useState(saved.meet_link ?? "");
   const [name, setName] = useState(saved.contact_name ?? "");
   const [phone, setPhone] = useState(saved.contact_phone ?? "");
-  const same = link.trim() === (saved.meet_link ?? "") && name.trim() === (saved.contact_name ?? "") && phone.trim() === (saved.contact_phone ?? "");
+  const [joinName, setJoinName] = useState(saved.join_name ?? "");
+  const [joinPhone, setJoinPhone] = useState(saved.join_phone ?? "");
+  const same = joinName.trim() === (saved.join_name ?? "") && joinPhone.trim() === (saved.join_phone ?? "") && link.trim() === (saved.meet_link ?? "") && name.trim() === (saved.contact_name ?? "") && phone.trim() === (saved.contact_phone ?? "");
   const [msg, setMsg] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const save = async () => {
     setError(null); setMsg(null);
     try {
-      const r = await S.setMeetLink({ link, contact_name: name, contact_phone: phone });
+      const r = await S.setMeetLink({ link, contact_name: name, contact_phone: phone, join_name: joinName, join_phone: joinPhone });
       setMsg(r.filled ? `Saved. ${r.filled} coming demo${r.filled === 1 ? "" : "s"} without a link got it too.` : "Saved.");
       reloadMe();
     } catch (e) { setError(apiError(e, "Could not save.")); }
@@ -221,9 +223,11 @@ function MeetLink({ saved, canEdit }: { saved: S.Me; canEdit: boolean }) {
         <div className="min-w-60 flex-1"><Input label="Meeting link for online demos" value={link} disabled={!canEdit} onChange={(e) => setLink(e.target.value)} placeholder="https://meet.google.com/…" /></div>
         <div className="w-full sm:w-40"><Input label="Customers call" value={name} disabled={!canEdit} onChange={(e) => setName(e.target.value)} /></div>
         <div className="w-full sm:w-44"><Input label="Their mobile number" inputMode="tel" value={phone} disabled={!canEdit} onChange={(e) => setPhone(e.target.value)} /></div>
+        <div className="w-full sm:w-40"><Input label="Joins every demo" value={joinName} disabled={!canEdit} onChange={(e) => setJoinName(e.target.value)} /></div>
+        <div className="w-full sm:w-44"><Input label="Mobile of who joins" inputMode="tel" value={joinPhone} disabled={!canEdit} onChange={(e) => setJoinPhone(e.target.value)} /></div>
         {canEdit && <Button type="submit" disabled={same}>Save</Button>}
       </form>
-      <p className="mt-2 text-xs text-slate-500">Every online demo gets this link; a demo can still have its own. The name and number go into the messages to customers.</p>
+      <p className="mt-2 text-xs text-slate-500">Every online demo gets this link; a demo can still have its own. The name and number to call go into the messages to customers. Who joins every demo gets a WhatsApp at 9:00 with the day's demos and 1 hour before each one.</p>
       {msg && <p className="mt-2 text-sm text-emerald-700">{msg}</p>}
       <ErrorText msg={error} />
     </Card>
