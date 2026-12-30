@@ -8,9 +8,12 @@ Read before the job is made, from what costs nothing - the attachments' own text
   * sea or air: a bill of lading FORM and no air waybill form is sea, and the other way round (awb_charges tells the
     forms by their printed boxes, never by the words "bill of lading" alone). When no form can be read - a scan - the
     subject decides, and only when it names one of the two and nothing of the other;
-  * import or export: the Indian port printed under the form's loading or discharge box.
+  * import or export: the Indian port printed under the form's loading or discharge box, or on DHL's house waybill
+    the two stations printed one under the other.
 Not sure means no change. The job goes to the template with the same name but for that word ("4S - Air Import" ->
-"4S - Sea Import"); a template for both ("Sea/Air Export Pharma"), or one without such a sister, is left alone.
+"4S - Sea Import"). A template for both ("Sea/Air Export Pharma") has no such sister: it keeps sea and air alike, but
+an import on it goes to the customer's one Air Import / Sea Import template (JOB-AAFE08, 30 Dec 2026: Singapore to
+Bangalore, sent to the ERP as an export and refused).
 """
 from __future__ import annotations
 
@@ -40,6 +43,18 @@ _INDIA = (r"(?:chennai|madras|ennore|kamarajar|kattupalli|nhava\s*sheva|jnpt|mum
 _LOADS = re.compile(r"(?:port of loading|airport of departure)[^\n]{0,60}\n?[^\n]{0,40}?\b" + _INDIA + r"\b", re.IGNORECASE)
 _LANDS = re.compile(r"(?:port of discharge|airport of destination)[^\n]{0,60}\n?[^\n]{0,40}?\b" + _INDIA + r"\b",
                     re.IGNORECASE)
+
+
+# DHL Global Forwarding's house waybill: both labels first, then both places (a flight line may stand between).
+_STATIONS = re.compile(r"origin station\s*\n\s*destination station[^\n]*\n(?:[^\n]*\bflight\b[^\n]*\n)*"
+                       r"[^\S\n]*(?P<origin>[A-Za-z][^\n]*)\n[^\S\n]*(?P<destination>[A-Za-z][^\n]*)", re.IGNORECASE)
+_INDIAN = re.compile(rf"\b{_INDIA}\b", re.IGNORECASE)
+
+
+def _stations(page: str) -> tuple[bool, bool]:
+    """(loaded in India, lands in India) by the two stations of a house waybill."""
+    m = _STATIONS.search(page)
+    return (bool(_INDIAN.search(m["origin"])), bool(_INDIAN.search(m["destination"]))) if m else (False, False)
 
 
 def pages_of(files: list[tuple[str, bytes]]) -> list[str]:
@@ -77,7 +92,9 @@ def transport(pages: list[str], subject: str) -> tuple[str | None, str]:
 def direction(pages: list[str]) -> tuple[str | None, str]:
     """("Import" / "Export" / None, why)."""
     forms = [p for p in pages if is_waybill_page(p, "SEA IMPORT") or is_waybill_page(p, "AIR IMPORT")]
-    out, home = any(_LOADS.search(p) for p in forms), any(_LANDS.search(p) for p in forms)
+    stations = [_stations(p) for p in forms]
+    out = any(_LOADS.search(p) for p in forms) or any(o for o, _ in stations)
+    home = any(_LANDS.search(p) for p in forms) or any(h for _, h in stations)
     if out == home:
         return None, ""
     return ("Export", "it is loaded in India") if out else ("Import", "it is discharged in India")
@@ -89,6 +106,11 @@ def _swap(name: str, old: str, new: str) -> str | None:
     if len(word.findall(name)) != 1 or re.search(rf"(?<![a-z]){new}(?![a-z])", name, re.IGNORECASE):
         return None
     return word.sub(new, name)
+
+
+def _takes_both(group: TemplateGroup) -> bool:
+    """A template for sea and air shipments alike, by its name ("Sea/Air Export Pharma")."""
+    return all(re.search(rf"(?<![a-z]){w}(?![a-z])", group.name or "", re.IGNORECASE) for w in ("sea", "air"))
 
 
 def sister(db: Session, group: TemplateGroup, mode: str) -> TemplateGroup | None:
@@ -111,6 +133,13 @@ def sister(db: Session, group: TemplateGroup, mode: str) -> TemplateGroup | None
     return found[0] if len(found) == 1 else None
 
 
+def only_one(db: Session, group: TemplateGroup, mode: str) -> TemplateGroup | None:
+    """The customer's one template for `mode`; None when there is none, or a choice between several."""
+    found = [g for g in db.query(TemplateGroup).filter(TemplateGroup.tenant_id == group.tenant_id).all()
+             if " ".join((g.mode or "").split()).lower() == mode.lower()]
+    return found[0] if len(found) == 1 else None
+
+
 def right_template(db: Session, group: TemplateGroup, files: list[tuple[str, bytes]],
                    subject: str) -> tuple[TemplateGroup, str] | None:
     """(template, why) when this mail belongs to another template than its mailbox's; None = leave it.
@@ -126,6 +155,8 @@ def right_template(db: Session, group: TemplateGroup, files: list[tuple[str, byt
         if mode.lower() == group.mode.strip().lower():
             return None
         target = sister(db, group, mode)
+        if target is None and by and way and way.lower() != was.group(2).lower() and _takes_both(group):
+            target = only_one(db, group, mode)
         # Excel is read by sheet or not at all, and that was settled when the attachments were picked up.
         if target is None or (target.excel_mode or "") != (group.excel_mode or ""):
             return None

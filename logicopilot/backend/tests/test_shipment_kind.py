@@ -18,6 +18,12 @@ BL = ("BILL OF LADING\nPORT OF LOADING\nSHANGHAI\nPORT OF DISCHARGE\nCHENNAI, IN
 BL_OUT = BL.replace("SHANGHAI", "CHENNAI").replace("CHENNAI, INDIA", "HAMBURG")
 AWB = ("AIR WAYBILL\nAirport of Departure\nHONG KONG\nAirport of Destination\nCHENNAI\nHandling Information\n"
        "Accounting Information\nNature and Quantity of Goods\nChargeable Weight\nNot negotiable\n")
+DHL = ("HAWB No.:\n9AN5694\nShipper's Name and Address\nShipper's Account Number\nNot Negotiable\nHouse Air Waybill\n"
+       "Consignee's Name and Address\nDeclared Value for Carriage\nDeclared Value for Customs\nNotify\nOrigin Station\nDestination Station\n"
+       "Flight 1 / date / via\nFlight 2 / date / via\n{0}\n{1}\nSQ0510 / 31\nReference Number(s)\n"
+       "Handling Information\nRate Class\nChargeable\nNature and Quantity of Goods\nTotal Other Charges Due Agent\n"
+       "Signature of Issuing Carrier or its Agent\n")
+AWB_OUT = AWB.replace("HONG KONG", "HYDERABAD").replace("CHENNAI", "CHICAGO")
 INVOICE = "COMMERCIAL INVOICE\nby sea, bill of lading to follow\nTOTAL 100 USD\n"
 
 
@@ -69,6 +75,16 @@ def goes_to(db, group, pages, subject="Pre-Alert"):
     ("4S - Sea Import", [BL], "Pre-Alert", None),
     ("4S - Sea Export", [BL_OUT], "documents", None),
     ("Sea/Air Export Pharma", [""], "Annora-Air-Shipment", None),                           # takes both
+    ("Sea/Air Export Pharma", [AWB_OUT], "Annora-Air-Shipment", None),
+    ("Sea/Air Export Pharma", [BL_OUT], "Annora-Sea-Shipment", None),
+    ("Sea/Air Export Pharma", [DHL.format("HYDERABAD", "SINGAPORE")], "HAWB", None),
+    # ... but not imports
+    ("Sea/Air Export Pharma", [INVOICE, DHL.format("SINGAPORE", "BANGALORE")], "HAWB# 9AN5694", "4S - Air Import"),
+    ("Sea/Air Export Pharma", [AWB], "Pre-Alert", "4S - Air Import"),
+    ("Sea/Air Export Pharma", [BL], "Pre-Alert", "4S - Sea Import"),
+    ("Sea/Air Export Pharma", [""], "Air import from Singapore to Bangalore", None),        # words alone prove nothing
+    ("4S - Air Import", [DHL.format("SINGAPORE", "BANGALORE")], "HAWB# 9AN5694", None),
+    ("4S - Air Import", [DHL.format("BANGALORE", "SINGAPORE")], "HAWB", "4S - Air Export"),
 ])
 def test_where_a_mail_goes(db_session, groups, box, pages, subject, to):
     assert goes_to(db_session, groups[box], pages, subject) == to
@@ -82,6 +98,13 @@ def test_no_sister_template_or_another_excel_setting_changes_nothing(db_session,
     groups["4S - Sea Import"].name = "Something else"
     db_session.commit()
     assert goes_to(db_session, groups["4S - Air Import"], [BL]) is None
+
+
+def test_an_import_on_the_template_for_both_waits_when_there_is_a_choice(db_session, groups):
+    db_session.add(TemplateGroup(tenant_id=groups["4S - Air Import"].tenant_id, name="Air Import two", mode="Air Import",
+                                 status="ready", excel_mode="sheet"))
+    db_session.commit()
+    assert goes_to(db_session, groups["Sea/Air Export Pharma"], [AWB]) is None
 
 
 def test_a_damaged_file_never_stops_the_mail(db_session, groups):
