@@ -860,6 +860,29 @@ def _safe_name(name: str, fallback: str = "import.xlsx") -> str:
     return base
 
 
+def _clear_rows(ws, header_row: int) -> None:
+    """Empty a sheet of the customer's own workbook below its headings."""
+    if (ws.max_row or 0) > header_row:
+        ws.delete_rows(header_row + 1, ws.max_row - header_row)
+    # delete_rows clears cell CONTENT but leaves any merged_cells range whose anchor
+    # sits at or above header_row and extends into the data area still declared -
+    # Excel and openpyxl both then read every non-anchor cell in that range as
+    # blank, no matter what gets written into it afterward. A customer template with
+    # a title/banner cell merged down across the header and first data rows (an
+    # ordinary real-world layout) silently swallowed whatever this wrote there, with
+    # no error - exactly what "EVERYTHING HERE FAILS LOUDLY" above says must never
+    # happen. Discard anything overlapping the rows about to be written into, so a
+    # written value is actually readable, instead of hidden behind a stale merge.
+    # ws.unmerge_cells() itself is not safe to call here: it also tries to delete
+    # each non-anchor cell's entry from the worksheet's own cell store, which
+    # delete_rows (just above) already removed - raising a KeyError on a range that
+    # extends into the rows just deleted. Discarding the range declaration directly
+    # needs no such cell bookkeeping, because those cells are already gone.
+    for merged_range in list(ws.merged_cells.ranges):
+        if merged_range.max_row > header_row:
+            ws.merged_cells.remove(merged_range)
+
+
 def build_for_job(
     config: dict,
     values: dict,
@@ -938,31 +961,22 @@ def build_for_job(
             header_row = plan["header_row"]
             # Clear the customer's own example rows first, or the ERP imports THEIR sample data
             # alongside this job's.
-            if (ws.max_row or 0) > header_row:
-                ws.delete_rows(header_row + 1, ws.max_row - header_row)
-            # delete_rows clears cell CONTENT but leaves any merged_cells range whose anchor
-            # sits at or above header_row and extends into the data area still declared -
-            # Excel and openpyxl both then read every non-anchor cell in that range as
-            # blank, no matter what gets written into it afterward. A customer template with
-            # a title/banner cell merged down across the header and first data rows (an
-            # ordinary real-world layout) silently swallowed whatever this wrote there, with
-            # no error - exactly what "EVERYTHING HERE FAILS LOUDLY" above says must never
-            # happen. Discard anything overlapping the rows about to be written into, so a
-            # written value is actually readable, instead of hidden behind a stale merge.
-            # ws.unmerge_cells() itself is not safe to call here: it also tries to delete
-            # each non-anchor cell's entry from the worksheet's own cell store, which
-            # delete_rows (just above) already removed - raising a KeyError on a range that
-            # extends into the rows just deleted. Discarding the range declaration directly
-            # needs no such cell bookkeeping, because those cells are already gone.
-            for merged_range in list(ws.merged_cells.ranges):
-                if merged_range.max_row > header_row:
-                    ws.merged_cells.remove(merged_range)
+            _clear_rows(ws, header_row)
             data = _rows_for_plan(plan, values, rows)
             for r, line in enumerate(data, start=header_row + 1):
                 for letter, cell_value in zip(letters, line):
                     if letter:
                         _write(ws, r, xl.utils.column_index_from_string(letter), cell_value)
             written.append(f"{name}:{len(data)}")
+        # The workbook's other sheets travel as they are - except the uploaded-papers sheet, whose
+        # sample rows are another shipment's documents (app/core/erp_never_sent.py).
+        from app.core.erp_never_sent import is_uploaded_papers_sheet
+
+        filled = {p["sheet"] or wb.sheetnames[0] for p in live}
+        header_rows = {p["sheet"]: p["header_row"] for p in plans}
+        for ws in wb.worksheets:
+            if ws.title not in filled and is_uploaded_papers_sheet(ws.title):
+                _clear_rows(ws, header_rows.get(ws.title, plans[0]["header_row"]))
         wb.save(str(target))
         logger.info("built %s from the customer's template (%s)", target.name, ", ".join(written))
         return target

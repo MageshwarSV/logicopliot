@@ -12,6 +12,11 @@ Applied in the two places every value bound for an ERP passes:
     column that is an exchange rate is written empty.
   * jobs.entry_values_and_rows - the values an ERP robot types field by field and the Excel
     reads: any field that is an exchange rate is left out.
+
+Nor another shipment's e-Sanchit papers. 4S's export workbook came with four sample rows on its
+E-SANCHIT sheet (one exporter's document numbers, buyer and invoice number); no template maps that
+sheet, so every export's Excel carried them (found 30 Dec 2026). When no column of it is mapped, the
+sheet keeps its headers and loses its rows; a layout that does fill it is written as usual.
 """
 from __future__ import annotations
 
@@ -22,6 +27,14 @@ _EXCHANGE_RATE = re.compile(
     r"(?<![a-z])(?:exchange|exch|ex|xchg)[\s_.\-]*rate|rate[\s_.\-]*of[\s_.\-]*exchange|(?<![a-z])roe(?![a-z])",
     re.IGNORECASE,
 )
+
+
+# "E-SANCHIT", eSanchit, E_SANCHIT_DOCS; the import workbook calls the same sheet SUPPORTING_DOCS.
+_UPLOADED_PAPERS = re.compile(r"sanchit|supporting[\s_.\-]*doc", re.IGNORECASE)
+
+
+def is_uploaded_papers_sheet(name: object) -> bool:
+    return bool(name) and bool(_UPLOADED_PAPERS.search(str(name)))
 
 
 def is_exchange_rate(name: object) -> bool:
