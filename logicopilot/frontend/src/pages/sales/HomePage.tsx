@@ -4,13 +4,14 @@
  * today and this week, past demos to give feedback on, and one line for this month (backend GET /sales/home). */
 import { useState } from "react";
 import { Link, useNavigate } from "react-router-dom";
-import { CalendarClock, ChevronRight, MapPin, Plus, Video } from "lucide-react";
+import { CalendarClock, ChevronRight, MapPin, Plus, Trophy, Video } from "lucide-react";
 import * as S from "../../api/sales";
 import { Button } from "../../components/ui/Button";
 import { Card } from "../../components/ui/Card";
 import { CeoView, ViewSwitch, firstView, type View } from "./CeoView";
-import { ErpPill, ErrorText, Section, istDateTime, rupees, useLoad, useSales } from "./crm";
+import { ErpPill, ErrorText, Section, edgeOf, istDateTime, rupees, useLoad, useSales } from "./crm";
 import { LeadFormModal } from "./LeadsPage";
+import { PhoneSetup } from "./PhoneApp";
 import { NextStepModal, STEP_LABEL, ScoreBadge, dueText } from "./leadParts";
 import { DemoFeedbackModal } from "./modals";
 
@@ -39,7 +40,7 @@ function Tile({ label, value, note, tone = "text-emerald-700", red, onClick }: {
   label: string; value: number; note: string; tone?: string; red?: boolean; onClick?: () => void;
 }) {
   return (
-    <Card className={`p-4 ${onClick ? "cursor-pointer hover:border-slate-300" : ""}`} onClick={onClick} role={onClick ? "button" : undefined}>
+    <Card className={`p-4 ${edgeOf(red ? "rose" : "brand")} ${onClick ? "cursor-pointer hover:border-slate-300" : ""}`} onClick={onClick} role={onClick ? "button" : undefined}>
       <p className="text-xs font-medium text-slate-500">{label}</p>
       <p className={`mt-1 text-3xl font-bold ${red ? "text-rose-600" : "text-ink"}`}>{value}</p>
       <p className={`mt-1 text-xs font-semibold ${red ? "text-rose-600" : tone}`}>{note}</p>
@@ -76,7 +77,7 @@ function Morning({ data, onFeedback }: { data: S.Home; onFeedback: (d: S.Demo) =
         )}
         {more(talk.count, talk.leads.length)}
       </Section>
-      <Section title={`Demo pending · ${demos.count}`} actions={<Link to="/sales/demo" className="text-sm font-semibold text-brand-600 hover:text-brand-700">See all ›</Link>}>
+      <Section edge="cyan" title={`Demo pending · ${demos.count}`} actions={<Link to="/sales/demo" className="text-sm font-semibold text-brand-600 hover:text-brand-700">See all ›</Link>}>
         {demos.demos.length === 0 ? <p className="text-sm text-slate-500">No demo booked.</p> : (
           <ul className="-mx-2 divide-y divide-slate-100">
             {demos.demos.map((d) => (
@@ -118,21 +119,30 @@ export function HomePage() {
   const openTotal = data.fits.ready + data.fits.coming + data.fits.other || 1;
   return (
     <div className="space-y-5">
+      {/* the navy band goes on from the top bar; the first cards lie over its edge */}
+      <div className="-mx-4 -mt-4 bg-ink px-4 pb-14 pt-4 sm:-mx-6 sm:-mt-6 sm:px-6 lg:-mx-8 lg:-mt-8 lg:px-8">
+      <PhoneSetup />
       <div className="flex flex-wrap items-end justify-between gap-3">
+        <div className="flex w-full items-start justify-between gap-3 sm:w-auto sm:items-center sm:gap-6">
         <div>
-          <h2 className="text-2xl font-bold text-ink">{greeting()}, {data.name.split(" ")[0]}</h2>
-          <p className="text-sm text-slate-500">{TODAY.format(new Date())} · {data.due_today} call{data.due_today === 1 ? "" : "s"} due · {data.meetings_today} meeting{data.meetings_today === 1 ? "" : "s"} today</p>
+          <h2 className="text-2xl font-bold text-white">{greeting()}, {data.name.split(" ")[0]}</h2>
+          <p className="text-sm text-brand-200">{TODAY.format(new Date())} · {data.due_today} call{data.due_today === 1 ? "" : "s"} due · {data.meetings_today} meeting{data.meetings_today === 1 ? "" : "s"} today</p>
+        </div>
+        <Button variant="accent" className="shrink-0 !px-3" onClick={() => setAdding(true)}><span className="inline-flex items-center gap-1.5"><Plus className="h-4 w-4" />Add lead</span></Button>
         </div>
         <div className="flex flex-wrap items-center gap-2">
           <ViewSwitch view={view} onPick={setPicked} />
-          <Button variant="accent" onClick={() => setAdding(true)}><span className="inline-flex items-center gap-1.5"><Plus className="h-4 w-4" />Add lead</span></Button>
+          <Link to="/sales/customers" className="inline-flex min-h-11 items-center gap-1 whitespace-nowrap rounded-lg bg-emerald-700 px-2 text-sm font-semibold text-white hover:bg-emerald-800">
+            <Trophy className="h-4 w-4" /><span className="text-lg font-bold tabular-nums">{data.pipeline.won}</span>live customer{data.pipeline.won === 1 ? "" : "s"}</Link>
         </div>
       </div>
+      </div>
 
-      {view === "ceo" ? <CeoView data={data} /> : <>
+      <div className="-mt-10 space-y-5">
+      {view === "ceo" ? <CeoView data={data} onSaved={reload} /> : <>
       <Morning data={data} onFeedback={setFeedback} />
 
-      <Card className="p-5">
+      <Card className={`p-5 ${edgeOf("accent")}`}>
         <div className="mb-4 flex flex-wrap items-center justify-between gap-2">
           <h3 className="text-lg font-bold text-ink">Pipeline</h3>
           <Link to="/sales/pipeline" className="text-sm font-semibold text-brand-600 hover:text-brand-700">Open the board ›</Link>
@@ -243,6 +253,7 @@ export function HomePage() {
         {" "}<b className="text-ink">{data.month.won}</b> won{data.month.value ? <> · <b className="text-ink">{rupees(data.month.value)}</b>/month</> : null}
       </p>
       </>}
+      </div>
 
       {adding && <LeadFormModal onClose={() => setAdding(false)} onSaved={(id) => nav(`/sales/lead/${id}`)} />}
       {planning && planning.length > 0 && (

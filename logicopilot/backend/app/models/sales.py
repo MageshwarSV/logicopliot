@@ -49,6 +49,9 @@ KIND_STEP = {"call": "call", "meeting": "meeting", "whatsapp": "send_details", "
 DEMO_OUTCOMES = ("very_interested", "interested", "another_demo", "technical_discussion", "not_interested", "no_show")
 LOST_REASONS = ("pricing", "existing_solution", "no_budget", "not_interested", "requirements_not_met", "no_response", "other")
 ONBOARDING = ("not_started", "in_progress", "live")
+# the implementation's steps and the date each was done (SalesCustomer.setup, 30 Dec 2026)
+SETUP_STEPS = {"start": "Implementation started", "nda": "NDA signed", "erp_login": "ERP login received", "setup": "Set up",
+               "test": "Test jobs done", "live": "Live"}
 STREAMS = ("Air Import", "Air Export", "Sea Import", "Sea Export")
 
 
@@ -339,6 +342,8 @@ class SalesCustomer(Base, UUIDPrimaryKeyMixin, TimestampMixin):
     setup_contact: Mapped[str] = mapped_column(String(255), nullable=False, default="", server_default="")
     setup_phone: Mapped[str] = mapped_column(String(50), nullable=False, default="", server_default="")
     support_item_id: Mapped[str | None] = mapped_column(String(36), nullable=True)
+    # {SETUP_STEPS key: "YYYY-MM-DD", "waiting_for": text}
+    setup: Mapped[dict] = mapped_column(JSON, nullable=False, default=dict, server_default="{}")
 
 
 class SalesMember(Base, TimestampMixin):

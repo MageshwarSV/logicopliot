@@ -53,7 +53,7 @@ from app.core.deps import get_db, require_role
 from app.core import sales_collector, sales_push
 from app.core.config import get_settings
 from app.models.sales import (CALL_RESULTS, DEMO_NEEDS, KIND_STEP, NEXT_STEPS, STEP_KIND, BUSINESS_TYPES, DEMO_OUTCOMES, FOLLOWUP_KINDS, LEVELS, LOST_REASONS, ONBOARDING, OPEN_STAGES, ACTIVE_STAGES,
-                              ERP_FITS, SOURCES, STAGES, STREAMS, SalesActivity, SalesAppointment, SalesCollectRun, SalesCustomer,
+                              ERP_FITS, SETUP_STEPS, SOURCES, STAGES, STREAMS, SalesActivity, SalesAppointment, SalesCollectRun, SalesCustomer,
                               DAILY_NEW, PICK_LIVE, WEEKLY_TARGETS, SalesContact, SalesDailyPick, SalesErp, SalesFollowUp, SalesLead, SalesMember,
                               SalesProposal, SalesPushSubscription, SalesTarget)
 from app.core import sales_erp, sales_geo
@@ -393,7 +393,8 @@ def customer_out(c: SalesCustomer, lead: SalesLead | None = None) -> dict:
            "salesperson_name": c.salesperson_name, "won_at": _iso(c.won_at), "handover_notes": c.handover_notes,
            "onboarding": c.onboarding, "tenant_id": c.tenant_id, "created_by_name": c.created_by_name,
            "handed_over_at": _iso(c.handed_over_at), "erp": c.erp, "jobs_month": c.jobs_month,
-           "setup_contact": c.setup_contact, "setup_phone": c.setup_phone, "support_item_id": c.support_item_id}
+           "setup_contact": c.setup_contact, "setup_phone": c.setup_phone, "support_item_id": c.support_item_id,
+           "setup": c.setup or {}}
     if lead is not None:
         out.update({"phone": lead.phone, "email": lead.email, "stage": lead.stage})
     return out
@@ -1981,7 +1982,8 @@ def my_week(db: Session = Depends(get_db), ctx: Ctx = Depends(_ctx)) -> dict:
 def _ceo_view(db: Session, now: datetime, leads: list[SalesLead], appts: list[SalesAppointment], week0: datetime) -> dict:
     """The CEO view of the Dashboard (30 Dec 2026): where the business stands and which leads need a push - the ones
     past New / Trying whose next step is late or missing, whose demo has no result, or that sit too long in a stage -
-    what each person did this week, and the demos to come."""
+    what each person did this week, and the demos to come. Leads that are deciding or being set up have a list of
+    their own."""
     today = now.astimezone(IST).date()
     live = [r for r in leads if r.stage in OPEN_STAGES]
     planned: dict[str, list[SalesAppointment]] = {}
@@ -1991,22 +1993,23 @@ def _ceo_view(db: Session, now: datetime, leads: list[SalesLead], appts: list[Sa
     def late_days(r: SalesLead) -> int:
         return max(0, (today - _aware(r.next_action_at).astimezone(IST).date()).days) if r.next_action_at else 0
 
-    attention = []
+    attention, deciding = [], []
     for r in live:
-        if r.stage in ("new", "trying", "on_hold"):
+        if r.stage in ("new", "trying", "on_hold", "implementation_pending"):
             continue
         late, demos = late_days(r), planned.get(r.id, [])
         over = [a for a in demos if _aware(a.at) <= now - DEMO_RESULT_AFTER]
         stuck = _stuck(r, _stage_days(r, now), demos[0] if demos else None, now)
         why = f"{late} day{'' if late == 1 else 's'} late" if late else "No demo result" if over \
             else "No next step" if r.next_action_at is None and not demos else stuck["text"] if stuck else ""
-        if why:
+        if why or r.stage == "decision_pending":
             notes = [f"{r.jobs_month} jobs a month"] if r.jobs_month else []
             if over:
                 notes.append(f"{len(over)} demo{'' if len(over) == 1 else 's'} with no result")
-            attention.append({"lead_id": r.id, "company": r.company, "stage": r.stage, "owner_name": r.owner_name,
+            (deciding if r.stage == "decision_pending" else attention).append({"lead_id": r.id, "company": r.company, "stage": r.stage, "owner_name": r.owner_name,
                               "note": " · ".join(notes), "why": why, "late": late})
-    attention.sort(key=lambda x: (-x["late"], x["company"].lower()))
+    for rows in (attention, deciding):
+        rows.sort(key=lambda x: (-x["late"], x["company"].lower()))
 
     people: dict[str, dict] = {}
 
@@ -2035,8 +2038,10 @@ def _ceo_view(db: Session, now: datetime, leads: list[SalesLead], appts: list[Sa
     coming = [{"lead_id": a.lead_id, "company": names[a.lead_id], "at": _iso(a.at), "with_name": a.with_name}
               for a in sorted((a for a in appts if a.status == "planned" and a.lead_id in names
                                and _aware(a.at) > now - DEMO_RESULT_AFTER), key=lambda a: _aware(a.at))]
-    deciding = [r for r in live if r.stage == "decision_pending"]
-    return {"decision_late": sum(1 for r in deciding if late_days(r)), "attention": attention[:8], "attention_count": len(attention),
+    setting = {r.id: r for r in live if r.stage == "implementation_pending"}
+    setups = db.query(SalesCustomer).filter(SalesCustomer.lead_id.in_(setting)).order_by(SalesCustomer.won_at).all() if setting else []
+    return {"implementation": [customer_out(c, setting[c.lead_id]) for c in setups], "deciding": deciding[:8],
+            "decision_late": sum(1 for x in deciding if x["late"]), "attention": attention[:8], "attention_count": len(attention),
             "people": sorted(people.values(), key=lambda p: (-p["calls"], p["name"].lower())),
             "week_from": _iso(week0), "coming": coming[:5], "coming_count": len(coming)}
 
@@ -2516,6 +2521,35 @@ class CustomerPatch(BaseModel):
     handover_notes: str | None = None
     start_date: str | None = None
     tenant_id: str | None = None
+    # one step of the implementation and the date it was done (empty = not done), and what we wait for
+    step: str | None = None
+    on: str | None = None
+    waiting_for: str | None = Field(default=None, max_length=300)
+
+
+def _set_step(db: Session, c: SalesCustomer, lead: SalesLead | None, user: User, step: str, on: str | None) -> None:
+    if step not in SETUP_STEPS:
+        raise HTTPException(status_code=400, detail="No such implementation step.")
+    setup = dict(c.setup or {})
+    day = _date_or_none(on, "Date")
+    if day is None:
+        if step == "start" and any(k in setup for k in SETUP_STEPS if k != "start"):
+            raise HTTPException(status_code=400, detail="Other steps are done already - change the start date instead.")
+        setup.pop(step, None)
+    else:
+        if day > datetime.now(IST).date():
+            raise HTTPException(status_code=400, detail="The date cannot be in the future.")
+        if step != "start" and "start" not in setup:
+            raise HTTPException(status_code=400, detail="Start the implementation first.")
+        others = [setup[k] for k in SETUP_STEPS if k in setup and k != "start"]
+        if step == "start" and any(day.isoformat() > d for d in others) or step != "start" and day.isoformat() < setup["start"]:
+            raise HTTPException(status_code=400, detail="A step cannot be done before the implementation started.")
+        setup[step] = day.isoformat()
+        setup.pop("waiting_for", None)              # it was about the step before
+    c.setup = setup
+    c.onboarding = "live" if "live" in setup else "in_progress" if "start" in setup else "not_started"
+    if lead is not None:
+        _log(db, lead, user, "customer", f"{SETUP_STEPS[step]}: {day.strftime('%d %b %Y') if day else 'not done'}")
 
 
 @router.patch("/customers/{customer_id}")
@@ -2546,6 +2580,10 @@ def edit_customer(customer_id: str, payload: CustomerPatch, db: Session = Depend
             if taken is not None:
                 raise HTTPException(status_code=409, detail=f"That account is already linked to {taken.company}.")
         c.tenant_id = data["tenant_id"] or None
+    if data.get("step"):
+        _set_step(db, c, lead, ctx.user, data["step"], data.get("on"))
+    if data.get("waiting_for") is not None:
+        c.setup = {**(c.setup or {}), "waiting_for": data["waiting_for"].strip()}
     db.commit()
     return customer_out(c, lead)
 

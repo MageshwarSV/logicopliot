@@ -30,8 +30,13 @@ const STAT_CARD_WASH: Record<keyof typeof STAT_CARD_TONES, string> = {
   brand: "border-brand-100 bg-brand-50/40", cyan: "border-cyan-100 bg-cyan-50/40", accent: "border-accent-100 bg-accent-50/40",
 };
 
+const STAT_CARD_EDGE: Record<keyof typeof STAT_CARD_TONES, string> = {
+  indigo: "border-t-brand-600", blue: "border-t-cyan-600", emerald: "border-t-emerald-600", amber: "border-t-amber-500", rose: "border-t-rose-500",
+  violet: "border-t-violet-500", brand: "border-t-brand-600", cyan: "border-t-cyan-600", accent: "border-t-accent-600",
+};
+
 export function StatCard({
-  label, value, icon, tone = "indigo", labelExtra, valueCaption, onClick, active, tinted = false, badge,
+  label, value, icon, tone = "indigo", labelExtra, valueCaption, onClick, active, tinted = false, badge, edge = false,
 }: {
   label: string;
   value: ReactNode;
@@ -52,10 +57,12 @@ export function StatCard({
   active?: boolean;
   /** Design-system number box: a light wash of the tone and a round icon. */
   tinted?: boolean;
+  /** A line in the tone's colour on top of the box (Sales CRM). */
+  edge?: boolean;
 }) {
   return (
     <Card
-      className={`flex h-full min-h-[92px] items-center gap-4 p-5 ${tinted ? STAT_CARD_WASH[tone] : ""} ${
+      className={`flex h-full min-h-[92px] items-center gap-4 p-5 ${tinted ? STAT_CARD_WASH[tone] : ""} ${edge ? `rounded-t-none border-t-4 max-sm:gap-2 max-sm:p-3 ${STAT_CARD_EDGE[tone]}` : ""} ${
         onClick ? "cursor-pointer transition-colors hover:border-slate-300 dark:hover:border-slate-700" : ""
       } ${active ? "ring-2 ring-brand-500" : ""}`}
       onClick={onClick}
@@ -73,7 +80,7 @@ export function StatCard({
       }
     >
       {icon && (
-        <div className={`flex h-11 w-11 shrink-0 items-center justify-center ${tinted ? "rounded-full" : "rounded-xl"} ${STAT_CARD_TONES[tone]}`}>
+        <div className={`${edge ? "hidden sm:flex" : "flex"} h-11 w-11 shrink-0 items-center justify-center ${tinted ? "rounded-full" : "rounded-xl"} ${STAT_CARD_TONES[tone]}`}>
           {icon}
         </div>
       )}

@@ -198,9 +198,35 @@ export function ErrorText({ msg }: { msg: string | null | undefined }) {
   return msg ? <p className="rounded-lg bg-rose-50 px-3.5 py-2.5 text-sm text-rose-700">{msg}</p> : null;
 }
 
-export function Section({ title, icon, actions, children, className = "" }: { title: ReactNode; icon?: ReactNode; actions?: ReactNode; children: ReactNode; className?: string }) {
+/** The coloured line on top of a card. The same meaning on every Sales page: red late, orange Trying / setup, blue-green demo. */
+const EDGE = { brand: "border-t-brand-600", cyan: "border-t-cyan-600", rose: "border-t-rose-500", accent: "border-t-accent-600", emerald: "border-t-emerald-600", amber: "border-t-amber-500" };
+export type Edge = keyof typeof EDGE;
+export const edgeOf = (e: Edge) => `rounded-t-none border-t-4 ${EDGE[e]}`;
+
+/** A list on a phone in place of a wide table (the table is for md and up). */
+export function PhoneList<T>({ rows, keyFor, to, title, sub, right, action, empty }: {
+  rows: T[]; keyFor: (r: T) => string; to: (r: T) => string; title: (r: T) => string; sub: (r: T) => ReactNode;
+  right?: (r: T) => ReactNode; action?: (r: T) => ReactNode; empty: string;
+}) {
+  if (rows.length === 0) return <p className="py-2 text-sm text-slate-500 md:hidden">{empty}</p>;
   return (
-    <Card className={`p-5 ${className}`}>
+    <ul className="-mx-2 divide-y divide-slate-100 md:hidden">
+      {rows.map((r) => (
+        <li key={keyFor(r)} className="px-2 py-2.5">
+          <Link to={to(r)} className="flex min-h-11 items-center justify-between gap-3">
+            <span className="min-w-0"><span className="block truncate font-semibold text-ink">{title(r)}</span><span className="block text-xs text-slate-500">{sub(r)}</span></span>
+            {right && <span className="shrink-0 text-right text-sm">{right(r)}</span>}
+          </Link>
+          {action && <div className="mt-2 flex flex-wrap gap-2">{action(r)}</div>}
+        </li>
+      ))}
+    </ul>
+  );
+}
+
+export function Section({ title, icon, actions, children, className = "", edge = "brand" }: { title: ReactNode; icon?: ReactNode; actions?: ReactNode; children: ReactNode; className?: string; edge?: Edge }) {
+  return (
+    <Card className={`p-5 ${edgeOf(edge)} ${className}`}>
       <SectionHeading icon={icon} title={title} actions={actions} className="mb-4" />
       {children}
     </Card>

@@ -17,7 +17,7 @@ import { Pill } from "../../components/ui/StatusBadge";
 import { Tabs } from "../../components/ui/Tabs";
 import {
   BUSINESS_LABEL, ErpPill, ErrorText, FIT_LABEL, KIND_LABEL, LOST_LABEL, ONBOARDING_LABEL, OUTCOME_LABEL, PLAN_LABEL, SOURCE_LABEL, STAGE_LABEL,
-  Section, StagePill, TextArea, apiError, istDate, istDateTime, plainDate, rupees, telOf, todayIst, useLoad, waOf,
+  Section, StagePill, TextArea, apiError, edgeOf, istDate, istDateTime, plainDate, rupees, telOf, todayIst, useLoad, waOf,
 } from "./crm";
 import { LeadFormModal } from "./LeadsPage";
 import { INTEREST_LABEL, NextStepModal, STEP_LABEL, ScoreBadge, dueText } from "./leadParts";
@@ -70,7 +70,13 @@ export function LeadPage() {
   return (
     <div className="space-y-5">
       <BackLink />
-      <Card className="p-5">
+      {/* the three things done with a lead on the phone, first */}
+      <div className="grid grid-cols-3 gap-2 sm:hidden">
+        {lead.phone ? <a href={telOf(lead.phone)} data-lead={lead.id} className="inline-flex min-h-12 items-center justify-center gap-1.5 rounded-xl bg-emerald-700 text-sm font-semibold text-white"><Phone className="h-4 w-4" />Call</a> : <span />}
+        {wa ? <a href={wa} target="_blank" rel="noreferrer" className="inline-flex min-h-12 items-center justify-center gap-1.5 rounded-xl bg-brand-600 text-sm font-semibold text-white"><MessageCircle className="h-4 w-4" />WhatsApp</a> : <span />}
+        <Button variant="accent" className="min-h-12 !px-2" onClick={() => setDialog({ k: "call" })}><NotebookPen className="h-4 w-4" />Log call</Button>
+      </div>
+      <Card className={`p-5 ${edgeOf("brand")}`}>
         <div className="flex flex-wrap items-start justify-between gap-4">
           <div className="min-w-0">
             <div className="flex flex-wrap items-center gap-2">
@@ -94,7 +100,17 @@ export function LeadPage() {
           </div>
         </div>
 
-        <div className="mt-4 grid grid-cols-7 gap-1" role="group" aria-label="Stage">
+        <div className="mt-4 sm:hidden">
+          <div className="grid grid-cols-7 gap-1" aria-hidden>
+            {BAR.map((b, i) => <span key={b.stage} className={`h-2.5 rounded-full ${i === at ? "bg-accent-500" : at >= 0 && i < at ? "bg-brand-600" : "bg-slate-200"}`} />)}
+          </div>
+          {open ? (
+            <select aria-label="Stage" value={lead.stage} onChange={(e) => pickStage(e.target.value as S.Stage)} className="mt-2 min-h-11 w-full rounded-lg border border-slate-200 bg-white px-3 text-sm font-semibold text-ink">
+              {[...BAR.map((b) => b.stage), ...(BAR.some((b) => b.stage === lead.stage) ? [] : [lead.stage])].map((s) => <option key={s} value={s}>Stage: {STAGE_LABEL[s]}</option>)}
+            </select>
+          ) : <p className="mt-2 text-sm font-semibold text-ink">{STAGE_LABEL[lead.stage]}</p>}
+        </div>
+        <div className="mt-4 hidden grid-cols-7 gap-1 sm:grid" role="group" aria-label="Stage">
           {BAR.map((b, i) => {
             const now = i === at;
             const past = at >= 0 && i < at;
@@ -111,11 +127,11 @@ export function LeadPage() {
         {lead.stage === "on_hold" && <p className="mt-2 text-sm text-slate-600">On hold - the next talk moves it again.</p>}
 
         <div className="mt-4 flex flex-wrap gap-2">
-          {lead.phone && <a href={telOf(lead.phone)} data-lead={lead.id} className="inline-flex items-center gap-1.5 rounded-lg bg-brand-600 px-3 py-1.5 text-sm font-semibold text-white hover:bg-brand-700"><Phone className="h-4 w-4" />Call</a>}
-          {wa && <QuickLink href={wa} external icon={<MessageCircle className="h-4 w-4" />}>WhatsApp</QuickLink>}
+          {lead.phone && <a href={telOf(lead.phone)} data-lead={lead.id} className="hidden items-center gap-1.5 rounded-lg bg-brand-600 px-3 sm:inline-flex py-1.5 text-sm font-semibold text-white hover:bg-brand-700"><Phone className="h-4 w-4" />Call</a>}
+          {wa && <span className="hidden sm:contents"><QuickLink href={wa} external icon={<MessageCircle className="h-4 w-4" />}>WhatsApp</QuickLink></span>}
           {lead.email && <QuickLink href={`mailto:${lead.email}`} icon={<Mail className="h-4 w-4" />}>Email</QuickLink>}
           {open && <Button size="sm" variant="secondary" onClick={() => setDialog({ k: "demo" })}><span className="inline-flex items-center gap-1.5"><Presentation className="h-4 w-4" />Book demo / meeting</span></Button>}
-          <Button size="sm" variant="secondary" onClick={() => setDialog({ k: "call" })}><span className="inline-flex items-center gap-1.5"><NotebookPen className="h-4 w-4" />Log call</span></Button>
+          <Button size="sm" variant="secondary" className="hidden sm:inline-flex" onClick={() => setDialog({ k: "call" })}><span className="inline-flex items-center gap-1.5"><NotebookPen className="h-4 w-4" />Log call</span></Button>
           <Button size="sm" variant="secondary" onClick={() => setDialog({ k: "edit" })}><span className="inline-flex items-center gap-1.5"><Pencil className="h-4 w-4" />Edit</span></Button>
         </div>
         {lead.stage === "lost" && (

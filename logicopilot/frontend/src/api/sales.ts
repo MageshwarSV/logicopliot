@@ -52,6 +52,7 @@ export interface Proposal {
   tier_pages: number; est_pages: number; est_revenue: number; shared_at: string | null; expected_close: string | null; notes: string;
   created_by_name: string; created_at: string | null;
 }
+export type SetupStep = "start" | "nda" | "erp_login" | "setup" | "test" | "live";
 export interface Customer {
   id: string; lead_id: string; company: string; contact_name: string; city: string; streams: string[]; plan: string;
   platform_fee: number; price_page: number; est_revenue: number; start_date: string | null; salesperson_id: string | null;
@@ -60,6 +61,8 @@ export interface Customer {
   /** the hand-over to Support at Implementation Pending (2026-12-22) */
   handed_over_at: string | null; erp: string; jobs_month: number | null; setup_contact: string; setup_phone: string;
   support_item_id: string | null;
+  /** the implementation: the date each step was done, and what we wait for */
+  setup: Partial<Record<SetupStep | "waiting_for", string>>;
   /** the lead's stage now (2026-12-23 Success: Implementation Pending / Won) */
   stage?: Stage;
 }
@@ -116,9 +119,10 @@ export interface HomeMeeting {
   area: string; step?: string; followup?: boolean; with_name?: string;
 }
 /** The CEO view of the Dashboard (30 Dec 2026). */
+export interface Push { lead_id: string; company: string; stage: Stage; owner_name: string | null; note: string; why: string; late: number }
 export interface CeoView {
   decision_late: number; attention_count: number; week_from: string; coming_count: number;
-  attention: { lead_id: string; company: string; stage: Stage; owner_name: string | null; note: string; why: string; late: number }[];
+  implementation: Customer[]; attention: Push[]; deciding: Push[];
   people: { name: string; calls: number; connected: number; demos: number; won: number; lost: number; late: number }[];
   coming: { lead_id: string; company: string; at: string; with_name: string }[];
 }
@@ -232,7 +236,8 @@ export const editProposal = (id: string, b: { shared_at?: string | null; expecte
   d(apiClient.patch<Proposal>(`${base}/proposals/${id}`, b));
 
 export const listCustomers = () => d(apiClient.get<{ customers: Customer[]; tenants: { id: string; name: string }[] }>(`${base}/customers`));
-export const editCustomer = (id: string, b: { onboarding?: string; handover_notes?: string; start_date?: string | null; tenant_id?: string | null }) =>
+export const editCustomer = (id: string, b: { onboarding?: string; handover_notes?: string; start_date?: string | null; tenant_id?: string | null;
+  step?: SetupStep; on?: string | null; waiting_for?: string }) =>
   d(apiClient.patch<Customer>(`${base}/customers/${id}`, b));
 export const getReports = (date_from = "", date_to = "") => d(apiClient.get<Reports>(`${base}/reports`, { params: { date_from, date_to } }));
 

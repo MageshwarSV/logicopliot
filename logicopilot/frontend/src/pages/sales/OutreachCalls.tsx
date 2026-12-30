@@ -7,7 +7,7 @@ import { MessageCircle, Phone, PhoneCall, SkipForward } from "lucide-react";
 import * as S from "../../api/sales";
 import { Button } from "../../components/ui/Button";
 import { Card } from "../../components/ui/Card";
-import { ErrorText, apiError, istInput, istToIso, telOf, useLoad, useSales, waOf } from "./crm";
+import { ErrorText, apiError, edgeOf, istInput, istToIso, telOf, useLoad, useSales, waOf } from "./crm";
 import { AfterCallModal } from "./PhoneApp";
 
 const GOALS = [20, 30, 40, 50];
@@ -78,13 +78,13 @@ export function OutreachCalls() {
 
   return (
     <div className="space-y-4">
-      <Card className="p-4">
+      <Card className={`p-4 ${edgeOf("accent")}`}>
         <div className="flex items-end justify-between gap-3">
           <p className="text-sm font-medium text-slate-600"><span className="text-4xl font-bold tabular-nums text-ink">{made}</span> of {goal} calls today</p>
           <button type="button" className="min-h-10 text-sm font-semibold text-brand-700" onClick={() => setGoalOpen(!goalOpen)}>Change goal</button>
         </div>
         <div role="progressbar" aria-label="Calls today" aria-valuemin={0} aria-valuemax={goal} aria-valuenow={Math.min(made, goal)} className="mt-2 h-3 overflow-hidden rounded-full bg-slate-200">
-          <div className={`h-full rounded-full ${made >= goal ? "bg-emerald-500" : "bg-brand-600"}`} style={{ width: `${goal ? Math.min(100, (made / goal) * 100) : 0}%` }} />
+          <div className={`h-full rounded-full ${made >= goal ? "bg-emerald-500" : "bg-accent-500"}`} style={{ width: `${goal ? Math.min(100, (made / goal) * 100) : 0}%` }} />
         </div>
         {made >= goal && goal > 0 && <p className="mt-2 text-sm font-semibold text-emerald-700">Goal reached for today.</p>}
         {goalOpen && (
@@ -106,14 +106,14 @@ export function OutreachCalls() {
           <Link to="/sales/leads?stage=new" className="inline-block text-sm font-semibold text-brand-700">See all New leads</Link>
         </Card>
       ) : (
-        <Card className="space-y-4 p-5">
+        <Card className={`space-y-4 p-5 ${edgeOf("emerald")}`}>
           <div>
             <p className="text-xs font-semibold text-accent-700">{lead.pick_id ? "New lead" : (lead.no_answer_count ? `Call back · ${lead.no_answer_count} of ${S.TRIES} attempts made` : "Call due")}</p>
             <h2 className="mt-1 text-2xl font-bold text-ink">{lead.company}</h2>
             <p className="mt-1 text-base text-slate-600">{[lead.contact_name, place(lead)].filter(Boolean).join(" · ")}</p>
           </div>
           <a href={telOf(lead.phone)} onClick={() => { remember(lead.id); setFirst(lead.id); setCalled(lead.id); setSaved(""); }}
-            className={`flex min-h-14 items-center justify-center gap-2 rounded-xl text-lg font-bold ${called === lead.id ? "border border-slate-200 text-slate-700" : "bg-emerald-600 text-white"}`}>
+            className={`flex min-h-14 items-center justify-center gap-2 rounded-xl text-lg font-bold ${called === lead.id ? "border border-slate-200 text-slate-700" : "bg-emerald-700 text-white"}`}>
             {called === lead.id ? <PhoneCall className="h-5 w-5" /> : <Phone className="h-6 w-6" />}{called === lead.id ? "Call again" : "Call"}</a>
           {called === lead.id && (
             <div className="grid grid-cols-2 gap-2">

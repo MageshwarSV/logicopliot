@@ -9,7 +9,7 @@ import * as S from "../../api/sales";
 import { Button } from "../../components/ui/Button";
 import { Card } from "../../components/ui/Card";
 import { DataTable } from "../../components/ui/DataTable";
-import { ErpPill, ErrorText, FIT_LABEL, Section, apiError, telOf, useLoad, waOf } from "./crm";
+import { ErpPill, ErrorText, FIT_LABEL, Section, apiError, edgeOf, telOf, useLoad, waOf } from "./crm";
 import { LeadFormModal } from "./LeadsPage";
 import { OutreachCalls } from "./OutreachCalls";
 import { isPhone } from "./PhoneApp";
@@ -50,7 +50,7 @@ function OutreachLists() {
 
   return (
     <div className="space-y-5">
-      <Card className="flex flex-wrap items-center justify-between gap-4 p-5">
+      <Card className={`flex flex-wrap items-center justify-between gap-4 p-5 ${edgeOf("accent")}`}>
         <div>
           <p className="text-lg font-bold text-ink">Find the next customer</p>
           <p className="text-sm text-slate-600">Introduce Cargora, ask their ERP and jobs a month, and book a demo with the interested ones.</p>

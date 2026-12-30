@@ -14,7 +14,7 @@ import {
   num, useLoad, useSales,
 } from "./crm";
 import { LeadFilterBar, useLeadFilters } from "./leadFilters";
-import { NextStepCell, NextStepModal, ScoreBadge, lastContact } from "./leadParts";
+import { NextStepCell, NextStepModal, STEP_LABEL, ScoreBadge, dueText, lastContact } from "./leadParts";
 import { RoleSelect } from "./RoleSelect";
 
 function csv(rows: S.Lead[]): string {
@@ -136,6 +136,27 @@ export function LeadsPage() {
           </div>
         )}
         {data && (
+          <ul className="space-y-2.5 bg-brand-50 p-3 md:hidden">
+            {rows.length === 0 && <li className="py-6 text-center text-sm text-slate-500">No leads match these filters.</li>}
+            {rows.map((l) => {
+              const due = dueText(l.next_step_at);
+              return (
+                <li key={l.id} className={`border-l-4 bg-white shadow-sm ${STAGE_LINE[l.stage]}`}>
+                  <Link to={`/sales/lead/${l.id}`} className="block px-3.5 pt-3">
+                    <span className="flex items-start justify-between gap-2"><span className="font-semibold text-ink">{l.company}</span><span className="shrink-0"><StagePill stage={l.stage} /></span></span>
+                    <span className="mt-0.5 block text-xs text-slate-500">{[l.contact_name, l.area || l.city, l.jobs_month ? `${l.jobs_month} jobs/mo` : "", l.erp].filter(Boolean).join(" · ")}</span>
+                  </Link>
+                  <div className="flex items-center justify-between gap-2 px-3.5 pb-1.5">
+                    <span className={`text-sm ${due.late ? "font-semibold text-rose-600" : "text-slate-600"}`}>{l.next_step_at ? `${l.next_step_type ? `${STEP_LABEL[l.next_step_type]}: ` : ""}${due.text}` : "No next step"}</span>
+                    <LeadActions lead={l} />
+                  </div>
+                </li>
+              );
+            })}
+          </ul>
+        )}
+        {data && (
+          <div className="hidden md:block">
           <DataTable rows={rows} keyFor={(l) => l.id} onRowClick={(l) => nav(`/sales/lead/${l.id}`)} emptyMessage="No leads match these filters."
             columns={[
               { header: "S.No", headerNode: <span className="flex items-center gap-2"><input type="checkbox" aria-label="Select all" className="h-4 w-4 accent-brand-600" checked={allOn}
@@ -157,6 +178,7 @@ export function LeadsPage() {
                   <div className="mt-0.5 truncate text-xs text-slate-500">{l.last_contact_at ? `Contact: ${lastContact(l.last_contact_at)}` : "No contact yet"}</div></div>) },
               { header: "", render: (l) => <LeadActions lead={l} /> },
             ]} />
+          </div>
         )}
       </Card>
       {adding && <LeadFormModal onClose={() => setAdding(false)} onSaved={(id) => { setAdding(false); reload(); nav(`/sales/lead/${id}`); }} />}
@@ -165,6 +187,12 @@ export function LeadsPage() {
     </div>
   );
 }
+
+/** The line beside a lead's card on a phone, in its stage's colour. */
+const STAGE_LINE: Record<S.Stage, string> = {
+  new: "border-l-slate-300", trying: "border-l-orange-500", discussion: "border-l-brand-600", demo_scheduled: "border-l-cyan-600", decision_pending: "border-l-rose-500",
+  on_hold: "border-l-slate-400", implementation_pending: "border-l-accent-700", won: "border-l-emerald-600", lost: "border-l-rose-300",
+};
 
 type Dup = { message: string; lead?: { id?: string; company: string; owner_name: string } };
 

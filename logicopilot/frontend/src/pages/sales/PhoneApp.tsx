@@ -32,7 +32,7 @@ export function PhoneTabs({ tabs }: { tabs: { to: string; label: string; Icon: L
         style={{ gridTemplateColumns: `repeat(${tabs.length}, minmax(0, 1fr))`, paddingBottom: "env(safe-area-inset-bottom)" }}>
         {tabs.map((t) => (
           <NavLink key={t.to} to={t.to} end={t.to === "/sales"}
-            className={({ isActive }) => `flex min-h-14 flex-col items-center justify-center gap-0.5 text-xs font-medium ${isActive ? "text-brand-700" : "text-slate-500"}`}>
+            className={({ isActive }) => `flex min-h-14 flex-col items-center justify-center gap-0.5 text-xs font-medium ${isActive ? "font-semibold text-accent-700" : "text-slate-500"}`}>
             <t.Icon className="h-5 w-5" />{t.label}
           </NavLink>
         ))}
