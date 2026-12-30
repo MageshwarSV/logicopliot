@@ -3,11 +3,18 @@
 JOB-CB7027 (4S Pharma): invoice SI3626403066 has two products and one "NET WT. 7,419.100 KGS". Its lines' SQC
 Quantity (unit KGS) stayed blank and the ERP refused the job. The packing list prints the weight of every batch.
 
+PIECES RD-0064 (30 Dec 2026): on 4S Sea Export the box is read as the line's quantity, so goods counted in pieces
+       went in as that many kilograms (MUM/SE/0925: 21560 pieces, 21560 KGS; 116 jobs in 30 days). 4S typed the
+       weight by hand on 95 others, 92 times the net weight of the papers. A box nobody typed that only repeats
+       the number of pieces is no weight: it counts as blank here.
+
 WHEN   every line of an invoice has a BLANK SQC Quantity and the unit KGS. One line that has a weight, from the
        document or typed, and the whole invoice is left alone: what the invoice itself says always comes first.
+       An invoice without a net weight takes the one of its packing list.
 HOW    1. one product: the invoice's net weight.
        2. more: the packing list's table is read, its rows are matched to the products by name, strength (20MG
-          is never 80MG) and pack size, and added up. Taken only when they make the invoice's net weight.
+          is never 80MG) and pack size, or by part number and quantity, and added up. Taken only when they make
+          the invoice's net weight.
        3. no packing list that does: the net weight shared by quantity - a guess, shown "to check", so the job
           still goes in.
 NEVER  a job already in the ERP. Nothing here can stop or fail a job.
@@ -27,6 +34,7 @@ logger = logging.getLogger(__name__)
 SOURCE = "packing_weight"       # JobFieldValue.value_source: printed weights that add up
 GUESS = "shared_weight"         # ... the net weight shared by quantity, "to check"
 QUANTITY, UNIT = "sqc quantity", ("sqc quantity unit", "sqc unit")
+PART = ("part number", "item_material_code", "material code")
 KILOS = {"KG", "KGS", "KGM", "KILOGRAM", "KILOGRAMS"}
 # words many products carry: never enough to call two of them the same
 _COMMON = {"TABLET", "TABLETS", "CAPSULE", "CAPSULES", "EXTENDED", "DELAYED", "RELEASE", "INJECTION", "SOLUTION",
@@ -37,6 +45,9 @@ _ROWS = [
     {"label": "Product", "prompt": "The product's name as printed, with its strength and pack size.", "variations": ["Description", "Item"]},
     {"label": "Net Weight", "prompt": "The NET weight in kilograms of THIS row (Net Wt). Never the gross or the tare weight, "
                                      "never the total of the table. A plain number.", "variations": ["Net Wt", "N.W."]},
+    {"label": "Part No", "prompt": "The part, item, material or drawing number printed for this row. Empty when none is.",
+     "variations": ["Item Code", "Material No", "Drawing No"]},
+    {"label": "Quantity", "prompt": "The number of pieces of this row. A plain number.", "variations": ["Qty", "Nos", "Pcs"]},
 ]
 
 
@@ -96,6 +107,66 @@ def add_up(rows: list[dict], lines: dict[int, str], quantities: dict[int, Decima
     return out, len(products) == len(lines)
 
 
+def _codes(text: str | None) -> set[str]:
+    """The part, drawing and material numbers in a text: words of 4 or more characters with a digit."""
+    words = re.split(r"[\s,;:()\[\]\"']+", (text or "").upper())
+    return {c for w in words if len(c := re.sub(r"[^A-Z0-9]", "", w)) >= 4 and re.search(r"\d", c)}
+
+
+def _place(found: list[tuple], codes: dict[int, set[str]], quantities: dict[int, Decimal | None]) -> list[int] | None:
+    """The line of each (codes, pieces, kilograms): by part number, else by a quantity only one line has; what
+    is left over when one of each is left. None unless every one has a line and every line has one."""
+    at: list[int | None] = []
+    for own, qty, _kg in found:
+        same = {row: sum(1 for a in own if any(a == b or (min(len(a), len(b)) > 5 and (a in b or b in a)) for b in have))
+                for row, have in codes.items()}
+        best = [row for row, n in same.items() if n and n == max(same.values())]
+        if len(best) != 1:
+            best = [row for row in (best or codes) if qty and quantities.get(row) == qty]
+        at.append(best[0] if len(best) == 1 else None)
+    left = [row for row in codes if row not in at]
+    if at.count(None) == 1 and len(left) == 1:
+        at[at.index(None)] = left[0]
+    return at if None not in at and set(at) == set(codes) else None
+
+
+def by_part(rows: list[dict], lines: dict[int, str], quantities: dict[int, Decimal | None],
+            total: Decimal) -> dict[int, Decimal] | None:
+    """{line: kilograms} of goods told apart by part number or quantity (_place), else by their order when the
+    quantities are the same all the way down, else with the boxes of one part added up first. The rows must make
+    the net weight - as the weight of the row, or of one piece."""
+    read = [(r, kg, number(r.get("Quantity"))) for r in rows if (kg := number(r.get("Net Weight"))) is not None]
+    fits = lambda kilos, part: abs(sum(kilos) - total) <= max(Decimal("0.1"), total / part)
+    kilos = [kg for _r, kg, _q in read]
+    if not fits(kilos, 1000):
+        # The weight of one piece is printed rounded: 60 of 0.32 kg.
+        if not all(q for _r, _kg, q in read) or not fits(kilos := [kg * q for _r, kg, q in read], 100):
+            return None
+    codes = {row: _codes(text) for row, text in lines.items()}
+    found = [(_codes(f"{r.get('Product') or ''} {r.get('Part No') or ''}"), q, kg)
+             for (r, _kg, q), kg in zip(read, kilos)]
+    at = _place(found, codes, quantities)
+    if at is None:
+        order = sorted(lines)
+        if len(found) == len(order) and all(quantities.get(row) == q for row, (_c, q, _kg) in zip(order, found)):
+            at = order
+    if at is None:
+        parts: dict[tuple, list] = {}
+        for (r, _kg, q), kg in zip(read, kilos):
+            key = tuple(re.sub(r"[^A-Z0-9]", "", str(r.get(k) or "").upper()) for k in ("Part No", "Product"))
+            parts.setdefault(key[:1] if key[0] else key, []).append((r, q, kg))
+        found = [(_codes(" ".join(f"{r.get('Product') or ''} {r.get('Part No') or ''}" for r, _q, _kg in own)),
+                  sum(q for _r, q, _kg in own) if all(q for _r, q, _kg in own) else None,
+                  sum(kg for _r, _q, kg in own)) for own in parts.values()]
+        at = _place(found, codes, quantities)
+    if at is None:
+        return None
+    out: dict[int, Decimal] = {}
+    for row, (_c, _q, kg) in zip(at, found):
+        out[row] = out.get(row, Decimal(0)) + kg
+    return out
+
+
 def share(total: Decimal, quantities: dict[int, Decimal | None]) -> dict[int, Decimal]:
     """The total shared by quantity (equally when a quantity is missing); adds up exactly."""
     known = all(quantities.values())
@@ -131,8 +202,18 @@ def _read(doc, uploads: Path, tenant_id: str | None) -> list[dict]:
                                                  tenant_id=tenant_id, skip_crate_table=True)
 
 
+def _is_open(fv, line: dict, pieces: Decimal | None) -> bool:
+    """No weight in this box: blank, or read as the number of pieces of the line (RD-0064)."""
+    if not (fv.value or "").strip():
+        return True
+    if fv.corrected_value is not None or fv.value_source or pieces is None:
+        return False
+    unit = next((u for f in line.get("quantity unit", []) if (u := (f.value or "").strip().upper().rstrip("."))), "")
+    return bool(unit) and unit not in KILOS and number(fv.value) == pieces
+
+
 def fill(db: Session, job, *, reader=None) -> int:
-    """Give the invoices' blank kilogram lines their weight. Returns how many lines were filled."""
+    """Give the invoices' kilogram lines without a weight their weight. Returns how many lines were filled."""
     from app.core.config import get_settings
     from app.models.job import JobDocument, JobFieldValue
     from app.models.template_document import TemplateDocument
@@ -150,6 +231,8 @@ def fill(db: Session, job, *, reader=None) -> int:
             of_doc.setdefault(fv.job_document_id, []).append(fv)
     head = lambda doc_id, name: next((fv.value for fv in of_doc.get(doc_id, [])
                                       if fv.row_index is None and label(fv) == name and fv.value), None)
+    kilos_total = lambda doc_id: (number(head(doc_id, "net weight")) if (head(doc_id, "net weight unit") or "KGS")
+                                  .strip().upper().rstrip(".") in KILOS else None)
     packing = [d for d, name in docs if "pack" in (name or "").lower()]
     invoices = [d for d, name in docs if "invoice" in (name or "").lower() and "pack" not in (name or "").lower()]
     seen: dict[str, list[dict]] = {}
@@ -164,14 +247,22 @@ def fill(db: Session, job, *, reader=None) -> int:
                             and label(fv) == QUANTITY and fv.set_index == inv.set_index]
         boxes = {r: v.get(QUANTITY, []) + same(r) for r, v in lines.items()}
         kilos = lambda v: any((fv.value or "").strip().upper().rstrip(".") in KILOS for u in UNIT for fv in v.get(u, []))
-        if not lines or any(not boxes[r] or not kilos(v) or any((fv.value or "").strip() for fv in boxes[r])
+        quantities = {r: next((number(fv.value) for fv in v.get("quantity", [])), None) for r, v in lines.items()}
+        if not lines or any(not boxes[r] or not kilos(v) or any(not _is_open(fv, v, quantities[r]) for fv in boxes[r])
                             for r, v in lines.items()):
             continue
-        total = number(head(inv.id, "net weight"))
-        if total is None or (head(inv.id, "net weight unit") or "KGS").strip().upper().rstrip(".") not in KILOS:
+        total = kilos_total(inv.id)
+        if total is None and not head(inv.id, "net weight"):
+            own = [d for d in packing if len(invoices) == 1 or d.set_index == inv.set_index]
+            weights = {w for d in own if (w := kilos_total(d.id)) is not None}
+            total = weights.pop() if len(weights) == 1 else None
+        if total is None:
             continue
+        counted = [next((n for fv in boxes[r] if (n := number(fv.value))), None) for r in lines]
+        if all(counted) and sum(counted) == total:
+            continue                    # goods of one kilogram a piece: the count is the weight
         text = {r: next((fv.value or "" for fv in v.get("description", [])), "") for r, v in lines.items()}
-        quantities = {r: next((number(fv.value) for fv in v.get("quantity", [])), None) for r, v in lines.items()}
+        part = {r: " ".join(fv.value or "" for lb in PART for fv in v.get(lb, [])) for r, v in lines.items()}
         source, why, got = SOURCE, "the invoice's net weight - its only product", None
         if len(lines) == 1:
             got = {next(iter(lines)): total}
@@ -186,11 +277,14 @@ def fill(db: Session, job, *, reader=None) -> int:
                         logger.warning("job %s: packing list %s not read for weights", job.reference, d.id, exc_info=True)
                         seen[d.id] = []
                 found = add_up(seen[d.id], text, quantities, total)
-                if found:
-                    got, each = found
-                    why = f"added up from the packing list; all lines make the invoice's net weight {total} KGS"
-                    if not each:            # one product on two lines (batches): its weight shared by quantity
-                        source, why = GUESS, why + "; the lines of one product share its weight - check them"
+                got, each = found or (None, False)
+                why = f"added up from the packing list; all lines make the invoice's net weight {total} KGS"
+                if not each and (own := by_part(seen[d.id], {r: f"{text[r]} {part[r]}" for r in lines},
+                                                quantities, total)):
+                    got, each = own, True
+                if got and not each:        # one product on two lines (batches): its weight shared by quantity
+                    source, why = GUESS, why + "; the lines of one product share its weight - check them"
+                if got:
                     break
         if not got:
             source, got = GUESS, share(total, quantities)
