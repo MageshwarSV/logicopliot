@@ -106,7 +106,17 @@ def hawbs_from_subject(subject: str | None) -> list[str]:
         if key and key not in seen:
             seen.add(key)
             out.append(raw.strip("-"))
-    return out
+    return _without_masters(out)
+
+
+def _without_masters(hawbs: list[str]) -> list[str]:
+    """`hawbs` without the air master waybills, when a house number is left: "PRE-ALERT // SIN TO MAA //
+    312-39339716 // SEC138542440" is ONE shipment. Read as two, the master became a second job holding only
+    the waybill Cargora wrote (30 Dec 2026: JOB-31F328). A mail naming only masters (direct AWBs) keeps them."""
+    from app.core.duplicate_hbl import is_master_awb
+
+    houses = [h for h in hawbs if not is_master_awb(norm(h))]
+    return houses or hawbs
 
 
 # ---------------------------------------------------------------- HAWBs in the BODY
@@ -600,7 +610,8 @@ def named_hawbs(msg: email.message.Message | None, subject: str, body: str) -> t
     from_subject = hawbs_from_subject(subject)
     seen = {norm(h) for h in from_subject}
     body_only = [h for h in hawbs_from_body(body, _html_of(msg)) if norm(h) not in seen]
-    return from_subject + body_only, body_only
+    every = _without_masters(from_subject + body_only)
+    return every, [h for h in body_only if h in every]
 
 
 def may_cover_several(msg: email.message.Message, subject: str, body: str) -> bool:

@@ -547,3 +547,27 @@ def test_a_date_the_operator_typed_is_not_touched(db_session, tmp_path):
     db_session.commit()
     _blank_dates_on_generated_waybills(db_session, job)
     assert f["MAWB Date"].corrected_value == "12-Nov-2026"
+
+
+# ------------------------------------------------------ the master waybill is not a second shipment
+
+def test_the_master_beside_a_house_bill_is_not_a_shipment():
+    """30 Dec 2026: JOB-31F328 - the master of MAA/AI/39817's mail became a second job."""
+    subject = "RE: PRE-ALERT // SIN TO MAA // 312-39339716 // SEC138542440"
+    assert ps.hawbs_from_subject(subject) == ["SEC138542440"]
+    assert ps.may_cover_several(_mail(subject), subject, "") is False
+
+
+def test_a_mail_naming_only_masters_keeps_them():
+    assert ps.hawbs_from_subject("PRE-ALERT //312-39339716 //217-10886573") == ["312-39339716", "217-10886573"]
+
+
+def test_houses_under_one_master_are_still_separate_shipments():
+    subject = "PRE-ALERT //217-10886573 //SEC138542364 //SEC138542369"
+    assert ps.hawbs_from_subject(subject) == ["SEC138542364", "SEC138542369"]
+    assert ps.may_cover_several(_mail(subject), subject, "") is True
+
+
+def test_a_house_named_in_the_body_puts_the_subjects_master_aside():
+    every, body_only = ps.named_hawbs(None, "PRE-ALERT //312-39339716", "HAWB: SEC138542440")
+    assert (every, body_only) == (["SEC138542440"], ["SEC138542440"])
