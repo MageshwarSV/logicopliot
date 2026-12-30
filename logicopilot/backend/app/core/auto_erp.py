@@ -549,6 +549,7 @@ def maybe_auto_submit(db: Session, job) -> bool:
     branch = ""
     branch_note = ""
     learned_how = ""
+    moved: list = []        # the branch and customs house the bill's place of delivery changed
     if branch_field:
         values, _rows = entry_values_and_rows(db, job)
         branch = str(values.get(branch_field) or "").strip()
@@ -568,6 +569,12 @@ def maybe_auto_submit(db: Session, job) -> bool:
                 _hold(db, job, f"{branch_field} is empty and could not be worked out from the "
                                f"documents, so no ERP branch login could be chosen.")
                 return False
+        # Landed at Chennai, delivered to and cleared at Bangalore: entered there, as 4S does by hand.
+        from app.core.delivery_branch import safe_move
+
+        moved = safe_move(db, job, branch_field, branch)
+        if moved:
+            branch = moved[0][1]
     if not branch_matches(rule, branch):
         return False            # another branch: the normal manual review
     # Every invoice the ERP is about to receive must carry a number and a date, or the ERP
@@ -614,6 +621,10 @@ def maybe_auto_submit(db: Session, job) -> bool:
 
         items.append(field_item(branch_field, branch, learned_how, db.query(_FV).filter(
             _FV.job_id == job.id, _FV.label_name == branch_field, _FV.row_index.is_(None)).all()))
+    for label, value, how, fvs in moved:
+        from app.core.auto_erp_items import field_item as _moved_item
+
+        items.append({**_moved_item(label, value, how, fvs), "status": "confirm"})
     unsure: list = []           # (label, why) - an importer branch the papers do not decide
     filled = fill_operator_defaults(db, job, branch, items=items, unsure=unsure)
     # Fixed value skills once more, now the importer is picked: a skill whose condition reads the ERP
@@ -637,6 +648,7 @@ def maybe_auto_submit(db: Session, job) -> bool:
         # The branch was not on the documents; say so in the job's note with everything else
         # that was filled in for it.
         filled = [branch_note] + list(filled)
+    filled = [f"{label} = {value} ({how})" for label, value, how, _ in moved] + list(filled)
     # The customs house code the papers did not give: from the port, or the branch just settled.
     from app.core.customs_house import safe_fill as _customs_house
 
