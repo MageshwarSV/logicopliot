@@ -150,6 +150,9 @@ def _book_values(step: dict, rows: list[dict], number: str | None) -> dict[str, 
     column = str(step.get("book_match") or "")
     if column and _norm(number):
         row = next((r for r in rows if _norm(r.get(column)) == _norm(number)), None)
+        if row is None:             # one packing list for several invoices: the first it names
+            parts = [_norm(p) for p in re.split(r"[,;&\n]|\band\b", str(number), flags=re.I)]
+            row = next((r for p in parts if p for r in rows if _norm(r.get(column)) == p), None)
     else:
         row = rows[0] if rows else None
     if not row:
