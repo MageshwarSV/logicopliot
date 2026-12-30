@@ -742,6 +742,17 @@ def runs(db: Session, tenant_id: str, limit: int = 10) -> list[dict]:
              "finished_at": r.finished_at.isoformat() if r.finished_at else None} for r in q]
 
 
+def days_without_number(db: Session, tenant_id: str, date_from: date, date_to: date) -> set[date]:
+    """The job dates in the range that still have a job without its BE / Shipping Bill number."""
+    from sqlalchemy import or_
+
+    from app.models.erp_job_register import ErpJobRegister as R
+
+    return {d for (d,) in db.query(R.job_date).filter(
+        R.tenant_id == tenant_id, R.job_date >= date_from, R.job_date <= date_to,
+        or_(R.be_sb_no.is_(None), R.be_sb_no == "")).distinct()}
+
+
 def due_scheduled(db: Session, now: datetime | None = None) -> list[dict]:
     """The schedule's register runs due now (Skill Studio > Switches: register_on, register_times, India
     time, "HH:MM"): one per customer per time per day, due for the hour after its time - the first time
@@ -749,6 +760,8 @@ def due_scheduled(db: Session, now: datetime | None = None) -> list[dict]:
     only (OOC, 16 Dec 2026: a job made days ago that gets its BE today must not be missed - "no reading
     twice" holds only for older days: `reread` = read them even if read before; a job that gets its BE is
     still a pending job, and 30 days of both reports held the spare login from 06:00 to about 08:40);
+    before those days, the days up to register_number_days (21) back that still have a job without its BE /
+    Shipping Bill number are read again too (30 Dec 2026), the others of them are in `skip`;
     every later time reads today so far, both reports (4S: 06:00 the 7 days, 13:30 and 20:00 today; today is never marked read, so the 20:00 read takes it
     again and the next morning reads it in full)."""
     from zoneinfo import ZoneInfo
@@ -777,5 +790,13 @@ def due_scheduled(db: Session, now: datetime | None = None) -> list[dict]:
         back = int(sch.get("register_reread_days") or 7)
         lo = ist.date() - timedelta(days=back if first else 0)
         hi = ist.date() - timedelta(days=1) if first else ist.date()
-        out.append({"tenant_id": tid, "from": lo, "to": hi, "slot": slot, "reread": first})
+        skip: list[str] = []
+        far = int(sch.get("register_number_days") or 0)
+        if first and far > back:
+            old = [ist.date() - timedelta(days=n) for n in range(far, back, -1)]
+            want = days_without_number(db, tid, old[0], old[-1])
+            if want:
+                lo = min(want)
+                skip = [d.isoformat() for d in old if d > lo and d not in want]
+        out.append({"tenant_id": tid, "from": lo, "to": hi, "slot": slot, "reread": first, "skip": skip})
     return out
