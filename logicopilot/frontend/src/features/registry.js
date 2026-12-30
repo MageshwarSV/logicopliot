@@ -56,6 +56,8 @@ export const superAdminFeatures = [
   // OOC Copy Automation (Dec 2026): ICEGATE copy mails (OOC / first copy / e-Gatepass / LEO) from the
   // customer's ICEGATE mailbox. First step read-only; the automation is built on this page.
   { path: "/super-admin/ooc-copies", navLabel: "OOC / LEO", group: "ERP & Integrations", order: 6.6 },
+  // ICEGATE's first copy of a warehouse BE -> the Bond Documents pack (app/core/boe_first_copy.py); same mailboxes.
+  { path: "/super-admin/first-copies", navLabel: "Bond First Copies", group: "ERP & Integrations", order: 6.65 },
   // ERP job register (moved out of Skill Studio 16 Dec 2026): Live IMPEX's job list read by the robot;
   // OOC Copy Automation matches against it.
   { path: "/super-admin/erp-register", navLabel: "ERP Job Register", group: "ERP & Integrations", order: 6.7 },

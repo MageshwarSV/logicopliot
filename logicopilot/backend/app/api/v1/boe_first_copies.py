@@ -57,7 +57,7 @@ def _mailbox_out(db: Session, m: OocMailbox) -> dict:
     tenant = db.get(Tenant, m.tenant_id)
     counts = dict(db.query(BoeFirstCopy.status, func.count(BoeFirstCopy.id)).filter(BoeFirstCopy.mailbox_id == m.id)
                   .group_by(BoeFirstCopy.status).all())
-    return {"id": m.id, "email": m.email, "name": m.name, "tenant": tenant.name if tenant else "",
+    return {"id": m.id, "email": m.email, "name": m.name, "tenant_id": m.tenant_id, "tenant": tenant.name if tenant else "",
             "mode": m.mode, "first_copy_mode": m.first_copy_mode or "off", "last_check_at": _iso(m.last_check_at),
             "counts": counts}
 

@@ -378,6 +378,7 @@ def test_super_admin_switches_a_mailbox_and_lists_the_copies(client, db_session,
     login(client, "sa@x.com")
     r = client.put(f"/api/v1/ooc-copies/first-copies/mailboxes/{mb.id}", json={"mode": "watch"})
     assert r.status_code == 200 and r.json()["first_copy_mode"] == "watch" and r.json()["mode"] == "watch"
+    assert r.json()["tenant_id"] == t.id                          # the screen checks a BE for this customer
     assert client.put(f"/api/v1/ooc-copies/first-copies/mailboxes/{mb.id}", json={"mode": "send"}).status_code == 400
     db_session.expire_all()
     oc.check(db_session, db_session.get(OocMailbox, mb.id), connect=lambda *a: FakeImap({12: _mail()}))
