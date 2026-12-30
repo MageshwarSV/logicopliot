@@ -219,3 +219,12 @@ def test_one_packing_list_for_several_invoices_goes_under_the_first_it_names():
     step = {"book_match": "Inv_No"}
     assert jp._book_values(step, rows, "26U2-07083, 26U2-07082")["InvSrNo"] == "2"
     assert jp._book_values(step, rows, "26U2-0708, X") == {}
+
+
+def test_a_packing_list_without_a_number_goes_to_the_invoice_with_its_quantity():
+    inv = [{"Invoice No": "A", "total_quantity": "24", "Gross Wt": "13"},
+           {"Invoice No": "B", "total_quantity": "4,776", "Gross Wt": "2033"}]
+    assert jp._invoice_for({"total_quantity": "4776"}, inv, "Invoice No")["Invoice No"] == "B"
+    assert jp._invoice_for({"Gross Wt": "13.0"}, inv, "Invoice No")["Invoice No"] == "A"
+    assert jp._invoice_for({"Gross Wt": "9"}, inv, "Invoice No") == {}
+    assert jp._invoice_for({"total_quantity": "5"}, [inv[0], {**inv[0], "Invoice No": "C"}], "Invoice No") == {}

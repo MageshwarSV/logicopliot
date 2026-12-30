@@ -124,7 +124,23 @@ def _invoice_for(own: dict, invoices: list[dict], field: str) -> dict:
     mine = _norm(own.get(field))
     if mine:
         return next((inv for inv in invoices if _norm(inv.get(field)) == mine), {})
-    return invoices[0] if len(invoices) == 1 else {}
+    if len(invoices) == 1:
+        return invoices[0]
+    # It prints no number: the one invoice with the same total quantity, else the same weight.
+    for what in ("quantity", "gross", "net w"):
+        same = [inv for inv in invoices if any(
+            what in name.lower() and _amount(val) and _amount(val) == _amount(inv.get(name))
+            for name, val in own.items())]
+        if len(same) == 1:
+            return same[0]
+    return {}
+
+
+def _amount(value) -> float:
+    try:
+        return round(float(str(value or "").replace(",", "")), 3)
+    except ValueError:
+        return 0.0
 
 
 def _book_rows(path, sheet: str) -> list[dict]:
@@ -216,7 +232,7 @@ def prepare(db, job, steps, uploads: dict, values: dict, out_dir) -> None:
                 values[NOTES + label] = "; ".join(filter(None, [values.get(NOTES + label), said]))
                 continue
             mine = {**_invoice_for(own[d.id], invoices, pair), **own[d.id]}
-            mine = {**mine, **_book_values(step, rows, own[d.id].get(pair))}
+            mine = {**mine, **_book_values(step, rows, mine.get(pair))}
             for path in paths:          # more than one: a document too big for one form
                 n += 1
                 name = name_of(label, n)
