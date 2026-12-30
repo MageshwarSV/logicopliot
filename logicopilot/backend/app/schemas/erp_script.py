@@ -141,6 +141,14 @@ class ErpStep(BaseModel):
     max_mb: float | None = None
     match_document: str | None = None
     match_field: str | None = None
+    #   book_sheet / book_match / book_text   its row in the Excel imported into the ERP: the
+    #                   sheet, the column holding the invoice number, and a text made of the row
+    book_sheet: str | None = None
+    book_match: str | None = None
+    book_text: str | None = None
+    # A step inside an each_document's closing IF: the form was still open after Save, so the ERP
+    # did not take that document (it is reported as not attached).
+    not_saved: bool | None = None
     # Switched off in the script editor (eye closed): kept in the script, never performed.
     disabled: bool | None = None
     # RECORDING ONLY: the example value typed for a Manual Entry field while recording, kept on

@@ -7035,7 +7035,7 @@ def _play_steps(
                 # One document's form went wrong: leave the rest of ITS steps alone (they would
                 # press Save on a half-filled form), except the tests that close what is open.
                 _paper = (steps[i] or {}).get("_paper")
-                if _paper and steps[i].get("action") != "if_else" \
+                if _paper and steps[i].get("action") != "if_else" and not steps[i].get("_tidy") \
                         and _paper in job_papers.unfinished(steps, i, executed):
                     log.append(f"step {i + 1} skipped - {_paper} could not be attached")
                     i += 1

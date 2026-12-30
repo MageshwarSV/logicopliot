@@ -14,6 +14,12 @@ Inside then_steps:
     upload "Invoice" (what the recorder's Pre-alert documents card writes)   this copy's file
     [[Document > Invoice No]]   that field as read from THIS document; when the document does not
                                 carry it, from its own invoice; then the job's value.
+    book_sheet / book_match / book_text on the step: the row this document belongs to in the
+    Excel that was imported into the ERP - "INVOICES", matched on "Invoice_No". Every column of
+    it is then a field ([[Document > Invoice_Date]]), and [[Document > Excel text]] is book_text
+    filled from it: "[#{InvSrNo:0>4}] {Invoice_No}" is how Live IMPEX names an invoice.
+    An IF / ELSE closes what a form left open; a step in it with `not_saved` says that finding
+    the form still open means the ERP did not take this document.
 
 The file is made fit for the ERP first: Excel / Word become a PDF, and a file over the step's
 `max_mb` (default 4, Live IMPEX's own limit) is made smaller. One that cannot be made to fit is
@@ -170,6 +176,42 @@ def _invoice_for(own: dict, invoices: list[dict], field: str) -> dict:
     return invoices[0] if len(invoices) == 1 else {}
 
 
+def _book_rows(path, sheet: str) -> list[dict]:
+    """The rows of one sheet of the import workbook, {column heading: text}."""
+    import openpyxl
+
+    book = openpyxl.load_workbook(path, read_only=True, data_only=True)
+    try:
+        name = next((n for n in book.sheetnames if n.strip().lower() == sheet.strip().lower()), None)
+        if name is None:
+            return []
+        rows = book[name].iter_rows(values_only=True)
+        heads = [str(h or "").strip() for h in next(rows, ())]
+        return [{h: str(v).strip() for h, v in zip(heads, row) if h and str(v or "").strip()}
+                for row in rows if any(str(v or "").strip() for v in row)]
+    finally:
+        book.close()
+
+
+def _book_values(step: dict, rows: list[dict], number: str | None) -> dict[str, str]:
+    """The workbook row one document belongs to. A document that prints a number no row has gets
+    none (it must not be filed under another invoice); one that prints none gets the first."""
+    column = str(step.get("book_match") or "")
+    if column and _norm(number):
+        row = next((r for r in rows if _norm(r.get(column)) == _norm(number)), None)
+    else:
+        row = rows[0] if rows else None
+    if not row:
+        return {}
+    out = dict(row)
+    if step.get("book_text"):
+        try:
+            out["Excel text"] = str(step["book_text"]).format_map(row)
+        except (KeyError, ValueError, IndexError) as exc:
+            logger.warning("book_text %r could not be filled: %s", step["book_text"], exc)
+    return out
+
+
 def prepare(db, job, steps, uploads: dict, values: dict, out_dir) -> None:
     """Put this job's documents into `uploads` and their fields into `values`, for the
     each_document steps of its script. Nothing is touched when the script has none."""
@@ -199,6 +241,13 @@ def prepare(db, job, steps, uploads: dict, values: dict, out_dir) -> None:
         pair = str(step.get("match_field") or "Invoice No")
         invoices = [own[d.id] for d in docs if (names.get(d.template_document_id) or "").strip()
                     .lower() == str(step.get("match_document") or "Invoice").lower()]
+        rows: list[dict] = []
+        if step.get("book_sheet") and uploads.get("excel_import"):
+            try:
+                rows = _book_rows(uploads["excel_import"], str(step["book_sheet"]))
+            except Exception as exc:  # noqa: BLE001 - the job's entry never depends on this
+                logger.warning("job %s: %s not read from its Excel: %s", job.reference,
+                               step["book_sheet"], exc)
         n = 0
         for d in docs:
             if (names.get(d.template_document_id) or "").strip().lower() != label.lower():
@@ -216,15 +265,18 @@ def prepare(db, job, steps, uploads: dict, values: dict, out_dir) -> None:
             name = name_of(label, n)
             uploads[name] = str(path)
             mine = {**_invoice_for(own[d.id], invoices, pair), **own[d.id]}
+            mine = {**mine, **_book_values(step, rows, own[d.id].get(pair))}
             for field, val in mine.items():
                 values[f"{name} > {field}"] = val
 
 
 # --- the run ----------------------------------------------------------------------------------
 
-def _bind(step: dict, label: str, name: str, values: dict, tag: str) -> dict:
+def _bind(step: dict, label: str, name: str, values: dict, tag: str, tidy: bool = False) -> dict:
     out = copy.deepcopy(step)
     out["_paper"] = tag
+    if tidy:
+        out["_tidy"] = True      # a step inside an IF / ELSE: it still runs when the form failed
     if out.get("action") == "upload" and str(out.get("value") or "").strip().lower() == label.lower():
         out["value"] = name
     for key in ("value", "field_label"):
@@ -244,7 +296,8 @@ def _bind(step: dict, label: str, name: str, values: dict, tag: str) -> dict:
         out[key] = f"[[{use}]]" if key == "value" else use
     for key in ("then_steps", "else_steps", "row_steps", "end_steps"):
         if out.get(key):
-            out[key] = [_bind(s, label, name, values, tag) for s in out[key]]
+            out[key] = [_bind(s, label, name, values, tag, tidy or step.get("action") == "if_else")
+                        for s in out[key]]
     return out
 
 
@@ -271,8 +324,10 @@ _DOES = {"autocomplete", "check", "click", "double_click", "fill", "pick_date", 
 def unfinished(steps: list, upto: int, executed: set) -> set[str]:
     """Documents one of whose own steps, before `upto`, did not happen."""
     return {s["_paper"] for k, s in enumerate(steps[:upto])
-            if s.get("_paper") and s.get("action") in _DOES and k not in executed
-            and not s.get("is_optional") and not s.get("disabled")}
+            if s.get("_paper") and (
+                (s.get("not_saved") and k in executed)
+                or (s.get("action") in _DOES and k not in executed and not s.get("_tidy")
+                    and not s.get("is_optional") and not s.get("disabled")))}
 
 
 def summary(steps: list, executed: set, said: list[str]) -> dict | None:

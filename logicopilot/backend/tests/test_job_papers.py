@@ -83,6 +83,44 @@ def test_a_field_no_document_prints_comes_from_the_job(tmp_path):
     assert values[got[1]["field_label"]] == "H9"
 
 
+def _book(tmp_path):
+    import openpyxl
+
+    wb = openpyxl.Workbook()
+    ws = wb.active
+    ws.title = "INVOICES"
+    for row in (["InvSrNo", "Invoice_No", "Invoice_Date"], [1, "A-2", "02-Dec-2026"], [2, "A-1", "01-Dec-2026"]):
+        ws.append(row)
+    wb.save(tmp_path / "imp.xlsx")
+    return str(tmp_path / "imp.xlsx")
+
+
+def test_each_document_finds_its_own_row_in_the_imported_excel(tmp_path):
+    book = {"book_sheet": "INVOICES", "book_match": "Invoice_No", "book_text": "[#{InvSrNo:0>4}] {Invoice_No}"}
+    steps = [_each("Invoice", **book), _each("Packing List", **book)]
+    uploads, values = {"excel_import": _book(tmp_path)}, {}
+    jp.prepare(_job(tmp_path), JOB, steps, uploads, values, tmp_path / "out")
+    assert values["Invoice > Excel text"] == "[#0002] A-1"
+    assert values["Invoice #2 > Excel text"] == values["Packing List > Excel text"] == "[#0001] A-2"
+    assert values["Invoice > Invoice_Date"] == "01-Dec-2026"
+
+
+def test_a_number_the_excel_does_not_have_is_never_put_under_another_invoice():
+    rows = [{"InvSrNo": "1", "Invoice_No": "A-1"}]
+    step = {"book_match": "Invoice_No", "book_text": "{InvSrNo}"}
+    assert jp._book_values(step, rows, "B-7") == {}
+    assert jp._book_values(step, rows, None)["Excel text"] == "1"
+
+
+def test_a_form_the_erp_did_not_take_is_said():
+    step = _each("Invoice", [FORM[4], {"action": "if_else", "cond": "element", "selector": "#close",
+                                       "then_steps": [{"action": "click", "selector": "#close", "not_saved": True}]}])
+    save, test = jp.copies(step, {"Invoice": "a.pdf"}, {})[0]
+    close = test["then_steps"][0]
+    assert jp.unfinished([save, close], 2, {0, 1}) == {"Invoice"}      # it was still open
+    assert jp.unfinished([save], 1, {0}) == set()                      # it had closed by itself
+
+
 def test_a_script_without_the_step_is_left_alone(tmp_path):
     uploads, values = {"Invoice": "raw.pdf"}, {}
     jp.prepare(None, JOB, [{"action": "upload", "value": "Invoice"}], uploads, values, tmp_path)
