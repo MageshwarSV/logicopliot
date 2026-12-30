@@ -165,3 +165,14 @@ def test_the_weight_of_one_piece_and_lines_in_the_same_order():
     assert w.by_part(rows, same, q, d("85")) == {1: d("29.5"), 2: d("36.5"), 3: d("19.20")}
     assert w.by_part(rows, same, q, d("300")) is None                          # they do not make the net weight
     assert w.by_part(rows[:2], same, q, d("13.2")) is None                     # a line without a weight
+
+
+def test_an_invoice_that_prints_the_weight_of_each_line(db_session):
+    """JOB-827577: the packing list has the boxes only; the invoice has a weight column."""
+    printed = [{"Product": t, "Part No": t.split()[-1], "Quantity": q, "Net Weight": kg}
+               for (t, q), kg in zip(PARTS, ("36.95", "55.44", "15.19"))]
+    job = _job(db_session, lines=PARTS, weights=_count(PARTS), pieces="NOS", total="107.58")
+    invoice = next(d.id for d in db_session.query(JobDocument).filter_by(job_id=job.id) if d.page_count == 3)
+    assert w.fill(db_session, job, reader=lambda d: printed if d.id == invoice else []) == 3
+    assert _kilos(db_session, job) == ["36.950000", "55.440000", "15.190000"]
+    assert {i["status"] for i in w.items_for(db_session, job)} == {"suggested"}

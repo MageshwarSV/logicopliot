@@ -27,6 +27,10 @@ from app.core.tariff_codes import TARIFF_CODE_SYNONYMS, is_tariff_code_field
 logger = logging.getLogger(__name__)
 
 MAX_VISION_PAGES = 6
+#: A longer document prints its totals on the last page: those are read with the first six.
+#: JOB-827577 and JOB-277848 (30 Dec 2026): invoices of 8 and 7 pages whose total was never seen -
+#: every invoice of 7 or more pages came without one, and the ERP refused the entry.
+LAST_VISION_PAGES = 2
 #: How many page pictures go into ONE line-item call.
 #:
 #: This was 1 for a few hours on 7 Dec 2026, on a measurement that a repeat run destroyed.
@@ -2037,6 +2041,20 @@ COPY_FROM_PDF_TEXT = (
 )
 
 
+def header_pages(image_paths: list[Path]) -> list[Path]:
+    """The pages a document's header values are read from: the first ones, and the last ones of a long document."""
+    first = image_paths[:MAX_VISION_PAGES]
+    return first + image_paths[MAX_VISION_PAGES:][-LAST_VISION_PAGES:]
+
+
+def _start_and_end(text: str) -> str:
+    """The text of a long document cut in the middle, not at the end: the totals are there."""
+    if len(text) <= EXACT_TEXT_MAX_CHARS:
+        return text
+    end = EXACT_TEXT_MAX_CHARS // 4
+    return text[:EXACT_TEXT_MAX_CHARS - end] + "\n...\n" + text[-end:]
+
+
 def has_text_layer(text: str | None) -> bool:
     """Does this document carry a real text layer (a typed PDF, not a scan)?"""
     return len(re.sub(r"\s+", "", text or "")) >= MIN_TEXT_LAYER_CHARS
@@ -2080,12 +2098,12 @@ def extract_exact_from_pdf_text(
                     + ", ".join(labels)
                     + COPY_FROM_PDF_TEXT
                     + "--- PAGE TEXT START ---\n"
-                    + (page_text or "")[:EXACT_TEXT_MAX_CHARS]
+                    + _start_and_end(page_text or "")
                     + "\n--- PAGE TEXT END ---"
                 ),
             }
         ]
-        for path in image_paths[:MAX_VISION_PAGES]:
+        for path in header_pages(image_paths):
             b64 = base64.b64encode(path.read_bytes()).decode()
             content.append({"type": "image_url", "image_url": {"url": f"data:image/png;base64,{b64}"}})
         resp = create_chat_completion_with_retry(
@@ -2146,7 +2164,7 @@ def extract_document_fields_from_images(
                 ),
             }
         ]
-        for path in image_paths[:MAX_VISION_PAGES]:
+        for path in header_pages(image_paths):
             b64 = base64.b64encode(path.read_bytes()).decode()
             content.append({"type": "image_url", "image_url": {"url": f"data:image/png;base64,{b64}"}})
 
