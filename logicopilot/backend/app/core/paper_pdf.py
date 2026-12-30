@@ -107,7 +107,7 @@ def _nothing_cut(ws, extra: float = 1.0) -> None:
         return 0.0 if dim.hidden else float(dim.width or usual) * 5.25
 
     merged = {(m.min_row, m.min_col): m for m in ws.merged_cells.ranges}
-    cells = [c for row in ws.iter_rows(max_col=last) for c in row if c.value not in (None, "")]
+    cells = [c for c in _cells(ws) if c.value not in (None, "") and c.column <= last]
     full = {(c.row, c.column) for c in cells}
     for c in cells:
         new = _font(c.font.name if c.font else None)
@@ -173,6 +173,12 @@ def _nothing_cut(ws, extra: float = 1.0) -> None:
                 400, float(ws.row_dimensions[r2].height or tall) + lines * size * 1.2 - have)
 
 
+def _cells(ws) -> list:
+    """The cells the sheet really has, row by row. A sheet formatted down to its last row counts a
+    million rows; iter_rows would make every one of them."""
+    return [ws._cells[k] for k in sorted(ws._cells)]
+
+
 def _columns(ws) -> tuple[float, float]:
     """(width in points of the columns that hold something, the usual text size on the sheet)."""
     from openpyxl.utils import column_index_from_string, range_boundaries
@@ -186,12 +192,11 @@ def _columns(ws) -> tuple[float, float]:
             box = range_boundaries(area)
         except ValueError:
             box = None
-    for row in ws.iter_rows(max_col=min(ws.max_column, 400)):
-        for c in row:
-            if c.value in (None, "") or (box and box[0] and not (box[0] <= c.column <= box[2])):
-                continue
-            hi = max(hi, c.column)
-            sizes.append(float(c.font.sz or 11) if c.font else 11.0)
+    for c in _cells(ws):
+        if c.value in (None, "") or c.column > 400 or (box and box[0] and not (box[0] <= c.column <= box[2])):
+            continue
+        hi = max(hi, c.column)
+        sizes.append(float(c.font.sz or 11) if c.font else 11.0)
     if box and box[0]:
         lo, hi = box[0], min(box[2], max(hi, box[0]))
     width = {}
@@ -246,13 +251,37 @@ def _same(a, b) -> bool:
     return str(a or "").strip().lower() == str(b or "").strip().lower()
 
 
+def _place_pictures(ws, before, root) -> None:
+    """A logo never lies over text: beside it, smaller, or in room made above the first row."""
+    from app.core import paper_drawings as pd
+
+    for _again in range(2):
+        now = pd.Grid(ws)
+        busy = pd.texts(ws, now, _long, _shown)
+        right = max([b[2] for b in busy] + [sum(now.w(k) for k in range(1, min(ws.max_column, 60) + 1))])
+        trial = copy.deepcopy(root)
+        short = pd._placed(trial, before, now, busy, right)
+        if not short or _again:
+            break
+        first = next((k for k in range(1, 50) if now.h(k)), 1)      # room for it at the very top
+        ws.row_dimensions[first].height = min(400, now.h(first) + short)
+        for c in ws[first]:
+            a = copy.copy(c.alignment)
+            a.vertical = "bottom"
+            c.alignment = a
+    root[:] = trial[:]
+
+
 def _one_sheet(src: Path, sheet: str | None, out: Path, stretch: float = 0.0,
                extra: float = 1.0) -> bool:
     """Write a copy of the workbook with only this document's sheet, showing the saved figures.
     True = printed the way its sender set it up."""
     from openpyxl import load_workbook
 
+    from app.core import paper_drawings as pd
+
     book, shown = load_workbook(src), load_workbook(src, data_only=True)
+    drawn: dict = {}
     keep = [ws.title for ws in book.worksheets if _same(ws.title, sheet)] or \
         [ws.title for ws in book.worksheets if ws.sheet_state == "visible"]
     kept = True
@@ -263,19 +292,29 @@ def _one_sheet(src: Path, sheet: str | None, out: Path, stretch: float = 0.0,
             continue
         ws.sheet_state = "visible"
         saved = shown[ws.title]
-        for row in ws.iter_rows():
-            for c in row:
-                # A formula into another sheet or file would print as an error once it is gone.
-                if c.data_type == "f":
-                    was = saved[c.coordinate].value
-                    if was is not None:
-                        c.value = was
+        for c in _cells(ws):
+            # A formula into another sheet or file would print as an error once it is gone.
+            if c.data_type == "f":
+                was = saved[c.coordinate].value
+                if was is not None:
+                    c.value = was
+        before = pd.Grid(ws)
         _nothing_cut(ws, extra)
+        try:
+            drawing = pd.sheet_drawing(src, ws.title)
+            if drawing:
+                _place_pictures(ws, before, drawing[1])
+                drawn[ws.title] = drawing
+                ws._images, ws._charts = [], []
+        except Exception as exc:  # noqa: BLE001 - openpyxl's own copy of the pictures is used
+            logger.warning("%s: the drawings of %r could not be carried over: %s", src.name, ws.title, exc)
         kept = _paper(ws, stretch) and kept
     for title in [t for t in book.sheetnames if t not in keep]:
         del book[title]
     book.active = 0
     book.save(out)
+    if drawn:
+        pd.carry_over(src, out, drawn)
     return kept
 
 
@@ -294,20 +333,24 @@ def _words_lost(book: Path, pdf: Path) -> int:
     does not fit its cell, so a word that is missing here is one a person cannot read either."""
     import fitz
     from openpyxl import load_workbook
+    from openpyxl.utils import range_boundaries
 
     def flat(t: str) -> str:
+        t = t.replace("\u2103", " ").replace("\u2109", " ")      # a degree sign reads back differently
         return "".join(ch for ch in unicodedata.normalize("NFKC", t) if ch.isalnum()).lower()
 
     with fitz.open(pdf) as d:
         there = flat("".join(p.get_text() for p in d))
     lost = 0
     for ws in load_workbook(book).worksheets:
-        area = ws[ws.print_area.split(",")[0].split("!")[-1]] if ws.print_area else ws.iter_rows()
-        for row in area if isinstance(area, tuple) or not hasattr(area, "value") else ((area,),):
-            for c in row:
-                if (isinstance(c.value, str) and not ws.row_dimensions[c.row].hidden
-                        and not ws.column_dimensions[c.column_letter].hidden):
-                    lost += sum(1 for w in c.value.split() if len(flat(w)) > 2 and flat(w) not in there)
+        area = str(ws.print_area or "").split(",")[0].split("!")[-1].replace("$", "")
+        x1, y1, x2, y2 = (v or w for v, w in zip(range_boundaries(area) if area else (0,) * 4,
+                                                 (1, 1, 1 << 14, 1 << 20)))
+        for c in _cells(ws):
+            if (isinstance(c.value, str) and x1 <= c.column <= x2 and y1 <= c.row <= y2
+                    and not ws.row_dimensions[c.row].hidden
+                    and not ws.column_dimensions[c.column_letter].hidden):
+                lost += sum(1 for w in re.split(r"[^\w]+|\u2103|\u2109", c.value) if len(flat(w)) > 2 and flat(w) not in there)
     return lost
 
 
@@ -357,7 +400,9 @@ def _plain_table(src: Path, sheet: str | None, out: Path) -> Path:
 
         book = load_workbook(src, data_only=True)
         ws = next((s for s in book.worksheets if _same(s.title, sheet)), book.worksheets[0])
-        rows = [list(r) for r in ws.iter_rows(values_only=True, max_col=min(ws.max_column, 60))]
+        rows = [list(r) for r in ws.iter_rows(
+            values_only=True, max_col=min(ws.max_column, 60),
+            max_row=max((r for (r, _c), x in ws._cells.items() if x.value is not None), default=1))]
     rows = [["" if v is None else str(v) for v in r] for r in rows if any(v not in (None, "") for v in r)]
     if not rows:
         raise RuntimeError("the sheet is empty")
