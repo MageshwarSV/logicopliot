@@ -1,5 +1,5 @@
 """The customer's own reminder of a demo (Senthil, 30 Dec 2026): one WhatsApp message from Cargora AI's official number
-(Meta Cloud API) an hour before, when the person who booked it left "WhatsApp reminder" on. The two texts are
+(Meta Cloud API) an hour before, to each person at the customer chosen in the demo (the operations team, not the owner, say). The two texts are
 templates Meta approves; nothing else can be sent to someone who has not written to us first.
 
 The teammate who joins every demo (Sales > Team) needs no login: at 09:00 one WhatsApp with
@@ -10,6 +10,7 @@ who conducts and who booked the demo get a phone notification to call the custom
 from __future__ import annotations
 
 import logging
+import re
 from datetime import datetime, timedelta, timezone
 from zoneinfo import ZoneInfo
 
@@ -32,16 +33,43 @@ def contact(db: Session) -> dict:
             "join_name": c.get("join_name") or "", "join_phone": c.get("join_phone") or ""}
 
 
+def numbers(phone: str) -> list[str]:
+    """The numbers in a phone field; some leads hold two people's: "98400 00001 / 98400 00002"."""
+    return [n.strip() for n in re.split(r"[/,;|&\n]+", phone or "") if len(wa_cloud.digits(n)) >= 10]
+
+
+def chosen(a) -> list[dict]:
+    """Who gets this demo's reminder. The first form of the column held one person, not a list."""
+    r = a.remind or []
+    return [p for p in ([r] if isinstance(r, dict) else r) if p.get("phone")]
+
+
+def people(db: Session, lead) -> list[dict]:
+    """Everyone at the lead with a number, once each: its People, then the main contact."""
+    from app.models.sales import SalesContact
+
+    rows = [(p.name, p.role, n) for p in db.query(SalesContact).filter(SalesContact.lead_id == lead.id).order_by(SalesContact.created_at)
+            for n in numbers(p.phone)[:1]]
+    mine = numbers(lead.phone) + numbers(lead.alt_phone)
+    names = [n.strip() for n in (lead.contact_name or "").split("/") if n.strip()]
+    names = names if len(names) == len(mine) else [(lead.contact_name or "").strip()] * len(mine)     # "Kumar / Ram" with two numbers
+    rows += [(n, lead.contact_role if i == 0 else "", p) for i, (n, p) in enumerate(zip(names, mine))]
+    out: dict[str, dict] = {}
+    for name, role, phone in rows:
+        out.setdefault(wa_number(phone)[-10:], {"name": name, "role": role, "phone": phone})
+    return list(out.values())
+
+
 def _when(a) -> list[str]:
     at = (a.at if a.at.tzinfo else a.at.replace(tzinfo=timezone.utc)).astimezone(IST)
     return [f"{at:%A}, {at.day} {at:%b}", at.strftime("%I:%M %p").lstrip("0")]
 
 
-def message(db: Session, a) -> tuple[str, list[str]]:
-    """The template and its values for one demo."""
+def message(db: Session, a, name: str) -> tuple[str, list[str]]:
+    """The template and its values for one demo and one person."""
     c = contact(db)
     call = c["contact_name"] + (f": {c['contact_phone']}" if c["contact_phone"] else "")
-    values = [a.remind.get("name") or "Sir / Madam", *_when(a)]
+    values = [name or "Sir / Madam", *_when(a)]
     if a.demo_type == "online":
         return ONLINE, [*values, a.place.strip(), call]
     return OFFICE, [*values, call]
@@ -99,20 +127,19 @@ def send_due(db: Session, now: datetime | None = None, client=None) -> int:
             if why:
                 sales_push.notify(db, [a.with_id, a.booked_by_id], f"{join['join_name'] or 'Your teammate'} not reminded - please tell them",
                                   f"{company}: {why}.", f"/sales/lead/{a.lead_id}", f"joins-{a.id}", now=now)
-        if not a.remind or not a.remind.get("phone"):
-            continue
-        if not sales_push.claim(db, f"customer:{a.id}:{at.isoformat()}"):
-            continue
-        why = ""
-        if a.demo_type == "online" and not a.place.strip().startswith("https://"):
+        failed: dict[str, str] = {}
+        for p in chosen(a):
+            if not sales_push.claim(db, f"customer:{a.id}:{at.isoformat()}:{wa_number(p['phone'])[-10:]}"):
+                continue
             why = "the demo has no meeting link"
-        else:
-            why = _send(db, a.remind["phone"], *message(db, a), f"demo:{a.id}:{int(at.timestamp())}", client)
-        if not why:
-            sent += 1
-            continue
-        sales_push.notify(db, [a.with_id, a.booked_by_id], "Customer not reminded - please call",
-                          f"{company}: {why}.", f"/sales/lead/{a.lead_id}", f"customer-{a.id}", now=now)
+            if a.demo_type != "online" or a.place.strip().startswith("https://"):
+                why = _send(db, p["phone"], *message(db, a, p.get("name") or ""), f"demo:{a.id}:{int(at.timestamp())}:{wa_number(p['phone'])[-10:]}", client)
+            sent += not why
+            if why:
+                failed[p.get("name") or p["phone"]] = why
+        if failed:
+            sales_push.notify(db, [a.with_id, a.booked_by_id], "Customer not reminded - please call",
+                              f"{company}, {', '.join(failed)}: {next(iter(failed.values()))}.", f"/sales/lead/{a.lead_id}", f"customer-{a.id}", now=now)
     return sent
 
 

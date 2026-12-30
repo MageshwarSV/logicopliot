@@ -8,7 +8,7 @@ import "maplibre-gl/dist/maplibre-gl.css";
 import { ArrowLeft, Crosshair, LocateFixed, MapPin, MessageCircle, Navigation, Phone, Star, X } from "lucide-react";
 import * as S from "../../api/sales";
 import { Button } from "../../components/ui/Button";
-import { ErpPill, ErrorText, StagePill, apiError, telOf, useLoad, waOf } from "./crm";
+import { JobsBadge, ErpPill, ErrorText, StagePill, apiError, telOf, useLoad, waOf } from "./crm";
 import { LeadFilterBar, useLeadFilters } from "./leadFilters";
 
 type Spot = { lat: number; lng: number };
@@ -228,7 +228,7 @@ export default function LeadMap() {
                 {g.rows.map((l) => (
                   <button key={l.id} type="button" onClick={() => show(l)} className={`flex w-full items-start gap-3 px-4 py-2.5 text-left hover:bg-slate-50 ${l.id === openId ? "bg-brand-50" : ""}`}>
                     <Bubble colour={label[l.id].colour}>{label[l.id].text === "★" ? <Star className="h-3.5 w-3.5 fill-current" /> : label[l.id].text}</Bubble>
-                    <span className="min-w-0 flex-1"><span className="block text-sm font-semibold">{l.company}</span>
+                    <span className="min-w-0 flex-1"><span className="block text-sm font-semibold">{l.company} <JobsBadge id={l.id} /></span>
                       <span className="mt-0.5 block text-[13px] leading-snug text-slate-500">{l.address || [l.area, l.city].filter(Boolean).join(", ")}</span></span>
                     {me && <span className="shrink-0 pt-0.5 text-xs font-medium text-slate-600">{l.geo!.how === "pin" || l.geo!.how === "plus_code" ? "" : "~"}{far(km(me, l.geo!))}</span>}
                   </button>))}
@@ -238,7 +238,7 @@ export default function LeadMap() {
                 <p className="sticky top-0 z-10 flex justify-between border-b border-slate-100 bg-white px-4 pb-2 pt-3 text-sm font-bold text-slate-600"><span>No address yet</span><span className="font-semibold text-slate-500">{missing.length}</span></p>
                 {missing.map((l) => (
                   <div key={l.id} className="flex items-center gap-2 px-4 py-1.5">
-                    <span className="min-w-0 flex-1 text-sm"><a href={`/sales/lead/${l.id}`} target={own ? undefined : "_blank"} rel="noreferrer" className="font-medium hover:underline">{l.company}</a>
+                    <span className="min-w-0 flex-1 text-sm"><a href={`/sales/lead/${l.id}`} target={own ? undefined : "_blank"} rel="noreferrer" className="font-medium hover:underline">{l.company}</a> <JobsBadge id={l.id} />
                       <span className="block text-xs text-slate-500">{[l.city || "No city", isOurs(l) && "customer"].filter(Boolean).join(", ")}</span></span>
                     <Button size="sm" variant="ghost" onClick={() => place(l.id)}>Set place</Button>
                   </div>))}
@@ -265,7 +265,7 @@ export default function LeadMap() {
             <div className="absolute inset-x-3 bottom-3 z-10 rounded-xl border border-slate-200 bg-white p-4 shadow-lg sm:left-3 sm:right-auto sm:w-96">
               <div className="flex items-start gap-2">
                 {label[lead.id] && <Bubble colour={label[lead.id].colour}>{label[lead.id].text === "★" ? <Star className="h-3.5 w-3.5 fill-current" /> : label[lead.id].text}</Bubble>}
-                <a href={`/sales/lead/${lead.id}`} target={own ? undefined : "_blank"} rel="noreferrer" className="mr-auto font-semibold hover:text-brand-700 hover:underline">{lead.company}</a>
+                <a href={`/sales/lead/${lead.id}`} target={own ? undefined : "_blank"} rel="noreferrer" className="mr-auto font-semibold hover:text-brand-700 hover:underline">{lead.company} <JobsBadge id={lead.id} /></a>
                 <button type="button" aria-label="Close" className="rounded-lg p-1 text-slate-500 hover:bg-slate-100" onClick={() => setOpenId(null)}><X className="h-4 w-4" /></button>
               </div>
               <p className="mt-0.5 text-sm text-slate-600">{lead.address || [lead.area, lead.city].filter(Boolean).join(", ")}</p>

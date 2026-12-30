@@ -4,7 +4,7 @@ import { Link } from "react-router-dom";
 import * as S from "../../api/sales";
 import { Card } from "../../components/ui/Card";
 import { Pill } from "../../components/ui/StatusBadge";
-import { STAGE_LABEL, STAGE_WASH, Section, edgeOf, istDateTime, type Edge } from "./crm";
+import { Company, STAGE_LABEL, STAGE_WASH, Section, edgeOf, istDateTime, type Edge } from "./crm";
 import { DemoRows, NextDemo, daysTo } from "./ComingDemos";
 import { ImplementationCard, setupDays } from "./Implementation";
 
@@ -49,7 +49,7 @@ function PushList({ rows }: { rows: S.Push[] }) {
         <li key={a.lead_id}>
           <Link to={`/sales/lead/${a.lead_id}`} className={ROW}>
             <span className="min-w-0">
-              <span className="block truncate font-semibold text-ink">{a.company}</span>
+              <Company id={a.lead_id} name={a.company} className="font-semibold text-ink" />
               <span className="block text-xs text-slate-500">{[a.stage === "decision_pending" ? "" : STAGE_LABEL[a.stage], a.owner_name || "Nobody", a.note].filter(Boolean).join(" · ")}</span>
             </span>
             {a.why && <span className="shrink-0"><Pill tone={a.late ? "rose" : "amber"}>{a.why}</Pill></span>}

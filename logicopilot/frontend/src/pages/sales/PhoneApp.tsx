@@ -8,7 +8,7 @@ import * as S from "../../api/sales";
 import { Button } from "../../components/ui/Button";
 import { Input } from "../../components/ui/Input";
 import { Modal } from "../../components/ui/Modal";
-import { ErpPicker, ErrorText, TextArea, apiError, istInput, istToIso, num, waOf } from "./crm";
+import { JobsBadge, ErpPicker, ErrorText, TextArea, apiError, istInput, istToIso, num, waOf } from "./crm";
 import * as Pwa from "./salesPwa";
 
 export const isPhone = () => window.matchMedia?.("(pointer: coarse)").matches && Math.min(window.innerWidth, window.innerHeight) < 768;
@@ -217,7 +217,7 @@ export function AfterCallModal({ leadId, result: known = "", onClose, onDone }: 
   const [reason, setReason] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  useEffect(() => { S.getLead(leadId).then(setLead).catch((e) => setError(apiError(e, "Could not open the lead."))); }, [leadId]);
+  useEffect(() => { S.getLead(leadId).then((l) => { setLead(l); setJobs((x) => x || String(l.jobs_month ?? "")); }).catch((e) => setError(apiError(e, "Could not open the lead."))); }, [leadId]);
   const ends = result === "wrong_number" || result === "not_interested";
   const missed = result === "no_answer" || result === "busy";
   const tries = (lead?.no_answer_count ?? 0) + 1;
@@ -244,7 +244,7 @@ export function AfterCallModal({ leadId, result: known = "", onClose, onDone }: 
   return (
     <Modal open onClose={onClose} title="How did the call go?" maxWidth="max-w-xl">
       <div className="space-y-4">
-        {lead && <p className="flex items-center gap-2 text-base font-bold text-ink"><Phone className="h-4 w-4 text-brand-600" />{lead.company}</p>}
+        {lead && <p className="flex items-center gap-2 text-base font-bold text-ink"><Phone className="h-4 w-4 text-brand-600" />{lead.company} <JobsBadge id={lead.id} /></p>}
         {closed ? <p className="text-sm text-slate-600">This lead is closed, so there is nothing to log.</p> : (
           <>
             {!known && <Chips label="What happened *" items={RESULTS} value={result} onPick={pick} />}
@@ -264,12 +264,12 @@ export function AfterCallModal({ leadId, result: known = "", onClose, onDone }: 
                 </div>
               </div>
             ) : ends && <Input label="Why no next step *" value={reason} onChange={(e) => setReason(e.target.value)} placeholder="Has their own team, not this year" />}
+            {result === "spoke" && <Input label="Jobs a month" inputMode="numeric" value={jobs} onChange={(e) => setJobs(e.target.value.replace(/\D/g, ""))} placeholder="200" />}
             <details className="rounded-lg border border-slate-200 px-3.5 py-2">
               <summary className="min-h-8 cursor-pointer py-1 text-sm font-medium text-slate-700">Add a note or details</summary>
               <div className="space-y-4 py-2">
                 <TextArea label="Note" value={note} onChange={(e) => setNote(e.target.value)} placeholder="What they said, who decides…" />
                 {result === "spoke" && lead && !lead.erp && <ErpPicker value={erp} onChange={setErp} />}
-                {result === "spoke" && lead && !lead.jobs_month && <Input label="Jobs a month" inputMode="numeric" value={jobs} onChange={(e) => setJobs(e.target.value)} />}
               </div>
             </details>
           </>

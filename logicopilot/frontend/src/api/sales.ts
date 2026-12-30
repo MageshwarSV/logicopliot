@@ -44,7 +44,7 @@ export interface Demo {
   id: string; lead_id: string; at: string; place: string; with_id: string | null; with_name: string; booked_by_name: string;
   status: "planned" | "done" | "cancelled" | "no_show"; note: string; outcome: string; outcome_note: string;
   demo_type: "online" | "in_person"; attendees: string; streams: string[]; erp: string; manual_process: string;
-  jobs_month: number | null; pain_points: string; created_at: string | null; remind?: { name: string; phone: string } | null;
+  jobs_month: number | null; pain_points: string; created_at: string | null; remind?: DemoPerson[];
   company?: string; contact_name?: string; phone?: string; email?: string; stage?: Stage;
 }
 export interface Proposal {
@@ -71,6 +71,8 @@ export interface HandoverIn {
   setup_contact: string; setup_phone: string; notes: string;
 }
 export interface Activity { id: string; kind: string; outcome: string; note: string; by: string; at: string | null }
+/** Someone at the customer who can get a demo's reminder or invite. */
+export interface DemoPerson { name: string; phone: string; role?: string }
 export interface Contact { id: string; lead_id: string; name: string; role: string; phone: string; email: string; is_decision_maker: boolean; added_by_name: string }
 export type ContactIn = Pick<Contact, "name" | "role" | "phone" | "email" | "is_decision_maker">;
 export type LeadFull = Lead & {
@@ -93,7 +95,7 @@ export type LeadPatch = Partial<Omit<LeadIn, "company" | "phone">> & { company?:
 export interface NextFollowUp { kind: FollowUpKind; due_at: string; note?: string; owner_id?: string | null }
 export interface DemoIn {
   at: string; demo_type: "online" | "in_person"; with_id?: string | null; place?: string; attendees?: string; streams?: string[];
-  erp?: string; manual_process?: string; jobs_month?: number | null; pain_points?: string; note?: string; remind?: boolean; remind_name?: string; remind_phone?: string;
+  erp?: string; manual_process?: string; jobs_month?: number | null; pain_points?: string; note?: string; remind?: boolean; remind_to?: DemoPerson[];
 }
 export interface ProposalIn {
   plan: string; platform_fee: number; price_page: number; price_page_above: number; tier_pages: number; est_pages: number;
@@ -208,6 +210,9 @@ export const patchLead = (id: string, b: LeadPatch & { force?: boolean }) => d(a
 export const setLeadPin = (id: string, at: { lat: number; lng: number }) => d(apiClient.put<Lead>(`${base}/leads/${id}/pin`, { lat: at.lat, lng: at.lng }));
 export const clearLeadPin = (id: string) => d(apiClient.delete<Lead>(`${base}/leads/${id}/pin`));
 export const addActivity = (id: string, b: { kind: string; note: string; outcome?: string }) => d(apiClient.post<LeadFull>(`${base}/leads/${id}/activity`, b));
+export const jobsOfLeads = () => d(apiClient.get<Record<string, number>>(`${base}/jobs`));
+export const setJobs = (leadId: string, jobs_month: number) => d(apiClient.put<{ jobs_month: number }>(`${base}/leads/${leadId}/jobs`, { jobs_month }));
+export const reminderPeople = (leadId: string) => d(apiClient.get<DemoPerson[]>(`${base}/leads/${leadId}/reminder-people`));
 export const addContact = (leadId: string, b: ContactIn) => d(apiClient.post<Contact>(`${base}/leads/${leadId}/contacts`, b));
 export const editContact = (id: string, b: ContactIn) => d(apiClient.put<Contact>(`${base}/contacts/${id}`, b));
 export const deleteContact = (id: string) => d(apiClient.delete<{ ok: boolean }>(`${base}/contacts/${id}`));

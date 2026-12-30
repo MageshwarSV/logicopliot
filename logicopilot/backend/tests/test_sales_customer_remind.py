@@ -5,7 +5,7 @@ from types import SimpleNamespace
 import pytest
 
 from app.core import sales_customer_remind as cr, sales_push, wa_cloud
-from app.models.sales import SalesAppointment, SalesLead
+from app.models.sales import SalesAppointment, SalesContact, SalesLead
 
 AT = datetime(2026, 12, 31, 9, 30, tzinfo=timezone.utc)      # Thursday 3:00 PM IST
 
@@ -29,7 +29,7 @@ def _demo(db, **k):
     db.add(lead)
     db.flush()
     a = SalesAppointment(**{"lead_id": lead.id, "at": AT, "with_id": "giver", "booked_by_id": "booker", "place": "https://meet.google.com/abc",
-                            "remind": {"name": "Ram", "phone": "98400 00000"}, **k})
+                            "remind": [{"name": "Ram", "phone": "98400 00000"}], **k})
     db.add(a)
     db.commit()
     return a
@@ -80,3 +80,22 @@ def test_who_joins_every_demo_is_reminded_of_every_demo(db_session, out):
     out.fail = True
     _demo(db_session, remind=None)
     assert cr.send_due(db_session, AT - timedelta(minutes=58)) == 0 and out.told[-1][1] == "Divya not reminded - please tell them"
+
+
+def test_each_chosen_person_gets_their_own_and_the_first_form_still_goes(db_session, out):
+    _demo(db_session, remind=[{"name": "Ram", "phone": "98400 00001"}, {"name": "Priya", "phone": "+91 98400 00002"}])
+    assert cr.send_due(db_session, AT - timedelta(minutes=60)) == 2 and cr.send_due(db_session, AT - timedelta(minutes=55)) == 0
+    assert [(x[0], x[2][0]) for x in out.sent] == [("919840000001", "Ram"), ("919840000002", "Priya")]
+    _demo(db_session, remind={"name": "Old", "phone": "98400 00003"})
+    assert cr.send_due(db_session, AT - timedelta(minutes=60)) == 1 and out.sent[-1][2][0] == "Old"
+
+
+def test_the_leads_people_once_each_with_two_in_the_phone_field(db_session):
+    lead = SalesLead(company="Two", contact_name="Kumar / Ram", contact_role="MD", phone="98400 00001 / 9840000002", alt_phone="")
+    db_session.add(lead)
+    db_session.flush()
+    db_session.add(SalesContact(lead_id=lead.id, name="Ram", role="Operations", phone="+91 98400 00002"))
+    db_session.add(SalesContact(lead_id=lead.id, name="No number"))
+    db_session.commit()
+    assert [(p["name"], p["role"], p["phone"]) for p in cr.people(db_session, lead)] == [
+        ("Ram", "Operations", "+91 98400 00002"), ("Kumar", "MD", "98400 00001")]

@@ -291,10 +291,36 @@ def test_the_customers_reminder_is_on_only_when_asked_and_needs_a_number(client,
     lead = _lead(client, company="Remind", phone="9840000771")["id"]
     at = (datetime.now(timezone.utc) + timedelta(days=2)).isoformat()
     book = lambda **k: client.post(f"{BASE}/leads/{lead}/demos", json={"at": at, **k})  # noqa: E731
-    assert book().json()["remind"] is None
-    assert book(remind=True, remind_phone="12").status_code == 400
-    d = book(remind=True, remind_name="Ram", remind_phone="98400 00771").json()
-    assert d["remind"] == {"name": "Ram", "phone": "98400 00771"}
+    assert book().json()["remind"] == []
+    assert book(remind=True).status_code == 400
+    assert book(remind=True, remind_to=[{"phone": "12"}]).status_code == 400
+    assert book(remind=True, remind_to=[{"phone": "98400 00771 / 98400 00772"}]).status_code == 400     # two people's numbers
+    ops = {"name": "Priya", "phone": "98400 00772"}
+    d = book(remind=True, remind_to=[ops, ops]).json()
+    assert d["remind"] == [ops]
+    assert [p["name"] for p in client.get(f"{BASE}/leads/{lead}/reminder-people").json()][0] == "Priya"      # kept in the lead's People
     edit = lambda **k: client.patch(f"{BASE}/demos/{d['id']}", json={"action": "edit", "details": {"at": at, **k}}).json()["remind"]  # noqa: E731
-    assert edit(note="x") == d["remind"] and edit(remind=False) is None
+    assert edit(note="x") == [ops] and edit(remind=True, remind_to=[ops, {"name": "Ram", "phone": "9840000771"}])[1]["name"] == "Ram"
+    assert len(client.get(f"{BASE}/leads/{lead}/reminder-people").json()) == 2 and edit(remind=False) == []
     assert client.get(f"{BASE}/me").json()["contact_name"] == "Viswa"
+
+
+def test_jobs_a_month_is_one_number_changed_at_any_stage(client, db_session):
+    _sales(client, db_session)
+    lead = _lead(client, company="Jobs", phone="9840000881")["id"]
+    put = lambda n: client.put(f"{BASE}/leads/{lead}/jobs", json={"jobs_month": n})  # noqa: E731
+    assert put(200).json() == {"jobs_month": 200} and put(0).status_code == 400
+    assert put(7500).json() == {"jobs_month": 7500} and client.get(f"{BASE}/leads/{lead}").json()["jobs_month"] == 7500
+    assert client.get(f"{BASE}/jobs").json() == {lead: 7500}
+
+
+def test_success_lists_only_who_is_a_customer_now(client, db_session):
+    from app.models.sales import SalesCustomer
+    _sales(client, db_session)
+    for n, stage in enumerate(("won", "implementation_pending", "decision_pending", "new")):
+        lead = SalesLead(company=stage, phone=f"98400008{n}0", stage=stage)
+        db_session.add(lead)
+        db_session.flush()
+        db_session.add(SalesCustomer(lead_id=lead.id, company=stage, won_at=datetime.now(timezone.utc)))
+    db_session.commit()
+    assert sorted(c["company"] for c in client.get(f"{BASE}/customers").json()["customers"]) == ["implementation_pending", "won"]

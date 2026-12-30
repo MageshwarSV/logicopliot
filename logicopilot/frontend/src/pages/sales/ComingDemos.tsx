@@ -8,7 +8,8 @@ import * as S from "../../api/sales";
 import { Button } from "../../components/ui/Button";
 import { Input } from "../../components/ui/Input";
 import { Modal } from "../../components/ui/Modal";
-import { ErrorText, apiError, telOf, useSales, waOf } from "./crm";
+import { useDemoPeople } from "./DemoPeople";
+import { Company, JobsBadge, ErrorText, apiError, numbersOf, phoneKey, telOf, useSales, waOf } from "./crm";
 
 const TZ = "Asia/Kolkata";
 const fmt = (o: Intl.DateTimeFormatOptions, locale = "en-GB") => new Intl.DateTimeFormat(locale, { timeZone: TZ, ...o });
@@ -54,13 +55,13 @@ export function NextDemo({ demo: d, onInvite }: { demo: S.Demo; onInvite: (d: S.
         <div className="min-w-0">
           <p className="mt-2 text-4xl font-bold tabular-nums sm:text-5xl">{TIME.format(at)}</p>
           <p className="mt-1 text-lg font-semibold">{LONG.format(at)}</p>
-          <Link to={`/sales/lead/${d.lead_id}`} className="mt-3 block text-xl font-bold hover:underline">{d.company}</Link>
+          <Link to={`/sales/lead/${d.lead_id}`} className="mt-3 block text-xl font-bold hover:underline">{d.company} <JobsBadge id={d.lead_id} /></Link>
           <ul className="mt-2 space-y-1 text-sm">
             <li className="flex items-start gap-2"><User className="mt-0.5 h-4 w-4 shrink-0" /><span>Demo by <b>{d.with_name || "nobody yet"}</b>{joins && joins !== d.with_name ? `, ${joins} joins` : ""}</span></li>
             {(d.attendees || d.contact_name) && <li className="flex items-start gap-2"><Users className="mt-0.5 h-4 w-4 shrink-0" /><span>{d.attendees || d.contact_name}</span></li>}
             <li className="flex items-start gap-2">{online ? <Video className="mt-0.5 h-4 w-4 shrink-0" /> : <MapPin className="mt-0.5 h-4 w-4 shrink-0" />}
               <span>{online ? "Online" : place}{online && place && <b className="ml-1.5 rounded bg-white px-1.5 py-0.5 text-rose-700">{place}</b>}</span></li>
-            {d.remind && <li className="flex items-start gap-2"><BellRing className="mt-0.5 h-4 w-4 shrink-0" /><span>WhatsApp to {d.remind.name || d.remind.phone} 1 hour before</span></li>}
+            {!!d.remind?.length && <li className="flex items-start gap-2"><BellRing className="mt-0.5 h-4 w-4 shrink-0" /><span>WhatsApp to {d.remind.map((p) => p.name || p.phone).join(", ")} 1 hour before</span></li>}
           </ul>
         </div>
         <div className="mt-4 grid auto-cols-fr grid-flow-col gap-2 md:w-96">
@@ -87,7 +88,7 @@ export function DemoRows({ demos, onInvite }: { demos: S.Demo[]; onInvite: (d: S
                 {WD.format(at)}<b className="text-2xl leading-tight">{DD.format(at)}</b>{MM.format(at)}</span>
               <span className="min-w-0 flex-1 px-3 py-2.5">
                 <span className="block text-lg font-bold leading-tight text-ink">{TIME.format(at)}</span>
-                <span className="block truncate font-semibold text-ink">{d.company}</span>
+                <Company id={d.lead_id} name={d.company} className="font-semibold text-ink" />
                 <span className="block truncate text-xs text-slate-600">By {d.with_name || "nobody yet"} · {online ? "Online" : "At their office"}</span>
                 {online && !isLink(d.place) && <span className="block text-xs font-semibold text-rose-600">{NO_LINK}</span>}
               </span>
@@ -110,7 +111,8 @@ function inviteText(d: S.Demo, call: string): string {
 }
 
 export function InviteModal({ demo: d, onClose, onDone }: { demo: S.Demo; onClose: () => void; onDone: () => void }) {
-  const [phone, setPhone] = useState(d.phone ?? "");
+  const [phone, setPhone] = useState(numbersOf(d.phone ?? "").length > 1 ? "" : d.phone ?? "")
+  const { people } = useDemoPeople(d.lead_id);;
   const [email, setEmail] = useState(d.email ?? "");
   const { me } = useSales();
   const [text, setText] = useState(() => inviteText(d, [me?.contact_name || "Viswa", me?.contact_phone].filter(Boolean).join(": ")));
@@ -129,6 +131,14 @@ export function InviteModal({ demo: d, onClose, onDone }: { demo: S.Demo; onClos
         {d.demo_type === "online" && !isLink(d.place) && <p className="rounded-lg bg-rose-50 px-3.5 py-2.5 text-sm text-rose-700">This demo has no meeting link yet. Add it in the demo's details first.</p>}
         <label className="block text-sm font-medium text-slate-700">Message
           <textarea rows={10} value={text} onChange={(e) => setText(e.target.value)} className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-base text-ink sm:text-sm" /></label>
+        {(people?.length ?? 0) > 1 && (
+          <div className="flex flex-wrap gap-2" role="group" aria-label="Who gets the invite">
+            <span className="w-full text-sm text-slate-600">Who is this for?</span>
+            {people!.map((p) => (
+              <button key={p.phone} type="button" aria-pressed={phoneKey(p.phone) === phoneKey(phone)}
+                onClick={() => { setPhone(p.phone); setText((t) => t.replace(/^Hello[^,\n]*,/, () => `Hello${p.name ? ` ${p.name}` : ""},`)); }}
+                className={`min-h-11 rounded-lg border px-3 py-1.5 text-left text-sm font-medium ${phoneKey(p.phone) === phoneKey(phone) ? "border-brand-600 bg-brand-600 text-white" : "border-slate-300 bg-white text-ink hover:bg-slate-50"}`}>{p.name || p.phone}</button>))}
+          </div>)}
         <div className="flex items-end gap-2">
           <div className="min-w-0 flex-1"><Input label="Mobile number" inputMode="tel" value={phone} onChange={(e) => setPhone(e.target.value)} /></div>
           <Button type="button" className="w-32 shrink-0" disabled={!wa} onClick={() => open("whatsapp")}><span className="inline-flex items-center gap-1.5"><MessageCircle className="h-4 w-4" />WhatsApp</span></Button>

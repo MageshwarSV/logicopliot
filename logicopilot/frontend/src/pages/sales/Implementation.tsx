@@ -9,7 +9,7 @@ import { Card } from "../../components/ui/Card";
 import { Input } from "../../components/ui/Input";
 import { Modal } from "../../components/ui/Modal";
 import { Pill } from "../../components/ui/StatusBadge";
-import { ErrorText, apiError, istDate, plainDate, todayIst } from "./crm";
+import { JobsBadge, ErrorText, apiError, istDate, plainDate, todayIst } from "./crm";
 
 const STEPS: { key: S.SetupStep; short: string; label: string }[] = [
   { key: "nda", short: "NDA", label: "NDA signed" }, { key: "erp_login", short: "ERP login", label: "ERP login received" },
@@ -77,7 +77,7 @@ export function ImplementationCard({ customer: c, onSaved }: { customer: S.Custo
       <div className="flex items-start justify-between gap-3">
         <div className="min-w-0">
           <p className="text-xs font-semibold text-accent-800">Implementation</p>
-          <Link to={`/sales/lead/${c.lead_id}`} className="mt-0.5 block text-lg font-bold text-ink hover:underline">{c.company}</Link>
+          <Link to={`/sales/lead/${c.lead_id}`} className="mt-0.5 block text-lg font-bold text-ink hover:underline">{c.company} <JobsBadge id={c.lead_id} /></Link>
           <p className="text-xs text-slate-500">{[c.erp || "ERP not known", c.salesperson_name].filter(Boolean).join(" · ")}</p>
         </div>
         <span className="shrink-0"><Pill tone={live ? "emerald" : started ? "accent" : "rose"}>{live ? "Live" : started ? "In progress" : "Not started"}</Pill></span>

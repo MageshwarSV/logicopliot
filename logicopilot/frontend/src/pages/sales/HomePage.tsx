@@ -10,7 +10,7 @@ import { Button } from "../../components/ui/Button";
 import { Card } from "../../components/ui/Card";
 import { InviteModal, NextDemo, daysTo } from "./ComingDemos";
 import { CeoView, ViewSwitch, firstView, type View } from "./CeoView";
-import { ErpPill, ErrorText, Section, edgeOf, istDateTime, rupees, useLoad, useSales } from "./crm";
+import { Company, JobsBadge, ErpPill, ErrorText, Section, edgeOf, istDateTime, rupees, useLoad, useSales } from "./crm";
 import { LeadFormModal } from "./LeadsPage";
 import { PhoneSetup } from "./PhoneApp";
 import { NextStepModal, STEP_LABEL, ScoreBadge, dueText } from "./leadParts";
@@ -66,7 +66,7 @@ function Morning({ data, onFeedback }: { data: S.Home; onFeedback: (d: S.Demo) =
                 <li key={l.id}>
                   <Link to={`/sales/lead/${l.id}`} className="flex items-center gap-3 rounded-lg px-2 py-2.5 hover:bg-slate-50">
                     <span className="min-w-0 flex-1">
-                      <span className="block truncate font-semibold text-ink">{l.company}</span>
+                      <Company id={l.id} name={l.company} className="font-semibold text-ink" />
                       <span className="block truncate text-xs text-slate-500">{[l.next_step_type ? STEP_LABEL[l.next_step_type] : "", l.contact_name].filter(Boolean).join(" · ") || "-"}</span>
                     </span>
                     <span className={`shrink-0 text-sm ${due.late || !l.next_step_at ? "font-semibold text-rose-600" : "text-slate-500"}`}>{l.next_step_at ? due.text : "No next step"}</span>
@@ -84,7 +84,7 @@ function Morning({ data, onFeedback }: { data: S.Home; onFeedback: (d: S.Demo) =
             {demos.demos.map((d) => (
               <li key={d.id || d.lead_id} className="flex items-center gap-3 px-2 py-2.5">
                 <Link to={`/sales/lead/${d.lead_id}`} className="min-w-0 flex-1 hover:underline">
-                  <span className="block truncate font-semibold text-ink">{d.company}</span>
+                  <Company id={d.lead_id} name={d.company} className="font-semibold text-ink" />
                   <span className={`block truncate text-xs ${d.over ? "font-semibold text-rose-600" : "text-slate-500"}`}>{d.at ? istDateTime(d.at) : "No demo date"}</span>
                 </Link>
                 {d.over ? <Button size="sm" onClick={() => onFeedback(d as S.Demo)}>Did it happen?</Button>
@@ -208,8 +208,8 @@ export function HomePage() {
                       <ScoreBadge score={l.score} />
                       <div className="min-w-0 flex-1">
                         {l.why.length > 0 && <p className="truncate text-xs font-semibold text-accent-700">{l.why.join(" · ")}</p>}
-                        <p className="truncate font-semibold text-ink">{l.company}</p>
-                        <p className="truncate text-xs text-slate-500">{[l.contact_name, l.area || l.city, l.jobs_month ? `${l.jobs_month} jobs/month` : ""].filter(Boolean).join(" · ")}</p>
+                        <Company id={l.id} name={l.company} className="font-semibold text-ink" />
+                        <p className="truncate text-xs text-slate-500">{[l.contact_name, l.area || l.city].filter(Boolean).join(" · ")}</p>
                       </div>
                       <ErpPill erp={l.erp} fit={l.erp_fit} />
                       <span className={`w-24 text-right text-sm ${due.late ? "font-semibold text-rose-600" : "text-slate-500"}`}>{l.next_step_at ? due.text : "-"}</span>
@@ -232,7 +232,7 @@ export function HomePage() {
                   return (
                     <li key={m.id} className="flex items-center gap-3 py-2.5">
                       <div className="min-w-0 flex-1">
-                        <p className="truncate text-sm font-semibold text-ink">{sameDay ? "" : `${DAYNAME.format(d)} `}{TIME.format(d)} · <Link to={`/sales/lead/${m.lead_id}`} className="hover:underline">{m.company}</Link></p>
+                        <p className="truncate text-sm font-semibold text-ink">{sameDay ? "" : `${DAYNAME.format(d)} `}{TIME.format(d)} · <Link to={`/sales/lead/${m.lead_id}`} className="hover:underline">{m.company}</Link> <JobsBadge id={m.lead_id} /></p>
                         <p className="truncate text-xs text-slate-500">{m.followup ? (m.step === "demo" ? "Demo" : "Meeting") : online ? "Online demo" : "In-person demo"}{m.with_name ? ` for ${m.with_name}` : ""}{m.area ? `, ${m.area}` : ""}{m.note ? ` - ${m.note}` : ""}</p>
                       </div>
                       {online && /^https?:/.test(m.place) ? (

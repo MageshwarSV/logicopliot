@@ -10,7 +10,7 @@ import { Button } from "../../components/ui/Button";
 import { StatCard } from "../../components/ui/Card";
 import { DataTable } from "../../components/ui/DataTable";
 import { Tabs } from "../../components/ui/Tabs";
-import { ErpPill, ErrorText, FIT_LABEL, PhoneList, Section, telOf, useLoad } from "./crm";
+import { Company, ErpPill, ErrorText, FIT_LABEL, PhoneList, Section, telOf, useLoad } from "./crm";
 import { STEP_LABEL, dueText } from "./leadParts";
 
 type Part = "decision" | "demo";
@@ -26,8 +26,8 @@ function LeadTable({ rows, action, empty }: { rows: S.PipeLead[]; action: "hando
   const nav = useNavigate();
   return (
     <>
-    <PhoneList rows={rows} keyFor={(l) => l.id} to={(l) => `/sales/lead/${l.id}`} title={(l) => l.company} empty={empty}
-      sub={(l) => [l.owner_name || "Nobody", l.jobs_month ? `${l.jobs_month} jobs a month` : "", l.stuck?.text].filter(Boolean).join(" · ")}
+    <PhoneList rows={rows} keyFor={(l) => l.id} to={(l) => `/sales/lead/${l.id}`} title={(l) => <Company id={l.id} name={l.company} />} empty={empty}
+      sub={(l) => [l.owner_name || "Nobody", l.stuck?.text].filter(Boolean).join(" · ")}
       right={(l) => { const d = dueText(l.next_step_at); return l.next_step_type ? <span className={d.late ? "font-semibold text-rose-600" : "text-slate-600"}>{d.text}</span> : <span className="text-slate-500">No next step</span>; }}
       action={(l) => <>
         {l.phone && <a href={telOf(l.phone)} data-lead={l.id} className="inline-flex min-h-10 items-center gap-1.5 rounded-lg bg-emerald-700 px-4 text-sm font-semibold text-white"><Phone className="h-4 w-4" />Call</a>}
@@ -37,7 +37,7 @@ function LeadTable({ rows, action, empty }: { rows: S.PipeLead[]; action: "hando
       columns={[
         { header: "Company", render: (l) => (
           <div>
-            <div className="font-medium text-ink">{l.company}</div>
+            <Company id={l.id} name={l.company} className="font-medium text-ink" />
             {l.erp && <div className="mt-1"><ErpPill erp={`${l.erp}${l.erp_fit !== "unknown" ? ` · ${FIT_LABEL[l.erp_fit]}` : ""}`} fit={l.erp_fit} /></div>}
           </div>) },
         { header: "Jobs / month", render: (l) => (l.jobs_month ? l.jobs_month.toLocaleString("en-IN") : "-") },

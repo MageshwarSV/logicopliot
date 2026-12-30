@@ -3,7 +3,7 @@
  * (app/api/v1/sales.py); the menu only hides what a level cannot use. */
 import { type FormEvent, Suspense, lazy, useEffect, useState } from "react";
 import { NavLink, Navigate, Route, Routes, useLocation, useNavigate } from "react-router-dom";
-import { Bell, CalendarDays, Filter, LayoutDashboard, Megaphone, MessagesSquare, Presentation, Rocket, Search, Server, Shield, Trophy, Upload, Users } from "lucide-react";
+import { Bell, CalendarDays, Filter, LayoutDashboard, Megaphone, MessagesSquare, Presentation, Rocket, Search, Server, Shield, Trophy, Upload, Users, Map as MapIcon } from "lucide-react";
 import { useAuth } from "../../auth/useAuth";
 import { AppShell } from "../../components/AppShell";
 import { sideHead, sideLink } from "../../components/sideNav";
@@ -32,11 +32,12 @@ const PAGES: { to: string; label: string; title?: string; Icon: typeof LayoutDas
   { to: "/sales/demo", label: "Demo", Icon: Presentation, sub: "Complete demos and push to a decision." },
   { to: "/sales/followup", label: "Follow up", Icon: MessagesSquare, sub: "Follow up for demos and purchase decisions." },
   { to: "/sales/outreach", label: "Outreach", Icon: Megaphone, sub: "Call new leads, introduce Cargora, collect job volume, book demos." },
-  { to: "/sales/customers", label: "Success", title: "Success", Icon: Trophy, sub: "Customers being set up (Implementation Pending) and Won." },
+  { to: "/sales/customers", label: "Success", title: "Success", Icon: Trophy, sub: "Live customers, and those being set up." },
 ];
 /** Every lead, the board and the calendar - under the five, for looking things up. */
 const WORK: typeof PAGES = [
   { to: "/sales/leads", label: "Leads", Icon: Users, sub: "Every lead, best to call first." },
+  { to: "/sales/map", label: "Map", Icon: MapIcon, sub: "Every lead on the map." },
   { to: "/sales/pipeline", label: "Pipeline", title: "Sales Pipeline", Icon: Filter, sub: "Move leads forward, stage by stage." },
   { to: "/sales/calendar", label: "Calendar", Icon: CalendarDays, sub: "Calls, meetings and demos by date." },
 ];

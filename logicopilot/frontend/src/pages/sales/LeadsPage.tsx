@@ -10,7 +10,7 @@ import { DataTable } from "../../components/ui/DataTable";
 import { Input, Select } from "../../components/ui/Input";
 import { Modal } from "../../components/ui/Modal";
 import {
-  BUSINESS_LABEL, ErpPicker, ErpPill, ErrorText, FIT_LABEL, LeadActions, SOURCE_LABEL, STAGE_LABEL, StagePill, StreamPicker, TextArea, apiError,
+  Company, JobsBadge, BUSINESS_LABEL, ErpPicker, ErpPill, ErrorText, FIT_LABEL, LeadActions, SOURCE_LABEL, STAGE_LABEL, StagePill, StreamPicker, TextArea, apiError,
   num, useLoad, useSales,
 } from "./crm";
 import { LeadFilterBar, useLeadFilters } from "./leadFilters";
@@ -143,8 +143,8 @@ export function LeadsPage() {
               return (
                 <li key={l.id} className={`border-l-4 bg-white shadow-sm ${STAGE_LINE[l.stage]}`}>
                   <Link to={`/sales/lead/${l.id}`} className="block px-3.5 pt-3">
-                    <span className="flex items-start justify-between gap-2"><span className="font-semibold text-ink">{l.company}</span><span className="shrink-0"><StagePill stage={l.stage} /></span></span>
-                    <span className="mt-0.5 block text-xs text-slate-500">{[l.contact_name, l.area || l.city, l.jobs_month ? `${l.jobs_month} jobs/mo` : "", l.erp].filter(Boolean).join(" · ")}</span>
+                    <span className="flex items-start justify-between gap-2"><span className="font-semibold text-ink">{l.company} <JobsBadge id={l.id} /></span><span className="shrink-0"><StagePill stage={l.stage} /></span></span>
+                    <span className="mt-0.5 block text-xs text-slate-500">{[l.contact_name, l.area || l.city, l.erp].filter(Boolean).join(" · ")}</span>
                   </Link>
                   <div className="flex items-center justify-between gap-2 px-3.5 pb-1.5">
                     <span className={`text-sm ${due.late ? "font-semibold text-rose-600" : "text-slate-600"}`}>{l.next_step_at ? `${l.next_step_type ? `${STEP_LABEL[l.next_step_type]}: ` : ""}${due.text}` : "No next step"}</span>
@@ -166,8 +166,8 @@ export function LeadsPage() {
               { header: "Score", render: (l) => <span title={l.why.join(", ")}><ScoreBadge score={l.score} /></span> },
               { header: "Company", render: (l) => (
                 <div className="w-[11rem] 2xl:w-[22rem]" title={l.company}>
-                  <div className="truncate font-semibold text-ink">{l.company}</div>
-                  <div className="mt-0.5 truncate text-xs text-slate-500">{[l.contact_name, l.area || l.city, l.jobs_month ? `${l.jobs_month} jobs/mo` : "",
+                  <Company id={l.id} name={l.company} className="font-semibold text-ink" />
+                  <div className="mt-0.5 truncate text-xs text-slate-500">{[l.contact_name, l.area || l.city,
                     l.business_type ? BUSINESS_LABEL[l.business_type] : ""].filter(Boolean).join(" · ") || l.phone}</div>
                 </div>) },
               { header: "ERP", render: (l) => <ErpPill erp={l.erp} fit={l.erp_fit} /> },
