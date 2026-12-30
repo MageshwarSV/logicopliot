@@ -57,3 +57,18 @@ export async function getUserTemplates(userId: string): Promise<string[]> {
 export async function deleteUser(userId: string): Promise<void> {
   await apiClient.delete(`/users/${userId}`);
 }
+
+export interface LooksAfter {
+  streams: string[];
+  branches: string[];
+  options: { streams: string[]; branches: { code: string; name: string }[] };
+}
+
+/** What a manager or Tenant Admin looks after: the phone app shows them only that. */
+export async function getLooksAfter(userId: string): Promise<LooksAfter> {
+  return (await apiClient.get<LooksAfter>(`/users/${userId}/looks-after`)).data;
+}
+
+export async function saveLooksAfter(userId: string, streams: string[], branches: string[]): Promise<User> {
+  return (await apiClient.put<User>(`/users/${userId}/looks-after`, { streams, branches })).data;
+}

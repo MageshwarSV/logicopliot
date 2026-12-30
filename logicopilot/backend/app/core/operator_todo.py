@@ -400,8 +400,10 @@ def _push_unowned(db: Session, tenant_id: str, now: datetime) -> int:
     each one an owner in Job Owners. needs_pushed_at marks it told (an unowned job gets no Needs-you push;
     assigning it clears the mark, so the new owner is told)."""
     from app.core.job_owner import job_facts
+    from app.core.my_work import Seer
     from app.core.operator_app import leads, push, tokens
     from app.models.job import Job
+    from app.models.user import User
 
     jobs = db.query(Job).filter(Job.tenant_id == tenant_id, Job.assigned_operator_id.is_(None), Job.created_by_id.is_(None),
                                 Job.needs_pushed_at.is_(None), Job.extraction_finished_at.isnot(None),
@@ -409,13 +411,16 @@ def _push_unowned(db: Session, tenant_id: str, now: datetime) -> int:
     jobs = [j for j in jobs if _fresh(j.created_at, now, 1)]
     if not jobs:
         return 0
-    toks = tokens(db, leads(db, tenant_id))
     sent = 0
-    if toks:
-        f = job_facts(db, jobs[0])
-        title = "A job has no owner" if len(jobs) == 1 else f"{len(jobs)} jobs have no owner"
-        first = " · ".join(x for x in (f["client"], f["stream"]) if x) or jobs[0].reference
-        sent = push(db, toks, title, f"{first} - give it an owner in Job Owners",
+    for uid in leads(db, tenant_id):
+        toks = tokens(db, [uid])
+        mine = [j for j in jobs if Seer(db, db.get(User, uid)).sees(j)] if toks else []       # what they look after
+        if not mine:
+            continue
+        f = job_facts(db, mine[0])
+        title = "A job has no owner" if len(mine) == 1 else f"{len(mine)} jobs have no owner"
+        first = " · ".join(x for x in (f["client"], f["stream"]) if x) or mine[0].reference
+        sent += push(db, toks, title, f"{first} - give it an owner in Job Owners",
                     {"kind": "unowned", "url": "/tenant-admin/job-owners"})
     for j in jobs:
         j.needs_pushed_at = now

@@ -54,6 +54,7 @@ function Gate() {
     >
       <Stack.Screen name="(tabs)" options={{ headerShown: false }} />
       <Stack.Screen name="login" options={{ headerShown: false }} />
+      <Stack.Screen name="stage" options={{ title: "Pending" }} />
       <Stack.Screen name="help/new" options={{ title: "New ticket" }} />
       <Stack.Screen name="help/[id]" options={{ title: "Ticket" }} />
     </Stack>

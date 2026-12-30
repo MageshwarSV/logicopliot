@@ -14,6 +14,8 @@ them, else made by them - app.core.operator_app.owners); a manager / customer ad
   GET  /operator/app/my-work/clients   clients to pick from (q=search, stream=)
   PUT  /operator/app/my-work           save my picks (operators; app/core/my_work.py)
   GET  /operator/app/team-work         managers: each operator's picks and the gaps nobody follows
+  GET  /operator/app/manager           {on}: do I get the managers' screens (app/core/manager_desk.py)
+  GET  /operator/app/manager/clearance | pending | track   those screens; managers and customer admins only
 
 Tapping an alert opens the website's /tracking?id=<shipment> - the same screen as on the computer.
 """
@@ -221,3 +223,41 @@ def team_work(db: Session = Depends(get_db), user: User = Depends(_app_user)) ->
     if user.role not in core.LEAD_ROLES:
         raise HTTPException(status_code=403, detail="Only a manager sees the team's work.")
     return team(db, user.tenant_id)
+
+
+# ------------------------------------------------------------------ the managers' screens (30 Dec 2026)
+def _manager(db: Session = Depends(get_db), user: User = Depends(_app_user)) -> User:
+    from app.core import manager_desk
+
+    if user.role not in core.LEAD_ROLES or not manager_desk.settings(db, user.tenant_id).get("on"):
+        raise HTTPException(status_code=403, detail="These screens are for managers.")
+    return user
+
+
+@router.get("/manager")
+def manager_on(db: Session = Depends(get_db), user: User = Depends(_app_user)) -> dict:
+    from app.core import manager_desk
+
+    return {"on": user.role in core.LEAD_ROLES and bool(manager_desk.settings(db, user.tenant_id).get("on"))}
+
+
+@router.get("/manager/clearance")
+def manager_clearance(stream: str = "", branch: str = "", db: Session = Depends(get_db), user: User = Depends(_manager)) -> dict:
+    from app.core import manager_desk
+
+    return manager_desk.clearance(db, user.tenant_id, stream, branch, manager_desk.view_of(user))
+
+
+@router.get("/manager/pending")
+def manager_pending(stage: str, stream: str = "", branch: str = "", late: bool = True, db: Session = Depends(get_db),
+                    user: User = Depends(_manager)) -> dict:
+    from app.core import manager_desk
+
+    return manager_desk.pending(db, user.tenant_id, stage, stream, branch, late, manager_desk.view_of(user))
+
+
+@router.get("/manager/track")
+def manager_track(q: str = "", db: Session = Depends(get_db), user: User = Depends(_manager)) -> dict:
+    from app.core import manager_desk
+
+    return manager_desk.track(db, user.tenant_id, q, manager_desk.view_of(user))

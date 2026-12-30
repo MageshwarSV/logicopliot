@@ -112,6 +112,9 @@ def schedule(db: Session | None = None) -> dict:
            "register_on": False, "register_times": list(REGISTER_TIMES), "register_hours": [6, 13],
            "register_tenants": [], "register_reread_days": REGISTER_REREAD_DAYS,
            "register_number_days": REGISTER_NUMBER_DAYS,
+           # older days with a job still open, read again each morning - this many, in turn (0 = none):
+           # the managers' phone app counts open jobs of every month (app/core/manager_desk.py)
+           "register_open_days": 0,
            # OOC quotation read robot (app/core/ooc_quotation_read.py): the customers it reads for - off
            # (empty) by default; every_hours = its daytime runs (also after each register read and at once
            # when an OOC copy waits); day = India-time hours it counts as daytime (small batches then).
@@ -155,6 +158,8 @@ def schedule(db: Session | None = None) -> dict:
             out["register_reread_days"] = min(max(int(saved["register_reread_days"]), 1), 60)
         if "register_number_days" in saved:              # 0 = only the re-read days
             out["register_number_days"] = min(max(int(saved["register_number_days"]), 0), 60)
+        if "register_open_days" in saved:
+            out["register_open_days"] = min(max(int(saved["register_open_days"]), 0), 30)
         if isinstance(saved.get("quotation_tenants"), list):
             out["quotation_tenants"] = [str(t) for t in saved["quotation_tenants"]]
         if "quotation_every_hours" in saved:

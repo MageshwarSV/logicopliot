@@ -129,3 +129,23 @@ def test_number_days_can_be_changed_or_off(db_session):
     due = pull.due_scheduled(db_session, _ist(6, 5))[0]
     assert due["from"] == date(2026, 12, 1) and due["skip"] == []
     assert pull.due_scheduled(db_session, _ist(13, 31))[0]["skip"] == []
+
+
+def test_old_days_with_an_open_job_are_read_in_turn(db_session):
+    """30 Dec 2026: the managers' app counts open jobs of every month - an old one must not keep its old stage."""
+    from app.models.erp_job_register import ErpJobRegister as R
+
+    tid = str(make_tenant(db_session).id)
+    _switch_on(db_session, tid)
+    for no, day, word in (("MAA/SI/1", date(2026, 10, 20), "Delivery"), ("MAA/SI/2", date(2026, 10, 22), ""), ("MAA/SI/3", date(2026, 11, 27), "BE Filed")):
+        _job(db_session, tid, no, day, "" if word == "BE Filed" else "99")
+        db_session.query(R).filter(R.erp_job_no == no).update({"pending_for": word, "stream": "Sea Import"})
+    db_session.commit()
+    assert pull.due_scheduled(db_session, _ist(6, 5))[0]["from"] == date(2026, 11, 27)      # off: as before
+    row = get_system_settings(db_session)
+    row.erp_learning_schedule = {**row.erp_learning_schedule, "register_open_days": 5}
+    db_session.commit()
+    due = pull.due_scheduled(db_session, _ist(6, 5))[0]
+    days = {due["from"] + timedelta(days=n) for n in range((due["to"] - due["from"]).days + 1)} - {date.fromisoformat(d) for d in due["skip"]}
+    assert days == {date(2026, 10, 20), date(2026, 11, 27)} | {date(2026, 12, d) for d in range(1, 8)}
+    assert pull.due_scheduled(db_session, _ist(13, 31))[0]["skip"] == []

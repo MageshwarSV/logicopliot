@@ -10,6 +10,7 @@ import { Pagination } from "../../components/ui/Pagination";
 import { FloatingPanel } from "../../components/ui/FloatingPanel";
 import { SearchIcon } from "../../components/ui/icons";
 import { CreateUserModal } from "./CreateUserModal";
+import { LooksAfterModal } from "./LooksAfterModal";
 import * as usersApi from "../../api/users";
 import * as userTypesApi from "../../api/userTypes";
 import * as printingApi from "../../api/printing";
@@ -190,6 +191,8 @@ export function UsersPage() {
   const [modalOpen, setModalOpen] = useState(false);
   const [editUser, setEditUserState] = useState<User | null>(null);
 
+  const [looksAfter, setLooksAfter] = useState<User | null>(null);
+
   const [search, setSearch] = useState("");
   const [modeFilter, setModeFilter] = useState("");
   const [statusFilter, setStatusFilter] = useState<StatusFilter>("all");
@@ -317,6 +320,24 @@ export function UsersPage() {
               <span className="text-slate-400">—</span>
             ),
         } as Column<User>,
+    ...(selectedType === "manager" || selectedType === "tenant_admin" || selectedCustom?.base_role === "manager"
+      ? [{
+          header: "Looks after (phone app)",
+          render: (u: User) => (
+            <div className="flex flex-wrap items-center gap-1.5">
+              {u.manager_view ? (
+                <>
+                  {u.manager_view.streams.map((m) => <ModeChip key={m} mode={m} />)}
+                  <span className="text-xs text-slate-600 dark:text-slate-400">{u.manager_view.branches.join(", ") || "Every branch"}</span>
+                </>
+              ) : (
+                <span className="text-xs text-slate-500 dark:text-slate-400">{u.role === "tenant_admin" ? "Whole company" : "Not set"}</span>
+              )}
+              <Button variant="ghost" size="sm" aria-label={`Set what ${u.full_name} looks after`} onClick={() => setLooksAfter(u)}>Change</Button>
+            </div>
+          ),
+        } as Column<User>]
+      : []),
     ...(printing
       ? [{
           header: "Printing",
@@ -460,6 +481,10 @@ export function UsersPage() {
           </div>
         )}
       </Card>
+
+      {looksAfter && (
+        <LooksAfterModal user={looksAfter} onClose={() => setLooksAfter(null)} onSaved={() => { setLooksAfter(null); refresh(); }} />
+      )}
 
       <CreateUserModal
         open={modalOpen}
