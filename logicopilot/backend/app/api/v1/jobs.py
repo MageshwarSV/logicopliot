@@ -12208,6 +12208,7 @@ def run_extraction(
 
     _xprog.clear(job.id)
     _pf = Prefetch(_xworkers(_in_lane()))
+    _costly: list[str] = []         # the scans the costly model had to read: pages are added to the job for them
     _pf_fields = _pf.wrap("fields", extract_document_fields)
     _pf_fields_img = _pf.wrap("fields_img", extract_document_fields_from_images)
     _pf_rows = _pf.wrap("rows", extract_document_rows)
@@ -12461,7 +12462,9 @@ def run_extraction(
                     scan_second_read.pictures(_job_doc_dir(jd.id), _original_of(jd), image_paths),
                     read=_pf_fields_img, model=model_override, other_model=get_settings().second_read_model,
                     tenant_id=job.tenant_id, where=f"job doc {jd.id} ({tdoc.name})",
-                    one_page=len(image_paths) == 1)
+                    one_page=len(image_paths) == 1, costly=(_asked := []))
+                if _asked:
+                    _costly.append(jd.id)
                 scan_second_read.clean_up(_job_doc_dir(jd.id))
 
         # A freight bill's misc charge is a sum the AI does itself: put right when the bill's typed figures
@@ -14072,6 +14075,7 @@ def run_extraction(
     # Air Import, template switch: the rate on an air waybill is not the freight to declare.
     clear_waybill_charges(db, job)
     clear_charges_by_incoterm(db, job)
+    scan_second_read.bill_costly_reads(db, job, _costly)
 
     job.status = "extracted"
     job.extraction_finished_at = datetime.now(timezone.utc)
@@ -16672,7 +16676,10 @@ def recompute_mark(
                         scan_second_read.pictures(_job_doc_dir(jd.id), _original_of(jd), image_paths),
                         read=extract_document_fields_from_images, model=model_override,
                         other_model=get_settings().second_read_model, tenant_id=job.tenant_id,
-                        where=f"job doc {jd.id} ({tdoc.name})", one_page=len(image_paths) == 1)
+                        where=f"job doc {jd.id} ({tdoc.name})", one_page=len(image_paths) == 1,
+                        costly=(costly := []))
+                    if costly:
+                        scan_second_read.bill_costly_reads(db, job, [jd.id])
                     scan_second_read.clean_up(_job_doc_dir(jd.id))
         val = settle_day_month(
             mark.label_name, extracted.get(mark.label_name), received_day(job.created_at),

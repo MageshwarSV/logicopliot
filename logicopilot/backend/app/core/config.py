@@ -62,9 +62,11 @@ class Settings(BaseSettings):
     # change if this one ever needs more plumbing than expected. Never read by the Template
     # Wizard's own training flow, which always uses openai_model.
     vision_engine_model: str = "gpt-5-mini"
-    # The other model that settles a scan's number or date when two readings differ
-    # (app/core/scan_second_read.py). Asked for about one scan in ten.
+    # The costly model that settles a scan's number or date when the usual model's readings keep
+    # differing (app/core/scan_second_read.py), and what one such reading costs us (29-30 Dec 2026:
+    # Rs 1.12-1.26): pages are added to the job to cover it. 0 = no pages are added.
     second_read_model: str = "gpt-6.1-terra"
+    second_read_cost_inr: float = 1.25
     # Minimum confidence (0-1) Smart Upload's per-page vision classifier requires before
     # trusting a page to a slot - see classify_pages_from_images in app/core/classifier.py.
     # Below this, the page is left unclassified (same Unclassified Pages tray as a page
