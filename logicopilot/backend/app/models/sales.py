@@ -185,6 +185,7 @@ class SalesAppointment(Base, UUIDPrimaryKeyMixin, TimestampMixin):
     with_id: Mapped[str | None] = mapped_column(String(36), nullable=True, index=True)
     with_name: Mapped[str] = mapped_column(String(255), nullable=False, default="")
     booked_by_name: Mapped[str] = mapped_column(String(255), nullable=False, default="")
+    booked_by_id: Mapped[str | None] = mapped_column(String(36), nullable=True)      # gets the reminders too
     status: Mapped[str] = mapped_column(String(20), nullable=False, default="planned")
     note: Mapped[str] = mapped_column(Text, nullable=False, default="")
     outcome_note: Mapped[str] = mapped_column(Text, nullable=False, default="")

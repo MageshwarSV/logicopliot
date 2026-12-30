@@ -187,11 +187,11 @@ def test_the_schedule_sends_once_and_only_to_people_with_a_phone(db_session, pus
     sent = sales_push.check_once(db_session, now)
     msgs = [phone.decrypt(r.content) for r in pushes if str(r.url) == phone.endpoint]
     titles = sorted(m["title"] for m in msgs)
-    assert titles == ["Call due now", "Demo in 30 minutes", "Good morning - your day"]
+    assert titles == ["1 demo today", "Call due now", "Demo in 20 minutes", "Good morning - your day"]
     digest = next(m for m in msgs if m["tag"] == "digest")
-    assert "1 demo" in digest["body"] and "2 follow-ups due (1 late)" in digest["body"]
+    assert "2 follow-ups due (1 late)" in digest["body"]
     assert all(m["badge"] == 2 for m in msgs)          # her two follow-ups due (one late)
-    assert sent == 3
+    assert sent == 4
     assert not any("Not Sent" in json.dumps(m) for m in msgs)
     db_session.expire_all()
     assert db_session.query(SalesPushSubscription).filter_by(user_id=gone.id).count() == 0   # 410: forgotten
@@ -266,3 +266,44 @@ def test_visiting_card_is_read_not_saved(client, db_session, monkeypatch):
     monkeypatch.setattr(sales_card, "read_card", lambda data, mime: sales_card.clean({}))
     r = client.post("/api/v1/sales/leads/read-card", files={"file": ("card.jpg", b"jpeg", "image/jpeg")})
     assert r.status_code == 400
+
+
+def test_demo_reminders_at_nine_in_one_message_and_an_hour_before(db_session, pushes):
+    giver, booker = make_user(db_session, role=SALES, email="giver@x.com"), make_user(db_session, role=SALES, email="booker@x.com")
+    phones = [Phone(1), Phone(2)]
+    for u, p in zip((giver, booker), phones):
+        _subscribe(db_session, u, p)
+    sun, moon = SalesLead(company="Sun Cargo", stage="demo_scheduled"), SalesLead(company="Moon Cargo", stage="demo_scheduled")
+    db_session.add_all([sun, moon])
+    db_session.flush()
+    at = datetime(2026, 12, 8, 9, 30, tzinfo=timezone.utc)                             # Tuesday 3:00 PM IST
+    a = SalesAppointment(lead_id=sun.id, at=at, with_id=giver.id, with_name="Giver", booked_by_id=booker.id, place="https://meet.google.com/abc")
+    b = SalesAppointment(lead_id=moon.id, at=at + timedelta(hours=2), with_id=giver.id, demo_type="in_person")
+    db_session.add_all([a, b])
+    db_session.commit()
+
+    def run(now):
+        n = len(pushes)
+        sales_push.check_once(db_session, now)
+        out = []
+        for r in pushes[n:]:
+            p = next(x for x in phones if x.endpoint == str(r.url))
+            m = p.decrypt(r.content)
+            assert m["url"] == "/sales/demo"
+            out.append((phones.index(p), m["title"], m["body"]))
+        return sorted(out)
+    assert run(at - timedelta(hours=21)) == [] == run(at - timedelta(hours=7))         # the evening before; 8 AM
+    assert run(at - timedelta(hours=6)) == [                                           # 9 AM: all of the day in one
+        (0, "2 demos today", "3:00 PM Sun Cargo (online)\n5:00 PM Moon Cargo (at their office)"),
+        (1, "1 demo today", "3:00 PM Sun Cargo (online), by Giver")]
+    assert run(at - timedelta(minutes=90)) == []
+    assert run(at - timedelta(minutes=60)) == [
+        (0, "Demo in 1 hour", "3:00 PM Sun Cargo (online). Please be available."),
+        (1, "Demo in 1 hour", "3:00 PM Sun Cargo (online), by Giver. Please be available.")]
+    assert run(at - timedelta(minutes=10)) == []
+    b.status = "cancelled"
+    a.at = at + timedelta(days=1)                                                      # moved: reminded again
+    db_session.commit()
+    assert run(at + timedelta(hours=1)) == []
+    assert [x[1] for x in run(at + timedelta(hours=18))] == ["1 demo today", "1 demo today"]
+    assert [x[1] for x in run(at + timedelta(hours=23))] == ["Demo in 1 hour", "Demo in 1 hour"]

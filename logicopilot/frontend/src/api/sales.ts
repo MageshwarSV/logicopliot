@@ -45,7 +45,7 @@ export interface Demo {
   status: "planned" | "done" | "cancelled" | "no_show"; note: string; outcome: string; outcome_note: string;
   demo_type: "online" | "in_person"; attendees: string; streams: string[]; erp: string; manual_process: string;
   jobs_month: number | null; pain_points: string; created_at: string | null;
-  company?: string; contact_name?: string; phone?: string; stage?: Stage;
+  company?: string; contact_name?: string; phone?: string; email?: string; stage?: Stage;
 }
 export interface Proposal {
   id: string; lead_id: string; version: number; plan: string; platform_fee: number; price_page: number; price_page_above: number;
@@ -77,7 +77,7 @@ export type LeadFull = Lead & {
   activities: Activity[]; demos: Demo[]; followups: FollowUp[]; proposals: Proposal[]; customer: Customer | null;
   contacts: Contact[]; erp_info: SalesErp | null;
 };
-export interface Me { id: string; name: string; role: string; level: Level; sees_all: boolean }
+export interface Me { id: string; name: string; role: string; level: Level; sees_all: boolean; meet_link?: string }
 /** Set by the Sales admin per person (Sales > Team): New leads the phone hands them a day, and weekly targets. */
 export interface Targets { daily_new: number; calls: number; discussions: number; demos: number; decisions: number; handovers: number }
 export interface Member { id: string; name: string; email: string; role: string; level: Level; targets: Targets }
@@ -124,7 +124,7 @@ export interface CeoView {
   decision_late: number; attention_count: number; week_from: string; coming_count: number;
   implementation: Customer[]; attention: Push[]; deciding: Push[];
   people: { name: string; calls: number; connected: number; demos: number; won: number; lost: number; late: number }[];
-  coming: { lead_id: string; company: string; at: string; with_name: string }[];
+  coming: Demo[];
 }
 export interface Home {
   ceo: CeoView;
@@ -221,6 +221,9 @@ export const scheduleDemo = (leadId: string, b: DemoIn) => d(apiClient.post<Demo
 export const listDemos = (view: string) => d(apiClient.get<{ demos: Demo[]; counts: Record<string, number> }>(`${base}/demos`, { params: { view } }));
 export const updateDemo = (id: string, b: { action: "reschedule" | "cancel" | "feedback" | "edit"; at?: string; reason?: string; outcome?: string; feedback?: string; details?: DemoIn; next?: NextFollowUp | null; needs?: string[]; decider?: string }) =>
   d(apiClient.patch<Demo>(`${base}/demos/${id}`, b));
+
+export const noteInvite = (id: string, via: "whatsapp" | "email", to: string) => d(apiClient.post<Demo>(`${base}/demos/${id}/invite`, { via, to }));
+export const setMeetLink = (link: string) => d(apiClient.put<{ meet_link: string; filled: number }>(`${base}/meet-link`, { link }));
 
 export const planFollowUp = (leadId: string, b: NextFollowUp) => d(apiClient.post<FollowUp>(`${base}/leads/${leadId}/followups`, b));
 export const listFollowUps = (view: string, owner = "") =>

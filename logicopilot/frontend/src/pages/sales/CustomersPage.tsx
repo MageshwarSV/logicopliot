@@ -11,6 +11,7 @@ import * as S from "../../api/sales";
 import { Card, StatCard } from "../../components/ui/Card";
 import { DataTable } from "../../components/ui/DataTable";
 import { DateRangeFilter, FilterBar, FilterSelect } from "../../components/ui/FilterBar";
+import { Input } from "../../components/ui/Input";
 import { Pill } from "../../components/ui/StatusBadge";
 import {
   ErrorText, LEVEL_LABEL, LOST_LABEL, ONBOARDING_LABEL, PLAN_LABEL, PhoneList, SOURCE_LABEL, STAGE_LABEL, Section, StagePill, apiError, edgeOf,
@@ -197,6 +198,33 @@ function Bars({ rows, max, empty, tone = "bg-brand-500" }: { rows: [string, numb
   );
 }
 
+/** The team's one meeting link: every online demo gets it by itself. */
+function MeetLink({ saved, canEdit }: { saved: string; canEdit: boolean }) {
+  const { reloadMe } = useSales();
+  const [link, setLink] = useState(saved);
+  const [msg, setMsg] = useState<string | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const save = async () => {
+    setError(null); setMsg(null);
+    try {
+      const r = await S.setMeetLink(link);
+      setMsg(r.filled ? `Saved. ${r.filled} coming demo${r.filled === 1 ? "" : "s"} without a link got it too.` : "Saved.");
+      reloadMe();
+    } catch (e) { setError(apiError(e, "Could not save.")); }
+  };
+  return (
+    <Card className="p-5">
+      <form className="flex flex-wrap items-end gap-3" onSubmit={(e) => { e.preventDefault(); void save(); }}>
+        <div className="min-w-60 flex-1"><Input label="Meeting link for online demos" value={link} disabled={!canEdit} onChange={(e) => setLink(e.target.value)} placeholder="https://meet.google.com/…" /></div>
+        {canEdit && <Button type="submit" disabled={link.trim() === saved}>Save</Button>}
+      </form>
+      <p className="mt-2 text-xs text-slate-500">Every online demo gets this link. A demo can still have its own.</p>
+      {msg && <p className="mt-2 text-sm text-emerald-700">{msg}</p>}
+      <ErrorText msg={error} />
+    </Card>
+  );
+}
+
 export function TeamPage() {
   const { me, team, reloadTeam } = useSales();
   const [msg, setMsg] = useState<string | null>(null);
@@ -212,6 +240,7 @@ export function TeamPage() {
         the ERP list. The first to act on an unassigned lead owns it. New sales logins are made in Super Admin &gt; Platform Users &gt; Sales Users.
       </p>
       <ErrorText msg={msg} />
+      {me && <MeetLink saved={me.meet_link ?? ""} canEdit={me.level === "admin"} />}
       <Card>
         <DataTable rows={team} keyFor={(m) => m.id} emptyMessage="No sales users yet." columns={[
           { header: "Name", render: (m) => <span className="font-medium text-ink">{m.name}</span> },

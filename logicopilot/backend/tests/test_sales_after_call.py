@@ -245,3 +245,42 @@ def test_a_rescheduled_demo_or_a_lead_past_demo_is_not_asked_for_a_result(client
     db_session.query(SalesAppointment).filter(SalesAppointment.lead_id == moved, SalesAppointment.at > now).one().status = "cancelled"
     db_session.commit()
     assert [d["company"] for d in client.get(f"{BASE}/demos?view=upcoming").json()["demos"]] == ["Moved", "Only One"]
+
+
+def test_the_teams_meeting_link_goes_into_online_demos_and_the_invite_is_noted(client, db_session):
+    from app.models.sales import SalesActivity, SalesAppointment
+    _sales(client, db_session)
+    now = datetime.now(timezone.utc)
+    lead = _lead(client, company="Linked", phone="9840000991")["id"]
+    old = SalesAppointment(lead_id=lead, at=now + timedelta(days=2))
+    office = SalesAppointment(lead_id=lead, at=now + timedelta(days=3), demo_type="in_person")
+    db_session.add_all([old, office])
+    db_session.commit()
+    link = "https://meet.google.com/abc-defg-hij"
+    r = client.put(f"{BASE}/meet-link", json={"link": link})
+    if r.status_code == 403:                                   # only a Sales admin
+        from app.models.sales import SalesMember
+        me = client.get(f"{BASE}/me").json()["id"]
+        row = db_session.query(SalesMember).filter_by(user_id=me).first()
+        if row is None:
+            db_session.add(SalesMember(user_id=me, level="admin"))
+        else:
+            row.level = "admin"
+        db_session.commit()
+        r = client.put(f"{BASE}/meet-link", json={"link": link})
+    assert r.json() == {"meet_link": link, "filled": 1}, r.text
+    assert client.put(f"{BASE}/meet-link", json={"link": "javascript:alert(1)"}).status_code == 400
+    assert client.get(f"{BASE}/me").json()["meet_link"] == link
+    db_session.expire_all()
+    assert (old.place, office.place) == (link, "")
+    at = (now + timedelta(days=4)).isoformat()
+    d = client.post(f"{BASE}/leads/{lead}/demos", json={"at": at}).json()
+    assert d["place"] == link
+    assert client.post(f"{BASE}/leads/{lead}/demos", json={"at": at, "place": "https://zoom.us/j/1"}).json()["place"] == "https://zoom.us/j/1"
+    assert client.post(f"{BASE}/demos/{d['id']}/invite", json={"via": "email", "to": "nobody"}).status_code == 400
+    assert client.post(f"{BASE}/demos/{d['id']}/invite", json={"via": "email", "to": "ram@sun.in"}).json()["email"] == "ram@sun.in"
+    client.post(f"{BASE}/demos/{d['id']}/invite", json={"via": "whatsapp", "to": "98400 00992"})
+    db_session.expire_all()
+    row = db_session.get(SalesLead, lead)
+    assert row.email == "ram@sun.in" and row.phone.endswith("9840000991")        # the lead's own number stays
+    assert db_session.query(SalesActivity).filter(SalesActivity.lead_id == lead, SalesActivity.note.like("Demo invite%")).count() == 2

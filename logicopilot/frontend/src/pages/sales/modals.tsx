@@ -127,11 +127,11 @@ export function DemoModal({ lead, demo, onClose, onDone }: { lead: Pick<S.Lead, 
   const { me } = useSales();
   const [f, setF] = useState({
     at: demo ? isoToIstInput(demo.at) : istInput(1, 11), demo_type: demo?.demo_type ?? "online", with_id: demo?.with_id ?? me?.id ?? "",
-    place: demo?.place ?? "", attendees: demo?.attendees ?? "", streams: demo?.streams ?? lead.streams ?? [], erp: demo?.erp ?? lead.erp ?? "",
+    place: demo?.place ?? me?.meet_link ?? "", attendees: demo?.attendees ?? "", streams: demo?.streams ?? lead.streams ?? [], erp: demo?.erp ?? lead.erp ?? "",
     manual_process: demo?.manual_process ?? "", jobs_month: String(demo?.jobs_month ?? lead.jobs_month ?? ""), pain_points: demo?.pain_points ?? lead.pain_points ?? "",
     note: demo?.note ?? "",
   });
-  useEffect(() => { if (!f.with_id && me) setF((x) => ({ ...x, with_id: me.id })); }, [me]); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => { if (me) setF((x) => ({ ...x, with_id: x.with_id || me.id, place: x.place || (!demo && x.demo_type === "online" ? me.meet_link ?? "" : "") })); }, [me]); // eslint-disable-line react-hooks/exhaustive-deps
   const s = useSubmit();
   const body = (): S.DemoIn => ({ ...f, at: istToIso(f.at), demo_type: f.demo_type as S.DemoIn["demo_type"], jobs_month: num(f.jobs_month) });
   return (
@@ -143,7 +143,11 @@ export function DemoModal({ lead, demo, onClose, onDone }: { lead: Pick<S.Lead, 
       }); }}>
         <div className="grid gap-4 sm:grid-cols-2">
           <Input label="Demo date and time (IST) *" type="datetime-local" value={f.at} onChange={(e) => setF({ ...f, at: e.target.value })} disabled={!!demo && demo.status !== "planned"} />
-          <Select label="Demo type" value={f.demo_type} onChange={(e) => setF({ ...f, demo_type: e.target.value as "online" | "in_person" })}>
+          <Select label="Demo type" value={f.demo_type} onChange={(e) => {
+            const demo_type = e.target.value as "online" | "in_person";
+            const link = me?.meet_link ?? "";       // the team's link comes and goes with "Online"
+            setF({ ...f, demo_type, place: demo_type === "online" ? f.place || link : f.place === link ? "" : f.place });
+          }}>
             <option value="online">Online</option><option value="in_person">In person</option>
           </Select>
           <PersonSelect label="Conducted by" value={f.with_id} onChange={(with_id) => setF({ ...f, with_id })} />
