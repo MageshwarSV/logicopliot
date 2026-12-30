@@ -253,6 +253,14 @@ def _bind(step: dict, label: str, name: str, values: dict, tag: str, tidy: bool 
     return out
 
 
+def extra_seconds(added: list[dict]) -> int:
+    """More time for a run whose documents added these steps, at most 20 minutes a time. A job with
+    9 documents was cut off by the 10 minute limit after its last save, before Save & Close, which
+    leaves the job locked in the ERP (30 Dec 2026). A step that hangs is still stopped by its own
+    limit (browser.STALL_SECONDS)."""
+    return min(1200, 5 * len(added))
+
+
 def copies(step: dict, uploads: dict | None, values: dict | None) -> tuple[list[dict], str]:
     """(the steps to run in place of an each_document step, a sentence for the log)."""
     label = str(step.get("value") or "").strip()

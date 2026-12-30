@@ -206,3 +206,9 @@ def test_a_form_that_fails_is_never_saved_half_filled(tmp_path, erp):
     got = _run(erp, steps, uploads, values)
     assert got["captured"]["grid"]["value"] == "380000|A 2|Packing_List.pdf", got["log"]
     assert "Not attached, add by hand: Invoice, Invoice #2" in got["captured"]["documents_in_erp"]["value"]
+
+
+def test_every_document_adds_its_own_time():
+    assert jp.extra_seconds([]) == 0
+    assert jp.extra_seconds([{}] * 17) >= 60          # one real form takes about 45 seconds
+    assert jp.extra_seconds([{}] * 5000) == 1200

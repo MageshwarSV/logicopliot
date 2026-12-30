@@ -7166,6 +7166,8 @@ def _play_steps(
                         new, why = job_papers.copies(step, uploads, values)
                         papers_said.append(why)
                         log.append(f"step {i + 1} {why}")
+                        # The run's time was set for the entry alone: every document adds its own.
+                        time_budget += job_papers.extra_seconds(new)
                         delta = len(new) - 1
                         steps = steps[:i] + new + steps[i + 1:]
                         orig_no = orig_no[:i] + [None] * len(new) + orig_no[i + 1:]
