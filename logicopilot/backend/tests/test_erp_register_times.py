@@ -89,3 +89,43 @@ def test_morning_reread_reads_pending_only(db_session, tmp_path, monkeypatch):
     assert asked["kinds"] == ["pending"]
     pull.run_register_pull(db_session, tid, date(2026, 12, 1), date(2026, 12, 1), read=reader)
     assert asked["kinds"] is None
+
+
+def _job(db, tid: str, no: str, day: date, number: str = "") -> None:
+    from app.models.erp_job_register import ErpJobRegister
+
+    db.add(ErpJobRegister(tenant_id=tid, erp_job_no=no, job_date=day, be_sb_no=number,
+                          first_seen_at=_ist(1, 0), last_seen_at=_ist(1, 0)))
+    db.commit()
+
+
+def test_older_days_with_a_job_without_its_number_are_read_again(db_session, tmp_path, monkeypatch):
+    """30 Dec 2026: a Shipping Bill filed 11 days after its job was made was never read."""
+    from app.core.erp_learning_scheduler import register_tick
+
+    tid, other = str(make_tenant(db_session).id), str(make_tenant(db_session, name="Other").id)
+    _switch_on(db_session, tid)
+    _job(db_session, tid, "MAA/SE/1", date(2026, 11, 27))                  # 11 days old, no number: read again
+    _job(db_session, tid, "MAA/SE/2", date(2026, 11, 28), "9963804")       # has its number: not read
+    _job(db_session, tid, "MAA/SE/3", date(2026, 11, 10))                  # older than 21 days: not read
+    _job(db_session, other, "MAA/SE/4", date(2026, 11, 20))                # another customer's
+    due = pull.due_scheduled(db_session, _ist(6, 5))[0]
+    assert due["from"] == date(2026, 11, 27) and due["to"] == date(2026, 12, 7)
+    assert due["skip"] == ["2026-11-28", "2026-11-29", "2026-11-30"]       # the last 7 days are all read
+
+    ran = []
+    assert register_tick(db_session, now=_ist(6, 5), execute=ran.append) == "register"
+    rep = db_session.get(ErpLearningRun, ran[0]).report
+    assert rep["from"] == "2026-11-27" and rep["skip"] == due["skip"] and rep["kinds"] == ["pending"]
+
+
+def test_number_days_can_be_changed_or_off(db_session):
+    tid = str(make_tenant(db_session).id)
+    _switch_on(db_session, tid)
+    _job(db_session, tid, "MAA/SE/1", date(2026, 11, 27))
+    row = get_system_settings(db_session)
+    row.erp_learning_schedule = {**row.erp_learning_schedule, "register_number_days": 0}
+    db_session.commit()
+    due = pull.due_scheduled(db_session, _ist(6, 5))[0]
+    assert due["from"] == date(2026, 12, 1) and due["skip"] == []
+    assert pull.due_scheduled(db_session, _ist(13, 31))[0]["skip"] == []

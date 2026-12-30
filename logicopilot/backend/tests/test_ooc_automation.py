@@ -370,6 +370,8 @@ def test_a_waiting_copy_is_sent_by_itself_and_charged_once(db_session, world):
     ("watch", "no_quotation", 0, "arrived in watch mode"),        # a Watch copy never goes out when the mode changes
     ("test", "no_job", 0, "arrived in test mode"),
     ("on", "no_email", 5, "more than 3 days"),                     # its email was added too late: a person sends it
+    ("on", "no_job", 5, "job was found more than 3 days"),         # its number was read late: likely sent by hand
+    ("on", "no_quotation", 5, "quotation was read more than 3 days"),
 ])
 def test_a_waiting_copy_is_not_sent_by_itself_when(db_session, world, received_mode, status, days_old, why):
     from app.models.ooc_copies import OocCharge

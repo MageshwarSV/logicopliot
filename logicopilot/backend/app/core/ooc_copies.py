@@ -708,7 +708,8 @@ def rematch(db: Session, tenant_id: str, *, now: datetime | None = None, connect
             reader=None) -> dict:
     """Match the customer's waiting copies (no_job / no_quotation / no_email, last REMATCH_DAYS days) again.
     Ready: sent by itself only when it arrived while the mailbox was "on" and the mailbox is still "on" (a
-    "no_email" copy only when at most AUTO_SEND_NO_EMAIL_DAYS old); in Test both ways, its test copy;
+    copy that had waited for its job, quotation or customer email only when at most AUTO_SEND_NO_EMAIL_DAYS old: the
+    office has likely sent an older one by hand); in Test both ways, its test copy;
     otherwise it waits as "would_send" for a person's Send. Returns counts by new status."""
     from app.models.ooc_copies import WAITING, OocCopy, OocMailbox
 
@@ -753,7 +754,7 @@ def _rematch_one(db: Session, tenant_id: str, row, boxes: dict, reader, counts: 
     if d["status"] != "ready":
         row.status, row.reason = d["status"], d["reason"]
     else:
-        fresh = was not in ("no_email", "would_send", "no_chain", "pick_chain", "branch_off") or _age_days(row, now) <= AUTO_SEND_NO_EMAIL_DAYS
+        fresh = was not in ("no_job", "no_quotation", "no_email", "would_send", "no_chain", "pick_chain", "branch_off") or _age_days(row, now) <= AUTO_SEND_NO_EMAIL_DAYS
         live = mb is not None and mb.mode == "on" and fresh and (row.received_mode == "on" or _after_live_from(mb, row))
         test = mb is not None and mb.mode == "test" and row.received_mode == "test" and split_emails(mb.test_email or "")
         dup = sent_before(db, row) if live else None
@@ -774,7 +775,8 @@ def _rematch_one(db: Session, tenant_id: str, row, boxes: dict, reader, counts: 
             elif row.received_mode != "on" and not _after_live_from(mb, row):
                 why = f"It arrived in {row.received_mode or 'an earlier'} mode, so it is not sent by itself - press Send"
             elif not fresh:
-                why = f"Its customer email was added more than {AUTO_SEND_NO_EMAIL_DAYS} days after it came - press Send"
+                what = {"no_job": "Its job was found", "no_quotation": "Its quotation was read"}.get(was, "Its customer email was added")
+                why = f"{what} more than {AUTO_SEND_NO_EMAIL_DAYS} days after it came - press Send"
             else:
                 why = "The mailbox is not On - press Send"
             row.status, row.reason = "would_send", f"{_why(row)}{why}; would send to {row.emails}."
