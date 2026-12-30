@@ -827,7 +827,8 @@ export function AppShell({
             )}
             {/* Only for users a Super Admin ticked ERP branch logins for - renders nothing otherwise. */}
             <ErpBranchButton />
-            <AppLauncher role={user?.role} />
+            {/* Sales on a phone: no room beside the title */}
+            <span className={portal === "sales" ? "hidden sm:contents" : "contents"}><AppLauncher role={user?.role} /></span>
             <WhatsNew />
             <NotificationBell />
             {actions}

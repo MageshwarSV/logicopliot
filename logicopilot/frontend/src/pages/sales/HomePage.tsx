@@ -8,7 +8,8 @@ import { CalendarClock, ChevronRight, MapPin, Plus, Video } from "lucide-react";
 import * as S from "../../api/sales";
 import { Button } from "../../components/ui/Button";
 import { Card } from "../../components/ui/Card";
-import { ErpPill, ErrorText, Section, istDateTime, rupees, useLoad } from "./crm";
+import { CeoView, ViewSwitch, firstView, type View } from "./CeoView";
+import { ErpPill, ErrorText, Section, istDateTime, rupees, useLoad, useSales } from "./crm";
 import { LeadFormModal } from "./LeadsPage";
 import { NextStepModal, STEP_LABEL, ScoreBadge, dueText } from "./leadParts";
 import { DemoFeedbackModal } from "./modals";
@@ -98,6 +99,8 @@ function Morning({ data, onFeedback }: { data: S.Home; onFeedback: (d: S.Demo) =
 
 export function HomePage() {
   const { data, error, reload } = useLoad(S.getHome);
+  const { me } = useSales();
+  const [picked, setPicked] = useState<View | null>(null);
   const nav = useNavigate();
   const [adding, setAdding] = useState(false);
   const [planning, setPlanning] = useState<string[] | null>(null);
@@ -105,6 +108,7 @@ export function HomePage() {
   const [msg, setMsg] = useState<string | null>(null);
   if (error) return <ErrorText msg={error} />;
   if (!data) return <p className="text-sm text-slate-500">Loading…</p>;
+  const view = picked ?? firstView(me?.level);
   const t = data.tiles;
   const planFirst = async () => {
     const r = await S.listLeads({ stage: "open", fit: "ready", contact: "never", due: "none", sort: "best" });
@@ -119,9 +123,13 @@ export function HomePage() {
           <h2 className="text-2xl font-bold text-ink">{greeting()}, {data.name.split(" ")[0]}</h2>
           <p className="text-sm text-slate-500">{TODAY.format(new Date())} · {data.due_today} call{data.due_today === 1 ? "" : "s"} due · {data.meetings_today} meeting{data.meetings_today === 1 ? "" : "s"} today</p>
         </div>
-        <Button variant="accent" onClick={() => setAdding(true)}><span className="inline-flex items-center gap-1.5"><Plus className="h-4 w-4" />Add lead</span></Button>
+        <div className="flex flex-wrap items-center gap-2">
+          <ViewSwitch view={view} onPick={setPicked} />
+          <Button variant="accent" onClick={() => setAdding(true)}><span className="inline-flex items-center gap-1.5"><Plus className="h-4 w-4" />Add lead</span></Button>
+        </div>
       </div>
 
+      {view === "ceo" ? <CeoView data={data} /> : <>
       <Morning data={data} onFeedback={setFeedback} />
 
       <Card className="p-5">
@@ -234,6 +242,7 @@ export function HomePage() {
         This month: <b className="text-ink">{data.month.leads}</b> new leads · <b className="text-ink">{data.month.demos}</b> demos done ·
         {" "}<b className="text-ink">{data.month.won}</b> won{data.month.value ? <> · <b className="text-ink">{rupees(data.month.value)}</b>/month</> : null}
       </p>
+      </>}
 
       {adding && <LeadFormModal onClose={() => setAdding(false)} onSaved={(id) => nav(`/sales/lead/${id}`)} />}
       {planning && planning.length > 0 && (
