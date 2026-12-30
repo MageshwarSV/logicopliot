@@ -2207,15 +2207,20 @@ export function JobRunPage({ popup = false }: { popup?: boolean } = {}) {
   const insuranceModeFv = jobFieldValues.find(
     (fv) => fv.row_index == null && fv.label_name === "insurance_mode",
   );
-  // null = neither box checked yet. Starts unselected on purpose - the operator must actively
-  // pick one rather than silently inheriting a pre-checked default they could approve without
-  // ever having looked at (the insurance_mode field's own hardcoded_value is blank for exactly
-  // this reason). Both fields stay read-only until a choice is made - see InsuranceModeField.
+  // null = neither box checked yet. A rate that is already filled checks Rate (%) by itself (RD-0028,
+  // 30 Dec 2026: insurance is not mandatory, and the pick only held the approval up) - nothing is saved,
+  // the server reads "no choice" as the rate anyway. The person can still change it to Amount, and a
+  // saved choice always wins. With no rate, both stay read-only until a choice is made.
   const [insuranceMode, setInsuranceModeState] = useState<"percentage" | "amount" | null>(null);
   useEffect(() => {
     if (insuranceModeFv) {
       const mode = (insuranceModeFv.corrected_value ?? insuranceModeFv.extracted_value ?? "").trim();
-      setInsuranceModeState(mode === "amount" ? "amount" : mode === "percentage" ? "percentage" : null);
+      const has = (fv?: JobFieldValue) => (fv?.corrected_value ?? fv?.extracted_value ?? "").trim() !== "";
+      setInsuranceModeState(
+        mode === "amount" ? "amount"
+          : mode === "percentage" || (has(insurancePercentageFv) && !has(insuranceAmountFv)) ? "percentage"
+          : null,
+      );
       return;
     }
     // No insurance_mode field on this template (not yet backfilled, or an older template this
@@ -2225,6 +2230,7 @@ export function JobRunPage({ popup = false }: { popup?: boolean } = {}) {
     if (amt) setInsuranceModeState("amount");
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [insuranceModeFv?.corrected_value, insuranceModeFv?.extracted_value,
+      insurancePercentageFv?.corrected_value, insurancePercentageFv?.extracted_value,
       insuranceAmountFv?.corrected_value, insuranceAmountFv?.extracted_value]);
   async function switchInsuranceMode(toAmount: boolean) {
     const mode = toAmount ? "amount" : "percentage";
@@ -2335,7 +2341,8 @@ export function JobRunPage({ popup = false }: { popup?: boolean } = {}) {
   // field can.)
   const answered = (fv: JobFieldValue) =>
     (fv.corrected_value ?? "").trim() !== "" ||
-    (fv.self_filled === true && (fv.value ?? "").trim() !== "");
+    ((fv.self_filled === true || (fv.id === insurancePercentageFv?.id && insuranceMode === "percentage"))
+      && (fv.value ?? "").trim() !== "");
   // Insurance Rate (%) / Insurance Amount are a pair - only whichever one the operator picked
   // (InsuranceModeField) is ever meant to be filled in; the Submit Entry gate must not also
   // demand an answer for the untouched other half. Before a mode is picked at all, both still

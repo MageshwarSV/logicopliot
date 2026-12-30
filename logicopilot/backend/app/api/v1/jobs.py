@@ -43,7 +43,7 @@ from app.core.document_dates import own_number, received_day, settle_day_month
 from app.core import document_samples
 from app.core import erp_branch_rules
 from app.core import returnable_defaults
-from app.core import scan_second_read
+from app.core import charge_sum_check, scan_second_read
 from app.core import bond_documents
 from app.core.page_filter import (
     claim_fingerprint,
@@ -6263,6 +6263,11 @@ def entry_values_and_rows(db: Session, job: Job) -> tuple[dict, dict]:
         if _samples:
             logger.info("job %s: invoice set(s) %s left out - an example sheet", job.reference, sorted(_samples))
             job_fvs = [fv for fv in job_fvs if fv.set_index not in _samples]
+        if group is not None and "import" in (group.mode or "").lower():
+            _bills = entry_checks.charge_bill_sets(job_fvs, _inv_sets)
+            if _bills:
+                logger.info("job %s: invoice set(s) %s left out - a bill with only charges", job.reference, sorted(_bills))
+                job_fvs = [fv for fv in job_fvs if fv.set_index not in _bills]
         if group is not None and "export" in (group.mode or "").lower():
             _not_products, _own_amounts = entry_checks.export_lines(job_fvs, _inv_sets)
             if _not_products:
@@ -7055,6 +7060,17 @@ def _unanswered_operator_fields(db: Session, job: Job) -> list[str]:
         or (insurance_mode_fv.extracted_value if insurance_mode_fv else None)
         or ""
     ).strip()
+    if insurance_mode != "amount":
+        # Nobody chose (or Rate was ticked): a rate that is already there IS the choice - the ERP entry reads it so too
+        # (entry_values_and_rows). Asking a person to tick it only held the job up (RD-0028).
+        pair = {label: cid for cid, label in asked_customs.items()
+                if label in ("insurance_percentage", "insurance_amount")}
+        filled = {fv.label_name for fv in db.query(JobFieldValue).filter(
+            JobFieldValue.job_id == job.id, JobFieldValue.row_index.is_(None),
+            JobFieldValue.label_name.in_(("insurance_percentage", "insurance_amount"))).all()
+            if (fv.value or "").strip()}
+        if filled == {"insurance_percentage"} or (insurance_mode and "insurance_percentage" in filled):
+            answered_customs.update(pair.values())
     if insurance_mode in ("percentage", "amount"):
         other_label = "insurance_amount" if insurance_mode == "percentage" else "insurance_percentage"
         other_id = next((cid for cid, label in asked_customs.items() if label == other_label), None)
@@ -7244,8 +7260,16 @@ def persist_run_outcome(db: Session, job: Job, script, result: dict,
     # Only THIS run's own capture counts: a number left over from an earlier run proves nothing.
     run_job_no = re.sub(r"\s+", "", str(((result.get("captured") or {}).get("ERP_Job_No") or {})
                                         .get("value") or "")).upper()
+    # Except an entry the ERP itself says is EMPTY: the number is there, the goods are not. MAA/AI/39695 read
+    # "Completed" with a blank checklist (RD-0041, 29 Dec 2026) - it stays Failed, and its reason names the
+    # empty entry to delete in the ERP before Retry.
+    from app.core.browser import EMPTY_ENTRY_MARK
+
+    empty_entry = EMPTY_ENTRY_MARK in (result.get("reason") or "")
+    if empty_entry and _ERP_JOB_NO_RE.fullmatch(run_job_no):
+        result = {**result, "reason": f"{run_job_no}: {result['reason']}"}
     if result.get("status") in ("failed", "error", "duplicated", "stopped") \
-            and _ERP_JOB_NO_RE.fullmatch(run_job_no):
+            and _ERP_JOB_NO_RE.fullmatch(run_job_no) and not empty_entry:
         later = result.get("reason") or "a later step did not finish"
         result = {**result, "status": "ok", "failed_field": None, "failed_value": None,
                   "rejection_text": None, "ai_diagnosis": None,
@@ -12387,6 +12411,15 @@ def run_extraction(
                     tenant_id=job.tenant_id, where=f"job doc {jd.id} ({tdoc.name})",
                     one_page=len(image_paths) == 1)
                 scan_second_read.clean_up(_job_doc_dir(jd.id))
+
+        # A freight bill's misc charge is a sum the AI does itself: put right when the bill's typed figures
+        # prove a slip in adding (app/core/charge_sum_check.py, MAA/AI/39301).
+        try:
+            for _label, _why in charge_sum_check.check(extracted, ocr_text).items():
+                logger.info("job doc %s (%s): %s: %s", jd.id, tdoc.name, _label, _why)
+                _second[_label] = (scan_second_read.SOURCE, _why)
+        except Exception:  # noqa: BLE001 - the reading then stays as it is
+            logger.exception("job doc %s: charge sum check failed", jd.id)
 
         for _c in folded_by_tdoc.get(tdoc.id) or []:
             folded_values[_c.id] = str(extracted.get(_c.label_name) or "").strip()

@@ -3552,6 +3552,11 @@ _EMPTY_ENTRY_ALERTS = (
 )
 
 
+# The words _empty_entry_block's reason always carries - how the job's record tells an entry the ERP saved
+# EMPTY from one that is saved and complete (jobs.persist_run_outcome).
+EMPTY_ENTRY_MARK = "NOTHING went into it"
+
+
 def _empty_entry_block(said: str) -> dict:
     """The outcome an empty entry produces - written for the operator who has to fix it.
 
@@ -3561,7 +3566,7 @@ def _empty_entry_block(said: str) -> dict:
     """
     return {
         "outcome": "validation",
-        "reason": ("The ERP entry was created but NOTHING went into it - the ERP said: "
+        "reason": (f"The ERP entry was created but {EMPTY_ENTRY_MARK} - the ERP said: "
                    f"\u201c{said}\u201d. The products did not reach the ERP, so this entry "
                    "is empty and must not be used. Check the products on the job, then press "
                    "Retry - and delete the empty entry in the ERP."),
