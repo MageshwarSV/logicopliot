@@ -138,3 +138,34 @@ def test_the_tariff_unit_comes_before_the_columns_own_fallback(db_session):
     rows = {"CTH": ["84833000", "99999999"], "Quantity Unit": ["PCS", "PCS"], "SQC Quantity Unit": ["", ""]}
     _, r, _ = complete_for_erp(db_session, job, cfg, {"Quantity Unit": "PCS"}, rows)
     assert r["SQC Quantity Unit"] == ["NOS", ""]      # no tariff unit: left for the fallback, as before
+
+
+def test_pieces_become_the_net_weight_once_the_tariff_says_kgs(db_session):
+    """RD-0064, 30 Dec 2026: after extraction the SQC unit is blank, so the weight step left JOB-83AAB4 (53 pieces,
+    1166 KGS) and four jobs before it alone; the tariff's KGS came later and 53 pieces went out as 53 KGS."""
+    from unittest.mock import patch
+
+    from app.core.auto_erp import maybe_auto_submit
+    from app.models.erp_script import ErpScript
+    from app.models.job import JobDocument
+
+    t, g, job = _setup(db_session)
+    job.auto_erp_submitted = False
+    t.auto_erp_allowed = True
+    t.auto_erp_rules = {g.id: {"enabled": True, "branches": []}}
+    invoice = db_session.query(TemplateDocument).filter_by(group_id=g.id).one()
+    d = JobDocument(tenant_id=t.id, job_id=job.id, template_document_id=invoice.id, page_count=1, set_index=1,
+                    file_path="invoice.pdf", original_name="invoice.pdf")
+    db_session.add_all([d, ErpScript(tenant_id=t.id, name="ERP", url="https://erp.example", status="ready",
+                                     template_ids=[g.id])])
+    db_session.commit()
+    for label, value, row in (("net weight", "1166.000", None), ("CTH", "73181500", 1), ("quantity", "53.000", 1),
+                              ("Quantity Unit", "NOS", 1), ("SQC Quantity", "53", 1), ("SQC Quantity Unit", "", 1)):
+        db_session.add(JobFieldValue(tenant_id=t.id, job_id=job.id, job_document_id=d.id, set_index=1,
+                                     label_name=label, row_index=row, extracted_value=value))
+    db_session.commit()
+    with patch("app.api.v1.jobs._kick_off_real_erp_submission"):
+        assert maybe_auto_submit(db_session, job) is True, job.auto_erp_note
+    assert _sqc(db_session, job, 1).value == "KGS"
+    weight = db_session.query(JobFieldValue).filter_by(job_id=job.id, label_name="SQC Quantity", row_index=1).one()
+    assert weight.value == "1166.000" and weight.value_source == "packing_weight"

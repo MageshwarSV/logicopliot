@@ -96,6 +96,7 @@ def _first_option(cf) -> str | None:
 
 _DOC_NAME_LABELS = ("Consignee", "consignee_full_name", "Document Importer Name", "consignee_name")
 _DOC_ADDRESS_LABELS = ("Consignee Address",)
+_EXPORTER_ADDRESS_LABELS = ("EXPORTER ADDRESS",)
 _COUNTRY_LABELS = ("ERP Consignee Country",)
 _DOC_QUOTATION_LABELS = ("Quotation Name", "Document Quotation Name")
 
@@ -155,6 +156,48 @@ def _paper_importer_branch(db: Session, group_id, name: str, country: str, opts:
     return (by_key[pick], how) if pick else (None, how)
 
 
+def _exporter_branch(db: Session, job, name_label: str, branch_label: str, name: str, country: str, opts: list,
+                     doc_address: str) -> tuple[str | None, str]:
+    """(branch, how) of an export's exporter when history does not settle it, instead of the first branch of the
+    list (30 Dec 2026, JOB-83AAB4: Brakes India's Pulivalam warehouse was sent as branch "1", Sholinghur, and the
+    ERP did not save the job; 52 exports of December got the first branch).
+
+    1. The branch people chose for this exporter on earlier jobs that print the same address: in date order on the
+       exports of the last 90 days, the one 4S typed on 97 of 100.
+    2. Else the branch whose ERP address the printed one clearly matches (_paper_importer_branch): 129 of 141.
+    History stays first: exporters with two branches at one address (Shanthi Gears) are told apart only by it."""
+    from collections import Counter
+    from datetime import datetime, timedelta, timezone
+
+    from app.core import party_learning
+    from app.core.importer_suggest import same_address
+    from app.models.job import Job, JobFieldValue
+
+    if not doc_address:
+        return None, ""
+    since = datetime.now(timezone.utc) - timedelta(days=party_learning.LOOKBACK_DAYS)
+    printed = (db.query(JobFieldValue).join(Job, Job.id == JobFieldValue.job_id)
+               .filter(Job.tenant_id == job.tenant_id, Job.id != job.id, Job.created_at >= since,
+                       JobFieldValue.row_index.is_(None), JobFieldValue.label_name.in_(_EXPORTER_ADDRESS_LABELS))
+               .order_by(Job.created_at.desc()).all())
+    ids = list(dict.fromkeys(fv.job_id for fv in printed if same_address(doc_address, fv.value)))   # newest first
+    names, typed = {}, {}
+    for fv in db.query(JobFieldValue).filter(JobFieldValue.job_id.in_(ids or [""]), JobFieldValue.row_index.is_(None),
+                                             JobFieldValue.label_name.in_((name_label, branch_label))).all():
+        if fv.label_name == name_label:
+            names[fv.job_id] = " ".join((fv.value or "").split()).upper()
+        elif (fv.corrected_value or "").strip():
+            typed[fv.job_id] = fv.corrected_value.strip()
+    chosen = [typed[i] for i in ids if i in typed and names.get(i) == " ".join(name.split()).upper()]
+    if chosen:
+        top, n = Counter(chosen[:5]).most_common(1)[0]
+        hit = party_learning.in_options(top, opts) if n / len(chosen[:5]) >= 0.6 else None
+        if hit:
+            return hit, f"chosen on {n} earlier job(s) with this exporter address"
+    pick, how = _paper_importer_branch(db, job.group_id, name, country, opts, doc_address, [])
+    return (pick, f"the papers: {how}") if pick else (None, "")
+
+
 def _mail_subject(db: Session, job) -> str:
     """The subject of the mail the job was made from ("" when it came another way)."""
     from app.models.email_seen import EmailSeen
@@ -204,7 +247,9 @@ def fill_operator_defaults(db: Session, job, branch: str | None = None,
     AI as before - and when none of them can tell, it is NOT guessed: the field is left empty and
     (label, why) is added to `unsure`, so maybe_auto_submit holds the job as Failed for the
     operator instead of sending the first branch of the list (Flextronics went in under its
-    Bangalore branch "12" on four Chennai jobs, 18-23 Dec). Export templates are unchanged.
+    Bangalore branch "12" on four Chennai jobs, 18-23 Dec).
+    The EXPORTER's branch on an export template (30 Dec 2026): history first, then the exporter address the
+    papers print (_exporter_branch), then as before - the first branch at last; an export is not held for it.
     Written as the field's extracted value, never as a correction, so the screen still shows it
     was not a person's choice. Returns "Label = value (how)" for each one filled."""
     from app.api.v1.jobs import (ERP_ENTRY_LABEL, _quotation_master_names, _quotation_name_key,
@@ -249,7 +294,7 @@ def fill_operator_defaults(db: Session, job, branch: str | None = None,
 
     country = val(_COUNTRY_LABELS)
     # The template's own mode (jobs._is_export_template): on an export template the master is the
-    # exporter, whose address the papers do not carry - its branch is picked as before.
+    # exporter: its branch comes from history or the exporter address (_exporter_branch).
     export = "export" in ((getattr(grp, "mode", None) or "").lower())
     # Where a GSTIN of the importer may be printed: the document's importer address and any field
     # named for a GSTIN. Only a GSTIN that belongs to one of the importer's branches counts.
@@ -308,6 +353,9 @@ def fill_operator_defaults(db: Session, job, branch: str | None = None,
                 else:
                     value, how = _nearest_importer_branch(db, job.group_id, key, country, opts,
                                                           val(_DOC_ADDRESS_LABELS))
+            if opts and not value and export and importer and len(opts) > 1 and master.get("level") == "branch":
+                value, how = _exporter_branch(db, job, parent, cf.label_name, key, country, opts,
+                                              val(_EXPORTER_ADDRESS_LABELS))
             if opts and not value:
                 value, how = pick_branch(
                     [str(o["value"]).strip() for o in opts], job_branch=branch,
@@ -674,6 +722,11 @@ def maybe_auto_submit(db: Session, job) -> bool:
         filled += fill_tariff_units(db, job, items=items)
         # A line whose CTH has no tariff unit: the usual choice (other lines, most used ...).
         filled += fill_job_values(db, job, items=items, only_labels=unit_labels)
+        # The SQC unit is known only now: a line in KGS that still holds its number of pieces, or nothing, gets
+        # its net weight (RD-0064; after extraction the unit was blank and line_net_weight left such lines alone).
+        from app.core.line_net_weight import safe_fill as _line_weights
+
+        _line_weights(db, job)
     # The importer is filled now: the Combined Description takes ITS saved format before anything
     # is sent (jobs.rebuild_party_composites) - after the tariff step, because a format built from
     # the CTH Master reads each line's final CTH. A failure leaves the description as it was read.
