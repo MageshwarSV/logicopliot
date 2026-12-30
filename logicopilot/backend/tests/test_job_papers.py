@@ -212,3 +212,10 @@ def test_every_document_adds_its_own_time():
     assert jp.extra_seconds([]) == 0
     assert jp.extra_seconds([{}] * 17) >= 60          # one real form takes about 45 seconds
     assert jp.extra_seconds([{}] * 5000) == 1200
+
+
+def test_one_packing_list_for_several_invoices_goes_under_the_first_it_names():
+    rows = [{"InvSrNo": "1", "Inv_No": "26U2-07082"}, {"InvSrNo": "2", "Inv_No": "26U2-07083"}]
+    step = {"book_match": "Inv_No"}
+    assert jp._book_values(step, rows, "26U2-07083, 26U2-07082")["InvSrNo"] == "2"
+    assert jp._book_values(step, rows, "26U2-0708, X") == {}
