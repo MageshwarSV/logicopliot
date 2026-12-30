@@ -40,7 +40,7 @@ KILOS = {"KG", "KGS", "KGM", "KILOGRAM", "KILOGRAMS"}
 _COMMON = {"TABLET", "TABLETS", "CAPSULE", "CAPSULES", "EXTENDED", "DELAYED", "RELEASE", "INJECTION", "SOLUTION",
            "CALCIUM", "SODIUM", "HYDROCHLORIDE", "SUCCINATE", "COATED", "BOTTLE", "BOTTLES", "NORTHSTAR"}
 MAX_PACKING_LISTS = 4           # read for one invoice
-MAX_PAGES = 6                   # of one packing list
+MAX_PAGES = 12                  # of one packing list or invoice
 _ROWS = [
     {"label": "Product", "prompt": "The product's name as printed, with its strength and pack size.", "variations": ["Description", "Item"]},
     {"label": "Net Weight", "prompt": "The NET weight in kilograms of THIS row (Net Wt). Never the gross or the tare weight, "
@@ -269,16 +269,18 @@ def fill(db: Session, job, *, reader=None) -> int:
         else:
             # The packing list that says the same net weight first.
             order = sorted(packing, key=lambda d: number(head(d.id, "net weight")) != total)
-            for d in order[:MAX_PACKING_LISTS]:
+            # Some invoices print the weight of each line themselves (JOB-827577).
+            for d in [*order[:MAX_PACKING_LISTS], inv]:
                 if d.id not in seen:
                     try:
                         seen[d.id] = reader(d) if reader else _read(d, Path(get_settings().uploads_dir), job.tenant_id)
                     except Exception:  # noqa: BLE001 - the next one, or the shared weight
-                        logger.warning("job %s: packing list %s not read for weights", job.reference, d.id, exc_info=True)
+                        logger.warning("job %s: document %s not read for weights", job.reference, d.id, exc_info=True)
                         seen[d.id] = []
                 found = add_up(seen[d.id], text, quantities, total)
                 got, each = found or (None, False)
-                why = f"added up from the packing list; all lines make the invoice's net weight {total} KGS"
+                paper = "invoice" if d is inv else "packing list"
+                why = f"added up from the {paper}; all lines make the net weight {total} KGS"
                 if not each and (own := by_part(seen[d.id], {r: f"{text[r]} {part[r]}" for r in lines},
                                                 quantities, total)):
                     got, each = own, True
