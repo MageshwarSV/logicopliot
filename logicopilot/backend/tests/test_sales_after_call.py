@@ -223,3 +223,25 @@ def test_implementation_steps_and_their_dates(client, db_session):
     assert step("live", day(-1)).json()["onboarding"] == "live"
     assert step("live", None).json()["onboarding"] == "in_progress"
     assert client.get(f"{BASE}/home").json()["ceo"]["implementation"][0]["setup"]["nda"] == day(-2)
+
+
+def test_a_rescheduled_demo_or_a_lead_past_demo_is_not_asked_for_a_result(client, db_session):
+    from app.models.sales import SalesAppointment
+    _sales(client, db_session)
+    now = datetime.now(timezone.utc)
+    moved, on, only = (_lead(client, company=n, phone=f"984000088{i}")["id"] for i, n in enumerate(("Moved", "Past Demo", "Only One")))
+    for lid, stage in ((moved, "demo_scheduled"), (on, "implementation_pending"), (only, "demo_scheduled")):
+        db_session.get(SalesLead, lid).stage = stage
+    db_session.get(SalesLead, moved).next_action_at = now - timedelta(days=13)      # the old call: the new demo is the next step
+    db_session.add_all([SalesAppointment(lead_id=moved, at=now - timedelta(days=13)), SalesAppointment(lead_id=moved, at=now + timedelta(days=1)),
+                        SalesAppointment(lead_id=on, at=now - timedelta(days=14)), SalesAppointment(lead_id=only, at=now - timedelta(days=2))])
+    db_session.commit()
+    h = client.get(f"{BASE}/home").json()
+    assert [(d["company"], d["over"]) for d in h["demo_pending"]["demos"]] == [("Only One", True), ("Moved", False)]
+    assert [a["why"] for a in h["ceo"]["attention"]] == ["No demo result"]
+    up = client.get(f"{BASE}/demos?view=upcoming").json()
+    assert [d["company"] for d in up["demos"]] == ["Only One", "Moved"] and up["counts"]["upcoming"] == 2
+    # the later demo cancelled: the first one is asked for again
+    db_session.query(SalesAppointment).filter(SalesAppointment.lead_id == moved, SalesAppointment.at > now).one().status = "cancelled"
+    db_session.commit()
+    assert [d["company"] for d in client.get(f"{BASE}/demos?view=upcoming").json()["demos"]] == ["Moved", "Only One"]

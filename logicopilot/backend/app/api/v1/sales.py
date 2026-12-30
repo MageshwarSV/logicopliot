@@ -1007,7 +1007,7 @@ def get_lead(lead_id: str, db: Session = Depends(get_db), ctx: Ctx = Depends(_ct
     people = db.query(SalesContact).filter(SalesContact.lead_id == lead.id).order_by(SalesContact.created_at).all()
     erp = db.get(SalesErp, lead.erp_id) if lead.erp_id else None
     nxt = min((f for f in fus if f.status == "open"), key=lambda f: _aware(f.due_at), default=None)
-    planned = min((a for a in demos if a.status == "planned"), key=lambda a: _aware(a.at), default=None)
+    planned = next(iter(_live_demos(demos, {lead.id: lead.stage}, datetime.now(timezone.utc))), None)
     return {**lead_out(lead, nxt), "next_demo": demo_out(planned) if planned else None,
             "activities": [{"id": a.id, "kind": a.kind, "outcome": a.outcome, "note": a.note, "by": a.by_name,
                             "at": _iso(a.created_at)} for a in acts],
@@ -1663,7 +1663,7 @@ def list_demos(view: str = "upcoming", db: Session = Depends(get_db), ctx: Ctx =
     leads = {r.id: r for r in db.query(SalesLead).all()}
     q = db.query(SalesAppointment)
     if view == "upcoming":
-        rows = q.filter(SalesAppointment.status == "planned").order_by(SalesAppointment.at).all()
+        rows = _live_demos(q.all(), {k: r.stage for k, r in leads.items()}, datetime.now(timezone.utc))
     elif view == "completed":
         rows = q.filter(SalesAppointment.status.in_(("done", "no_show"))).order_by(SalesAppointment.at.desc()).limit(300).all()
     elif view == "cancelled":
@@ -1675,7 +1675,7 @@ def list_demos(view: str = "upcoming", db: Session = Depends(get_db), ctx: Ctx =
         leads.update({r.id: r for r in db.query(SalesLead).filter(SalesLead.id.in_(missing)).all()})
     counts = Counter(a.status for a in q.with_entities(SalesAppointment.status).all())
     return {"demos": [demo_out(a, leads.get(a.lead_id)) for a in rows],
-            "counts": {"upcoming": counts.get("planned", 0), "completed": counts.get("done", 0) + counts.get("no_show", 0),
+            "counts": {"upcoming": len(rows) if view == "upcoming" else counts.get("planned", 0), "completed": counts.get("done", 0) + counts.get("no_show", 0),
                        "cancelled": counts.get("cancelled", 0)}}
 
 
@@ -1849,12 +1849,29 @@ def _stuck(lead: SalesLead, days: int, demo: SalesAppointment | None, now: datet
     return None
 
 
+PAST_DEMO = ("decision_pending", "implementation_pending", "won", "lost")
+
+
+def _live_demos(appts: list[SalesAppointment], stage_of: dict[str, str], now: datetime) -> list[SalesAppointment]:
+    """The planned demos that still matter, soonest first (30 Dec 2026, Senthil). One whose time passed is left out - nobody
+    is asked how it went - when a later demo is booked for the lead (it was rescheduled) or the lead has moved on
+    past Demo. `appts` holds every demo of those leads."""
+    last: dict[str, datetime] = {}
+    for a in appts:
+        if a.status != "cancelled":
+            last[a.lead_id] = max(last.get(a.lead_id, _aware(a.at)), _aware(a.at))
+    return sorted((a for a in appts if a.status == "planned" and (
+        _aware(a.at) > now - DEMO_RESULT_AFTER
+        or (last[a.lead_id] <= _aware(a.at) and stage_of.get(a.lead_id) not in PAST_DEMO))), key=lambda a: _aware(a.at))
+
+
 def _planned_demos(db: Session, lead_ids: list[str]) -> dict[str, SalesAppointment]:
     if not lead_ids:
         return {}
     out: dict[str, SalesAppointment] = {}
-    for a in (db.query(SalesAppointment).filter(SalesAppointment.lead_id.in_(lead_ids), SalesAppointment.status == "planned")
-              .order_by(SalesAppointment.at).all()):
+    stage_of = dict(db.query(SalesLead.id, SalesLead.stage).filter(SalesLead.id.in_(lead_ids)).all())
+    appts = db.query(SalesAppointment).filter(SalesAppointment.lead_id.in_(lead_ids)).all()
+    for a in _live_demos(appts, stage_of, datetime.now(timezone.utc)):
         out.setdefault(a.lead_id, a)
     return out
 
@@ -1987,10 +2004,12 @@ def _ceo_view(db: Session, now: datetime, leads: list[SalesLead], appts: list[Sa
     today = now.astimezone(IST).date()
     live = [r for r in leads if r.stage in OPEN_STAGES]
     planned: dict[str, list[SalesAppointment]] = {}
-    for a in sorted((a for a in appts if a.status == "planned"), key=lambda a: _aware(a.at)):
+    for a in _live_demos(appts, {r.id: r.stage for r in leads}, now):
         planned.setdefault(a.lead_id, []).append(a)
 
     def late_days(r: SalesLead) -> int:
+        if any(_aware(a.at) > now for a in planned.get(r.id, [])):
+            return 0                                 # a demo to come is the next step
         return max(0, (today - _aware(r.next_action_at).astimezone(IST).date()).days) if r.next_action_at else 0
 
     attention, deciding = [], []
@@ -2084,7 +2103,8 @@ def home(db: Session = Depends(get_db), ctx: Ctx = Depends(_ctx)) -> dict:
                              "status": "planned", "demo_type": "", "place": "", "note": f.note, "area": lead.area,
                              "step": f.step, "followup": True})
     meetings.sort(key=lambda m: m["at"] or "")
-    demos = sorted((a for a in appts if a.status == "planned" and by_id[a.lead_id].stage in OPEN_STAGES), key=lambda a: _aware(a.at))
+    live_demos = _live_demos(appts, {r.id: r.stage for r in leads}, now)
+    demos = [a for a in live_demos if by_id[a.lead_id].stage in OPEN_STAGES]
     with_demo = {a.lead_id for a in demos}
     # what each morning starts with (30 Dec 2026): leads in Discussion, late first; then demos to get a result from,
     # demos to come, and leads in Demo Scheduled with no demo booked
@@ -2094,8 +2114,7 @@ def home(db: Session = Depends(get_db), ctx: Ctx = Depends(_ctx)) -> dict:
     demo_pending += [{"id": "", "lead_id": r.id, "company": r.company, "at": None, "over": False}
                      for r in open_ if r.stage == "demo_scheduled" and r.id not in with_demo]
     talk_next = _next_open(db, [r.id for r in talking[:6]])
-    past = [demo_out(a, by_id.get(a.lead_id)) for a in sorted(appts, key=lambda a: _aware(a.at))
-            if a.status == "planned" and _aware(a.at) < today0]
+    past = [demo_out(a, by_id.get(a.lead_id)) for a in live_demos if _aware(a.at) < today0]
     fits = Counter((r.erp_fit or "unknown") for r in open_)
     won_month = [r for r in leads if r.won_at is not None and _aware(r.won_at) >= month0]
     return {
@@ -2208,6 +2227,9 @@ def _demos_no_result(db: Session, ctx: Ctx, now: datetime) -> list[dict]:
             .filter(SalesAppointment.status == "planned", SalesAppointment.at <= now - DEMO_RESULT_AFTER,
                     SalesLead.stage.in_(OPEN_STAGES))
             .order_by(SalesAppointment.at).all())
+    ids = {l.id: l.stage for _a, l in rows}
+    live = {a.id for a in _live_demos(db.query(SalesAppointment).filter(SalesAppointment.lead_id.in_(ids)).all(), ids, now)} if ids else set()
+    rows = [(a, l) for a, l in rows if a.id in live]
     return [{**demo_out(a, l), "erp": l.erp, "erp_fit": l.erp_fit or "unknown", "decision_maker": l.decision_maker}
             for a, l in rows]
 

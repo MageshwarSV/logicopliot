@@ -325,6 +325,12 @@ function Pitch({ lead }: { lead: S.LeadFull }) {
   );
 }
 
+/** A demo whose time passed while a later one is booked was rescheduled: the next one's time. */
+function movedTo(d: S.Demo, all: S.Demo[]): string {
+  if (d.status !== "planned" || new Date(d.at).getTime() > Date.now()) return "";
+  return all.filter((x) => x.status !== "cancelled" && x.at > d.at).sort((a, b) => a.at.localeCompare(b.at))[0]?.at ?? "";
+}
+
 type Item = { at: string; key: string; node: ReactNode };
 const DEMO_STATUS: Record<S.Demo["status"], string> = { planned: "Scheduled", done: "Completed", no_show: "No show", cancelled: "Cancelled" };
 
@@ -348,16 +354,16 @@ function Timeline({ lead, onSaved, kind, setKind, onDemo }: {
         <p className="text-xs text-slate-500">{istDateTime(a.at)} · {KIND_LABEL[a.kind] ?? a.kind} · {a.by}</p>
         <p className="whitespace-pre-line break-words text-sm text-slate-800">{a.note || (a.outcome ? OUTCOME_LABEL[a.outcome] ?? a.outcome : "")}</p>
       </>) })),
-    ...lead.demos.map((d) => ({ at: d.at, key: `d-${d.id}`, node: (
+    ...lead.demos.map((d) => ({ d, moved: movedTo(d, lead.demos) })).map(({ d, moved }) => ({ at: d.at, key: `d-${d.id}`, node: (
       <>
         <p className="text-xs text-slate-500">{istDateTime(d.at)} · {d.demo_type === "online" ? "Online demo" : "In-person demo"} · {d.with_name}</p>
         <div className="flex flex-wrap items-center gap-2">
           <p className="text-sm font-semibold text-ink">Demo {d.attendees ? `to ${d.attendees}` : ""}</p>
-          <Pill tone={d.status === "planned" ? "violet" : d.status === "done" ? "emerald" : "slate"}>{DEMO_STATUS[d.status]}</Pill>
+          <Pill tone={moved ? "slate" : d.status === "planned" ? "violet" : d.status === "done" ? "emerald" : "slate"}>{moved ? `Moved to ${istDateTime(moved)}` : DEMO_STATUS[d.status]}</Pill>
         </div>
         {d.outcome && <p className="text-sm"><b>{OUTCOME_LABEL[d.outcome]}</b>{d.outcome_note ? ` - ${d.outcome_note}` : ""}</p>}
         {!d.outcome && (d.outcome_note || d.note) && <p className="text-sm text-slate-600">{d.outcome_note || d.note}</p>}
-        {d.status === "planned" && (
+        {d.status === "planned" && !moved && (
           <div className="mt-2 flex flex-wrap gap-2">
             <Button size="sm" onClick={() => onDemo({ k: "feedback", demo: d })}>{new Date(d.at).getTime() < Date.now() ? "How did it go?" : "Add feedback"}</Button>
             <Button size="sm" variant="secondary" onClick={() => onDemo({ k: "move", demo: d })}>Reschedule</Button>
