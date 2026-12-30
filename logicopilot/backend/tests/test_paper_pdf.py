@@ -174,3 +174,64 @@ def test_a_print_with_a_word_missing_is_done_again_with_more_room(tmp_path, monk
     wb.save(tmp_path / "a.xlsx")
     assert pp.excel_to_pdf(tmp_path / "a.xlsx", "Sheet", tmp_path / "w").name == "p2.pdf"
     assert len(seen) == 2 and seen[1] > seen[0]
+
+
+def _with_logo(tmp_path, texts, at="A1", size=(90, 60)):
+    from openpyxl.drawing.image import Image
+    from PIL import Image as P
+
+    P.new("RGB", size, "green").save(tmp_path / "logo.png")
+    wb = Workbook()
+    ws = wb.active
+    for cell, val in texts.items():
+        ws[cell] = val
+    img = Image(tmp_path / "logo.png")
+    img.width, img.height = size
+    ws.add_image(img, at)
+    wb.save(tmp_path / "a.xlsx")
+    return tmp_path / "a.xlsx"
+
+
+@pytest.mark.parametrize("texts", [
+    {"A1": "UHOT INT'L (HK) CO., LIMITED", "A2": "Room 1101D, 11/F"},
+    {f"{c}{r}": "a text that fills the whole cell" for c in "ABCDEFGH" for r in range(1, 9)},
+])
+def test_a_logo_never_covers_text(tmp_path, texts):
+    from app.core import paper_drawings as pd
+
+    src = _with_logo(tmp_path, texts)
+    pp._one_sheet(src, "Sheet", tmp_path / "b.xlsx")
+    ws = load_workbook(tmp_path / "b.xlsx").active
+    assert len(ws._images) == 1
+    a, g = ws._images[0].anchor, pd.Grid(ws)
+    x = g.x(a._from.col + 1) + a._from.colOff / pd.EMU
+    y = g.y(a._from.row + 1) + a._from.rowOff / pd.EMU
+    box = (x, y, x + a.ext.cx / pd.EMU, y + a.ext.cy / pd.EMU)
+    assert not pd.covers(box, pd.texts(ws, g, pp._long, pp._shown))
+
+
+def test_a_text_box_on_the_sheet_is_not_lost(tmp_path):
+    import zipfile
+
+    src = _with_logo(tmp_path, {"A1": "x"}, at="F6")
+    with zipfile.ZipFile(src) as z:
+        parts = {n: z.read(n) for n in z.namelist()}
+    name = next(n for n in parts if n.startswith("xl/drawings/drawing"))
+    parts[name] = parts[name].replace(b"</oneCellAnchor>", b"</oneCellAnchor><!--box-->", 1) \
+        .replace(b"</xdr:oneCellAnchor>", b"</xdr:oneCellAnchor><!--box-->", 1)
+    ns = 'xmlns:xdr="http://schemas.openxmlformats.org/drawingml/2006/spreadsheetDrawing" ' \
+         'xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main"'
+    spot = "<xdr:col>1</xdr:col><xdr:colOff>0</xdr:colOff><xdr:row>8</xdr:row><xdr:rowOff>0</xdr:rowOff>"
+    box = f'<xdr:twoCellAnchor {ns}><xdr:from>{spot}</xdr:from><xdr:to>{spot.replace("8", "12")}</xdr:to>' \
+          '<xdr:sp macro="" textlink=""><xdr:nvSpPr><xdr:cNvPr id="9" name="T"/><xdr:cNvSpPr/></xdr:nvSpPr>' \
+          '<xdr:spPr/><xdr:txBody><a:bodyPr/><a:p><a:r><a:t>FREE OF CHARGE</a:t></a:r></a:p></xdr:txBody>' \
+          '</xdr:sp><xdr:clientData/></xdr:twoCellAnchor>'
+    assert b"<!--box-->" in parts[name]
+    parts[name] = parts[name].replace(b"<!--box-->", box.encode())
+    with zipfile.ZipFile(src, "w") as z:
+        for n, d in parts.items():
+            z.writestr(n, d)
+    pp._one_sheet(src, "Sheet", tmp_path / "b.xlsx")
+    with zipfile.ZipFile(tmp_path / "b.xlsx") as z:
+        assert any(b"FREE OF CHARGE" in z.read(n) for n in z.namelist() if "drawings/drawing" in n)
+        assert len(z.namelist()) == len(set(z.namelist()))
