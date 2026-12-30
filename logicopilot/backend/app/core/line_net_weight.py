@@ -202,14 +202,15 @@ def _read(doc, uploads: Path, tenant_id: str | None) -> list[dict]:
                                                  tenant_id=tenant_id, skip_crate_table=True)
 
 
-def _is_open(fv, line: dict, pieces: Decimal | None) -> bool:
-    """No weight in this box: blank, or read as the number of pieces of the line (RD-0064)."""
+def _is_open(fv, line: dict, counts: set[Decimal]) -> bool:
+    """No weight in this box: blank, or read as a number of pieces of the invoice (RD-0064). Of any of its lines:
+    on 82 lines the counts slipped down by one (JOB-827577)."""
     if not (fv.value or "").strip():
         return True
-    if fv.corrected_value is not None or fv.value_source or pieces is None:
+    if fv.corrected_value is not None or fv.value_source:
         return False
     unit = next((u for f in line.get("quantity unit", []) if (u := (f.value or "").strip().upper().rstrip("."))), "")
-    return bool(unit) and unit not in KILOS and number(fv.value) == pieces
+    return bool(unit) and unit not in KILOS and number(fv.value) in counts
 
 
 def fill(db: Session, job, *, reader=None) -> int:
@@ -248,7 +249,8 @@ def fill(db: Session, job, *, reader=None) -> int:
         boxes = {r: v.get(QUANTITY, []) + same(r) for r, v in lines.items()}
         kilos = lambda v: any((fv.value or "").strip().upper().rstrip(".") in KILOS for u in UNIT for fv in v.get(u, []))
         quantities = {r: next((number(fv.value) for fv in v.get("quantity", [])), None) for r, v in lines.items()}
-        if not lines or any(not boxes[r] or not kilos(v) or any(not _is_open(fv, v, quantities[r]) for fv in boxes[r])
+        counts = {q for q in quantities.values() if q}
+        if not lines or any(not boxes[r] or not kilos(v) or any(not _is_open(fv, v, counts) for fv in boxes[r])
                             for r, v in lines.items()):
             continue
         total = kilos_total(inv.id)
