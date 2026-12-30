@@ -4,8 +4,8 @@ JOB-CB7027 (4S Pharma): invoice SI3626403066 has two products and one "NET WT. 7
 Quantity (unit KGS) stayed blank and the ERP refused the job. The packing list prints the weight of every batch.
 
 PIECES RD-0064 (30 Dec 2026): on 4S Sea Export the box is read as the line's quantity, so goods counted in pieces
-       went in as that many kilograms (MUM/SE/0925: 21560 pieces, 21560 KGS; 116 jobs in 30 days). 4S typed the
-       weight by hand on 95 others, 92 times the net weight of the papers. A box nobody typed that only repeats
+       went in as that many kilograms (MUM/SE/0925: 21560 pieces, 21560 KGS; 60 jobs in 40 days). 4S typed the
+       weight by hand on 96 others, on 92 of them the net weight of the papers. A box nobody typed that only repeats
        the number of pieces is no weight: it counts as blank here.
 
 WHEN   every line of an invoice has a BLANK SQC Quantity and the unit KGS. One line that has a weight, from the
