@@ -121,6 +121,38 @@ def test_quotation_reads_on_the_saved_session_and_stops_after_two_errors(monkeyp
     assert seen["accept_portal_prompt"] is False and seen["end_other_session"] is False
 
 
+def visits(monkeypatch, bad: dict, n: int):
+    """The DSR's way (go_on) over n jobs; `bad` = {job index: error}. -> (browsers opened, read, failed, lost)."""
+    opened, lost, good, failed = [], [], [], []
+
+    def pull(_db, *, next_job, on_job_done, **_k):
+        opened.append(1)
+        jobs = []
+        while (it := next_job()) is not None:
+            jobs.append(it)
+            on_job_done(it, {"error": bad.get(int(it["job_no"].split("/")[2]), "")})
+        return {"error": "", "jobs": jobs}
+    monkeypatch.setattr(erp_final_pull, "run_final_pull", pull)
+    monkeypatch.setattr(br, "lost", lambda bs: lost.append(bs["id"]))
+    rows = [SimpleNamespace(erp_job_no=f"MAA/SI/{i}/26-27", job_date=None) for i in range(n)]
+    t = br.Turn(BS, alone=True, wait_s=0, sleep=lambda _s: None)
+    oq._read_on_branch(None, BS, "Sea", rows, lambda r, jr: (failed if jr["error"] else good).append(r.erp_job_no),
+                       date(2026, 12, 30), turn=t, go_on=True)
+    return len(opened), len(good), len(failed), lost
+
+
+def test_the_dsr_read_goes_on_after_jobs_that_do_not_open(monkeypatch, quiet):
+    closed = "TargetClosedError: Target page, context or browser has been closed"
+    assert visits(monkeypatch, {1: closed}, 6) == (2, 5, 1, [])                    # a fresh browser at once
+    assert visits(monkeypatch, {0: closed, 1: closed}, 6) == (3, 4, 2, [])         # the first two: the rest is still read
+    assert visits(monkeypatch, {2: "Timeout", 3: "Timeout"}, 6) == (2, 4, 2, [])
+    assert visits(monkeypatch, {5: closed}, 6) == (1, 5, 1, [])
+
+
+def test_the_dsr_read_stops_when_no_browser_reads_anything(monkeypatch, quiet):
+    assert visits(monkeypatch, {i: "Timeout" for i in range(20)}, 20) == (3, 0, 6, ["b1"])
+
+
 def test_branches_read_at_the_same_time_each_on_its_own_login(db_session, monkeypatch):
     t = world(db_session, ("Chennai", True), ("Bangalore", True))
     for no in ("MAA/AI/00001/26-27", "MAA/SI/00002/26-27", "BLR/AI/00003/26-27"):

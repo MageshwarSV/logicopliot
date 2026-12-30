@@ -42,6 +42,7 @@ FAST_TRIES = 3              # tries 2 hours apart, then once a day
 MAX_TRIES = 10
 ON_DEMAND_GAP_MIN = 10      # an OOC copy waiting starts a run at once - at most this often
 PAST_OOC = ("OUT OF CHARGE", "DELIVERY", "DOCKET CLOSED", "DELIVERED", "COMPLETED")
+FRUITLESS_VISITS = 3         # go_on: so many browsers in a row that read nothing = the login or the ERP, not the jobs
 
 
 def _now() -> datetime:
@@ -422,9 +423,12 @@ def forgive_login_failures(db: Session, tenant_id: str) -> int:
 
 
 def _read_on_branch(db: Session, bs: dict, mode: str, rows: list, on_done, today: date, *, turn=None,
-                    step=None, stop=None) -> None:
+                    step=None, stop=None, go_on: bool = False) -> None:
     """One group on its branch login (branch_reads.py): no login, no logout, one job at a time, and an ERP entry
-    that has come goes first. Jobs not reached stay in the queue."""
+    that has come goes first. Jobs not reached stay in the queue.
+    go_on (the DSR read, 30 Dec 2026): a job whose window closes takes the browser with it and the next job fails too.
+    So the rest is read in a fresh browser on the same saved session; only FRUITLESS_VISITS in a row without one job
+    read end the group. Off (the quotation read): two errors in a row end it, as before."""
     from app.core import branch_reads as br
     from app.core.erp_final_pull import run_final_pull
     from app.integrations.erp_quotation_read import quotation_step
@@ -432,34 +436,46 @@ def _read_on_branch(db: Session, bs: dict, mode: str, rows: list, on_done, today
     todo = list(rows)
     by_no = {r.erp_job_no: r for r in todo}
     turn = turn or br.Turn(bs, alone=True)             # the ERP has one job list per login: nobody else searches it
-    state = {"first": True, "errors": 0}
+    state = {"first": True, "errors": 0, "read": 0, "ended": False, "closed": False}
+
+    def next_job():
+        if state["errors"] >= 2 or state["closed"]:    # two in a row: the session, not the jobs
+            return None
+        if not todo or (stop is not None and stop()) or (not state["first"] and not turn.again()):
+            state["ended"] = True
+            return None
+        state["first"] = False
+        r = todo.pop(0)
+        age = (today - r.job_date).days if r.job_date else 30
+        return {"job_no": r.erp_job_no, "age_days": max(age, 0)}
+
+    def job_done(item: dict, jr: dict) -> None:
+        err = (jr or {}).get("error") or ""
+        state["errors"] = state["errors"] + 1 if err else 0
+        state["read"] += 0 if err else 1
+        state["closed"] = go_on and "has been closed" in err
+        on_done(by_no[item["job_no"]], jr)
+
     if not turn.take():
         raise turn.busy()
+    fruitless = 0
     try:
-        ses = br.live(bs)
-
-        def next_job():
-            if not todo or state["errors"] >= 2:       # two in a row: the session, not the jobs
-                return None
-            if stop is not None and stop():
-                return None
-            if not state["first"] and not turn.again():
-                return None
-            state["first"] = False
-            r = todo.pop(0)
-            age = (today - r.job_date).days if r.job_date else 30
-            return {"job_no": r.erp_job_no, "age_days": max(age, 0)}
-
-        def job_done(item: dict, jr: dict) -> None:
-            state["errors"] = state["errors"] + 1 if (jr or {}).get("error") else 0
-            on_done(by_no[item["job_no"]], jr)
-
-        rep = run_final_pull(db, next_job=next_job, mode=mode, show_me=step or quotation_step(live=True, fast=True),
-                             on_job_done=job_done,
-                             discover=False, accept_portal_prompt=False, end_other_session=False, branch_session=ses)
+        while True:
+            rep = run_final_pull(db, next_job=next_job, mode=mode,
+                                 show_me=step or quotation_step(live=True, fast=True), on_job_done=job_done,
+                                 discover=False, accept_portal_prompt=False, end_other_session=False,
+                                 branch_session=br.live(bs))
+            dead = "SESSION_LOST" in (rep.get("error") or "")
+            fruitless = 0 if state["read"] else fruitless + 1
+            if not go_on or dead or state["ended"] or not todo or not rep.get("jobs") or fruitless >= FRUITLESS_VISITS:
+                break
+            logger.info("%s %s: the read goes on in a fresh browser, %d job(s) left", bs["branch"], mode, len(todo))
+            if not turn.again():                       # an ERP entry has come and stays: the rest is read next time
+                break
+            state.update(first=True, errors=0, read=0, closed=False)
     finally:
         turn.release()
-    if "SESSION_LOST" in (rep.get("error") or "") or state["errors"] >= 2:
+    if dead or (fruitless >= FRUITLESS_VISITS if go_on else state["errors"] >= 2):
         br.lost(bs)
     if rep.get("error") and not rep.get("jobs"):
         raise br.NotNow(rep["error"])
