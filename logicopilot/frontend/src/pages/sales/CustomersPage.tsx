@@ -199,15 +199,18 @@ function Bars({ rows, max, empty, tone = "bg-brand-500" }: { rows: [string, numb
 }
 
 /** The team's one meeting link: every online demo gets it by itself. */
-function MeetLink({ saved, canEdit }: { saved: string; canEdit: boolean }) {
+function MeetLink({ saved, canEdit }: { saved: S.Me; canEdit: boolean }) {
   const { reloadMe } = useSales();
-  const [link, setLink] = useState(saved);
+  const [link, setLink] = useState(saved.meet_link ?? "");
+  const [name, setName] = useState(saved.contact_name ?? "");
+  const [phone, setPhone] = useState(saved.contact_phone ?? "");
+  const same = link.trim() === (saved.meet_link ?? "") && name.trim() === (saved.contact_name ?? "") && phone.trim() === (saved.contact_phone ?? "");
   const [msg, setMsg] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const save = async () => {
     setError(null); setMsg(null);
     try {
-      const r = await S.setMeetLink(link);
+      const r = await S.setMeetLink({ link, contact_name: name, contact_phone: phone });
       setMsg(r.filled ? `Saved. ${r.filled} coming demo${r.filled === 1 ? "" : "s"} without a link got it too.` : "Saved.");
       reloadMe();
     } catch (e) { setError(apiError(e, "Could not save.")); }
@@ -216,9 +219,11 @@ function MeetLink({ saved, canEdit }: { saved: string; canEdit: boolean }) {
     <Card className="p-5">
       <form className="flex flex-wrap items-end gap-3" onSubmit={(e) => { e.preventDefault(); void save(); }}>
         <div className="min-w-60 flex-1"><Input label="Meeting link for online demos" value={link} disabled={!canEdit} onChange={(e) => setLink(e.target.value)} placeholder="https://meet.google.com/…" /></div>
-        {canEdit && <Button type="submit" disabled={link.trim() === saved}>Save</Button>}
+        <div className="w-full sm:w-40"><Input label="Customers call" value={name} disabled={!canEdit} onChange={(e) => setName(e.target.value)} /></div>
+        <div className="w-full sm:w-44"><Input label="Their mobile number" inputMode="tel" value={phone} disabled={!canEdit} onChange={(e) => setPhone(e.target.value)} /></div>
+        {canEdit && <Button type="submit" disabled={same}>Save</Button>}
       </form>
-      <p className="mt-2 text-xs text-slate-500">Every online demo gets this link. A demo can still have its own.</p>
+      <p className="mt-2 text-xs text-slate-500">Every online demo gets this link; a demo can still have its own. The name and number go into the messages to customers.</p>
       {msg && <p className="mt-2 text-sm text-emerald-700">{msg}</p>}
       <ErrorText msg={error} />
     </Card>
@@ -240,7 +245,7 @@ export function TeamPage() {
         the ERP list. The first to act on an unassigned lead owns it. New sales logins are made in Super Admin &gt; Platform Users &gt; Sales Users.
       </p>
       <ErrorText msg={msg} />
-      {me && <MeetLink saved={me.meet_link ?? ""} canEdit={me.level === "admin"} />}
+      {me && <MeetLink saved={me} canEdit={me.level === "admin"} />}
       <Card>
         <DataTable rows={team} keyFor={(m) => m.id} emptyMessage="No sales users yet." columns={[
           { header: "Name", render: (m) => <span className="font-medium text-ink">{m.name}</span> },

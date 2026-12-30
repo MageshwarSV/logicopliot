@@ -123,13 +123,14 @@ export function CancelFollowUpModal({ followup, onClose, onDone }: { followup: S
 
 // ------------------------------------------------------------------ demos
 
-export function DemoModal({ lead, demo, onClose, onDone }: { lead: Pick<S.Lead, "id" | "company" | "erp" | "jobs_month" | "pain_points" | "streams">; demo?: S.Demo; onClose: () => void; onDone: () => void }) {
+export function DemoModal({ lead, demo, onClose, onDone }: { lead: Pick<S.Lead, "id" | "company" | "erp" | "jobs_month" | "pain_points" | "streams"> & Partial<Pick<S.Lead, "contact_name" | "phone">>; demo?: S.Demo; onClose: () => void; onDone: () => void }) {
   const { me } = useSales();
   const [f, setF] = useState({
     at: demo ? isoToIstInput(demo.at) : istInput(1, 11), demo_type: demo?.demo_type ?? "online", with_id: demo?.with_id ?? me?.id ?? "",
     place: demo?.place ?? me?.meet_link ?? "", attendees: demo?.attendees ?? "", streams: demo?.streams ?? lead.streams ?? [], erp: demo?.erp ?? lead.erp ?? "",
     manual_process: demo?.manual_process ?? "", jobs_month: String(demo?.jobs_month ?? lead.jobs_month ?? ""), pain_points: demo?.pain_points ?? lead.pain_points ?? "",
     note: demo?.note ?? "",
+    remind: demo ? !!demo.remind : true, remind_name: demo?.remind?.name ?? lead.contact_name ?? "", remind_phone: demo?.remind?.phone ?? lead.phone ?? "",
   });
   useEffect(() => { if (me) setF((x) => ({ ...x, with_id: x.with_id || me.id, place: x.place || (!demo && x.demo_type === "online" ? me.meet_link ?? "" : "") })); }, [me]); // eslint-disable-line react-hooks/exhaustive-deps
   const s = useSubmit();
@@ -152,6 +153,15 @@ export function DemoModal({ lead, demo, onClose, onDone }: { lead: Pick<S.Lead, 
           </Select>
           <PersonSelect label="Conducted by" value={f.with_id} onChange={(with_id) => setF({ ...f, with_id })} />
           <Input label={f.demo_type === "online" ? "Meeting link" : "Place"} value={f.place} onChange={(e) => setF({ ...f, place: e.target.value })} />
+          <div className="space-y-3 rounded-lg border border-slate-200 p-3 sm:col-span-2">
+            <label className="flex min-h-11 items-center gap-2.5 text-sm font-medium text-ink">
+              <input type="checkbox" className="h-5 w-5" checked={f.remind} onChange={(e) => setF({ ...f, remind: e.target.checked })} />WhatsApp reminder to the customer, 1 hour before</label>
+            {f.remind && (
+              <div className="grid gap-3 sm:grid-cols-2">
+                <Input label="Their name" value={f.remind_name} onChange={(e) => setF({ ...f, remind_name: e.target.value })} />
+                <Input label="Their WhatsApp number *" inputMode="tel" value={f.remind_phone} onChange={(e) => setF({ ...f, remind_phone: e.target.value })} />
+              </div>)}
+          </div>
           <div className="sm:col-span-2"><Input label="Attendees" value={f.attendees} onChange={(e) => setF({ ...f, attendees: e.target.value })} placeholder="Mr. Kumar (MD), Priya (operations)" /></div>
           <div className="sm:col-span-2"><StreamPicker label="Shipment types to demonstrate" value={f.streams} onChange={(streams) => setF({ ...f, streams })} /></div>
           <ErpPicker value={f.erp} onChange={(erp) => setF({ ...f, erp })} />

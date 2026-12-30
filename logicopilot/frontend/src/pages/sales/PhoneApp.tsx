@@ -107,7 +107,7 @@ export function PhoneSetup() {
   }
   return (
     <Box title="Turn on notifications" Icon={Bell} onLater={later}>
-      <p className="text-sm text-slate-700">Your day at 9:00, 30 minutes before a demo, when a follow-up is due, and when a lead is given to you.</p>
+      <p className="text-sm text-slate-700">Your day and its demos at 9:00, an hour before a demo, when a follow-up is due, and when a lead is given to you.</p>
       {Pwa.permission() === "denied" ? <p className="text-sm font-medium text-rose-700">{Pwa.BLOCKED}</p>
         : <Button className="w-full" isLoading={busy} onClick={() => void run(async () => {
             await Pwa.turnOn(push.public_key);
