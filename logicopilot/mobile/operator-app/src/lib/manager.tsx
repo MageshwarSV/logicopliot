@@ -42,7 +42,10 @@ export function ManagerProvider({ children }: { children: ReactNode }) {
       ask();
     })();
     const sub = AppState.addEventListener("change", (s) => { if (s === "active") ask(); });
-    return () => { alive = false; sub.remove(); };
+    // A very slow network must not keep anyone on a blank screen: the usual menu after a few seconds,
+    // and the managers' one as soon as the answer comes.
+    const slow = setTimeout(() => { if (alive) setOn((v) => v ?? false); }, 5000);
+    return () => { alive = false; clearTimeout(slow); sub.remove(); };
   }, [key]);
 
   const setPick = useCallback((p: Pick) => {
