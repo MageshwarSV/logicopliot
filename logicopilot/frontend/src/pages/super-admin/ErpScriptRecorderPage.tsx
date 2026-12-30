@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { Link, useParams } from "react-router-dom";
+import { FileText } from "lucide-react";
 import { AppShell } from "../../components/AppShell";
 import { Card } from "../../components/ui/Card";
 import { Button } from "../../components/ui/Button";
@@ -1573,6 +1574,39 @@ export function ErpScriptRecorderPage() {
       }
       return;
     }
+    const docLabel = e.dataTransfer.getData("text/doc-label");
+    if (docLabel) {
+      // A pre-alert document goes into a file input like the workbook. The step stores the
+      // document LABEL: each job attaches its own document of that label; while recording the
+      // template's sample document for it is attached, so the ERP takes a real file.
+      const dpt = toViewport(e);
+      if (!dpt) return;
+      setBusy(true);
+      try {
+        const el = (await erpApi.recorderInspect(scriptId, sid, dpt.x, dpt.y, [])).element;
+        const step: ErpStep = {
+          action: "upload",
+          selector: el?.selector ?? "",
+          frames: el?.frames ?? undefined,
+          value: docLabel,
+          description: `attach ${docLabel}`,
+        };
+        const res = await erpApi.recorderApplyStep(scriptId, sid, step);
+        absorbDialogs(res.dialogs);
+        if (res.screenshot) setShot(res.screenshot);
+        pushStep(step);
+        if (res.ok) {
+          setStatus(`Attached the sample ${docLabel}. At run time each job attaches its own ${docLabel} here.`);
+        } else {
+          setStatus(`Recorded the ${docLabel} upload, but it could not be tried now: ${res.error ?? "unknown"}. Is that a file box? A real job attaches its own ${docLabel}.`);
+        }
+      } catch (err: any) {
+        setError(err?.response?.data?.detail ?? `Could not attach ${docLabel}.`);
+      } finally {
+        setBusy(false);
+      }
+      return;
+    }
     const label = e.dataTransfer.getData("text/field");
     if (!label) return;
     const pt = toViewport(e);
@@ -2565,9 +2599,36 @@ export function ErpScriptRecorderPage() {
               </p>
             </>
           )}
+          {screenNames.length > 0 && (
+            <div className={excelBook ? "mt-5 border-t border-slate-200 pt-5" : ""}>
+              <h3 className="mb-2 text-sm font-semibold text-slate-900">Pre-alert documents</h3>
+              <p className="mb-3 text-xs text-slate-500">
+                To put the job&apos;s documents into the ERP too, drag a document onto the ERP&apos;s
+                file box. Each job then attaches its own document of that name.
+              </p>
+              <div className="flex flex-wrap gap-2">
+                {[...screenNames].sort((a, b) => a.localeCompare(b)).map((d) => (
+                  <span
+                    key={d}
+                    draggable={!!sid}
+                    onDragStart={(e) => e.dataTransfer.setData("text/doc-label", d)}
+                    title={sid ? "Drag onto the ERP's file box" : "Start the recorder first"}
+                    className={`inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-1 text-xs font-medium ${
+                      sid
+                        ? "cursor-grab border-cyan-300 bg-cyan-50 text-cyan-800 hover:bg-cyan-100"
+                        : "border-slate-200 bg-slate-100 text-slate-500"
+                    }`}
+                  >
+                    <FileText className="h-3.5 w-3.5" aria-hidden="true" />
+                    {d}
+                  </span>
+                ))}
+              </div>
+            </div>
+          )}
           {mappableFields.length > 0 && (
             <>
-              <h3 className={`mb-2 text-sm font-semibold text-slate-900 dark:text-slate-50 ${excelBook ? "mt-5 border-t border-slate-200 pt-5 dark:border-slate-800" : ""}`}>
+              <h3 className={`mb-2 text-sm font-semibold text-slate-900 dark:text-slate-50 ${excelBook || screenNames.length > 0 ? "mt-5 border-t border-slate-200 pt-5 dark:border-slate-800" : ""}`}>
                 Data fields
               </h3>
               <p className="mb-3 text-xs text-slate-500">
