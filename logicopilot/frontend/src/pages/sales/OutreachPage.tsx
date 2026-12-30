@@ -9,7 +9,7 @@ import * as S from "../../api/sales";
 import { Button } from "../../components/ui/Button";
 import { Card } from "../../components/ui/Card";
 import { DataTable } from "../../components/ui/DataTable";
-import { ErpPill, ErrorText, FIT_LABEL, Section, apiError, edgeOf, telOf, useLoad, waOf } from "./crm";
+import { Company, ErpPill, ErrorText, FIT_LABEL, Section, apiError, edgeOf, telOf, useLoad, waOf } from "./crm";
 import { LeadFormModal } from "./LeadsPage";
 import { OutreachCalls } from "./OutreachCalls";
 import { isPhone } from "./PhoneApp";
@@ -36,7 +36,7 @@ function OutreachLists() {
   };
   const company = (l: Row) => (
     <div>
-      <div className="font-medium text-ink">{l.company}</div>
+      <Company id={l.id} name={l.company} className="font-medium text-ink" />
       <div className="text-xs text-slate-500">{[l.contact_name, l.area || l.city].filter(Boolean).join(" · ")}</div>
     </div>
   );

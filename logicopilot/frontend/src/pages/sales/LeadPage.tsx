@@ -17,7 +17,7 @@ import { Pill } from "../../components/ui/StatusBadge";
 import { Tabs } from "../../components/ui/Tabs";
 import {
   BUSINESS_LABEL, ErpPill, ErrorText, FIT_LABEL, KIND_LABEL, LOST_LABEL, ONBOARDING_LABEL, OUTCOME_LABEL, PLAN_LABEL, SOURCE_LABEL, STAGE_LABEL,
-  Section, StagePill, TextArea, apiError, edgeOf, istDate, istDateTime, plainDate, rupees, telOf, todayIst, useLoad, waOf,
+  Section, StagePill, TextArea, apiError, edgeOf, istDate, istDateTime, plainDate, rupees, telOf, todayIst, useLoad, useSales, waOf,
 } from "./crm";
 import { LeadFormModal } from "./LeadsPage";
 import { INTEREST_LABEL, NextStepModal, STEP_LABEL, ScoreBadge, dueText } from "./leadParts";
@@ -58,7 +58,7 @@ export function LeadPage() {
   const wa = waOf(lead.phone);
   const at = BAR.findIndex((b) => b.stage === lead.stage);
   const line = [lead.address || [lead.area, lead.city].filter(Boolean).join(", "), lead.website,
-    lead.jobs_month ? `~${lead.jobs_month} jobs/month` : "", lead.streams.join(", "), lead.business_type ? BUSINESS_LABEL[lead.business_type] : ""]
+    lead.streams.join(", "), lead.business_type ? BUSINESS_LABEL[lead.business_type] : ""]
     .filter(Boolean).join(" · ");
   const pickStage = (s: S.Stage) => {
     if (!open || s === lead.stage) return;
@@ -100,6 +100,7 @@ export function LeadPage() {
           </div>
         </div>
 
+        <JobsAMonth key={lead.jobs_month ?? 0} lead={lead} onSaved={reload} />
         <div className="mt-4 sm:hidden">
           <div className="grid grid-cols-7 gap-1" aria-hidden>
             {BAR.map((b, i) => <span key={b.stage} className={`h-2.5 rounded-full ${i === at ? "bg-accent-500" : at >= 0 && i < at ? "bg-brand-600" : "bg-slate-200"}`} />)}
@@ -399,6 +400,33 @@ function Timeline({ lead, onSaved, kind, setKind, onDemo }: {
         </ol>
       )}
     </Card>
+  );
+}
+
+/** The average jobs a month: one number, asked in the talk, changed with one tap. */
+function JobsAMonth({ lead, onSaved }: { lead: S.LeadFull; onSaved: () => void }) {
+  const { reloadJobs } = useSales();
+  const [open, setOpen] = useState(false);
+  const [n, setN] = useState(lead.jobs_month ? String(lead.jobs_month) : "");
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const save = async () => {
+    setBusy(true); setError(null);
+    try { await S.setJobs(lead.id, Number(n)); setOpen(false); reloadJobs(); onSaved(); } catch (e) { setError(apiError(e, "Could not save.")); } finally { setBusy(false); }
+  };
+  if (!open) return (
+    <button type="button" onClick={() => setOpen(true)} className="mt-3 inline-flex min-h-11 items-center gap-2 rounded-lg border border-slate-200 bg-white px-3 text-sm text-slate-600 hover:bg-slate-50">
+      Jobs a month <b className="text-lg tabular-nums text-ink">{lead.jobs_month ? lead.jobs_month.toLocaleString("en-IN") : "Add"}</b><Pencil className="h-4 w-4 text-brand-600" /></button>
+  );
+  return (
+    <form className="mt-3" onSubmit={(e) => { e.preventDefault(); void save(); }}>
+      <div className="flex items-end gap-2">
+        <div className="w-36"><Input label="Jobs a month" inputMode="numeric" autoFocus value={n} onChange={(e) => setN(e.target.value.replace(/\D/g, ""))} /></div>
+        <Button type="submit" isLoading={busy} disabled={!Number(n)}>Save</Button>
+        <Button type="button" variant="ghost" onClick={() => setOpen(false)}>Cancel</Button>
+      </div>
+      <ErrorText msg={error} />
+    </form>
   );
 }
 

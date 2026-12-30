@@ -10,7 +10,7 @@ import { Button } from "../../components/ui/Button";
 import { StatCard } from "../../components/ui/Card";
 import { DataTable } from "../../components/ui/DataTable";
 import { DemoRows, InviteModal, NextDemo } from "./ComingDemos";
-import { ErrorText, PhoneList, Section, StagePill, istDateTime, useLoad } from "./crm";
+import { Company, ErrorText, PhoneList, Section, StagePill, istDateTime, useLoad } from "./crm";
 import { DemoFeedbackModal } from "./modals";
 
 const RESULT: Record<string, string> = {
@@ -60,12 +60,12 @@ export function DemoPage() {
 
       {noResult.length > 0 && (
         <Section edge="rose" title={`Demo done? No result yet · ${noResult.length}`}>
-            <PhoneList rows={noResult} keyFor={(d) => d.id} to={(d) => `/sales/lead/${d.lead_id}`} title={(d) => d.company ?? ""} empty=""
+            <PhoneList rows={noResult} keyFor={(d) => d.id} to={(d) => `/sales/lead/${d.lead_id}`} title={(d) => <Company id={d.lead_id} name={d.company} />} empty=""
               sub={(d) => <span className="font-medium text-rose-600">{istDateTime(d.at)}{d.with_name ? ` · with ${d.with_name}` : ""}</span>} action={(d) => <Button size="sm" onClick={() => setFeedback(d)}>Give result</Button>} />
             <div className="hidden md:block"><DataTable rows={noResult} keyFor={(d) => d.id} onRowClick={open}
               columns={[
                 { header: "When", render: (d) => <span className="font-medium text-rose-600">{istDateTime(d.at)}</span> },
-                { header: "Company", render: (d) => <span className="font-medium text-ink">{d.company}</span> },
+                { header: "Company", render: (d) => <Company id={d.lead_id} name={d.company} className="font-medium text-ink" /> },
                 { header: "With", render: (d) => d.with_name || "-" },
                 { header: "", className: "text-right", render: (d) => (
                   <span onClick={stop}><Button size="sm" onClick={() => setFeedback(d)}>Give result</Button></span>) },
@@ -74,12 +74,12 @@ export function DemoPage() {
       )}
 
       <Section edge="emerald" title={`Completed · ${done.data?.counts.completed ?? completed.length}`}>
-          <PhoneList rows={completed.slice(0, 50)} keyFor={(d) => d.id} to={(d) => `/sales/lead/${d.lead_id}`} title={(d) => d.company ?? ""} empty="No demo completed yet."
+          <PhoneList rows={completed.slice(0, 50)} keyFor={(d) => d.id} to={(d) => `/sales/lead/${d.lead_id}`} title={(d) => <Company id={d.lead_id} name={d.company} />} empty="No demo completed yet."
             sub={(d) => `${istDateTime(d.at)} · ${resultOf(d)}`} right={(d) => d.stage && <StagePill stage={d.stage} />} />
           <div className="hidden md:block"><DataTable rows={completed.slice(0, 50)} keyFor={(d) => d.id} onRowClick={open} emptyMessage="No demo completed yet."
             columns={[
               { header: "When", render: (d) => istDateTime(d.at) },
-              { header: "Company", render: (d) => <span className="font-medium text-ink">{d.company}</span> },
+              { header: "Company", render: (d) => <Company id={d.lead_id} name={d.company} className="font-medium text-ink" /> },
               { header: "Result", render: (d) => <div><div className="font-medium">{resultOf(d)}</div>{d.outcome_note && <div className="text-xs text-slate-500">{d.outcome_note}</div>}</div> },
               { header: "Lead now", render: (d) => (d.stage ? <StagePill stage={d.stage} /> : "-") },
             ]} /></div>

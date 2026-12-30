@@ -14,7 +14,7 @@ import { DateRangeFilter, FilterBar, FilterSelect } from "../../components/ui/Fi
 import { Input } from "../../components/ui/Input";
 import { Pill } from "../../components/ui/StatusBadge";
 import {
-  ErrorText, LEVEL_LABEL, LOST_LABEL, ONBOARDING_LABEL, PLAN_LABEL, PhoneList, SOURCE_LABEL, STAGE_LABEL, Section, StagePill, apiError, edgeOf,
+  Company, ErrorText, LEVEL_LABEL, LOST_LABEL, ONBOARDING_LABEL, PLAN_LABEL, PhoneList, SOURCE_LABEL, STAGE_LABEL, Section, StagePill, apiError, edgeOf,
   istDate, plainDate, rupees, useLoad, useSales,
 } from "./crm";
 
@@ -30,27 +30,25 @@ export function CustomersPage() {
     try { await S.editCustomer(c.id, b); reload(); } catch (e) { setMsg(apiError(e, "Could not save.")); }
   };
   const setups = (data?.customers ?? []).filter((c) => c.stage === "implementation_pending");
-  const total = (data?.customers ?? []).reduce((s, c) => s + c.est_revenue, 0);
+  const live = (data?.customers ?? []).filter((c) => c.stage === "won");
   return (
     <div className="space-y-5">
       <div className="flex justify-end">
         <Button onClick={() => setPicking(true)}><span className="inline-flex items-center gap-1.5"><Plus className="h-4 w-4" />Add Customer</span></Button>
       </div>
-      <div className="grid grid-cols-2 gap-4 lg:grid-cols-4">
-        <StatCard edge label="Customers" value={data?.customers.length ?? "…"} icon={<Trophy className="h-5 w-5" />} tone="emerald" />
-        <StatCard edge label="Estimated monthly revenue" value={rupees(total)} icon={<IndianRupee className="h-5 w-5" />} tone="brand" />
-        <StatCard edge label="Being set up (Implementation Pending)" value={setups.length} icon={<Users className="h-5 w-5" />} tone="accent" />
-        <StatCard edge label="Live" value={(data?.customers ?? []).filter((c) => c.onboarding === "live").length} icon={<Trophy className="h-5 w-5" />} tone="cyan" />
+      <div className="grid grid-cols-2 gap-4">
+        <StatCard edge label="Live customers" value={data ? live.length : "…"} icon={<Trophy className="h-5 w-5" />} tone="emerald" />
+        <StatCard edge label="Being set up" value={data ? setups.length : "…"} icon={<Users className="h-5 w-5" />} tone="accent" />
       </div>
       <ErrorText msg={error ?? msg} />
       {setups.length > 0 && <div className="grid gap-5 lg:grid-cols-2">{setups.map((c) => <ImplementationCard key={c.id} customer={c} onSaved={reload} />)}</div>}
       <Card className={`p-5 md:hidden ${edgeOf("emerald")}`}>
-        <PhoneList rows={data?.customers ?? []} keyFor={(c) => c.id} to={(c) => `/sales/lead/${c.lead_id}`} title={(c) => c.company} empty="No customers yet - mark a lead Won to add one."
-          sub={(c) => [c.city, c.salesperson_name, c.est_revenue ? `${rupees(c.est_revenue)}/month` : ""].filter(Boolean).join(" · ")} right={(c) => c.stage && <StagePill stage={c.stage} />} />
+        <PhoneList rows={live} keyFor={(c) => c.id} to={(c) => `/sales/lead/${c.lead_id}`} title={(c) => <Company id={c.lead_id} name={c.company} />} empty="No live customers yet - mark a lead Won to add one."
+          sub={(c) => [c.city, c.salesperson_name].filter(Boolean).join(" · ")} right={(c) => c.stage && <StagePill stage={c.stage} />} />
       </Card>
       <Card className={`hidden md:block ${edgeOf("emerald")}`}>
         {data && (
-          <DataTable rows={data.customers} keyFor={(c) => c.id} onRowClick={(c) => nav(`/sales/lead/${c.lead_id}`)} emptyMessage="No customers yet - mark a lead Won to add one."
+          <DataTable rows={live} keyFor={(c) => c.id} onRowClick={(c) => nav(`/sales/lead/${c.lead_id}`)} emptyMessage="No live customers yet - mark a lead Won to add one."
             columns={[
               { header: "Company", render: (c) => <span className="font-medium text-ink">{c.company}</span> },
               { header: "Stage", render: (c) => (c.stage ? <StagePill stage={c.stage} /> : "-") },
@@ -58,7 +56,7 @@ export function CustomersPage() {
               { header: "City", render: (c) => c.city || "-" },
               { header: "Shipment types", render: (c) => <span className="text-xs">{c.streams.join(", ") || "-"}</span> },
               { header: "Subscription", render: (c) => <div className="text-sm">{PLAN_LABEL[c.plan] ?? (c.plan || "-")}{c.platform_fee > 0 && <div className="text-xs text-slate-500">{rupees(c.platform_fee)}/month + ₹{c.price_page}/page</div>}</div> },
-              { header: "Est. monthly revenue", render: (c) => rupees(c.est_revenue) },
+              { header: "Jobs a month", render: (c) => c.jobs_month?.toLocaleString("en-IN") ?? "-" },
               { header: "Salesperson", render: (c) => c.salesperson_name || "-" },
               { header: "Converted", render: (c) => <div className="text-sm">{istDate(c.won_at)}{c.start_date && <div className="text-xs text-slate-500">starts {plainDate(c.start_date)}</div>}</div> },
               { header: "Onboarding", render: (c) => (
@@ -77,7 +75,7 @@ export function CustomersPage() {
             ]} />
         )}
       </Card>
-      <p className="text-sm text-slate-500">A customer is a lead marked Won. Nothing is created in Cargora automatically: the Super Admin sets up the customer account, then links it here.</p>
+      <p className="text-sm text-slate-500">A live customer is a lead marked Won. Nothing is created in Cargora AI automatically: the Super Admin sets up the customer account, then links it here.</p>
       {picking && <LeadPickerModal title="Add customer - which lead was won?" onClose={() => setPicking(false)} onPick={(l) => { setPicking(false); setWinning(l); }} />}
       {winning && <WonModal lead={winning} onClose={() => setWinning(null)} onDone={() => { setWinning(null); reload(); }} />}
     </div>

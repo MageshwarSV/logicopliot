@@ -1,7 +1,7 @@
 /** Shared pieces of the Sales CRM (pages/sales/*): labels, IST dates, loading, the signed-in
  * person's level and the team, and small form parts built on components/ui. */
 import { createContext, useCallback, useContext, useEffect, useState, type ReactNode, type TextareaHTMLAttributes } from "react";
-import { Link } from "react-router-dom";
+import { Link, useLocation } from "react-router-dom";
 import { Mail, MessageCircle, MoreHorizontal, Phone, Users, type LucideIcon } from "lucide-react";
 import { apiError } from "../../api/onboardingTemplate";
 import * as S from "../../api/sales";
@@ -92,7 +92,11 @@ export const isOverdue = (iso: string | null | undefined) => !!iso && new Date(i
 
 const INR = new Intl.NumberFormat("en-IN", { maximumFractionDigits: 0 });
 export const rupees = (n: number | null | undefined) => `₹${INR.format(Math.round(n ?? 0))}`;
-export const telOf = (phone: string) => `tel:${phone.replace(/[^\d+]/g, "")}`;
+/** The numbers in a phone field: some leads hold two people's, "98400 00001 / 98400 00002". */
+export const numbersOf = (phone: string) => phone.split(/[/,;|&\n]+/).map((n) => n.trim()).filter((n) => n.replace(/\D/g, "").length >= 10);
+/** The same number, however it is written. */
+export const phoneKey = (phone: string) => phone.replace(/\D/g, "").slice(-10);
+export const telOf = (phone: string) => `tel:${(numbersOf(phone)[0] ?? phone).replace(/[^\d+]/g, "")}`;
 export const waOf = (phone: string) => { const d = phone.replace(/\D/g, "").slice(-10); return d.length === 10 ? `https://wa.me/91${d}` : ""; };
 
 // ------------------------------------------------------------------ loading
@@ -112,8 +116,8 @@ export function useLoad<T>(fn: () => Promise<T>, deps: unknown[] = []) {
 
 // ------------------------------------------------------------------ who am I, the team
 
-interface SalesCtx { me: S.Me | null; team: S.Member[]; reloadTeam: () => void; reloadMe: () => void; erps: S.SalesErp[]; reloadErps: () => void }
-const Ctx = createContext<SalesCtx>({ me: null, team: [], reloadTeam: () => {}, reloadMe: () => {}, erps: [], reloadErps: () => {} });
+interface SalesCtx { me: S.Me | null; team: S.Member[]; reloadTeam: () => void; reloadMe: () => void; erps: S.SalesErp[]; reloadErps: () => void; jobs: Record<string, number>; reloadJobs: () => void }
+const Ctx = createContext<SalesCtx>({ me: null, team: [], reloadTeam: () => {}, reloadMe: () => {}, erps: [], reloadErps: () => {}, jobs: {}, reloadJobs: () => {} });
 
 export function SalesProvider({ children }: { children: ReactNode }) {
   const [me, setMe] = useState<S.Me | null>(null);
@@ -121,11 +125,31 @@ export function SalesProvider({ children }: { children: ReactNode }) {
   const [erps, setErps] = useState<S.SalesErp[]>([]);
   const reloadTeam = useCallback(() => { S.getTeam().then(setTeam).catch(() => {}); }, []);
   const reloadErps = useCallback(() => { S.listErps().then(setErps).catch(() => {}); }, []);
+  const [jobs, setJobs] = useState<Record<string, number>>({});
+  const reloadJobs = useCallback(() => { S.jobsOfLeads().then(setJobs).catch(() => {}); }, []);
+  const { pathname } = useLocation();
+  useEffect(reloadJobs, [pathname, reloadJobs]);
   const reloadMe = useCallback(() => { S.getMe().then(setMe).catch(() => {}); }, []);
   useEffect(() => { reloadMe(); reloadTeam(); reloadErps(); }, [reloadMe, reloadTeam, reloadErps]);
-  return <Ctx.Provider value={{ me, team, reloadTeam, reloadMe, erps, reloadErps }}>{children}</Ctx.Provider>;
+  return <Ctx.Provider value={{ me, team, reloadTeam, reloadMe, erps, reloadErps, jobs, reloadJobs }}>{children}</Ctx.Provider>;
 }
 export const useSales = () => useContext(Ctx);
+
+/** The jobs a month, small and bright beside a company's name: who is big enough to come first. */
+export function JobsBadge({ id }: { id?: string | null }) {
+  const n = useSales().jobs[id ?? ""];
+  return n ? <span title={`${n.toLocaleString("en-IN")} jobs a month`} className="inline-flex shrink-0 items-center whitespace-nowrap rounded-full bg-accent-500 px-2 py-0.5 align-middle text-xs font-bold leading-4 tabular-nums text-ink">{n.toLocaleString("en-IN")} jobs</span> : null;
+}
+/** The ERP they use, small and bright under a company's name (Outreach). */
+export function ErpBadge({ erp }: { erp?: string }) {
+  return erp?.trim()
+    ? <span className="inline-flex max-w-full items-center rounded-full bg-cyan-700 px-2 py-0.5 text-xs font-bold leading-4 text-white"><span className="truncate">ERP: {erp}</span></span>
+    : <span className="text-xs text-slate-500">ERP not known</span>;
+}
+/** A company's name with its jobs badge; the badge goes to the next line when a long name needs the room. */
+export function Company({ id, name, className = "" }: { id?: string | null; name?: string; className?: string }) {
+  return <span className="flex min-w-0 flex-wrap items-center gap-x-1.5 gap-y-0.5"><span className={`max-w-full truncate ${className}`}>{name}</span><JobsBadge id={id} /></span>;
+}
 
 // ------------------------------------------------------------------ ERP fit (2026-12-21)
 
@@ -206,7 +230,7 @@ export const edgeOf = (e: Edge) => `rounded-t-none border-t-4 ${EDGE[e]}`;
 
 /** A list on a phone in place of a wide table (the table is for md and up). */
 export function PhoneList<T>({ rows, keyFor, to, title, sub, right, action, empty }: {
-  rows: T[]; keyFor: (r: T) => string; to: (r: T) => string; title: (r: T) => string; sub: (r: T) => ReactNode;
+  rows: T[]; keyFor: (r: T) => string; to: (r: T) => string; title: (r: T) => ReactNode; sub: (r: T) => ReactNode;
   right?: (r: T) => ReactNode; action?: (r: T) => ReactNode; empty: string;
 }) {
   if (rows.length === 0) return <p className="py-2 text-sm text-slate-500 md:hidden">{empty}</p>;
@@ -248,4 +272,3 @@ export function LeadActions({ lead }: { lead: Pick<S.Lead, "id" | "phone"> }) {
     </div>
   );
 }
-

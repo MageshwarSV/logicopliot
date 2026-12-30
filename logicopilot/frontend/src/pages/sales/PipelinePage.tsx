@@ -7,7 +7,7 @@ import * as S from "../../api/sales";
 import { Button } from "../../components/ui/Button";
 import { FilterBar, FilterField, FilterSelect } from "../../components/ui/FilterBar";
 import { presetRange } from "../../utils/dateRanges";
-import { ErrorText, STAGE_LABEL, STAGE_WASH, apiError, istDateTime, isOverdue, useLoad, useSales } from "./crm";
+import { Company, ErrorText, STAGE_LABEL, STAGE_WASH, apiError, istDateTime, isOverdue, useLoad, useSales } from "./crm";
 import { LeadFormModal } from "./LeadsPage";
 import { HandoverModal, LostModal, WonModal } from "./modals";
 
@@ -85,8 +85,8 @@ export function PipelinePage() {
                     onDragStart={(e) => { e.dataTransfer.setData("text/plain", l.id); e.dataTransfer.effectAllowed = "move"; setDrag(l.id); }}
                     onDragEnd={() => setDrag(null)}
                     className={`block cursor-grab rounded-xl border border-slate-200 bg-white px-3 py-2.5 shadow-sm transition hover:border-brand-300 active:cursor-grabbing ${drag === l.id ? "opacity-50" : ""}`}>
-                    <span className="block truncate text-sm font-semibold text-ink">{l.company}</span>
-                    <span className="block truncate text-xs text-slate-500">{[l.city, l.jobs_month ? `${l.jobs_month.toLocaleString("en-IN")} jobs` : ""].filter(Boolean).join(" · ") || "-"}</span>
+                    <Company id={l.id} name={l.company} className="text-sm font-semibold text-ink" />
+                    <span className="block truncate text-xs text-slate-500">{[l.city].filter(Boolean).join(" · ") || "-"}</span>
                     <span className="mt-1 flex items-center justify-between gap-2 text-xs">
                       <span className="truncate text-slate-500">{l.owner_name || "Unassigned"}</span>
                       {l.next_followup && <span className={`whitespace-nowrap ${isOverdue(l.next_followup.due_at) ? "font-semibold text-rose-600" : "text-slate-400"}`}>{istDateTime(l.next_followup.due_at)}</span>}

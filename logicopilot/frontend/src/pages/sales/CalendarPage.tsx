@@ -10,7 +10,7 @@ import { DataTable } from "../../components/ui/DataTable";
 import { FilterSelect } from "../../components/ui/FilterBar";
 import { Pill } from "../../components/ui/StatusBadge";
 import { Tabs } from "../../components/ui/Tabs";
-import { ErrorText, KIND_LABEL, LeadActions, OUTCOME_LABEL, StagePill, istDateTime, todayIst, useLoad, useSales } from "./crm";
+import { Company, ErrorText, KIND_LABEL, LeadActions, OUTCOME_LABEL, StagePill, istDateTime, todayIst, useLoad, useSales } from "./crm";
 import { STEP_LABEL } from "./leadParts";
 import {
   CancelFollowUpModal, DemoFeedbackModal, DemoModal, DemoMoveModal, FollowUpDoneModal, FollowUpModal, LeadPickerModal,
@@ -85,7 +85,7 @@ export function CalendarPage() {
               ? <Pill tone="violet">{r.demo.demo_type === "online" ? "Online demo" : "In-person demo"}</Pill>
               : <Pill tone={view === "overdue" ? "rose" : "brand"}>{r.fu?.step ? STEP_LABEL[r.fu.step] : KIND_LABEL[r.fu?.kind ?? "call"]}</Pill> },
             { header: "Lead", render: (r) => { const x = r.fu ?? r.demo; return (
-              <div><div className="font-medium text-ink">{x?.company}</div><div className="text-xs text-slate-500">{[x?.contact_name, x?.phone].filter(Boolean).join(" · ")}</div></div>); } },
+              <div><Company id={x?.lead_id} name={x?.company} className="font-medium text-ink" /><div className="text-xs text-slate-500">{[x?.contact_name, x?.phone].filter(Boolean).join(" · ")}</div></div>); } },
             { header: "Stage", render: (r) => { const st = r.fu?.stage ?? r.demo?.stage; return st ? <StagePill stage={st} /> : "-"; } },
             { header: "Who", render: (r) => r.demo ? r.demo.with_name : r.fu?.owner_name || "-" },
             { header: view === "done" ? "Outcome" : "Notes", className: "whitespace-normal", render: (r) => r.demo

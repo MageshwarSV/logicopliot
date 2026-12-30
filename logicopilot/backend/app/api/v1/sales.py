@@ -370,7 +370,8 @@ def demo_out(a: SalesAppointment, lead: SalesLead | None = None) -> dict:
            "with_name": a.with_name, "booked_by_name": a.booked_by_name, "status": a.status, "note": a.note,
            "outcome": a.outcome, "outcome_note": a.outcome_note, "demo_type": a.demo_type, "attendees": a.attendees,
            "streams": _streams_list(a.streams), "erp": a.erp, "manual_process": a.manual_process,
-           "jobs_month": a.jobs_month, "pain_points": a.pain_points, "created_at": _iso(a.created_at), "remind": a.remind}
+           "jobs_month": a.jobs_month, "pain_points": a.pain_points, "created_at": _iso(a.created_at),
+           "remind": sales_customer_remind.chosen(a)}
     if lead is not None:
         out.update({"company": lead.company, "contact_name": lead.contact_name, "phone": lead.phone, "email": lead.email, "stage": lead.stage})
     return out
@@ -546,6 +547,8 @@ def set_meet_link(payload: MeetLinkIn, db: Session = Depends(get_db), ctx: Ctx =
                                               ("join_name", payload.join_name), ("join_phone", payload.join_phone)) if v is not None}
     if any(contact.get(k) and len(re.sub(r"\D", "", contact[k])) < 10 for k in ("contact_phone", "join_phone")):
         raise HTTPException(status_code=400, detail="Enter a mobile number with 10 digits.")
+    if len(re.sub(r"\D", "", contact.get("join_phone", ""))) > 13:
+        raise HTTPException(status_code=400, detail="Enter one mobile number for who joins every demo.")
     row.sales_config = {**(row.sales_config or {}), "meet_link": link[:500], **contact}
     filled = 0
     if link:
@@ -1226,6 +1229,11 @@ def _is_missed(outcome: str) -> bool:
     return outcome.strip().lower().replace("_", " ").startswith(MISSED_CALL)
 
 
+class RemindTo(BaseModel):
+    name: str = ""
+    phone: str
+
+
 class DemoIn(BaseModel):
     at: datetime
     demo_type: str = "online"
@@ -1239,8 +1247,7 @@ class DemoIn(BaseModel):
     pain_points: str = ""
     note: str = ""
     remind: bool | None = None           # WhatsApp to the customer an hour before; None = as it is (off for a new one)
-    remind_name: str = ""
-    remind_phone: str = ""
+    remind_to: list[RemindTo] = []       # who gets it; someone new is added to the lead's People
 
 
 class AfterCallIn(BaseModel):
@@ -1382,6 +1389,31 @@ def _contact_save(db: Session, lead: SalesLead, p: SalesContact, data: ContactIn
     lead.updated_by_name = ctx.name
     db.commit()
     return contact_out(p)
+
+
+@router.get("/jobs")
+def jobs_of_leads(db: Session = Depends(get_db), ctx: Ctx = Depends(_ctx)) -> dict[str, int]:
+    """The jobs a month of every lead that told us - the small badge beside a company's name, on every screen."""
+    return {r.id: jobs_total(r) for r in db.query(SalesLead).all() if jobs_total(r)}
+
+
+class JobsIn(BaseModel):
+    jobs_month: int
+
+
+@router.put("/leads/{lead_id}/jobs")
+def set_jobs(lead_id: str, payload: JobsIn, db: Session = Depends(get_db), ctx: Ctx = Depends(_ctx)) -> dict:
+    """The average jobs a month they told us - at any stage, a customer's too."""
+    lead = _lead_for(db, lead_id, ctx, write=True)
+    if not 0 < payload.jobs_month <= 1_000_000:
+        raise HTTPException(status_code=400, detail="Enter the jobs a month as a number.")
+    if payload.jobs_month != jobs_total(lead):
+        _log(db, lead, ctx.user, "note", f"Jobs a month: {jobs_total(lead) or '-'} to {payload.jobs_month}")
+        lead.jobs_month = payload.jobs_month
+        for c in db.query(SalesCustomer).filter(SalesCustomer.lead_id == lead.id):
+            c.jobs_month = payload.jobs_month
+    db.commit()
+    return {"jobs_month": lead.jobs_month or jobs_total(lead)}
 
 
 @router.post("/leads/{lead_id}/contacts")
@@ -1662,11 +1694,28 @@ def _demo_fields(a: SalesAppointment, p: DemoIn) -> None:
     a.streams, a.erp = _streams_in(p.streams), p.erp.strip()[:100]
     a.manual_process, a.pain_points, a.note = p.manual_process.strip(), p.pain_points.strip(), p.note.strip()
     a.jobs_month = p.jobs_month if p.jobs_month and p.jobs_month > 0 else None
-    if p.remind is not None:
-        phone = p.remind_phone.strip()
-        if p.remind and len(re.sub(r"\D", "", phone)) < 10:
-            raise HTTPException(status_code=400, detail="Enter the customer's WhatsApp number for the reminder, or switch the reminder off.")
-        a.remind = {"name": p.remind_name.strip()[:60], "phone": phone[:40]} if p.remind else None
+
+
+def _set_remind(db: Session, lead: SalesLead, a: SalesAppointment, p: DemoIn, ctx: Ctx) -> None:
+    """Who at the customer gets the WhatsApp an hour before."""
+    if p.remind is None:
+        return
+    if not p.remind:
+        a.remind = None
+        return
+    to: dict[str, dict] = {}
+    for x in p.remind_to[:10]:
+        if not 10 <= len(re.sub(r"\D", "", x.phone)) <= 13:
+            raise HTTPException(status_code=400, detail=f"Enter one WhatsApp number with 10 digits{f' for {x.name.strip()}' if x.name.strip() else ''}.")
+        to.setdefault(sales_customer_remind.wa_number(x.phone)[-10:], {"name": x.name.strip()[:60], "phone": x.phone.strip()[:40]})
+    if not to:
+        raise HTTPException(status_code=400, detail="Choose who gets the WhatsApp reminder, or switch the reminder off.")
+    known = {sales_customer_remind.wa_number(k["phone"])[-10:] for k in sales_customer_remind.people(db, lead)}
+    for key, x in to.items():
+        if key not in known and x["name"]:
+            db.add(SalesContact(lead_id=lead.id, name=x["name"], phone=x["phone"], added_by_name=ctx.name))
+            _log(db, lead, ctx.user, "note", f"Person added: {x['name']}")
+    a.remind = list(to.values())
 
 
 def _book_demo(db: Session, lead: SalesLead, payload: DemoIn, ctx: Ctx, background: BackgroundTasks) -> SalesAppointment:
@@ -1681,6 +1730,7 @@ def _book_demo(db: Session, lead: SalesLead, payload: DemoIn, ctx: Ctx, backgrou
     a = SalesAppointment(lead_id=lead.id, at=payload.at, place=place.strip()[:500],
                          with_id=who.id, with_name=_name(who), booked_by_name=ctx.name, booked_by_id=ctx.user.id)
     _demo_fields(a, payload)
+    _set_remind(db, lead, a, payload, ctx)
     db.add(a)
     for k in ("erp", "pain_points"):
         if getattr(a, k) and not getattr(lead, k):
@@ -1704,6 +1754,12 @@ def schedule_demo(lead_id: str, payload: DemoIn, background: BackgroundTasks, db
     a = _book_demo(db, lead, payload, ctx, background)
     db.commit()
     return demo_out(a, lead)
+
+
+@router.get("/leads/{lead_id}/reminder-people")
+def reminder_people(lead_id: str, db: Session = Depends(get_db), ctx: Ctx = Depends(_ctx)) -> list[dict]:
+    """Everyone at the lead with a number, to choose who gets the demo's reminder or invite."""
+    return sales_customer_remind.people(db, _lead_for(db, lead_id, ctx))
 
 
 class InviteIn(BaseModel):
@@ -1804,6 +1860,7 @@ def update_demo(demo_id: str, payload: DemoPatch, background: BackgroundTasks, d
     elif payload.action in ("feedback", "edit"):
         if payload.details is not None:
             _demo_fields(a, payload.details)
+            _set_remind(db, lead, a, payload.details, ctx)
             if payload.details.with_id and payload.details.with_id != a.with_id:
                 who = _member(db, payload.details.with_id)
                 if who is None:
@@ -2609,6 +2666,8 @@ def list_customers(db: Session = Depends(get_db), ctx: Ctx = Depends(_ctx)) -> d
     q = db.query(SalesCustomer)
     rows = q.order_by(SalesCustomer.won_at.desc()).all()
     leads = {r.id: r for r in db.query(SalesLead).filter(SalesLead.id.in_({c.lead_id for c in rows})).all()} if rows else {}
+    # a lead moved back (to Decision, say) keeps its customer record, but is not a customer now
+    rows = [c for c in rows if c.lead_id in leads and leads[c.lead_id].stage in ("won", "implementation_pending")]
     tenants: list[dict] = []
     if ctx.level == "admin":
         from app.models.tenant import Tenant
