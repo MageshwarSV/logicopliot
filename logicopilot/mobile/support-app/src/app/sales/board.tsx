@@ -14,7 +14,7 @@ import { Button, Card, Chip, Empty, ErrorLine, Icon, T, s, useColors } from "../
 import { useLoad } from "../../lib/useLoad";
 
 const FITS: (ErpFit | "")[] = ["", "ready", "coming", "other", "unknown"];
-const MOVE_TO: Stage[] = ["new", "discussion", "demo_scheduled", "decision_pending", "implementation_pending", "on_hold"];
+const MOVE_TO: Stage[] = ["new", "trying", "discussion", "demo_scheduled", "decision_pending", "implementation_pending", "on_hold"];
 
 export default function PipelineScreen() {
   const c = useColors();

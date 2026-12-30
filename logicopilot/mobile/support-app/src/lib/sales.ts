@@ -5,15 +5,15 @@ import { Linking } from "react-native";
 
 import type { Tone } from "./ui";
 
-export const STAGES = ["new", "discussion", "demo_scheduled", "decision_pending", "on_hold", "implementation_pending", "won", "lost"] as const;
+export const STAGES = ["new", "trying", "discussion", "demo_scheduled", "decision_pending", "on_hold", "implementation_pending", "won", "lost"] as const;
 export type Stage = (typeof STAGES)[number];
-export const OPEN_STAGES: Stage[] = ["new", "discussion", "demo_scheduled", "decision_pending", "on_hold", "implementation_pending"];
+export const OPEN_STAGES: Stage[] = ["new", "trying", "discussion", "demo_scheduled", "decision_pending", "on_hold", "implementation_pending"];
 export const STAGE_LABEL: Record<Stage, string> = {
-  new: "New", discussion: "Discussion", demo_scheduled: "Demo Scheduled", decision_pending: "Decision Pending",
+  new: "New", trying: "Trying", discussion: "Discussion", demo_scheduled: "Demo Scheduled", decision_pending: "Decision Pending",
   on_hold: "On Hold", implementation_pending: "Implementation Pending", won: "Won", lost: "Lost",
 };
 export const STAGE_TONE: Partial<Record<Stage, Tone>> = {
-  demo_scheduled: "blue", decision_pending: "amber", implementation_pending: "blue", won: "green", lost: "red",
+  trying: "amber", demo_scheduled: "blue", decision_pending: "amber", implementation_pending: "blue", won: "green", lost: "red",
 };
 export type Kind = "call" | "whatsapp" | "email" | "meeting";
 export const KINDS: Kind[] = ["call", "whatsapp", "meeting", "email"];
@@ -51,7 +51,7 @@ export const DEMO_NEEDS: { key: string; label: string }[] = [
   { key: "reference", label: "Talk to a customer" }, { key: "md_approval", label: "MD approval" },
 ];
 /** This many calls with no answer in a row: try WhatsApp instead (the server says so too). */
-export const NO_ANSWER_WHATSAPP = 3;
+export const TRIES = 3;
 
 /** ERP fit (2026-12-21): how fast Cargora goes live on the lead's ERP - the admin's ERP list on the website. */
 export type ErpFit = "ready" | "coming" | "other" | "unknown";
@@ -117,6 +117,12 @@ export type TodayData = {
   counts: { due: number; meetings: number; cold: number; new: number; demo_results: number; stuck: number };
   /** my day so far (2026-12-23 Dashboard): calls made / connected, demos booked, leads won or handed over */
   done_today: { calls: number; connected: number; demos: number; conversions: number };
+};
+/** GET /sales/home, the two lists each morning starts with (30 Dec 2026): Discussion, late first; demos to get a
+ *  result from, then demos to come (id "" = in Demo Scheduled with no demo booked). */
+export type Morning = {
+  discussion_pending: { count: number; leads: Lead[] };
+  demo_pending: { count: number; demos: { id: string; lead_id: string; company: string; at: string | null; over: boolean; demo_type?: string }[] };
 };
 export const INTEREST_LABEL = { hot: "Hot", warm: "Warm", cold: "Cold" } as const;
 export const INTEREST_TONE = { hot: "red", warm: "amber", cold: "blue" } as const;

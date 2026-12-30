@@ -14,11 +14,11 @@ export { apiError };
 // ------------------------------------------------------------------ labels
 
 export const STAGE_LABEL: Record<S.Stage, string> = {
-  new: "New", discussion: "Discussion", demo_scheduled: "Demo Scheduled", decision_pending: "Decision Pending",
+  new: "New", trying: "Trying", discussion: "Discussion", demo_scheduled: "Demo Scheduled", decision_pending: "Decision Pending",
   on_hold: "On Hold", implementation_pending: "Implementation Pending", won: "Won", lost: "Lost",
 };
 const STAGE_TONE: Record<S.Stage, Tone> = {
-  new: "slate", discussion: "brand", demo_scheduled: "violet", decision_pending: "amber", on_hold: "slate", implementation_pending: "accent",
+  new: "slate", trying: "amber", discussion: "brand", demo_scheduled: "violet", decision_pending: "amber", on_hold: "slate", implementation_pending: "accent",
   won: "emerald", lost: "rose",
 };
 export const SOURCE_LABEL: Record<string, string> = {
@@ -48,7 +48,7 @@ export const PLAN_LABEL: Record<string, string> = { annual: "Annual", half_yearl
 
 /** Each stage's own wash (design tokens). */
 export const STAGE_WASH: Record<S.Stage, string> = {
-  new: "bg-brand-100 text-brand-900", discussion: "bg-brand-50 text-brand-900", demo_scheduled: "bg-cyan-100 text-cyan-900",
+  new: "bg-brand-100 text-brand-900", trying: "bg-orange-100 text-orange-900", discussion: "bg-brand-50 text-brand-900", demo_scheduled: "bg-cyan-100 text-cyan-900",
   decision_pending: "bg-amber-100 text-amber-900", on_hold: "bg-slate-200 text-slate-800",
   implementation_pending: "bg-accent-100 text-accent-900", won: "bg-emerald-100 text-emerald-900", lost: "bg-rose-100 text-rose-900",
 };

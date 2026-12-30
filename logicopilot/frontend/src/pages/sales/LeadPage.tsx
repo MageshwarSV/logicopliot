@@ -2,7 +2,7 @@
  * bar, quick actions), the Activity timeline on the left (activities + demos in one list, "Add a note or log a
  * call" on top) with Details and Commercials, and on the right the ONE Next step, People and the Pitch for the
  * lead's ERP (from the ERP list). Backend GET /sales/leads/{id}. */
-import { useRef, useState, type ReactNode } from "react";
+import { useState, type ReactNode } from "react";
 import { Link, useParams, useSearchParams } from "react-router-dom";
 import {
   ArrowLeft, CalendarClock, Check, Mail, MessageCircle, NotebookPen, Pause, Pencil, Phone, Plus, Presentation, RotateCcw, Star, Trash2, Trophy, XCircle,
@@ -24,16 +24,17 @@ import { INTEREST_LABEL, NextStepModal, STEP_LABEL, ScoreBadge, dueText } from "
 import {
   DemoFeedbackModal, DemoModal, DemoMoveModal, FollowUpDoneModal, FollowUpModal, HandoverModal, LostModal, ProposalModal, WonModal,
 } from "./modals";
+import { AfterCallModal } from "./PhoneApp";
 import { RoleSelect } from "./RoleSelect";
 
 type Dialog =
   | { k: "edit" } | { k: "demo"; demo?: S.Demo } | { k: "feedback"; demo: S.Demo } | { k: "move"; demo: S.Demo; cancel?: boolean }
   | { k: "fu"; fu?: S.FollowUp } | { k: "fuDone"; fu: S.FollowUp } | { k: "next" } | { k: "person"; person?: S.Contact }
-  | { k: "proposal" } | { k: "won" } | { k: "lost" } | { k: "handover" } | null;
+  | { k: "proposal" } | { k: "call" } | { k: "won" } | { k: "lost" } | { k: "handover" } | null;
 
 /** The stage bar: the way forward (On Hold and Lost are buttons). */
 const BAR: { stage: S.Stage; label: string }[] = [
-  { stage: "new", label: "New" }, { stage: "discussion", label: "Discussion" }, { stage: "demo_scheduled", label: "Demo" },
+  { stage: "new", label: "New" }, { stage: "trying", label: "Trying" }, { stage: "discussion", label: "Discussion" }, { stage: "demo_scheduled", label: "Demo" },
   { stage: "decision_pending", label: "Decision" }, { stage: "implementation_pending", label: "Implementation" }, { stage: "won", label: "Won" },
 ];
 const INTEREST_TONE = { hot: "rose", warm: "amber", cold: "slate" } as const;
@@ -47,7 +48,6 @@ export function LeadPage() {
   const [dialog, setDialog] = useState<Dialog>(() =>
     params.get("do") === "demo" ? { k: "demo" } : params.get("do") === "handover" ? { k: "handover" } : null);
   const [msg, setMsg] = useState<string | null>(null);
-  const composer = useRef<HTMLTextAreaElement>(null);
   const [kind, setKind] = useState("note");
   if (error) return <div className="space-y-3"><BackLink /><ErrorText msg={error} /></div>;
   if (!lead) return <p className="text-sm text-slate-500">Loading…</p>;
@@ -57,7 +57,6 @@ export function LeadPage() {
   const lastProposal = lead.proposals[0];
   const wa = waOf(lead.phone);
   const at = BAR.findIndex((b) => b.stage === lead.stage);
-  const logCall = () => { setTab("activity"); setKind("call"); setTimeout(() => composer.current?.focus(), 50); };
   const line = [lead.address || [lead.area, lead.city].filter(Boolean).join(", "), lead.website,
     lead.jobs_month ? `~${lead.jobs_month} jobs/month` : "", lead.streams.join(", "), lead.business_type ? BUSINESS_LABEL[lead.business_type] : ""]
     .filter(Boolean).join(" · ");
@@ -95,7 +94,7 @@ export function LeadPage() {
           </div>
         </div>
 
-        <div className="mt-4 grid grid-cols-6 gap-1" role="group" aria-label="Stage">
+        <div className="mt-4 grid grid-cols-7 gap-1" role="group" aria-label="Stage">
           {BAR.map((b, i) => {
             const now = i === at;
             const past = at >= 0 && i < at;
@@ -108,14 +107,15 @@ export function LeadPage() {
             );
           })}
         </div>
-        {lead.stage === "on_hold" && <p className="mt-2 text-sm text-slate-600">On hold - any next step moves it again.</p>}
+        {lead.stage === "trying" && <p className="mt-2 text-sm text-slate-600">{lead.no_answer_count ? `Not reached yet - ${lead.no_answer_count} of ${S.TRIES} attempts made.` : "Not reached yet."}</p>}
+        {lead.stage === "on_hold" && <p className="mt-2 text-sm text-slate-600">On hold - the next talk moves it again.</p>}
 
         <div className="mt-4 flex flex-wrap gap-2">
           {lead.phone && <a href={telOf(lead.phone)} data-lead={lead.id} className="inline-flex items-center gap-1.5 rounded-lg bg-brand-600 px-3 py-1.5 text-sm font-semibold text-white hover:bg-brand-700"><Phone className="h-4 w-4" />Call</a>}
           {wa && <QuickLink href={wa} external icon={<MessageCircle className="h-4 w-4" />}>WhatsApp</QuickLink>}
           {lead.email && <QuickLink href={`mailto:${lead.email}`} icon={<Mail className="h-4 w-4" />}>Email</QuickLink>}
           {open && <Button size="sm" variant="secondary" onClick={() => setDialog({ k: "demo" })}><span className="inline-flex items-center gap-1.5"><Presentation className="h-4 w-4" />Book demo / meeting</span></Button>}
-          <Button size="sm" variant="secondary" onClick={logCall}><span className="inline-flex items-center gap-1.5"><NotebookPen className="h-4 w-4" />Log call</span></Button>
+          <Button size="sm" variant="secondary" onClick={() => setDialog({ k: "call" })}><span className="inline-flex items-center gap-1.5"><NotebookPen className="h-4 w-4" />Log call</span></Button>
           <Button size="sm" variant="secondary" onClick={() => setDialog({ k: "edit" })}><span className="inline-flex items-center gap-1.5"><Pencil className="h-4 w-4" />Edit</span></Button>
         </div>
         {lead.stage === "lost" && (
@@ -133,12 +133,12 @@ export function LeadPage() {
             { key: "details", label: "Details" },
             { key: "commercials", label: "Commercials", count: lead.proposals.length },
           ]} />
-          {tab === "activity" && <Timeline lead={lead} onSaved={setData} composer={composer} kind={kind} setKind={setKind} onDemo={(d) => setDialog(d)} />}
+          {tab === "activity" && <Timeline lead={lead} onSaved={setData} kind={kind} setKind={setKind} onDemo={(d) => setDialog(d)} />}
           {tab === "details" && <Overview lead={lead} />}
           {tab === "commercials" && <Commercials lead={lead} onNew={() => setDialog({ k: "proposal" })} onChanged={reload} onHandover={() => pickStage("implementation_pending")} />}
         </div>
         <div className="space-y-4">
-          <NextStepBox lead={lead} onDone={(fu) => setDialog({ k: "fuDone", fu: { ...fu, company: lead.company } })}
+          <NextStepBox lead={lead} onDone={(fu) => setDialog(fu.kind === "call" ? { k: "call" } : { k: "fuDone", fu: { ...fu, company: lead.company } })}
             onMove={(fu) => setDialog({ k: "fu", fu })} onSet={() => setDialog({ k: "next" })} />
           <People lead={lead} onAdd={() => setDialog({ k: "person" })} onEdit={(p) => setDialog({ k: "person", person: p })} />
           <Pitch lead={lead} />
@@ -146,6 +146,7 @@ export function LeadPage() {
       </div>
 
       {dialog?.k === "handover" && <HandoverModal lead={lead} onClose={() => setDialog(null)} onDone={done} />}
+      {dialog?.k === "call" && <AfterCallModal leadId={lead.id} onClose={() => setDialog(null)} onDone={done} />}
       {dialog?.k === "edit" && <LeadFormModal lead={lead} onClose={() => setDialog(null)} onSaved={done} />}
       {dialog?.k === "demo" && <DemoModal lead={lead} demo={dialog.demo} onClose={() => setDialog(null)} onDone={done} />}
       {dialog?.k === "feedback" && <DemoFeedbackModal demo={{ ...dialog.demo, company: lead.company }} decider={lead.decision_maker} onClose={() => setDialog(null)} onDone={done} />}
@@ -312,9 +313,9 @@ type Item = { at: string; key: string; node: ReactNode };
 const DEMO_STATUS: Record<S.Demo["status"], string> = { planned: "Scheduled", done: "Completed", no_show: "No show", cancelled: "Cancelled" };
 
 /** Everything that happened, newest first: activities (calls, notes, stage changes, follow-ups planned) and demos
- * (with their buttons), and "Add a note or log a call" on top. */
-function Timeline({ lead, onSaved, composer, kind, setKind, onDemo }: {
-  lead: S.LeadFull; onSaved: (l: S.LeadFull) => void; composer: React.RefObject<HTMLTextAreaElement | null>; kind: string; setKind: (k: string) => void;
+ * (with their buttons), and "Add a note" on top (a call: Log call). */
+function Timeline({ lead, onSaved, kind, setKind, onDemo }: {
+  lead: S.LeadFull; onSaved: (l: S.LeadFull) => void; kind: string; setKind: (k: string) => void;
   onDemo: (d: Dialog) => void;
 }) {
   const [note, setNote] = useState("");
@@ -353,12 +354,12 @@ function Timeline({ lead, onSaved, composer, kind, setKind, onDemo }: {
   return (
     <Card className="p-5">
       <div className="space-y-2 rounded-xl border border-slate-200 p-3">
-        <textarea ref={composer} rows={note ? 3 : 1} value={note} onChange={(e) => setNote(e.target.value)} placeholder="Add a note or log a call…"
+        <textarea rows={note ? 3 : 1} value={note} onChange={(e) => setNote(e.target.value)} placeholder="Add a note…"
           className="w-full resize-none border-0 p-1 text-sm outline-none placeholder:text-slate-400" />
         {(note || kind !== "note") && (
           <div className="flex flex-wrap items-center gap-2">
             <div className="w-40"><Select label="What" value={kind} onChange={(e) => setKind(e.target.value)}>
-              {["note", "call", "whatsapp", "email", "meeting"].map((k) => <option key={k} value={k}>{KIND_LABEL[k]}</option>)}
+              {["note", "whatsapp", "email", "meeting"].map((k) => <option key={k} value={k}>{KIND_LABEL[k]}</option>)}
             </Select></div>
             <Button size="sm" className="mt-6" isLoading={busy} disabled={!note.trim()} onClick={() => void save()}>Save</Button>
           </div>

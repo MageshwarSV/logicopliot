@@ -59,7 +59,7 @@ def test_three_no_answers_suggest_whatsapp_and_a_talk_resets(client, db_session)
         r = client.post(url, json={"result": "no_answer", "next_step": "call", "when": _soon()})
         assert r.status_code == 200
     assert r.json()["no_answer_count"] == 3 and r.json()["suggest_whatsapp"] is True
-    assert r.json()["last_contact_at"] is None and r.json()["stage"] == "new"          # no answer is not contact
+    assert r.json()["last_contact_at"] is None and r.json()["stage"] == "trying"       # no answer is not contact
     r = client.post(url, json={"result": "spoke", "next_step": "send_details", "when": _soon()})
     assert r.json()["no_answer_count"] == 0 and r.json()["next_step_type"] == "send_details"
 
@@ -115,3 +115,67 @@ def test_ringing_not_picked_and_the_old_no_answer_are_both_not_connected(client,
     client.post(url, json={"result": "spoke", "next_step": "call", "when": _soon()})
     week, tiles = client.get(f"{BASE}/me/week").json(), client.get(f"{BASE}/home").json()["tiles"]
     assert (week["calls"], week["connected"]) == (3, 1) and (tiles["calls"], tiles["connected"]) == (3, 1)
+
+
+def test_trying_called_but_not_reached(client, db_session):
+    """30 Dec 2026: New = never called. Ringing / busy: Trying, one attempt each; a wrong number is no attempt; a talk: Discussion."""
+    _sales(client, db_session)
+    lead = _lead(client)
+    url = f"{BASE}/leads/{lead['id']}/after-call"
+    r = client.post(url, json={"result": "wrong_number", "next_step": "call", "when": _soon()}).json()
+    assert (r["stage"], r["no_answer_count"]) == ("trying", 0)
+    r = client.post(url, json={"result": "busy", "next_step": "call", "when": _soon()}).json()
+    assert (r["stage"], r["no_answer_count"], r["last_contact_at"], r["suggest_whatsapp"]) == ("trying", 1, None, False)
+    client.post(url, json={"result": "no_answer", "next_step": "call", "when": _soon()})
+    r = client.post(url, json={"result": "busy", "next_step": "call", "when": _soon()}).json()
+    assert (r["no_answer_count"], r["suggest_whatsapp"]) == (3, True)
+    r = client.post(url, json={"kind": "whatsapp", "note": "Sent the brochure", "next_step": "wait", "when": _soon()}).json()
+    assert (r["stage"], r["no_answer_count"]) == ("trying", 3)                  # sent, not talked
+    pipe = {x["stage"]: x["count"] for x in client.get(f"{BASE}/pipeline").json()["stages"]}
+    assert pipe["trying"] == 1 and client.get(f"{BASE}/home").json()["pipeline"]["trying"] == 1
+    r = client.post(url, json={"result": "spoke", "next_step": "call", "when": _soon()}).json()
+    assert (r["stage"], r["no_answer_count"]) == ("discussion", 0)
+    r = client.post(url, json={"result": "no_answer", "next_step": "call", "when": _soon()}).json()
+    assert (r["stage"], r["no_answer_count"]) == ("discussion", 1)              # never pulled back
+
+
+def test_after_the_third_attempt_on_hold_or_lost(client, db_session):
+    _sales(client, db_session)
+    a, b = _lead(client), _lead(client, company="Beta Shipping", phone="9840000002")
+    r = client.post(f"{BASE}/leads/{a['id']}/after-call", json={"result": "no_answer", "then": "on_hold"})
+    assert r.status_code == 400                                                 # a call-back date is a must
+    r = client.post(f"{BASE}/leads/{a['id']}/after-call", json={"result": "no_answer", "then": "on_hold", "next_step": "call", "when": _soon(30)}).json()
+    assert r["stage"] == "on_hold" and r["next_step_at"]
+    r = client.post(f"{BASE}/leads/{a['id']}/after-call", json={"result": "busy", "next_step": "call", "when": _soon(40)}).json()
+    assert r["stage"] == "on_hold"                                              # not reached: stays on hold
+    r = client.post(f"{BASE}/leads/{b['id']}/after-call", json={"result": "no_answer", "then": "lost"}).json()
+    assert (r["stage"], r["lost_reason"], r["next_followup"]) == ("lost", "no_response", None)
+    assert client.post(f"{BASE}/leads/{a['id']}/after-call", json={"result": "busy", "then": "won"}).status_code == 400
+
+
+def test_log_call_and_done_with_a_missed_call_do_not_move_to_discussion(client, db_session):
+    _sales(client, db_session)
+    a, b = _lead(client), _lead(client, company="Beta Shipping", phone="9840000002")
+    r = client.post(f"{BASE}/leads/{a['id']}/activity", json={"kind": "call", "outcome": "no_answer"}).json()
+    assert (r["stage"], r["no_answer_count"]) == ("trying", 1)
+    r = client.post(f"{BASE}/leads/{a['id']}/activity", json={"kind": "call", "note": "Spoke to Ravi"}).json()
+    assert r["stage"] == "discussion"
+    fu = b["next_followup"]["id"]
+    client.post(f"{BASE}/followups/{fu}/done", json={"outcome": "Ringing \u2013 Not Picked", "no_next_reason": "later"})
+    assert client.get(f"{BASE}/leads/{b['id']}").json()["stage"] == "trying"
+
+
+def test_home_starts_with_discussion_and_demo_pending(client, db_session):
+    from app.models.sales import SalesAppointment
+    _sales(client, db_session)
+    now = datetime.now(timezone.utc)
+    ids = [_lead(client, company=n, phone=f"984000001{i}")["id"] for i, n in enumerate(("Late", "Soon", "Over", "Coming", "Nodate"))]
+    for lid, st in zip(ids, ("discussion", "discussion", "demo_scheduled", "demo_scheduled", "demo_scheduled")):
+        db_session.get(SalesLead, lid).stage = st
+    db_session.get(SalesLead, ids[0]).next_action_at = now - timedelta(days=2)
+    db_session.get(SalesLead, ids[1]).next_action_at = now + timedelta(days=2)
+    db_session.add_all([SalesAppointment(lead_id=ids[2], at=now - timedelta(days=1)), SalesAppointment(lead_id=ids[3], at=now + timedelta(days=1))])
+    db_session.commit()
+    h = client.get(f"{BASE}/home").json()
+    assert h["discussion_pending"]["count"] == 2 and [x["company"] for x in h["discussion_pending"]["leads"]] == ["Late", "Soon"]
+    assert [(d["company"], d["over"]) for d in h["demo_pending"]["demos"]] == [("Over", True), ("Coming", False), ("Nodate", False)]

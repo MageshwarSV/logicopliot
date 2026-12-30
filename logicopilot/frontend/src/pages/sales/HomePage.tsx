@@ -4,13 +4,13 @@
  * today and this week, past demos to give feedback on, and one line for this month (backend GET /sales/home). */
 import { useState } from "react";
 import { Link, useNavigate } from "react-router-dom";
-import { CalendarClock, ChevronRight, MapPin, MessageSquareText, Plus, Video } from "lucide-react";
+import { CalendarClock, ChevronRight, MapPin, Plus, Video } from "lucide-react";
 import * as S from "../../api/sales";
 import { Button } from "../../components/ui/Button";
 import { Card } from "../../components/ui/Card";
 import { ErpPill, ErrorText, Section, istDateTime, rupees, useLoad } from "./crm";
 import { LeadFormModal } from "./LeadsPage";
-import { NextStepModal, ScoreBadge, dueText } from "./leadParts";
+import { NextStepModal, STEP_LABEL, ScoreBadge, dueText } from "./leadParts";
 import { DemoFeedbackModal } from "./modals";
 
 const TZ = "Asia/Kolkata";
@@ -21,6 +21,7 @@ const TIME = new Intl.DateTimeFormat("en-US", { timeZone: TZ, hour: "numeric", m
 /** The pipeline band at the top (2026-12-23): the driving numbers. Each stage opens the menu page that moves it on. */
 const FUNNEL: { key: S.Stage[]; label: string; todo: string; to: string; wash: string }[] = [
   { key: ["new"], label: "New", todo: "Call and introduce", to: "/sales/outreach", wash: "bg-brand-50 text-brand-900 hover:bg-brand-100" },
+  { key: ["trying"], label: "Trying", todo: "Call again", to: "/sales/leads?stage=trying&sort=best", wash: "bg-orange-100 text-orange-900 hover:bg-orange-200" },
   { key: ["discussion"], label: "Discussion", todo: "Book a demo", to: "/sales/followup", wash: "bg-brand-100 text-brand-900 hover:bg-brand-200" },
   { key: ["demo_scheduled"], label: "Demo", todo: "Complete it, get the result", to: "/sales/demo", wash: "bg-cyan-100 text-cyan-900 hover:bg-cyan-200" },
   { key: ["decision_pending"], label: "Decision", todo: "Follow up to decide", to: "/sales/followup", wash: "bg-amber-100 text-amber-900 hover:bg-amber-200" },
@@ -42,6 +43,56 @@ function Tile({ label, value, note, tone = "text-emerald-700", red, onClick }: {
       <p className={`mt-1 text-3xl font-bold ${red ? "text-rose-600" : "text-ink"}`}>{value}</p>
       <p className={`mt-1 text-xs font-semibold ${red ? "text-rose-600" : tone}`}>{note}</p>
     </Card>
+  );
+}
+
+/** What each morning starts with (30 Dec 2026, Viswa): who we are talking to, late first, and demos - the ones that
+ * are over and still need a result first. */
+function Morning({ data, onFeedback }: { data: S.Home; onFeedback: (d: S.Demo) => void }) {
+  const talk = data.discussion_pending;
+  const demos = data.demo_pending;
+  const more = (n: number, shown: number) => n > shown ? <p className="mt-2 text-xs text-slate-500">{n - shown} more in the list.</p> : null;
+  return (
+    <div className="grid gap-5 lg:grid-cols-2">
+      <Section title={`Discussion pending · ${talk.count}`} actions={<Link to="/sales/leads?stage=discussion" className="text-sm font-semibold text-brand-600 hover:text-brand-700">See all ›</Link>}>
+        {talk.leads.length === 0 ? <p className="text-sm text-slate-500">No lead in Discussion.</p> : (
+          <ul className="-mx-2 divide-y divide-slate-100">
+            {talk.leads.map((l) => {
+              const due = dueText(l.next_step_at);
+              return (
+                <li key={l.id}>
+                  <Link to={`/sales/lead/${l.id}`} className="flex items-center gap-3 rounded-lg px-2 py-2.5 hover:bg-slate-50">
+                    <span className="min-w-0 flex-1">
+                      <span className="block truncate font-semibold text-ink">{l.company}</span>
+                      <span className="block truncate text-xs text-slate-500">{[l.next_step_type ? STEP_LABEL[l.next_step_type] : "", l.contact_name].filter(Boolean).join(" · ") || "-"}</span>
+                    </span>
+                    <span className={`shrink-0 text-sm ${due.late || !l.next_step_at ? "font-semibold text-rose-600" : "text-slate-500"}`}>{l.next_step_at ? due.text : "No next step"}</span>
+                  </Link>
+                </li>
+              );
+            })}
+          </ul>
+        )}
+        {more(talk.count, talk.leads.length)}
+      </Section>
+      <Section title={`Demo pending · ${demos.count}`} actions={<Link to="/sales/demo" className="text-sm font-semibold text-brand-600 hover:text-brand-700">See all ›</Link>}>
+        {demos.demos.length === 0 ? <p className="text-sm text-slate-500">No demo booked.</p> : (
+          <ul className="-mx-2 divide-y divide-slate-100">
+            {demos.demos.map((d) => (
+              <li key={d.id || d.lead_id} className="flex items-center gap-3 px-2 py-2.5">
+                <Link to={`/sales/lead/${d.lead_id}`} className="min-w-0 flex-1 hover:underline">
+                  <span className="block truncate font-semibold text-ink">{d.company}</span>
+                  <span className={`block truncate text-xs ${d.over ? "font-semibold text-rose-600" : "text-slate-500"}`}>{d.at ? istDateTime(d.at) : "No demo date"}</span>
+                </Link>
+                {d.over ? <Button size="sm" onClick={() => onFeedback(d as S.Demo)}>Did it happen?</Button>
+                  : !d.id && <Link to={`/sales/lead/${d.lead_id}?do=demo`} className="shrink-0 text-sm font-semibold text-brand-600 hover:text-brand-700">Set date ›</Link>}
+              </li>
+            ))}
+          </ul>
+        )}
+        {more(demos.count, demos.demos.length)}
+      </Section>
+    </div>
   );
 }
 
@@ -71,16 +122,18 @@ export function HomePage() {
         <Button variant="accent" onClick={() => setAdding(true)}><span className="inline-flex items-center gap-1.5"><Plus className="h-4 w-4" />Add lead</span></Button>
       </div>
 
+      <Morning data={data} onFeedback={setFeedback} />
+
       <Card className="p-5">
         <div className="mb-4 flex flex-wrap items-center justify-between gap-2">
           <h3 className="text-lg font-bold text-ink">Pipeline</h3>
           <Link to="/sales/pipeline" className="text-sm font-semibold text-brand-600 hover:text-brand-700">Open the board ›</Link>
         </div>
-        <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 xl:grid-cols-6">
+        <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 xl:grid-cols-7">
           {FUNNEL.map((f, i) => (
-            <Link key={f.label} to={f.to} className={`relative rounded-2xl px-4 py-5 text-center transition-colors ${f.wash}`}>
-              <div className="text-5xl font-bold tabular-nums">{f.key.reduce((n, k) => n + (data.pipeline[k] ?? 0), 0)}</div>
-              <div className="mt-2 text-base font-semibold">{f.label}</div>
+            <Link key={f.label} to={f.to} className={`relative rounded-2xl px-2 py-5 text-center transition-colors ${f.wash}`}>
+              <div className="text-4xl font-bold tabular-nums">{f.key.reduce((n, k) => n + (data.pipeline[k] ?? 0), 0)}</div>
+              <div className="mt-2 text-sm font-semibold">{f.label}</div>
               <div className="mt-1 text-xs opacity-80">{f.todo} ›</div>
               {i < FUNNEL.length - 1 && <ChevronRight className="absolute -right-3 top-1/2 hidden h-5 w-5 -translate-y-1/2 text-slate-300 xl:block" />}
             </Link>
@@ -117,18 +170,6 @@ export function HomePage() {
             {data.first_calls > 0 && <Button size="sm" onClick={() => void planFirst()}>Plan first calls ›</Button>}
             <Button size="sm" variant="secondary" onClick={() => nav("/sales/leads?due=none&sort=best")}>Open them</Button>
           </div>
-        </div>
-      )}
-
-      {data.past_demos.length > 0 && (
-        <div className="space-y-2">
-          {data.past_demos.map((d) => (
-            <div key={d.id} className="flex flex-wrap items-center gap-3 rounded-xl border border-violet-200 bg-violet-50 px-4 py-3 text-sm text-violet-900">
-              <MessageSquareText className="h-4 w-4 shrink-0" />
-              <span>How did the <b>{d.company}</b> demo go? <span className="text-violet-700">({istDateTime(d.at)}, still marked Scheduled)</span></span>
-              <Button size="sm" className="ml-auto" onClick={() => setFeedback(d)}>Add feedback</Button>
-            </div>
-          ))}
         </div>
       )}
 

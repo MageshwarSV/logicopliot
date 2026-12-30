@@ -26,7 +26,7 @@ const BUILT_IN: SavedView[] = [
 const K_VIEWS = "sales_views_v1";
 const STAGE_PICK: { key: string; label: string }[] = [
   { key: "open", label: "Open" }, { key: "active", label: "Active opportunities" },
-  ...(["new", "discussion", "demo_scheduled", "decision_pending", "on_hold", "implementation_pending", "won", "lost"] as Stage[])
+  ...(["new", "trying", "discussion", "demo_scheduled", "decision_pending", "on_hold", "implementation_pending", "won", "lost"] as Stage[])
     .map((k) => ({ key: k, label: STAGE_LABEL[k] })),
 ];
 const CONTACT_PICK = [{ key: "never", label: "Never" }, { key: "7", label: "7+ days" }, { key: "30", label: "30+ days" }];

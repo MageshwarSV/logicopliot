@@ -10,10 +10,10 @@ import { Linking, Pressable, RefreshControl, ScrollView, Text, View } from "reac
 
 import { useAuth } from "../../lib/auth";
 import { usePortalColour } from "../../lib/portalColour";
-import { STAGE_LABEL, callLead, isPast, openMap, whatsapp, type DueLead, type Meeting, type Pipeline, type Stage, type TodayData } from "../../lib/sales";
+import { STAGE_LABEL, callLead, isPast, openMap, whatsapp, type DueLead, type Meeting, type Morning, type Pipeline, type Stage, type TodayData } from "../../lib/sales";
 import { LeadRow, Tile, doneFor } from "../../lib/salesCards";
-import { Band, ErpBadge, WhyTags, nextLine, openLead } from "../../lib/salesUi";
-import { Button, Card, Empty, ErrorLine, Icon, type IconName, Section, T, s, useColors } from "../../lib/ui";
+import { Band, DemoFeedbackSheet, ErpBadge, WhyTags, nextLine, openLead } from "../../lib/salesUi";
+import { Button, Card, Empty, ErrorLine, Icon, type IconName, Section, T, s, useColors, when } from "../../lib/ui";
 import { useLoad } from "../../lib/useLoad";
 
 const DUE_SHOWN = 5;
@@ -31,10 +31,10 @@ const timeOf = (iso: string) =>
 
 /** Which tab works a stage. */
 const STAGE_TAB: Partial<Record<Stage, Href>> = {
-  new: "/(sales)/outreach", discussion: "/(sales)/followup", demo_scheduled: "/(sales)/demo",
+  new: "/(sales)/outreach", trying: "/(sales)/outreach", discussion: "/(sales)/followup", demo_scheduled: "/(sales)/demo",
   decision_pending: "/(sales)/followup", implementation_pending: "/(sales)/success", won: "/(sales)/success",
 };
-const STRIP: Stage[] = ["new", "discussion", "demo_scheduled", "decision_pending", "implementation_pending"];
+const STRIP: Stage[] = ["new", "trying", "discussion", "demo_scheduled", "decision_pending", "implementation_pending"];
 const SHORT: Partial<Record<Stage, string>> = { demo_scheduled: "Demo", decision_pending: "Decision", implementation_pending: "Handed over" };
 
 /** The single most important lead now: big, with the reason it is first. */
@@ -135,6 +135,35 @@ function PipeStrip({ p }: { p: Pipeline }) {
   );
 }
 
+/** What each morning starts with: who we are talking to (late first), and the demos to get a result from. */
+function MorningLists({ m, onResult }: { m: Morning; onResult: (d: Morning["demo_pending"]["demos"][number]) => void }) {
+  const c = useColors();
+  const line = (key: string, id: string, company: string, sub: string, red: boolean, button?: React.ReactNode) => (
+    <Card key={key} onPress={() => openLead(id)}>
+      <View style={[s.row, { justifyContent: "space-between" }]}>
+        <View style={{ flex: 1 }}>
+          <Text style={{ color: c.text, fontSize: T.body, fontWeight: "700" }} numberOfLines={1}>{company}</Text>
+          <Text style={{ color: red ? c.red : c.sub, fontSize: T.caption, marginTop: 4 }} numberOfLines={1}>{sub}</Text>
+        </View>
+        {button}
+      </View>
+    </Card>
+  );
+  const talk = m.discussion_pending;
+  const demo = m.demo_pending;
+  return (
+    <>
+      <Section title={`Discussion pending · ${talk.count}`} />
+      {talk.leads.map((l) => line(l.id, l.id, l.company, nextLine(l.next_step_type, l.next_step_at), !l.next_step_at || isPast(l.next_step_at)))}
+      {!talk.count ? <Text style={{ color: c.sub, fontSize: T.body }}>No lead in Discussion.</Text> : null}
+      <Section title={`Demo pending · ${demo.count}`} />
+      {demo.demos.map((d) => line(d.id || d.lead_id, d.lead_id, d.company, d.at ? when(d.at) : "No demo date", d.over || !d.at,
+        d.over ? <Button kind="secondary" label="Did it happen?" onPress={() => onResult(d)} /> : undefined))}
+      {!demo.count ? <Text style={{ color: c.sub, fontSize: T.body }}>No demo booked.</Text> : null}
+    </>
+  );
+}
+
 /** A nudge to another tab: "2 demos need a result" → Demo. */
 function Nudge({ icon, text, to, tone }: { icon: IconName; text: string; to: Href; tone: "red" | "amber" | "green" }) {
   const c = useColors();
@@ -156,6 +185,8 @@ export default function Dashboard() {
   const { email, pushProblem, pushDenied, retryPush } = useAuth();
   const { data, error, refreshing, reload } = useLoad<TodayData>("/sales/today");
   const { data: pipe } = useLoad<Pipeline>("/sales/pipeline");
+  const { data: morning, reload: reloadMorning } = useLoad<Morning>("/sales/home");
+  const [asking, setAsking] = useState<{ demo: { id: string; at: string; demo_type: string }; company: string } | null>(null);
   const [allDue, setAllDue] = useState(false);
   const n = data?.counts;
   const d = data?.done_today;
@@ -164,8 +195,9 @@ export default function Dashboard() {
   const plural = (k: number, one: string, many: string) => `${k} ${k === 1 ? one : many}`;
 
   return (
-    <ScrollView style={{ backgroundColor: c.bg }} contentContainerStyle={{ paddingBottom: 32 }}
-      refreshControl={<RefreshControl refreshing={refreshing} onRefresh={reload} tintColor="#FFFFFF" />}>
+    <View style={{ flex: 1, backgroundColor: c.bg }}>
+    <ScrollView contentContainerStyle={{ paddingBottom: 32 }}
+      refreshControl={<RefreshControl refreshing={refreshing} onRefresh={() => { reload(); reloadMorning(); }} tintColor="#FFFFFF" />}>
       <Band hello={`${greeting()}${firstName(email) ? `, ${firstName(email)}` : ""}`} title="Dashboard" />
       <View style={{ paddingHorizontal: 16, marginTop: -32 }}>
         <View style={[s.row, { gap: 8, alignItems: "stretch" }]}>
@@ -197,6 +229,8 @@ export default function Dashboard() {
         {data && data.new_batch.done < data.new_batch.target && n?.new ? <Nudge tone="green" icon="sparkles" to="/(sales)/outreach"
           text={`${data.new_batch.done} of ${data.new_batch.target} new leads called today`} /> : null}
 
+        {morning ? <MorningLists m={morning} onResult={(d) => setAsking({ company: d.company, demo: { id: d.id, at: d.at ?? "", demo_type: d.demo_type ?? "online" } })} /> : null}
+
         <Section title="Do now" />
         {data?.call_first ? <CallFirst l={data.call_first} /> : null}
         {shown.map((l) => <LeadRow key={l.id} l={l} line={nextLine(l.next_step_type, l.next_step_at)} late={isPast(l.next_step_at)} />)}
@@ -214,5 +248,10 @@ export default function Dashboard() {
         {data && !data.meetings.length && <Empty icon="calendar-outline" text="No meetings today" />}
       </View>
     </ScrollView>
+    {asking ? (
+      <DemoFeedbackSheet demo={asking.demo} company={asking.company}
+        onClose={() => setAsking(null)} onDone={() => { setAsking(null); reload(); reloadMorning(); }} />
+    ) : null}
+    </View>
   );
 }

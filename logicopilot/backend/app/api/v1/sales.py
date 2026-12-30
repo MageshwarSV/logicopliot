@@ -74,7 +74,7 @@ PRICING = {
     "price_page": 2.50, "price_page_above": 2.00, "tier_pages": 50000,
 }
 PLAN_KEYS = tuple(p["key"] for p in PRICING["plans"])
-STAGE_LABEL = {"new": "New", "discussion": "Discussion", "demo_scheduled": "Demo Scheduled", "decision_pending": "Decision Pending",
+STAGE_LABEL = {"new": "New", "trying": "Trying", "discussion": "Discussion", "demo_scheduled": "Demo Scheduled", "decision_pending": "Decision Pending",
                "on_hold": "On Hold", "implementation_pending": "Implementation Pending", "won": "Won", "lost": "Lost"}
 
 
@@ -1143,14 +1143,19 @@ class ActivityIn(BaseModel):
 
 @router.post("/leads/{lead_id}/activity")
 def add_activity(lead_id: str, payload: ActivityIn, db: Session = Depends(get_db), ctx: Ctx = Depends(_ctx)) -> dict:
-    """Something happened with the lead. A first contact moves a new lead to Contacted."""
+    """Something happened with the lead. A talk (a call that reached them, a meeting) moves it to Discussion; a call
+    not picked moves a New lead to Trying; a WhatsApp or email sent is a contact, but not yet a talk."""
     if payload.kind not in (*FOLLOWUP_KINDS, "note"):
         raise HTTPException(status_code=400, detail="An activity is a call, WhatsApp, email, meeting or note.")
     if not payload.note.strip() and not payload.outcome.strip():
         raise HTTPException(status_code=400, detail="Write what happened.")
     lead = _lead_for(db, lead_id, ctx, write=True)
     _log(db, lead, ctx.user, payload.kind, payload.note.strip(), payload.outcome.strip()[:30])
-    if payload.kind != "note":
+    if payload.kind == "call" and _is_missed(payload.outcome):
+        _missed(db, lead, ctx.user, attempt=not payload.outcome.strip().lower().startswith("wrong"))
+    elif payload.kind in ("whatsapp", "email"):
+        lead.last_contact_at = datetime.now(timezone.utc)
+    elif payload.kind != "note":
         lead.last_contact_at, lead.no_answer_count = datetime.now(timezone.utc), 0
         _advance(db, lead, ctx.user, "discussion")
     db.commit()
@@ -1164,7 +1169,20 @@ RESULT_LABEL = {"spoke": "Spoke", "no_answer": "Ringing – Not Picked", "busy":
 KIND_LABEL_DONE = {"whatsapp": "WhatsApp sent", "email": "Email sent", "meeting": "Met", "note": "Note"}
 # A call that did not connect, as its activity says it. "no answer": the name before 28 Dec 2026, on older calls.
 MISSED_CALL = ("ringing – not picked", "no answer", "busy", "wrong number")
-NO_ANSWER_WHATSAPP = 3                   # this many calls in a row with no answer: suggest WhatsApp instead
+TRIES = 3                                # this many calls in a row not reached: WhatsApp, On Hold or Lost instead
+
+
+def _missed(db: Session, lead: SalesLead, user: User | None, attempt: bool = True) -> None:
+    """A call that did not reach them (30 Dec 2026): not a contact. Ringing and busy count as an attempt, a wrong
+    number does not. A New lead moves to Trying; any other stage stays (a lead On Hold stays on hold)."""
+    if attempt:
+        lead.no_answer_count = (lead.no_answer_count or 0) + 1
+    if lead.stage == "new":
+        _set_stage(db, lead, user, "trying")
+
+
+def _is_missed(outcome: str) -> bool:
+    return outcome.strip().lower().replace("_", " ").startswith(MISSED_CALL)
 
 
 class DemoIn(BaseModel):
@@ -1190,6 +1208,7 @@ class AfterCallIn(BaseModel):
     erp: str = ""                        # asked when the lead's ERP is not known
     followup_id: str | None = None       # the follow-up this call was for (Done on Today)
     no_next_reason: str = ""
+    then: str = ""                       # after TRIES attempts: "on_hold" (next_step = the call-back date) | "lost"
     seconds: int | None = None           # how long the person was away on the call (the phone app measures it)
     demo: DemoIn | None = None           # next step Demo (2026-12-22): book it - online / at their office, when, who joins
     jobs_month: int | None = None        # Outreach (2026-12-23): total jobs a month, asked after a call that connected
@@ -1213,6 +1232,12 @@ def after_call(lead_id: str, payload: AfterCallIn, background: BackgroundTasks, 
     if lead.stage not in OPEN_STAGES:
         raise HTTPException(status_code=400, detail="This lead is closed.")
     ends = payload.result in ("wrong_number", "not_interested")
+    if payload.then not in ("", "on_hold", "lost"):
+        raise HTTPException(status_code=400, detail="After the call: On Hold or Lost.")
+    if payload.then == "lost":           # closed as "no response": no next step
+        payload.next_step, payload.demo, payload.no_next_reason, ends = "", None, "Lost: no response", True
+    elif payload.then == "on_hold" and not payload.next_step:
+        raise HTTPException(status_code=400, detail="Pick the date to call back.")
     booking = payload.next_step == "demo" and payload.demo is not None
     if booking:
         payload.when = payload.demo.at
@@ -1230,12 +1255,13 @@ def after_call(lead_id: str, payload: AfterCallIn, background: BackgroundTasks, 
     else:
         said_long = said
     _log(db, lead, ctx.user, payload.kind, payload.note.strip(), said_long[:30])
-    if payload.result == "no_answer":
-        lead.no_answer_count = (lead.no_answer_count or 0) + 1
-    elif payload.result != "wrong_number" and payload.kind != "note":
+    if payload.result in ("no_answer", "busy", "wrong_number"):
+        _missed(db, lead, ctx.user, attempt=payload.result != "wrong_number")
+    elif payload.kind in ("whatsapp", "email"):        # sent, not talked: the attempts stay counted
+        lead.last_contact_at = now
+    elif payload.kind != "note":
         lead.last_contact_at, lead.no_answer_count = now, 0
-        if payload.kind in ("call", "meeting"):
-            _advance(db, lead, ctx.user, "discussion")
+        _advance(db, lead, ctx.user, "discussion")
     if payload.erp.strip() and not (lead.erp or "").strip():
         lead.erp = payload.erp.strip()[:100]
         _log(db, lead, ctx.user, "edit", "Changed: ERP")
@@ -1264,12 +1290,16 @@ def after_call(lead_id: str, payload: AfterCallIn, background: BackgroundTasks, 
         _log(db, lead, ctx.user, "followup", f"Next step: {STEP_LABEL[payload.next_step]} on {_when(nf.due_at)}")
     else:
         lead.no_followup_reason = payload.no_next_reason.strip()[:500]
+    if payload.then == "on_hold":
+        _set_stage(db, lead, ctx.user, "on_hold", f"not reached in {lead.no_answer_count} calls" if lead.no_answer_count else "")
+    elif payload.then == "lost":
+        _lose(db, lead, ctx, "no_response")
     lead.updated_by_name = ctx.name
     lead.score = score(lead)
     _sync_next(db, lead)
     db.commit()
     out = get_lead(lead.id, db, ctx)
-    out["suggest_whatsapp"] = is_call and payload.result == "no_answer" and lead.no_answer_count >= NO_ANSWER_WHATSAPP
+    out["suggest_whatsapp"] = payload.result in ("no_answer", "busy") and lead.no_answer_count >= TRIES
     return out
 
 
@@ -1539,6 +1569,18 @@ class LostIn(BaseModel):
     remarks: str = ""
 
 
+def _lose(db: Session, lead: SalesLead, ctx: Ctx, reason: str, competitor: str = "", remarks: str = "") -> None:
+    """Close a lead as lost: its open follow-ups and planned demos are cancelled."""
+    now = datetime.now(timezone.utc)
+    for f in db.query(SalesFollowUp).filter(SalesFollowUp.lead_id == lead.id, SalesFollowUp.status == "open").all():
+        f.status, f.outcome, f.done_at, f.done_by_name = "cancelled", "Lead lost", now, ctx.name
+    for a in db.query(SalesAppointment).filter(SalesAppointment.lead_id == lead.id, SalesAppointment.status == "planned").all():
+        a.status, a.outcome_note = "cancelled", "Lead lost"
+    lead.lost_reason, lead.lost_competitor, lead.lost_remarks = reason, competitor.strip()[:255], remarks.strip()
+    _set_stage(db, lead, ctx.user, "lost", reason.replace("_", " ") + (f" - {lead.lost_remarks}" if lead.lost_remarks else ""))
+    lead.no_followup_reason = ""
+
+
 @router.post("/leads/{lead_id}/lost")
 def mark_lost(lead_id: str, payload: LostIn, db: Session = Depends(get_db), ctx: Ctx = Depends(_ctx)) -> dict:
     if payload.reason not in LOST_REASONS:
@@ -1548,14 +1590,7 @@ def mark_lost(lead_id: str, payload: LostIn, db: Session = Depends(get_db), ctx:
     lead = _lead_for(db, lead_id, ctx, write=True)
     if lead.stage == "won":
         raise HTTPException(status_code=400, detail="This lead is a customer - it cannot be marked lost here.")
-    now = datetime.now(timezone.utc)
-    for f in db.query(SalesFollowUp).filter(SalesFollowUp.lead_id == lead.id, SalesFollowUp.status == "open").all():
-        f.status, f.outcome, f.done_at, f.done_by_name = "cancelled", "Lead lost", now, ctx.name
-    for a in db.query(SalesAppointment).filter(SalesAppointment.lead_id == lead.id, SalesAppointment.status == "planned").all():
-        a.status, a.outcome_note = "cancelled", "Lead lost"
-    lead.lost_reason, lead.lost_competitor, lead.lost_remarks = payload.reason, payload.competitor.strip()[:255], payload.remarks.strip()
-    _set_stage(db, lead, ctx.user, "lost", payload.reason.replace("_", " ") + (f" - {lead.lost_remarks}" if lead.lost_remarks else ""))
-    lead.no_followup_reason = ""
+    _lose(db, lead, ctx, payload.reason, payload.competitor, payload.remarks)
     _sync_next(db, lead)
     db.commit()
     return get_lead(lead.id, db, ctx)
@@ -1793,7 +1828,7 @@ def list_followups(view: str = "today", owner: str = "", db: Session = Depends(g
             "counts": {k: (v.count() if k != "completed" else None) for k, v in views.items()}}
 
 
-PIPE_STAGES = ("new", "discussion", "demo_scheduled", "decision_pending", "implementation_pending", "on_hold", "won")
+PIPE_STAGES = ("new", "trying", "discussion", "demo_scheduled", "decision_pending", "implementation_pending", "on_hold", "won")
 SLOW_STAGES = ("decision_pending", "implementation_pending")     # days in stage shown; over 14 = red in the app
 SLOW_DAYS = 14
 DISCUSSION_DAYS = 7                      # 2026-12-22: in Discussion longer than this with no demo booked = stuck
@@ -1931,7 +1966,7 @@ def my_week(db: Session = Depends(get_db), ctx: Ctx = Depends(_ctx)) -> dict:
     for a in acts:
         if a.kind == "stage" and " -> " in a.note:
             old, new = a.note.split(":")[0].split(" -> ", 1)
-            if new.strip() != "Lost" and order.get(new.strip(), -1) > order.get(old.strip(), 99):
+            if new.strip() not in ("Lost", "Trying") and order.get(new.strip(), -1) > order.get(old.strip(), 99):
                 forward += 1
     demos = (db.query(SalesFollowUp).filter(SalesFollowUp.step == "demo", SalesFollowUp.created_at >= start,
                                             SalesFollowUp.created_by_name == ctx.name).count()
@@ -1981,6 +2016,16 @@ def home(db: Session = Depends(get_db), ctx: Ctx = Depends(_ctx)) -> dict:
                              "status": "planned", "demo_type": "", "place": "", "note": f.note, "area": lead.area,
                              "step": f.step, "followup": True})
     meetings.sort(key=lambda m: m["at"] or "")
+    demos = sorted((a for a in appts if a.status == "planned" and by_id[a.lead_id].stage in OPEN_STAGES), key=lambda a: _aware(a.at))
+    with_demo = {a.lead_id for a in demos}
+    # what each morning starts with (30 Dec 2026): leads in Discussion, late first; then demos to get a result from,
+    # demos to come, and leads in Demo Scheduled with no demo booked
+    talking = sorted((r for r in open_ if r.stage == "discussion"),
+                     key=lambda r: (r.next_action_at is None, _aware(r.next_action_at) if r.next_action_at else now, r.company.lower()))
+    demo_pending = [{**demo_out(a, by_id[a.lead_id]), "over": _aware(a.at) <= now - DEMO_RESULT_AFTER} for a in demos]
+    demo_pending += [{"id": "", "lead_id": r.id, "company": r.company, "at": None, "over": False}
+                     for r in open_ if r.stage == "demo_scheduled" and r.id not in with_demo]
+    talk_next = _next_open(db, [r.id for r in talking[:6]])
     past = [demo_out(a, by_id.get(a.lead_id)) for a in sorted(appts, key=lambda a: _aware(a.at))
             if a.status == "planned" and _aware(a.at) < today0]
     fits = Counter((r.erp_fit or "unknown") for r in open_)
@@ -1998,6 +2043,8 @@ def home(db: Session = Depends(get_db), ctx: Ctx = Depends(_ctx)) -> dict:
             "no_next": len(no_next),
         },
         "first_calls": len(first_calls),
+        "discussion_pending": {"count": len(talking), "leads": [lead_out(r, talk_next.get(r.id)) for r in talking[:6]]},
+        "demo_pending": {"count": len(demo_pending), "demos": demo_pending[:6]},
         "work_first": [lead_out(r, nxt.get(r.id)) for r in best],
         "pipeline": {st: sum(1 for r in leads if r.stage == st) for st in STAGES},
         "fits": {"ready": fits.get("ready", 0), "coming": fits.get("coming", 0),
@@ -2284,8 +2331,11 @@ def complete_followup(followup_id: str, payload: FollowUpDone, db: Session = Dep
     if lead.owner_id is None and ctx.takes_leads:
         lead.owner_id, lead.owner_name = ctx.user.id, ctx.name
     _log(db, lead, ctx.user, f.kind, payload.outcome.strip(), "done")
-    lead.last_contact_at, lead.no_answer_count = now, 0
-    _advance(db, lead, ctx.user, "discussion")
+    if f.kind == "call" and _is_missed(payload.outcome):
+        _missed(db, lead, ctx.user, attempt=not payload.outcome.strip().lower().startswith("wrong"))
+    else:
+        lead.last_contact_at, lead.no_answer_count = now, 0
+        _advance(db, lead, ctx.user, "discussion")
     if payload.next is not None and lead.stage in OPEN_STAGES:
         owner = None
         if payload.next.owner_id and payload.next.owner_id != ctx.user.id:

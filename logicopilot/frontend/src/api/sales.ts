@@ -2,14 +2,16 @@
  * Sales role + Super Admin only; each sales user has a level (admin / manager / executive). */
 import { apiClient } from "./client";
 
-export const STAGES = ["new", "discussion", "demo_scheduled", "decision_pending", "on_hold", "implementation_pending", "won", "lost"] as const;
+export const STAGES = ["new", "trying", "discussion", "demo_scheduled", "decision_pending", "on_hold", "implementation_pending", "won", "lost"] as const;
 export type Stage = (typeof STAGES)[number];
-export const OPEN_STAGES: Stage[] = ["new", "discussion", "demo_scheduled", "decision_pending", "on_hold", "implementation_pending"];
+export const OPEN_STAGES: Stage[] = ["new", "trying", "discussion", "demo_scheduled", "decision_pending", "on_hold", "implementation_pending"];
 export const STREAMS = ["Air Import", "Air Export", "Sea Import", "Sea Export"] as const;
 export const SOURCES = ["reference", "website", "whatsapp", "linkedin", "cold_call", "event", "other"] as const;
 export const BUSINESS_TYPES = ["cha", "customs_broker", "freight_forwarder", "logistics"] as const;
 export const FOLLOWUP_KINDS = ["call", "whatsapp", "email", "meeting"] as const;
 export type FollowUpKind = (typeof FOLLOWUP_KINDS)[number];
+/** This many calls in a row not reached: WhatsApp, On Hold or Lost instead (the server's TRIES). */
+export const TRIES = 3;
 export const DEMO_OUTCOMES = ["very_interested", "interested", "another_demo", "technical_discussion", "not_interested", "no_show"] as const;
 export const LOST_REASONS = ["pricing", "existing_solution", "no_budget", "not_interested", "requirements_not_met", "no_response", "other"] as const;
 export const ONBOARDING = ["not_started", "in_progress", "live"] as const;
@@ -118,6 +120,9 @@ export interface Home {
   tiles: { customers: number; customers_month: number; ready: number; open: number; total: number; calls: number; connected: number;
     demos: number; demos_booked_today: number; no_next: number };
   first_calls: number; work_first: Lead[]; pipeline: Record<Stage, number>; fits: { ready: number; coming: number; other: number };
+  discussion_pending: { count: number; leads: Lead[] };
+  /** demos over with no result first; id "" = in Demo Scheduled with no demo booked */
+  demo_pending: { count: number; demos: (Partial<Demo> & { id: string; lead_id: string; company: string; at: string | null; over: boolean })[] };
   meetings: HomeMeeting[]; past_demos: Demo[]; month: { leads: number; demos: number; won: number; value: number };
   meetings_today: number; due_today: number;
 }
@@ -144,6 +149,8 @@ export type CallResult = "spoke" | "no_answer" | "busy" | "wrong_number" | "not_
 export interface AfterCallIn {
   kind: "call"; result: CallResult; next_step: NextStep | ""; when: string | null; note: string; erp: string; no_next_reason: string;
   demo: DemoIn | null; jobs_month: number | null;
+  /** after TRIES attempts: On Hold (with a call-back date) or Lost (no response) */
+  then?: "" | "on_hold" | "lost";
 }
 export const afterCall = (id: string, body: AfterCallIn) => d(apiClient.post<LeadFull>(`${base}/leads/${id}/after-call`, body));
 export interface LeadFilters { q?: string; stage?: string; owner?: string; city?: string; source?: string; stream?: string; erp?: string; fit?: string; created_from?: string; created_to?: string;
