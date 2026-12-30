@@ -89,3 +89,47 @@ def test_only_a_column_that_asks_for_it_carries_a_rate_from_a_strict_currency_ma
     assert usd["D2"].value in (None, "")                   # no flag: blank, as for every customer
     eur = openpyxl.load_workbook(build_for_job(cfg, {"Currency_type": "EUR"}, {}, tmp_path / "e"))["INVOICE"]
     assert eur["A2"].value == "EUR" and eur["B2"].value in (None, "")   # not in the map: empty, never a USD rate
+
+
+def _export_workbook(tmp_path):
+    """4S's export file as it is: sample rows on sheets no template maps."""
+    wb = openpyxl.Workbook()
+    wb.active.title = "GENERAL"
+    wb.active.append(["EXPORTER"])
+    wb.active.append(["SAMPLE EXPORTER"])
+    for name, rows in {
+        "STATEMENT": [["Inv_SrNo", "StatementCode"], ["1", "RD001"]],
+        "E-SANCHIT": [["Inv_SrNo", "Doc_IRN", "Doc_Issuing_Party_Name"], ["1", "2026000001", "SAMPLE EXPORTER"],
+                      ["1", "2026000002", "SAMPLE EXPORTER"]],
+    }.items():
+        ws = wb.create_sheet(name)
+        for r in rows:
+            ws.append(r)
+    path = tmp_path / "export.xlsx"
+    wb.save(path)
+    return path
+
+
+def _sheet(path, name):
+    return [[c for c in r] for r in openpyxl.load_workbook(path)[name].iter_rows(values_only=True)]
+
+
+def test_another_shipments_e_sanchit_papers_do_not_travel(tmp_path):
+    general = {"sheet": "GENERAL", "scope": "job", "columns": [{"column": "A", "header": "EXPORTER", "field": "Exporter"}]}
+    tpl = _export_workbook(tmp_path)
+    out = build_for_job({"source": "template", "sheets": [general]}, {"Exporter": "TVS"}, {}, tmp_path / "a", tpl)
+    assert _sheet(out, "E-SANCHIT") == [["Inv_SrNo", "Doc_IRN", "Doc_Issuing_Party_Name"]]   # headers stay
+    assert _sheet(out, "STATEMENT") == [["Inv_SrNo", "StatementCode"], ["1", "RD001"]]       # a fixed declaration: as before
+    assert _sheet(out, "GENERAL") == [["EXPORTER"], ["TVS"]]
+    assert len(_sheet(tpl, "E-SANCHIT")) == 3                                                # the customer's own file is untouched
+    # listed in the layout with nothing mapped: the same
+    listed = {"sheet": "E-SANCHIT", "scope": "job", "columns": [{"column": "B", "header": "Doc_IRN"}]}
+    out = build_for_job({"source": "template", "sheets": [general, listed]}, {"Exporter": "TVS"}, {}, tmp_path / "b", tpl)
+    assert len(_sheet(out, "E-SANCHIT")) == 1
+
+
+def test_a_layout_that_fills_the_e_sanchit_sheet_is_written_as_usual(tmp_path):
+    cfg = {"source": "template", "sheets": [
+        {"sheet": "E-SANCHIT", "scope": "job", "columns": [{"column": "B", "header": "Doc_IRN", "field": "IRN"}]}]}
+    out = build_for_job(cfg, {"IRN": "2026999999"}, {}, tmp_path / "c", _export_workbook(tmp_path))
+    assert _sheet(out, "E-SANCHIT")[1:] == [[None, "2026999999", None]]
