@@ -14,6 +14,8 @@ row carried that whole sum. When the invoices' own figures add up to exactly it,
 sample_sheet_sets: a filled-in example of an upload form ("Sample CSV FILE.xls", JOB-0A5BDF and 92986D: the
 same two lines on both) is not an invoice of the shipment.
 
+charge_bill_sets: a forwarder's bill read as an invoice of the shipment (RD-0030, JOB-CE90FC, JOB-BC0C84).
+
 fill_import: a container number printed on the bill of lading but not read, and a package unit that only
 counts pieces (NOS), which the ERP does not have as a package unit.
 """
@@ -114,6 +116,39 @@ def sample_sheet_sets(db: Session, job_fvs: list, invoice_sets: set) -> set[int]
         files = db.query(JobDocument).filter(JobDocument.id.in_(docs.get(s) or [""])).all()
         if files and all(d.sheet_name and re.search(r"(?<![a-z])sample(?![a-z])", (d.original_name or "").lower())
                          for d in files):
+            out.add(s)
+    return out
+
+
+_CHARGE_LINE = re.compile(r"\b(?:freight|fees?|charges?|surcharge|clearance|handling|documentation)\b", re.I)
+_CTH = ("CTH", "Dump CTH Number", "Document CTH", "RITC")
+_GOODS_CODE = re.compile(r"^\s*(?!99)\d")          # 99xxxx is a service code (SAC), never a customs tariff heading
+_IMPORT_DESC, _PARTS = "product_description", ("item_material_code", "Customer Part code")
+_NUMBER = re.compile(r"^invoice\s*(?:no|number)\b", re.I)
+
+
+def charge_bill_sets(job_fvs: list, invoice_sets: set) -> set[int]:
+    """Import invoice sets that are a carrier's or forwarder's bill: no invoice number was read, and every line
+    names a charge and has neither a part code nor a CTH (a service code 99xxxx is none). Only beside an invoice with a line that has a CTH -
+    a job never loses its only goods. Anything less clear stays, for a person to see."""
+    lines: dict[int, dict[int, dict[str, str]]] = {}
+    numbered: set[int] = set()
+    for fv in job_fvs:
+        v = (fv.value or "").strip()
+        if fv.set_index not in invoice_sets or not v:
+            continue
+        if fv.row_index is not None:
+            lines.setdefault(fv.set_index, {}).setdefault(fv.row_index, {})[fv.label_name] = v
+        elif _NUMBER.match(fv.label_name or ""):
+            numbered.add(fv.set_index)
+    goods = {s for s, rows in lines.items() if any(_GOODS_CODE.match(row.get(c, "")) for row in rows.values() for c in _CTH)}
+    if not goods:
+        return set()
+    out = set()
+    for s in set(lines) - goods - numbered:
+        named = [row for row in lines[s].values() if row.get(_IMPORT_DESC)]
+        if named and all(_CHARGE_LINE.search(row[_IMPORT_DESC]) for row in named) \
+                and not any(row.get(p) for row in lines[s].values() for p in _PARTS):
             out.add(s)
     return out
 
