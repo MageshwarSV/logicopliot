@@ -176,9 +176,59 @@ def test_anything_unsure_fills_nothing(db_session, world, change, status):
     assert d["status"] == status and _state(db_session, job) == {}
 
 
+@pytest.mark.parametrize("duty, challan, status", [
+    ("3901033.00", "3901034", "would_fill"),       # MAA/SI/04203: ICEGATE rounds BCD, SWS and IGST one by one
+    ("491839.00", "491840", "would_fill"),         # MAA/SI/04204
+    ("1319041.00", "1319042", "would_fill"),       # MAA/SI/04176
+    ("1341199.00", "1341199", "would_fill"),
+    ("1319041.00", "1319043", "duty_differs"),     # anything larger
+    ("1319041.00", "1319042.50", "duty_differs"),
+    ("1319041.00", "1319040", "duty_differs"),     # less than the duty: not the rounding
+    ("16941896.00", "16997595", "duty_differs"),   # interest or a fine on top
+])
+def test_the_challan_may_be_one_rupee_more_and_nothing_else(db_session, world, duty, challan, status):
+    t, mb, job, _ = world
+    _erp(db_session, t, duty_total=duty, challan_amount=challan)
+    d = bfc.decide(db_session, t.id, dict(MAIL), mode="watch")
+    assert d["status"] == status
+    if status == "would_fill":
+        assert d["filled"]["duty_amount"] == duty          # the ERP's duty, as the customs copy prints it
+
+
+def test_the_job_screen_has_the_be_number_when_the_job_list_misses_it(db_session, world):
+    t, mb, job, _ = world
+    db_session.query(ErpJobRegister).update({"be_sb_no": "", "be_sb_date": None})
+    db_session.commit()
+    d = bfc.decide(db_session, t.id, dict(MAIL), mode="watch")
+    assert (d["status"], d["erp_job_no"]) == ("would_fill", ERP_JOB)
+    assert bfc.decide(db_session, t.id, {**MAIL, "be_no": "547349"}, mode="watch")["status"] == "no_job"   # never a part
+
+
+def test_a_job_with_several_shipments_is_held(db_session, world):
+    t, mb, job, _ = world
+    db_session.query(ErpJobRegister).update({"cargora_job_id": None})
+    db_session.add(JobFieldValue(tenant_id=t.id, job_id=job.id, label_name="HBL No", extracted_value="025G910397"))
+    db_session.commit()
+    d = bfc.decide(db_session, t.id, dict(MAIL), mode="on")
+    db_session.commit()
+    assert d["status"] == "two_jobs" and "025G910397" in d["reason"] and _state(db_session, job) == {}
+
+
+def test_another_be_never_replaces_what_the_first_one_filled(db_session, world):
+    t, mb, job, _ = world
+    assert bfc.decide(db_session, t.id, dict(MAIL), mode="on")["status"] == "filled"
+    db_session.query(ErpJobRegister).update({"be_sb_no": "6039441"})
+    db_session.commit()
+    _erp(db_session, t, be_no="6039441", duty_total="206489.00")
+    d = bfc.decide(db_session, t.id, {**MAIL, "be_no": "6039441"}, mode="on")
+    db_session.commit()
+    st = _state(db_session, job)
+    assert d["status"] == "two_jobs" and st["be_no"] == "5473495" and st["duty_amount"] == "345678.00"
+
+
 def test_what_is_not_in_the_erp_yet_is_matched_again_later(db_session, world):
     t, mb, job, _ = world
-    db_session.query(ErpJobDetail).delete()
+    db_session.query(ErpJobDetail).delete()                      # neither the job list nor the job's screen has it
     db_session.query(ErpJobRegister).update({"be_sb_no": ""})
     db_session.commit()
     oc.check(db_session, mb, connect=lambda *a: FakeImap({12: _mail()}))

@@ -14,7 +14,8 @@ only these first-copy mails are opened - pre-alerts and every other mail are nev
 first_copy_mode is not "off" (Super Admin, /ooc-copies/first-copies/mailboxes/{id}):
 
   1. BE number + date from the subject (as OOC does), the port from the attachment's file name.
-  2. The ERP job: the ERP job register row with that BE number; more than one: held (two_jobs); none yet: no_job.
+  2. The ERP job: the ERP job register row with that BE number, else the job whose own screen has it (the job list
+     can miss it); more than one: held (two_jobs); none yet: no_job.
      Its Cargora job: the register's link, the job that went into the ERP as that number, else the Cargora job whose
      house bill (the master only when there is no house) is the ERP job's.
   3. Only a warehouse BE (In-Bond) is for the pack; a home-consumption or ex-bond BE is left (not_warehouse).
@@ -26,7 +27,8 @@ first_copy_mode is not "off" (Super Admin, /ooc-copies/first-copies/mailboxes/{i
      importer's warehouses; else no_branch. A warehouse found but no Cargora job: no_cargora_job.
   5. The values: gross weight, assessable value or duty not read from the ERP yet: no_values. The job's BE number in
      the ERP is another one: be_differs. ICEGATE's OOC message is there and its TotAmount is not the ERP's total
-     duty: duty_differs. The last two are held, never filled.
+     duty (1 rupee more is the rounding, see CHALLAN_ROUNDING): duty_differs. The last two are held, never filled.
+     A Cargora job that holds several shipments, or whose pack was filled from another BE: two_jobs, held.
   6. watch: the row records what WOULD be filled. on: the boxes are filled on the job's pack - a box that is
      empty, or holds what this reader put there before; a value a person typed is kept (and listed).
 
@@ -58,6 +60,13 @@ FIELDS = ("be_no", "be_date", "be_type", "port_code", "importer_name", "importer
 #: Bond Documents box (bond_documents.TYPED_FIELDS) <- what is read.
 BOXES = {"be_no": "be_no", "be_date": "be_date", "gross_weight": "gross_weight",
          "assessable_value": "total_assessable_value", "duty_amount": "total_amount"}
+
+#: ICEGATE's challan may be this many rupees MORE than the ERP's total duty, never less. The ERP adds BCD, SWS and
+#: IGST with their paise and rounds the total once; the challan is each of them rounded to a rupee, then added
+#: (BE 5807633: 1561662.72 + 156166.27 + 2183204.49 = 3901033 in the ERP, 1561663 + 156166 + 2183205 = 3901034 paid).
+#: All 8 In-Bond jobs with a challan on production (30 Dec 2026) are exactly so. The pack gets the ERP's duty, which
+#: is what the customs copy prints (BE 6041892).
+CHALLAN_ROUNDING = 1
 
 _NUM = re.compile(r"^\d+(\.\d+)?$")
 
@@ -126,7 +135,8 @@ def _held(read: dict, data: dict, reg) -> tuple[str, str]:
         return NO_VALUES, (f"ERP job {reg.erp_job_no}: {', '.join(missing)} not read from the ERP yet - matched again "
                            "later.")
     challan = number(data.get("challan_amount"))
-    if challan and abs(float(challan) - float(read["total_amount"])) >= 1:
+    more = round(float(challan) - float(read["total_amount"]), 2) if challan else 0
+    if not -1 < more <= CHALLAN_ROUNDING:
         return "duty_differs", (f"ICEGATE's challan says {challan}, the ERP's total duty is {read['total_amount']} - held, "
                                 "nothing filled.")
     return "", ""
@@ -175,6 +185,30 @@ def _house_bill_jobs(db: Session, tenant_id: str, read: dict) -> list:
     return db.query(Job).filter(Job.id.in_(list(found))).order_by(Job.created_at).all() if found else []
 
 
+def _by_screen(db: Session, tenant_id: str, be_no: str) -> list:
+    """Register rows of the ERP jobs whose own screen (erp_job_details) has this BE number: a register row can stay
+    without one (MAA/SI/04203, 04204, 04176 and 04416, 30 Dec 2026)."""
+    from app.models.dsr import ErpJobDetail
+    from app.models.erp_job_register import ErpJobRegister as R
+
+    if not be_no:
+        return []
+    nos = [n for (n,) in db.query(ErpJobDetail.erp_job_no).filter(
+        ErpJobDetail.tenant_id == tenant_id, ErpJobDetail.data["be_no"].as_string() == be_no)]
+    return db.query(R).filter(R.tenant_id == tenant_id, R.erp_job_no.in_(nos)).order_by(R.erp_job_no).all() if nos else []
+
+
+def _other_shipments(db: Session, job, house_bill: str) -> list[str]:
+    """The other house bills of a Cargora job found by `house_bill`: it holds several shipments, each with a BE of its
+    own, but has one pack (JOB-1710B9: four bills, BEs 6033350, 6039441, 6039867 and 6030908)."""
+    from app.core.duplicate_hbl import HOUSE_BILL_KEY, _label_key, usable, without_masters
+    from app.models.job import JobFieldValue
+
+    keys = {usable(fv.corrected_value or fv.extracted_value) for fv in db.query(JobFieldValue).filter(
+        JobFieldValue.job_id == job.id) if _label_key(fv.label_name) == HOUSE_BILL_KEY}
+    return sorted(without_masters({k for k in keys if k}) - {usable(house_bill)})
+
+
 def find_job(db: Session, tenant_id: str, read: dict) -> dict:
     """{status, reason, reg, job, how}: the ERP job register row with this BE number and its Cargora job - by its link,
     else by the ERP job's house bill. status "" = found (job may be None)."""
@@ -182,7 +216,7 @@ def find_job(db: Session, tenant_id: str, read: dict) -> dict:
 
     out = {"status": "", "reason": "", "reg": None, "job": None, "how": ""}
     regs = oc.find_jobs(db, tenant_id, read.get("be_no", ""), (read.get("be_date") or "").replace("/", "-"),
-                        read.get("port_code", ""))
+                        read.get("port_code", "")) or _by_screen(db, tenant_id, read.get("be_no", ""))
     if len(regs) > 1:
         out.update(status="two_jobs", reason=f"BE {read.get('be_no')} fits {len(regs)} ERP jobs ("
                    + ", ".join(r.erp_job_no for r in regs[:4]) + ") - held, nothing filled.")
@@ -191,12 +225,18 @@ def find_job(db: Session, tenant_id: str, read: dict) -> dict:
     job = cargora_job(db, tenant_id, reg) if reg is not None else None
     how = "register" if job is not None else ""
     if job is None and reg is not None:
-        jobs = _house_bill_jobs(db, tenant_id, erp_values(db, tenant_id, read, reg)[0])
+        known = erp_values(db, tenant_id, read, reg)[0]
+        jobs = _house_bill_jobs(db, tenant_id, known)
         if len(jobs) > 1:
             out.update(status="two_jobs", reason=f"BE {read.get('be_no')} fits {len(jobs)} jobs ("
                        + ", ".join(j.reference for j in jobs[:4]) + ") - held, nothing filled.")
             return out
         job, how = (jobs[0], "house_bill") if jobs else (None, "register")
+        others = _other_shipments(db, job, known["house_bill"] or known["master_bill"]) if job is not None else []
+        if others:
+            out.update(status="two_jobs", reason=f"{job.reference} holds {len(others) + 1} shipments (also "
+                       + ", ".join(others[:4]) + f"), its pack is for one BE - BE {read.get('be_no')} held, nothing filled.")
+            return out
     if reg is None:
         out.update(status="no_job", reason=f"No ERP job with BE {read.get('be_no')} in the ERP job register yet - "
                                            "matched again later.")
@@ -393,6 +433,11 @@ def decide(db: Session, tenant_id: str, read: dict, *, mode: str, job=None) -> d
     if j is None:
         out.update(status="no_cargora_job", reason=f"ERP job {out['erp_job_no']} is {where}, but has no Cargora job - "
                                                    "the Bond Documents pack is on Cargora jobs. Matched again later.")
+        return out
+    filled_be = str(((j.bond_state or {}).get("first_copy") or {}).get("be_no") or "")
+    if filled_be and filled_be != read.get("be_no"):
+        out.update(status="two_jobs", reason=f"The pack of {j.reference} was filled from BE {filled_be} - BE "
+                                             f"{read.get('be_no')} held, nothing changed.")
         return out
     current = str(((j.bond_state or {}).get("state") or {}).get("warehouse_code") or "").strip()
     fill, kept = plan_fill(j, read, "" if current else p.warehouse_code)
