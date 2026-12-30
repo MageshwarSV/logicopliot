@@ -21,16 +21,16 @@ Inside then_steps:
     An IF / ELSE closes what a form left open; a step in it with `not_saved` says that finding
     the form still open means the ERP did not take this document.
 
-The file is made fit for the ERP first: Excel / Word become a PDF, and a file over the step's
-`max_mb` (default 4, Live IMPEX's own limit) is made smaller. One that cannot be made to fit is
-left out, and the run says so - the job itself is never failed for a paper.
+The file is made fit for the ERP first (paper_pdf.py): Excel / Word become a PDF, and a file over
+the step's `max_mb` (default 4, Live IMPEX's own limit) is made smaller without becoming hard to
+read, or filed in parts. One that still cannot go in is left out, and the run says so - the job
+itself is never failed for a paper.
 A script without an each_document step never reaches any of this."""
 from __future__ import annotations
 
 import copy
 import logging
 import re
-import subprocess
 from pathlib import Path
 
 logger = logging.getLogger(__name__)
@@ -71,78 +71,29 @@ def _max_bytes(step: dict) -> int:
 
 # --- the file ---------------------------------------------------------------------------------
 
-def _smaller(src: Path, out: Path, limit: int) -> Path | None:
-    """`src` re-written under `limit` bytes, or None. Pictures are brought down in steps and never
-    below 110 dpi: a paper nobody can read is worse than one that is missing."""
-    for dpi in (200, 150, 110):
-        try:
-            subprocess.run(
-                ["gs", "-q", "-dNOPAUSE", "-dBATCH", "-dSAFER", "-sDEVICE=pdfwrite",
-                 "-dCompatibilityLevel=1.5", "-dDetectDuplicateImages=true",
-                 "-dDownsampleColorImages=true", "-dDownsampleGrayImages=true",
-                 "-dDownsampleMonoImages=true", "-dColorImageDownsampleThreshold=1.0",
-                 "-dGrayImageDownsampleThreshold=1.0",
-                 f"-dColorImageResolution={dpi}", f"-dGrayImageResolution={dpi}",
-                 f"-dMonoImageResolution={max(dpi, 200)}", f"-sOutputFile={out}", str(src)],
-                check=True, timeout=120, capture_output=True)
-        except (OSError, subprocess.SubprocessError) as exc:
-            logger.warning("could not make %s smaller: %s", src.name, str(exc)[:200])
-            return None
-        if out.exists() and 0 < out.stat().st_size <= limit:
-            return out
-    return None
-
-
-def _office_to_pdf(src: Path, sheet: str | None, work: Path) -> Path:
+def fit_file(src: Path, name: str, out_dir: Path, limit: int, sheet: str | None = None) -> list[Path]:
+    """`src` as a PDF of at most `limit` bytes - or, when it cannot be that small and stay
+    readable, as parts that are (paper_pdf.py). Raises RuntimeError with the reason."""
     from app.core import office_convert as oc
-
-    if src.suffix.lower() not in oc.EXCEL_EXTS:
-        return oc.convert_word_to_pdf(src, work, work)
-    made = oc.convert_excel_sheets_to_pdfs(src, work, work)
-    mine = [pdf for name, pdf in made if sheet and name == sheet] or [pdf for _n, pdf in made]
-    if not mine:
-        raise RuntimeError("the workbook has no visible sheet")
-    if len(mine) == 1:
-        return mine[0]
-    import fitz
-
-    whole = fitz.open()
-    for pdf in mine:
-        with fitz.open(pdf) as part:
-            whole.insert_pdf(part)
-    out = work / f"{src.stem} - all sheets.pdf"
-    whole.save(out)
-    whole.close()
-    return out
-
-
-def fit_file(src: Path, name: str, out_dir: Path, limit: int, sheet: str | None = None) -> Path:
-    """`src` as a PDF of at most `limit` bytes, named `name`. Raises RuntimeError with the reason."""
-    from app.core.office_convert import OFFICE_EXTS
+    from app.core import paper_pdf
 
     out_dir.mkdir(parents=True, exist_ok=True)
-    stem = re.sub(r"[^A-Za-z0-9._-]+", "_", name).strip("_") or "document"
+    stem = paper_pdf.safe_stem(name)
+    work = out_dir / "_work" / stem
     pdf, ext = src, src.suffix.lower()
-    if ext in OFFICE_EXTS:
-        pdf = _office_to_pdf(src, sheet, out_dir / "_work")
+    if ext in oc.EXCEL_EXTS:
+        pdf = paper_pdf.excel_to_pdf(src, sheet, work)
+    elif ext in oc.OFFICE_EXTS:
+        pdf = oc.convert_word_to_pdf(src, work, work)
     elif ext not in _PDF_LIKE:
         from app.core.image_convert import to_pdf
 
         _n, data = to_pdf(src.name, src.read_bytes())
         pdf = out_dir / f"{stem}-picture.pdf"
         pdf.write_bytes(data)
-    size = pdf.stat().st_size
-    if size <= 0:
+    if pdf.stat().st_size <= 0:
         raise RuntimeError("the file is empty")
-    final = out_dir / f"{stem}.pdf"
-    if size > limit:
-        if _smaller(pdf, final, limit) is None:
-            raise RuntimeError(f"{size / 1048576:.1f} MB, and it could not be brought under "
-                               f"{limit / 1048576:g} MB and stay readable")
-        return final
-    if pdf != final:
-        final.write_bytes(pdf.read_bytes())
-    return final
+    return paper_pdf.under(pdf, limit, out_dir, stem)
 
 
 # --- the job ----------------------------------------------------------------------------------
@@ -254,20 +205,21 @@ def prepare(db, job, steps, uploads: dict, values: dict, out_dir) -> None:
                 continue
             shown = d.original_name or Path(d.file_path).name
             try:
-                path = fit_file(Path(d.file_path), name_of(label, n + 1), out,
-                                _max_bytes(step), d.sheet_name)
+                paths = fit_file(Path(d.file_path), name_of(label, n + 1), out,
+                                 _max_bytes(step), d.sheet_name)
             except Exception as exc:  # noqa: BLE001 - one bad file never costs the job its entry
                 logger.warning("job %s: %s left out: %s", job.reference, shown, exc)
                 said = f"{shown} not attached: {exc}"
                 values[NOTES + label] = "; ".join(filter(None, [values.get(NOTES + label), said]))
                 continue
-            n += 1
-            name = name_of(label, n)
-            uploads[name] = str(path)
             mine = {**_invoice_for(own[d.id], invoices, pair), **own[d.id]}
             mine = {**mine, **_book_values(step, rows, own[d.id].get(pair))}
-            for field, val in mine.items():
-                values[f"{name} > {field}"] = val
+            for path in paths:          # more than one: a document too big for one form
+                n += 1
+                name = name_of(label, n)
+                uploads[name] = str(path)
+                for field, val in mine.items():
+                    values[f"{name} > {field}"] = val
 
 
 # --- the run ----------------------------------------------------------------------------------
