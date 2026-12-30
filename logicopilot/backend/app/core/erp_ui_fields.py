@@ -46,7 +46,8 @@ def script_labels(steps: list | None, branch_field: str | None = None) -> list[s
 
     def add(label) -> None:
         label = str(label or "").strip()
-        if label and label not in out:
+        # "Document > Invoice No" is read from each document itself (job_papers.py), not a job field.
+        if label and not label.startswith("Document > ") and label not in out:
             out.append(label)
 
     def walk(items) -> None:

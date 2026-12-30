@@ -19,6 +19,8 @@ import threading
 import uuid
 import weakref
 
+from app.core import job_papers
+
 logger = logging.getLogger(__name__)
 
 
@@ -4859,6 +4861,19 @@ class RecorderSession:
             act = st.get("action") or ""
             frames = st.get("frames") or []
             try:
+                if act == job_papers.ACTION:
+                    # Recording: the template's sample document stands in for the job's own.
+                    todo, why = job_papers.copies(st, uploads, values)
+                    log.append(f"{i + 1}. {why}")
+                    if todo:
+                        done_n = self._replay_span(page, todo, values, 0, len(todo), log,
+                                                   uploads=uploads, keep_going=keep_going,
+                                                   _nested=True)
+                        page = getattr(self, "_page", None) or page
+                        if done_n < len(todo) and not keep_going:
+                            raise RuntimeError(f"document step {done_n + 1} of {len(todo)} failed")
+                    i += 1
+                    continue
                 if act == "if_else":
                     # Test the screen, run the chosen branch's own steps right here, then go on
                     # from "continue at step N" (or the next step). See _if_condition_met.
@@ -5550,6 +5565,24 @@ class RecorderSession:
 
             step = steps[self._idx]
             action = step.get("action")
+            if action == job_papers.ACTION:
+                # One press: every such document of this job.
+                todo, why = job_papers.copies(step, getattr(self, "_uploads", None), values)
+                sub_log: list = []
+                if todo:
+                    n = self._replay_span(getattr(self, "_page", None) or p, todo, values, 0,
+                                          len(todo), sub_log,
+                                          uploads=getattr(self, "_uploads", None), _nested=True)
+                    if n < len(todo):
+                        return {"ok": False, "status": "error", "action": action,
+                                "note": f"{why}; step {n + 1} failed: "
+                                        + (str(sub_log[-1]) if sub_log else ""),
+                                "ran": [str(x) for x in sub_log]}
+                self._done_set.add(self._idx)
+                self._idx += 1
+                self._done_components += 1
+                return {"ok": True, "status": "ok", "action": action, "description": why,
+                        "ran": [str(x) for x in sub_log]}
             if action == "if_else":
                 # One press: test the screen, run the chosen branch, move on to "continue at
                 # step N" (or the next step).
@@ -6867,6 +6900,7 @@ def _play_steps(
             # of whatever now sits at position k - None for a branch's own steps - which is
             # what "continue at step N" means to the Super Admin who typed it.
             orig_steps = list(steps)
+            papers_said: list[str] = []      # one line per each_document step (job_papers.py)
             orig_no: list[int | None] = list(range(1, len(steps) + 1))
             orig_ckpt = checkpoint_index
             jump_counts: dict[int, int] = {}
@@ -6998,6 +7032,14 @@ def _play_steps(
                     log.append(f"step {i + 1} skipped - switched off in the script (eye closed)")
                     i += 1
                     continue
+                # One document's form went wrong: leave the rest of ITS steps alone (they would
+                # press Save on a half-filled form), except the tests that close what is open.
+                _paper = (steps[i] or {}).get("_paper")
+                if _paper and steps[i].get("action") != "if_else" \
+                        and _paper in job_papers.unfinished(steps, i, executed):
+                    log.append(f"step {i + 1} skipped - {_paper} could not be attached")
+                    i += 1
+                    continue
                 # The ERP has told us, in its own words, that this entry holds no products.
                 # Carrying on would reach the success check (a job number appeared) and file
                 # the run as `ok` - which is exactly how three empty entries were filed on
@@ -7118,6 +7160,21 @@ def _play_steps(
                                        f"{[c for c in cands if c]} the dropdown actually offers")
                         val = picked
                 try:
+                    if action == job_papers.ACTION:
+                        # Its steps once for every such document of this job - none when the
+                        # job has none - put where this step was, the same way as an IF / ELSE.
+                        new, why = job_papers.copies(step, uploads, values)
+                        papers_said.append(why)
+                        log.append(f"step {i + 1} {why}")
+                        delta = len(new) - 1
+                        steps = steps[:i] + new + steps[i + 1:]
+                        orig_no = orig_no[:i] + [None] * len(new) + orig_no[i + 1:]
+                        _shifted = {k if k < i else k + delta for k in executed if k != i}
+                        executed.clear()
+                        executed.update(_shifted)
+                        if checkpoint_index is not None and checkpoint_index > i:
+                            checkpoint_index += delta
+                        continue
                     if action == "if_else":
                         # Test the screen, then put the chosen branch's steps where this step
                         # was - followed, when one was set, by a jump to "continue at step N".
@@ -7943,6 +8000,10 @@ def _play_steps(
                     i += 1
                 emit(page)
             emit(page)
+            _papers = job_papers.summary(steps, executed, papers_said)
+            if _papers:
+                captured["documents_in_erp"] = _papers
+                log.append(_papers["value"])
             final_url = page.url
             # The whole page, not the top 800 pixels of it. A filed bill of entry or a
             # checklist runs well past one screen, and the part an operator needs to read is

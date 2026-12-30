@@ -4170,9 +4170,10 @@ def _run_gk2_submission(db: Session, job_id: str, is_excel_entry: bool) -> None:
     if cfg.get("file_name"):
         up_map.setdefault(str(cfg["file_name"]), str(book))
     # A correction of a job already in the ERP: only its cells, in the ERP's own Excel (erp_cell_update.py).
-    from app.core import erp_cell_update as _cells
+    from app.core import erp_cell_update as _cells, job_papers
 
     up_map.update(_cells.uploads(job, dl_dir))
+    job_papers.prepare(db, job, script.steps, up_map, values, dl_dir)
 
     # The workbook only reaches the ERP through a recorded `upload` step - refuse before
     # touching the ERP, same as complete_job, rather than submit an import with no file and
@@ -6817,7 +6818,7 @@ def _build_job_excel(db: Session, job: Job, out_dir=None, *, ignore_edited: bool
         raise ExcelBuildFailed(f"The import spreadsheet could not be built: {exc}") from exc
 
 
-def entry_uploads(db: Session, job: Job, values: dict, rows: dict, out_dir) -> dict:
+def entry_uploads(db: Session, job: Job, values: dict, rows: dict, out_dir, steps=None) -> dict:
     """{name: path on disk} for every `upload` step - the operator's documents AND, for an
     Excel-entry customer, the workbook built from THIS job.
 
@@ -6856,6 +6857,9 @@ def entry_uploads(db: Session, job: Job, values: dict, rows: dict, out_dir) -> d
         # finding its own workbook the moment this ships.
         if cfg.get("file_name"):
             up_map.setdefault(str(cfg["file_name"]), str(book))
+    from app.core import job_papers
+
+    job_papers.prepare(db, job, steps, up_map, values, out_dir)
     return up_map
 
 
@@ -7722,6 +7726,10 @@ def complete_job(
                         job.erp_reason = detail
                         db.commit()
                         raise HTTPException(status_code=422, detail=detail)
+                from app.core import job_papers
+
+                job_papers.prepare(db, job, script.steps, up_map, values, dl_dir)
+
                 # Publish each step's screen so the run can be WATCHED while it happens.
                 # play_steps has offered this hook all along; a job run simply never passed
                 # one, which is why a running entry was invisible until it finished.
