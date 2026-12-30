@@ -17,7 +17,7 @@ def _never(_doc):
     raise AssertionError("the packing list must not be read")
 
 
-def _job(db, lines=LINES, weights=(), unit="KGS", total="7419.100", packing=1):
+def _job(db, lines=LINES, weights=(), unit="KGS", total="7419.100", packing=1, pieces=None, packed=None):
     t = make_tenant(db, name=f"T{uuid4()}")
     g = TemplateGroup(tenant_id=t.id, name="Pharma", status="approved", mode="Sea Export", entry_mode="excel")
     db.add(g)
@@ -27,16 +27,21 @@ def _job(db, lines=LINES, weights=(), unit="KGS", total="7419.100", packing=1):
     db.add_all([job, inv, pl])
     db.commit()
     d = JobDocument(tenant_id=t.id, job_id=job.id, template_document_id=inv.id, page_count=3, set_index=2)
-    db.add_all([d] + [JobDocument(tenant_id=t.id, job_id=job.id, template_document_id=pl.id, page_count=1) for _ in range(packing)])
+    lists = [JobDocument(tenant_id=t.id, job_id=job.id, template_document_id=pl.id, page_count=1) for _ in range(packing)]
+    db.add_all([d] + lists)
     db.commit()
     add = lambda label, value, row=None, doc=d.id, **kw: db.add(JobFieldValue(
         tenant_id=t.id, job_id=job.id, job_document_id=doc, row_index=row, label_name=label, extracted_value=value, **kw))
     add("net weight", total)
+    if packed:
+        add("net weight", packed, doc=lists[0].id)
     for i, (text, qty) in enumerate(lines, 1):
         kg = weights[i - 1] if weights else None
         add("description", text, i)
         add("quantity", qty, i)
         add("SQC Quantity Unit", unit, i)
+        if pieces:
+            add("Quantity Unit", pieces, i)
         add("SQC Quantity", kg, i)
         add("SQC Quantity", kg, i, doc=None, set_index=2)      # the template's AI field: the ERP Excel reads this one
     db.commit()
@@ -105,3 +110,58 @@ def test_a_packing_list_of_two_invoices_and_one_product_on_two_lines(db_session)
     assert w.fill(db_session, job, reader=lambda d: rows) == 2
     assert [v for _r, ai, v in _got(db_session, job) if ai] == ["435.420000", "442.500000"]
     assert {i["status"] for i in w.items_for(db_session, job)} == {"confirm"}       # the split is ours
+
+
+# ---- RD-0064: the box holds the number of pieces, sent as that many kilograms ----
+
+PARTS = [("SMOOTH WHEEL Part No. 10621232061", "480"), ("SMOOTH WHEEL Part No. 10711232061", "504"), ("COVER 667051", "36")]
+
+
+def _count(lines):
+    return [q for _t, q in lines]
+
+
+def _kilos(db, job):
+    return [v for _r, ai, v in _got(db, job) if ai]
+
+
+def test_pieces_are_no_kilograms(db_session):
+    one = [("STRAINER 4 INCH", "100.000")]
+    job = _job(db_session, lines=one, weights=["100"], pieces="NOS", total="40.000")
+    assert w.fill(db_session, job, reader=_never) == 1 and _kilos(db_session, job) == ["40.000000"]
+    # no net weight on the invoice (MUM/SE/0925): the packing list's
+    job = _job(db_session, lines=one, weights=["100"], pieces="NOS", total=None, packed="158")
+    assert w.fill(db_session, job, reader=_never) == 1 and _kilos(db_session, job) == ["158.000000"]
+
+
+def test_a_box_that_is_a_weight_stays(db_session):
+    one = [("STEEL WIRE", "100.000")]
+    for kw in (dict(weights=["40"], pieces="NOS"), dict(weights=["100"], pieces="KGS"), dict(weights=["100"]),
+               dict(weights=["100"], pieces="NOS", total="100.000")):          # one kilogram a piece
+        job = _job(db_session, lines=one, **{"total": "55.000", **kw})
+        assert w.fill(db_session, job, reader=_never) == 0
+    job = _job(db_session, lines=one, weights=["100"], pieces="NOS", total="55.000")
+    for fv in db_session.query(JobFieldValue).filter_by(job_id=job.id, label_name="SQC Quantity"):
+        fv.corrected_value = "100"                                             # typed by a person
+    db_session.commit()
+    assert w.fill(db_session, job, reader=_never) == 0
+
+
+def test_goods_told_apart_by_part_number_with_their_boxes_added_up(db_session):
+    boxes = ([{"Product": "Box", "Part No": "10621232061", "Quantity": "96", "Net Weight": "7.39"}] * 5
+             + [{"Product": "Box", "Part No": "10711232061", "Quantity": "252", "Net Weight": "27.72"}] * 2
+             + [{"Product": "Box", "Part No": "", "Quantity": "36", "Net Weight": "15.19"}])
+    job = _job(db_session, lines=PARTS, weights=_count(PARTS), pieces="NOS", total="107.58")
+    assert w.fill(db_session, job, reader=lambda d: boxes) == 3
+    assert _kilos(db_session, job) == ["36.950000", "55.440000", "15.190000"]
+    assert {i["status"] for i in w.items_for(db_session, job)} == {"suggested"}
+
+
+def test_the_weight_of_one_piece_and_lines_in_the_same_order():
+    d = w.Decimal
+    same = {1: "VALVE BODY", 2: "VALVE BODY", 3: "STUD"}
+    q = {1: d(5), 2: d(5), 3: d(60)}
+    rows = [{"Product": "MANIFOLD", "Quantity": n, "Net Weight": kg} for n, kg in (("5", "5.9"), ("5", "7.3"), ("60", "0.32"))]
+    assert w.by_part(rows, same, q, d("85")) == {1: d("29.5"), 2: d("36.5"), 3: d("19.20")}
+    assert w.by_part(rows, same, q, d("300")) is None                          # they do not make the net weight
+    assert w.by_part(rows[:2], same, q, d("13.2")) is None                     # a line without a weight
