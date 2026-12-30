@@ -122,3 +122,55 @@ def test_a_copy_whose_scan_went_blank_is_not_the_same(tmp_path):
     d.new_page().insert_text((50, 60), "INVOICE PAGE 1")
     d.save(tmp_path / "b.pdf")
     assert pp._intact(src, src) and not pp._intact(tmp_path / "b.pdf", src)
+
+
+def test_nothing_is_cut_a_tight_heading_widens_and_a_long_line_wraps():
+    ws = Workbook().active
+    ws.append(["Quantity/PCS", "Sale Order No.", 26018234.5, "x"])
+    ws.append(["FLEXTRONICS TECHNOLOGIES INDIA PRIVATE LIMITED, PLOT 3, SIPCOT INDUSTRIAL PARK " * 2, "a", 1, "x"])
+    for letter in "ABC":
+        ws.column_dimensions[letter].width = 7
+    ws["C1"].number_format = "#,##0.00"
+    ws.row_dimensions[2].height = 14
+    pp._nothing_cut(ws)
+    room = {k: ws.column_dimensions[k].width * 5.25 for k in "ABC"}
+    assert room["A"] >= pp._long("Quantity/PCS", ws["A1"].font)
+    assert room["B"] >= pp._long("Sale Order No.", ws["B1"].font)
+    assert room["C"] >= pp._long("26,018,234.50", ws["C1"].font)
+    assert ws["A2"].alignment.wrap_text and ws.row_dimensions[2].height > 60
+    assert ws["A1"].font.name == "Liberation Sans"
+
+
+def test_a_text_with_room_beside_it_leaves_the_sheet_as_it_is(tmp_path):
+    wb = Workbook()
+    ws = wb.active
+    ws["A1"] = "A title that simply runs over the empty cells to its right"
+    ws["E3"] = 5
+    for letter in "BCD":
+        ws.column_dimensions[letter].width = 12
+    ws.column_dimensions.group("F", "H", hidden=True)
+    pp._nothing_cut(ws)
+    assert ws.column_dimensions["A"].width == 13 and not ws["A1"].alignment.wrap_text
+    wb.save(tmp_path / "a.xlsx")
+    assert load_workbook(tmp_path / "a.xlsx").active["E3"].value == 5
+
+
+def test_a_print_with_a_word_missing_is_done_again_with_more_room(tmp_path, monkeypatch):
+    from app.core import office_convert as oc
+
+    seen = []
+
+    def fake(book, *_a):
+        seen.append(load_workbook(book).active.column_dimensions["A"].width)
+        d = fitz.open()
+        d.new_page().insert_text((50, 60), "FLEXTRO" if len(seen) == 1 else "FLEXTRONICS 5", fontsize=9)
+        d.save(tmp_path / f"p{len(seen)}.pdf")
+        return tmp_path / f"p{len(seen)}.pdf"
+
+    monkeypatch.setattr(oc, "convert_to_pdf", fake)
+    wb = Workbook()
+    wb.active.append(["FLEXTRONICS", 5])
+    wb.active.column_dimensions["A"].width = 6
+    wb.save(tmp_path / "a.xlsx")
+    assert pp.excel_to_pdf(tmp_path / "a.xlsx", "Sheet", tmp_path / "w").name == "p2.pdf"
+    assert len(seen) == 2 and seen[1] > seen[0]

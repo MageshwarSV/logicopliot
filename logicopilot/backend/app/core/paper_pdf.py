@@ -7,16 +7,20 @@ because of its format or size, and it never becomes hard to read to get there.
     on paper big enough for the text to stay READABLE_PT - A4, A3 or A2, or two pages side by
     side - instead of 37 columns squeezed on one A4. The page is drawn, not a picture, so it
     stays sharp at any zoom. LibreOffice failing twice = a plain table of the same cells.
+    Nothing is cut: a font the server lacks (Calibri) is replaced by one of about the same width,
+    and a column or row whose text still would not fit is made bigger.
   * Too big: first without touching anything (repacked), then its pictures at 200 dpi, then 150.
     Never lower. Still too big = split between pages into parts, each filed as its own document.
 Every smaller copy is compared with the original (pages, page size, text, look) before it is used."""
 from __future__ import annotations
 
+import copy
 import logging
 import math
 import re
 import statistics
 import subprocess
+import unicodedata
 from pathlib import Path
 
 logger = logging.getLogger(__name__)
@@ -28,6 +32,146 @@ _MARGIN = 44                                                    # both sides tog
 
 
 # --- Excel ------------------------------------------------------------------------------------
+
+_HAS = ("arial", "liberation", "helvetica", "times", "courier", "dejavu")
+_SIGNS = ("wingdings", "webdings", "symbol", "marlett")
+_SERIF = ("cambria", "georgia", "garamond", "book antiqua", "palatino", "century")
+
+
+def _font(name: str | None) -> str | None:
+    """The font to print with when the server has not got `name`: LibreOffice would take DejaVu
+    Sans, a third wider than Calibri, and every tight heading would be cut."""
+    low = (name or "").lower()
+    if any(k in low for k in _HAS + _SIGNS):
+        return None
+    return "Liberation Serif" if any(k in low for k in _SERIF) else "Liberation Sans"
+
+
+def _shown(cell) -> str:
+    """About what the cell prints."""
+    v, fmt = cell.value, str(cell.number_format or "")
+    if hasattr(v, "strftime"):
+        return "00-Mmm-0000" if "h" not in fmt.lower() else "00-Mmm-0000 00:00"
+    if isinstance(v, (int, float)) and not isinstance(v, bool):
+        places = re.search(r"\.([0#]+)", fmt)
+        if fmt == "General":
+            return f"{v:.10g}"[:11]
+        text = f"{v:,.{len(places.group(1)) if places else 0}f}" if "," in fmt else \
+            f"{v:.{len(places.group(1)) if places else 0}f}"
+        return text + ("$$$$" if re.search(r'[$"\[_(]', fmt) else "") + ("%%%" if "%" in fmt else "")
+    return str(v)
+
+
+def _long(text: str, font) -> float:
+    """Width of one line in points, in the metrics of Arial."""
+    import fitz
+
+    size = float((font.sz if font else None) or 11)
+    plain = "".join(c for c in text if ord(c) < 0x2000)
+    return (fitz.get_text_length(plain, fontname="hebo" if font and font.b else "helv", fontsize=size)
+            + (len(text) - len(plain)) * size)
+
+
+WRAP_FROM = 160.0       # points: a sentence is broken into lines only in a column this wide
+
+
+def _nothing_cut(ws, extra: float = 1.0) -> None:
+    """Every text on the sheet gets the room it needs. The layout stays; only a column or a row
+    that would cut its text grows. A text with free cells beside it already runs over them.
+    `extra`: more room than measured, for a sheet that printed with a word missing."""
+    from openpyxl.styles import Alignment
+    from openpyxl.utils import get_column_letter
+    from openpyxl.worksheet.dimensions import ColumnDimension
+
+    last = min(ws.max_column, 400)
+    # One entry per column: Excel stores neighbours of the same width as one group.
+    for letter, dim in list(ws.column_dimensions.items()):
+        if dim.min and dim.max and dim.max > dim.min:
+            first, end = dim.min, dim.max
+            for k in range(first, min(end, last) + 1):
+                one = ColumnDimension(ws, index=get_column_letter(k), width=dim.width, hidden=dim.hidden,
+                                      min=k, max=k)
+                one._style = dim._style
+                ws.column_dimensions[get_column_letter(k)] = one
+            if end > last >= first:
+                dim_rest = ColumnDimension(ws, index=get_column_letter(last + 1), width=dim.width,
+                                           hidden=dim.hidden, min=last + 1, max=end)
+                ws.column_dimensions[get_column_letter(last + 1)] = dim_rest
+    usual = float(ws.sheet_format.defaultColWidth or 8.43)
+    tall = float(ws.sheet_format.defaultRowHeight or 15)
+
+    def width(col: int) -> float:
+        dim = ws.column_dimensions.get(get_column_letter(col))
+        if dim is None:
+            return usual * 5.25
+        return 0.0 if dim.hidden else float(dim.width or usual) * 5.25
+
+    merged = {(m.min_row, m.min_col): m for m in ws.merged_cells.ranges}
+    cells = [c for row in ws.iter_rows(max_col=last) for c in row if c.value not in (None, "")]
+    full = {(c.row, c.column) for c in cells}
+    for c in cells:
+        new = _font(c.font.name if c.font else None)
+        if new:
+            f = copy.copy(c.font)
+            f.name, f.scheme, f.family = new, None, None
+            c.font = f
+
+    def boxed(c):
+        m = merged.get((c.row, c.column))
+        return (c.row, m.max_row, c.column, min(m.max_col, last)) if m else (c.row, c.row, c.column, c.column)
+
+    def free(row: int, col: int, step: int) -> float:
+        room = 0.0
+        while 1 <= col + step <= last + 6 and (row, col + step) not in full:
+            col += step
+            room += width(col)
+        return room if col < last + 6 else 1e9      # nothing to its right: the page goes on
+
+    usable = 20.0 * 72                               # no column is made wider than this helps
+    for c in cells:                                  # columns first: heights depend on them
+        r1, r2, c1, c2 = boxed(c)
+        if ws.row_dimensions[r1].hidden or not width(c2):
+            continue
+        al, number = c.alignment, not isinstance(c.value, str)
+        lines = _shown(c).split("\n")
+        need = max(_long(x, c.font) for x in lines) * extra + 6
+        room = sum(width(k) for k in range(c1, c2 + 1))
+        if al.wrap_text or len(lines) > 1:           # the longest word must fit; the rest wraps
+            need = max((_long(w, c.font) for x in lines for w in x.split()), default=0) * extra + 6
+        elif not number and c1 == c2:
+            side = al.horizontal
+            right, left = free(r1, c2, 1), free(r1, c1, -1)
+            room += 2 * min(right, left) if side in ("center", "centerContinuous") else \
+                left if side == "right" else right
+        if al.shrink_to_fit or al.text_rotation or need <= room:
+            continue
+        own = sum(width(k) for k in range(c1, c2 + 1))
+        if number or need <= max(own * 1.8, own + 60) or need - own <= 40:
+            letter = get_column_letter(c2)
+            ws.column_dimensions[letter].width = min(usable, width(c2) + need - room) / 5.25
+        else:                                        # a long sentence: more lines, not a wider page
+            word = max((_long(w, c.font) for x in lines for w in x.split()), default=0) * extra + 6
+            letter = get_column_letter(c2)
+            ws.column_dimensions[letter].width = (width(c2) + max(0, max(WRAP_FROM, word) - own)) / 5.25
+            a = copy.copy(al)
+            c.alignment = Alignment(horizontal=a.horizontal, vertical=a.vertical, wrap_text=True,
+                                    indent=a.indent)
+    for c in cells:
+        r1, r2, c1, c2 = boxed(c)
+        if c.alignment.text_rotation or ws.row_dimensions[r1].hidden:
+            continue
+        size = float((c.font.sz if c.font else None) or 11)
+        room = max(sum(width(k) for k in range(c1, c2 + 1)) - 6, 1)
+        rows = _shown(c).split("\n")
+        lines = sum(max(1, math.ceil(_long(x, c.font) * 1.06 * extra / room)) for x in rows) \
+            if c.alignment.wrap_text else len(rows) if isinstance(c.value, str) and "\n" in c.value else 1
+        have = sum(0 if ws.row_dimensions[k].hidden else float(ws.row_dimensions[k].height or tall)
+                   for k in range(r1, r2 + 1))
+        fixed = r1 != r2 or c1 != c2 or ws.row_dimensions[r2].height
+        if fixed and lines * size * 1.2 > have + 0.5:
+            ws.row_dimensions[r2].height = min(
+                400, float(ws.row_dimensions[r2].height or tall) + lines * size * 1.2 - have)
+
 
 def _columns(ws) -> tuple[float, float]:
     """(width in points of the columns that hold something, the usual text size on the sheet)."""
@@ -72,9 +216,10 @@ def _paper(ws, stretch: float = 0.0) -> bool:
     ps = ws.page_setup
     fit = bool(ws.sheet_properties.pageSetUpPr and ws.sheet_properties.pageSetUpPr.fitToPage)
     now = next((p for p in _PAPERS if p[0] == int(ps.paperSize or 9)), _PAPERS[0])
-    usable = (now[2] if ps.orientation == "landscape" else now[1]) - _MARGIN
+    m = ws.page_margins
+    usable = (now[2] if ps.orientation == "landscape" else now[1]) - (float(m.left or 0) + float(m.right or 0)) * 72
     scale = min(1.0, usable / wide) if fit else float(ps.scale or 100) / 100
-    if not stretch and size * scale >= READABLE_PT - 0.5 and wide * scale <= usable * 1.03:
+    if not stretch and size * scale >= READABLE_PT - 0.5 and wide * scale <= usable * 0.99:
         return True
     need = min(1.0, READABLE_PT / size)
     code, orient, pages = 66, "landscape", 1
@@ -101,7 +246,8 @@ def _same(a, b) -> bool:
     return str(a or "").strip().lower() == str(b or "").strip().lower()
 
 
-def _one_sheet(src: Path, sheet: str | None, out: Path, stretch: float = 0.0) -> bool:
+def _one_sheet(src: Path, sheet: str | None, out: Path, stretch: float = 0.0,
+               extra: float = 1.0) -> bool:
     """Write a copy of the workbook with only this document's sheet, showing the saved figures.
     True = printed the way its sender set it up."""
     from openpyxl import load_workbook
@@ -124,6 +270,7 @@ def _one_sheet(src: Path, sheet: str | None, out: Path, stretch: float = 0.0) ->
                     was = saved[c.coordinate].value
                     if was is not None:
                         c.value = was
+        _nothing_cut(ws, extra)
         kept = _paper(ws, stretch) and kept
     for title in [t for t in book.sheetnames if t not in keep]:
         del book[title]
@@ -142,26 +289,54 @@ def _text_size(pdf: Path) -> float:
     return statistics.median(sizes) if sizes else 0.0
 
 
+def _words_lost(book: Path, pdf: Path) -> int:
+    """How many words of the sheet are not whole on its pages. LibreOffice leaves out a line that
+    does not fit its cell, so a word that is missing here is one a person cannot read either."""
+    import fitz
+    from openpyxl import load_workbook
+
+    def flat(t: str) -> str:
+        return "".join(ch for ch in unicodedata.normalize("NFKC", t) if ch.isalnum()).lower()
+
+    with fitz.open(pdf) as d:
+        there = flat("".join(p.get_text() for p in d))
+    lost = 0
+    for ws in load_workbook(book).worksheets:
+        area = ws[ws.print_area.split(",")[0].split("!")[-1]] if ws.print_area else ws.iter_rows()
+        for row in area if isinstance(area, tuple) or not hasattr(area, "value") else ((area,),):
+            for c in row:
+                if (isinstance(c.value, str) and not ws.row_dimensions[c.row].hidden
+                        and not ws.column_dimensions[c.column_letter].hidden):
+                    lost += sum(1 for w in c.value.split() if len(flat(w)) > 2 and flat(w) not in there)
+    return lost
+
+
 def _readable(book: Path, sheet: str | None, work: Path) -> Path:
-    """The sheet printed, measured, and printed again on more paper while its text is small."""
+    """The sheet printed, checked, and printed again while its text is small or a word is cut."""
     from app.core import office_convert as oc
 
-    best, best_size, stretch = None, -1.0, 0.0
-    for tries in range(3):
+    best, rank, stretch, extra = None, (), 0.0, 1.0
+    for tries in range(4):
         try:
-            copy = work / f"sheet{tries}.xlsx"
-            kept = _one_sheet(book, sheet, copy, stretch)
-            made = oc.convert_to_pdf(copy, work, work)
+            single = work / f"sheet{tries}.xlsx"
+            kept = _one_sheet(book, sheet, single, stretch, extra)
+            made = oc.convert_to_pdf(single, work, work)
         except Exception:  # noqa: BLE001 - a second print is a bonus, the first one is needed
             if best is None:
                 raise
             break
-        size = _text_size(made)
-        if size > best_size:
-            best, best_size = made, size
-        if not size or size >= READABLE_PT - 0.5:
+        size, lost = _text_size(made), _words_lost(single, made)
+        small = bool(size) and size < READABLE_PT - 0.5
+        if best is None or (-lost, min(size, READABLE_PT)) > rank:
+            best, rank = made, (-lost, min(size, READABLE_PT))
+        if not small and not lost:
             break
-        stretch = 1.0 if kept else (stretch or 1.0) * READABLE_PT / size * 1.03
+        if lost:
+            extra += 0.15
+        if small:
+            stretch = 1.0 if kept else (stretch or 1.0) * READABLE_PT / size * 1.03
+    if rank and rank[0]:
+        logger.warning("%s: %d word(s) of sheet %r are not whole on the PDF", book.name, -rank[0], sheet)
     return best
 
 
