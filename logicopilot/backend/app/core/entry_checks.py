@@ -16,10 +16,14 @@ same two lines on both) is not an invoice of the shipment.
 
 charge_bill_sets: a forwarder's bill read as an invoice of the shipment (RD-0030, JOB-CE90FC, JOB-BC0C84).
 
+freight_page_sets: one page of the forwarder's freight bill read as an invoice of the shipment (JOB-5A3E96).
+
 charge_lines: a charge printed among the goods of an import invoice (RD-0029, JOB-3F6B74, A56276, B4DDF8).
 
 fill_import: a container number printed on the bill of lading but not read, and a package unit that only
 counts pieces (NOS), which the ERP does not have as a package unit.
+
+fill_export: a drawback number the invoice prints without its letter (761699, JOB-8998F9), sent as the ERP lists it.
 """
 from __future__ import annotations
 
@@ -36,6 +40,7 @@ logger = logging.getLogger(__name__)
 SOURCE = "entry_check"
 _QTY, _RATE, _AMOUNT, _DESC, _TOTAL = "quantity", "Rate", "Product Amount", "description", "total_amount"
 _PACKING, _DISCOUNT = "Packing FOB Amount", "Discount Amount"
+_DBK = "DBK_Sr_No"
 _CHARGE = re.compile(r"^\W*(?:packing|packaging|forwarding|handling|p\s*&\s*f)\b.{0,30}$", re.I)
 _CONTAINER = re.compile(r"(?<![A-Z])([A-Z]{3}[UJZ])[\s./-]*(\d{6})[\s./-]*(\d)(?!\d)")
 
@@ -155,6 +160,66 @@ def charge_bill_sets(job_fvs: list, invoice_sets: set) -> set[int]:
     return out
 
 
+_SHARED_LINES = 8      # a letterhead, the customer and the bill's own number and date - two companies never share that
+
+
+def freight_page_sets(db: Session, job, job_fvs: list, invoice_sets: set) -> set[int]:
+    """Import invoice sets that are a page of the freight bill already in the freight slot: "INVOICE DRAFT, page
+    2 of 2" of Scan Global's bill, where page 1 has the charges (JOB-5A3E96, 30 Dec 2026: the ERP refused the
+    whole entry, invoice 2 has no value and no supplier).
+
+    Left out only when all of it holds: nothing but charges was read in the set (no money, part code or CTH);
+    another invoice of the job has goods; the page prints the same invoice number and the same letterhead lines as
+    the freight paper without being the same page; and that paper prints a bill number of this shipment. An invoice
+    whose lines were merely not read meets none of the last two, so it stays and is asked for."""
+    from app.core.freight_source import _is_freight_slot
+    from app.core.house_bill import page_texts
+    from app.models.job import JobDocument
+    from app.models.template_document import TemplateDocument
+
+    goods: set[int] = set()
+    number: dict[int, str] = {}
+    bills: set[str] = set()
+    for fv in job_fvs:
+        v = (fv.value or "").strip()
+        if not v:
+            continue
+        if fv.row_index is None and re.search(r"(?i)\b(?:hbl|mbl|hawb|mawb)\b", fv.label_name or "") \
+                and len(re.sub(r"\W", "", v)) >= 6:
+            bills.add(v)
+        if fv.set_index not in invoice_sets:
+            continue
+        if fv.row_index is None and _NUMBER.match(fv.label_name or ""):
+            number.setdefault(fv.set_index, v)
+        if (_is_money(fv.label_name) and _cents(v)) or (fv.row_index is not None and (
+                fv.label_name in _PARTS or (fv.label_name in _CTH and _GOODS_CODE.match(v))
+                or (fv.label_name == _IMPORT_DESC and not _CHARGE_LINE.search(v)))):
+            goods.add(fv.set_index)
+    if not goods or not bills or not (invoice_sets - goods) & set(number):
+        return set()
+
+    def lines(text: str) -> set[str]:
+        return {re.sub(r"\s+", " ", ln).strip().upper() for ln in text.split("\n") if len(ln.strip()) > 5}
+
+    docs = (db.query(JobDocument, TemplateDocument)
+            .join(TemplateDocument, TemplateDocument.id == JobDocument.template_document_id)
+            .filter(JobDocument.job_id == job.id).all())
+    freight = []
+    for jd, td in docs:
+        if _is_freight_slot(td.name, td.doc_type):
+            text = "\n".join(page_texts(jd))
+            if any(b in text for b in bills):
+                freight.append((text, lines(text)))
+    out = set()
+    for s in (invoice_sets - goods) & set(number) if freight else ():
+        pages = [t for jd, td in docs if jd.set_index == s and (td.doc_type or "").strip().lower() == "invoice"
+                 for t in page_texts(jd)]
+        if pages and all(any(number[s] in ftext and len(lines(t) & flines) >= _SHARED_LINES and lines(t) - flines
+                             for ftext, flines in freight) for t in pages):
+            out.add(s)
+    return out
+
+
 # A description made of these words only, one of them a charge, is a charge - "PACKED AND DELIVERED AIR FREIGHT".
 # One word more ("PACKING TAPE", "SHIPPING CAP", "EXPORT PACKAGING", "RETURNABLE PACKAGING CRATES") is goods.
 _CHARGE_NOUN = {"freight", "fee", "fees", "charge", "charges", "cost", "costs", "surcharge", "surcharges", "postage",
@@ -261,11 +326,50 @@ def _fill_import(db: Session, job, items: list | None) -> list[str]:
     return notes
 
 
+def _fill_export(db: Session, job, items: list | None) -> list[str]:
+    """The ERP's drawback master lists a number with its rate column, "761699B"; many invoices print "761699", and
+    the ERP then refuses the whole entry. The letter is added only when the ERP already took that very number
+    with it for this company - of 257 numbers it accepted, 256 end in B, but which number exists is the ERP's to say."""
+    from sqlalchemy import func
+
+    from app.core.auto_erp_items import field_item
+    from app.models.job import Job, JobFieldValue
+    from app.models.template_group import TemplateGroup
+
+    group = db.get(TemplateGroup, job.group_id) if job.group_id else None
+    if group is None or "export" not in (group.mode or "").lower():
+        return []
+    bare = [fv for fv in db.query(JobFieldValue).filter(JobFieldValue.job_id == job.id, JobFieldValue.label_name == _DBK).all()
+            if fv.corrected_value is None and re.fullmatch(r"\d{4,8}", (fv.value or "").strip())]
+    wanted = {fv.value.strip() + "B" for fv in bare}
+    if not wanted:
+        return []
+    taken = func.coalesce(JobFieldValue.corrected_value, JobFieldValue.extracted_value)
+    known = {v for (v,) in db.query(taken).join(Job, Job.id == JobFieldValue.job_id).filter(
+        Job.tenant_id == job.tenant_id, Job.gk2_status == "submitted", JobFieldValue.label_name == _DBK,
+        taken.in_(wanted)).distinct().all()}
+    notes: list[str] = []
+    for number in sorted(known):
+        fvs = [fv for fv in bare if fv.value.strip() + "B" == number]
+        why = f"the ERP lists drawback number {number[:-1]} as {number} - please check"
+        for fv in fvs:
+            fv.extracted_value, fv.value_source, fv.source_note = number, SOURCE, why
+        notes.append(f"{_DBK} = {number} ({why})")
+        if items is not None:
+            row = field_item(_DBK, number, why, fvs)
+            row["status"] = "confirm"
+            items[:] = [i for i in items if i.get("label") != _DBK]
+            items.append(row)
+    if notes:
+        db.flush()
+    return notes
+
+
 def safe_fill_import(db: Session, job, items: list | None = None) -> list[str]:
-    """_fill_import, which can never stop an ERP entry."""
+    """_fill_import and _fill_export (each looks at the job's own mode), which can never stop an ERP entry."""
     try:
         with db.begin_nested():
-            return _fill_import(db, job, items)
+            return _fill_import(db, job, items) + _fill_export(db, job, items)
     except Exception:  # noqa: BLE001
         logger.exception("job %s: import values not checked", getattr(job, "reference", ""))
         return []

@@ -6231,6 +6231,16 @@ def entry_values_and_rows(db: Session, job: Job) -> tuple[dict, dict]:
         _ignored_charge_ids = set()
     if _ignored_charge_ids:
         job_fvs = [fv for fv in job_fvs if fv.id not in _ignored_charge_ids]
+    # Two bills on an import, the house bill and the carrier's own: the number, date and shipper come from
+    # the one made out to the importer. app/core/house_bill.py
+    if group is not None and "import" in (group.mode or "").lower():
+        try:
+            from app.core.house_bill import carrier_bill_value_ids
+
+            _carrier_bill = carrier_bill_value_ids(db, job, job_fvs)
+            job_fvs = [fv for fv in job_fvs if fv.id not in _carrier_bill]
+        except Exception:  # noqa: BLE001 - never fail an entry over which bill to prefer
+            logger.exception("job %s: could not decide the house bill", job.id)
     # A numberless invoice set that is the same invoice as a numbered one (same line amounts and
     # totals) is a copy - the Turkish e-Fatura beside commercial invoice 627657 on JOB-EE281A sent
     # 5,400 EUR instead of 2,700. Left out of the ERP line-up only. app/core/invoice_set_copies.py
@@ -6266,7 +6276,8 @@ def entry_values_and_rows(db: Session, job: Job) -> tuple[dict, dict]:
             logger.info("job %s: invoice set(s) %s left out - an example sheet", job.reference, sorted(_samples))
             job_fvs = [fv for fv in job_fvs if fv.set_index not in _samples]
         if group is not None and "import" in (group.mode or "").lower():
-            _bills = entry_checks.charge_bill_sets(job_fvs, _inv_sets)
+            _bills = entry_checks.charge_bill_sets(job_fvs, _inv_sets) \
+                | entry_checks.freight_page_sets(db, job, job_fvs, _inv_sets)
             if _bills:
                 logger.info("job %s: invoice set(s) %s left out - a bill with only charges", job.reference, sorted(_bills))
                 job_fvs = [fv for fv in job_fvs if fv.set_index not in _bills]
@@ -11317,6 +11328,16 @@ def _pick_party_format(db: Session, cf_id: str, consignee_key: str, branch: str 
     return next((r for r in rows if not (r.branch_key or "")), None)
 
 
+def _format_says_nothing(pieces) -> bool:
+    """A saved format with no field in it and no letter or digit in its fixed text: only brackets
+    and commas. SEG AUTOMOTIVE's was saved as "[] () ()" before its fields were picked, so every line of
+    16 Sea Import jobs was described as "[] (),()", three of them in the ERP (JOB-5A3E96, 2026-12-30).
+    Fixed WORDS alone are a real format (an exporter with one product) and stay."""
+    pieces = [p for p in (pieces or []) if p]
+    return bool(pieces) and all(isinstance(p, dict) and set(p) <= {"fixed"}
+                                and not re.search(r"\w", str(p.get("fixed") or "")) for p in pieces)
+
+
 def _rekey_composite_defaults(db: Session, group_id: str) -> int:
     """Move formats saved under a DOCUMENT consignee name (the old key) onto the ERP name(s)
     the template's jobs for that consignee were matched to. A format already saved under that
@@ -11390,7 +11411,7 @@ def _effective_composite_config(db: Session, job: Job, cf: "CustomField") -> tup
         except Exception:  # noqa: BLE001 - a failed move leaves the formats as they were
             logger.warning("Combined Description: moving old formats failed", exc_info=True)
         override = _pick_party_format(db, cf.id, key, _job_branch_key(db, job))
-        if override is not None:
+        if override is not None and not _format_says_nothing(override.source_labels):
             return list(override.source_labels or []), override.separators
     return (getattr(cf, "composite_source_labels", None) or []), getattr(cf, "composite_separators", None)
 
