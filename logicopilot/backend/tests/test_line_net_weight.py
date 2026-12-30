@@ -176,3 +176,14 @@ def test_an_invoice_that_prints_the_weight_of_each_line(db_session):
     assert w.fill(db_session, job, reader=lambda d: printed if d.id == invoice else []) == 3
     assert _kilos(db_session, job) == ["36.950000", "55.440000", "15.190000"]
     assert {i["status"] for i in w.items_for(db_session, job)} == {"suggested"}
+
+
+def test_counts_that_slipped_to_the_next_line(db_session):
+    lines = [("COVER A", "40"), ("COVER B", "7"), ("COVER C", "7"), ("COVER D", "95")]
+    rows = [{"Product": t, "Quantity": q, "Net Weight": kg} for (t, q), kg in zip(lines, ("8", "3", "4", "10"))]
+    job = _job(db_session, lines=lines, weights=["40", "40", "7", "95"], pieces="NOS", total="25")
+    assert w.fill(db_session, job, reader=lambda d: rows) == 4
+    assert _kilos(db_session, job) == ["8.000000", "3.000000", "4.000000", "10.000000"]
+    # one box with a weight of its own: nothing is touched
+    job = _job(db_session, lines=lines, weights=["40", "3.5", "7", "95"], pieces="NOS", total="25")
+    assert w.fill(db_session, job, reader=_never) == 0
