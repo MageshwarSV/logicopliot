@@ -266,6 +266,17 @@ def template_rules(db: Session, skills_by_key: dict[str, dict]) -> list[dict]:
                                            f"on the job screen as well as in the spreadsheet. An operator's own "
                                            f"value is never replaced.",
                                      rule_type="mapping", job_field=field, where=at, **common))
+                if isinstance(col.get("declared"), dict):
+                    c = col["declared"]
+                    what = c.get("what") or "the text it looks for"
+                    out.append(_item(id_=base + ":declared", skill=skills_by_key.get("field_mapping"),
+                                     title=f"{field or header}: {c.get('then')} when the invoice prints {what}",
+                                     plain=f"When the invoice (or its packing list) prints {what}, {field or header} is set to "
+                                           f"{c.get('then')!r} on every line of that invoice, instead of "
+                                           + ", ".join(str(x) or "blank" for x in c.get("instead_of") or [])
+                                           + ". An operator's own value is never replaced.",
+                                     rule_type="default", job_field=field, where=at,
+                                     then={"field": field or header, "value": c.get("then")}, **common))
                 if col.get("fallback_fields"):
                     fb = ", then ".join(str(x) for x in col["fallback_fields"])
                     out.append(_item(id_=base + ":fallback", skill=skills_by_key.get("field_mapping"),

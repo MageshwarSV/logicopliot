@@ -13931,6 +13931,11 @@ def run_extraction(
     # match, so it rewrites the option's code. See _sync_port_country.
     if _sync_port_country(db, job, as_correction=False):
         db.flush()
+    # A line field the invoice decides once for all its lines (an Excel column's `declared`: an EPCG
+    # licence number at the foot of the last page = Scheme Code 43 on every line) - before default_by,
+    # which follows the scheme. See app/core/declared_on_invoice.py.
+    from app.core.declared_on_invoice import safe_apply as _declared
+    _declared(db, job)
     # Fields an Excel column's default_by sets from another field on the line (Reward Item: N for
     # Scheme Code 99, else Y) - after the dropdown match, so it sees the matched scheme code.
     if _apply_default_by(db, job, as_correction=False):

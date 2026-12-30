@@ -46,7 +46,8 @@ router = APIRouter(prefix="/onboarding/template", tags=["onboarding: live templa
 
 # Every per-column key app.core.excel_entry reads.
 RULE_KEYS = ("field", "value", "values", "pick_by", "from_document", "fallback_fields", "transform", "max_len",
-             "ai_map", "only_if", "required_if", "country_from", "default_by", "fill_from", "first_row_only")
+             "ai_map", "only_if", "required_if", "country_from", "default_by", "fill_from", "first_row_only",
+             "declared")
 SCOPES = ("job", "line", "invoice", "fixed")
 
 
@@ -300,6 +301,15 @@ def _clean_rule(db: Session, group: TemplateGroup, rule: dict) -> dict:
                 cleaned.append({"field": label_ok(str(one["field"]), "Default by"), "in": allowed,
                                 "then": str(one.get("then") or ""), "else": str(one.get("else") or "")})
             out[key] = cleaned if many else cleaned[0]
+        elif key == "declared":
+            # A statement printed once on the invoice decides the column's field on every line of it
+            # (an EPCG licence number -> Scheme Code 43) - app/core/declared_on_invoice.py.
+            from app.core.declared_on_invoice import clean_rule
+
+            try:
+                out[key] = clean_rule(val)
+            except ValueError as e:
+                raise HTTPException(status_code=422, detail=str(e)) from None
         elif key == "country_from":
             # The field whose country code replaces the code's first two letters (Air Export:
             # Discharge_Port_Code = Discharge Country + the airport's 3 letters) - excel_entry.
