@@ -43,7 +43,7 @@ from app.core.document_dates import own_number, received_day, settle_day_month
 from app.core import document_samples
 from app.core import erp_branch_rules
 from app.core import returnable_defaults
-from app.core import charge_sum_check, scan_second_read
+from app.core import charge_sum_check, exw_terms, scan_second_read
 from app.core import bond_documents
 from app.core.page_filter import (
     claim_fingerprint,
@@ -6252,6 +6252,8 @@ def entry_values_and_rows(db: Session, job: Job) -> tuple[dict, dict]:
     # part of the job's packing / discount amount. app/core/entry_checks.py
     _not_products: set = set()
     _own_amounts: dict = {}
+    _charges: set = set()
+    _misc_lines: dict = {}
     try:
         from app.core import entry_checks
 
@@ -6268,6 +6270,9 @@ def entry_values_and_rows(db: Session, job: Job) -> tuple[dict, dict]:
             if _bills:
                 logger.info("job %s: invoice set(s) %s left out - a bill with only charges", job.reference, sorted(_bills))
                 job_fvs = [fv for fv in job_fvs if fv.set_index not in _bills]
+            _charges, _misc_lines = entry_checks.charge_lines(job_fvs)
+            if _charges:
+                logger.info("job %s: line(s) %s left out - a charge, not a product", job.reference, sorted(_charges))
         if group is not None and "export" in (group.mode or "").lower():
             _not_products, _own_amounts = entry_checks.export_lines(job_fvs, _inv_sets)
             if _not_products:
@@ -6341,6 +6346,8 @@ def entry_values_and_rows(db: Session, job: Job) -> tuple[dict, dict]:
         if fv.row_index is not None:
             key = ((fv.set_index or 1), fv.row_index)
             if fv.job_document_id in _copies or key in _dead_lines:
+                continue
+            if key in _charges and fv.label_name not in standalone_labels:     # container 2 is not product line 2
                 continue
             slot = _by_line.setdefault(fv.label_name, {})
             if not (slot.get(key) or "").strip():
@@ -6510,6 +6517,15 @@ def entry_values_and_rows(db: Session, job: Job) -> tuple[dict, dict]:
     for _s, _own in _own_amounts.items():
         if _s in per_set:
             per_set[_s].update(_own)
+    # An invoice line that says "misc charges" is that invoice's misc charge - on FOB terms, and only when no
+    # misc charge was read for the job. app/core/entry_checks.charge_lines
+    if _misc_lines and not (values.get("Misc Charge Amount") or "").strip():
+        for _s, _amount in _misc_lines.items():
+            _inv = per_set.get(_s, {})
+            _ccy = (_inv.get("Currency_type") or values.get("Currency_type") or "").strip()
+            if _ccy and (_inv.get("TOI") or values.get("TOI") or "").strip().upper() == "FOB":
+                for _box in [_inv] + ([values] if len(per_set) <= 1 else []):
+                    _box.update({"Misc Charge Amount": _amount, "Misc_Charge_Currency": _ccy})
     # Which INVOICES row each set became. Left EMPTY when there is nothing to dedupe, and
     # an empty map means "one row", which is exactly what the sheet prints then.
     set_to_serial: dict[int, int] = {}
@@ -7012,6 +7028,12 @@ def _unanswered_operator_fields(db: Session, job: Job) -> list[str]:
         return ans
 
     unanswered_rows: list[str] = []
+    charge_rows: set = set()        # a charge printed among an import's goods does not go to the ERP: no CTH to ask
+    if per_row_ids and (getattr(db.get(TemplateGroup, job.group_id), "mode", "") or "").lower().endswith("import"):
+        from app.core.entry_checks import charge_lines
+
+        charge_rows, _ = charge_lines(db.query(JobFieldValue).filter(
+            JobFieldValue.job_id == job.id, JobFieldValue.row_index.isnot(None)).all())
     if per_row_ids:
         all_per_row_ids = {c.id for c in all_per_row}
         # Every linked group's own answer, per line - including a member outside per_row_ids
@@ -7033,7 +7055,8 @@ def _unanswered_operator_fields(db: Session, job: Job) -> list[str]:
             JobFieldValue.custom_field_id.in_(list(per_row_ids)),
             JobFieldValue.row_index.isnot(None),
         ).order_by(JobFieldValue.row_index).all():
-            if (fv.custom_field_id, fv.set_index or 1, fv.row_index) in hidden_rows:
+            if (fv.custom_field_id, fv.set_index or 1, fv.row_index) in hidden_rows \
+                    or (fv.set_index or 1, fv.row_index) in charge_rows:
                 continue
             answered = _effective_answer(fv)
             if not answered and fv.custom_field_id not in sync_targets:
@@ -14011,6 +14034,7 @@ def run_extraction(
     from app.core.awb_charges import clear_waybill_charges
     from app.core.incoterm_charges import clear_charges_by_incoterm
 
+    exw_terms.apply(db, job, _job_doc_dir)      # before the charges: they go by the terms
     # Air Import, template switch: the rate on an air waybill is not the freight to declare.
     clear_waybill_charges(db, job)
     clear_charges_by_incoterm(db, job)

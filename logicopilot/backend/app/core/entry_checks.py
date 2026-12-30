@@ -16,6 +16,8 @@ same two lines on both) is not an invoice of the shipment.
 
 charge_bill_sets: a forwarder's bill read as an invoice of the shipment (RD-0030, JOB-CE90FC, JOB-BC0C84).
 
+charge_lines: a charge printed among the goods of an import invoice (RD-0029, JOB-3F6B74, A56276, B4DDF8).
+
 fill_import: a container number printed on the bill of lading but not read, and a package unit that only
 counts pieces (NOS), which the ERP does not have as a package unit.
 """
@@ -151,6 +153,51 @@ def charge_bill_sets(job_fvs: list, invoice_sets: set) -> set[int]:
                 and not any(row.get(p) for row in lines[s].values() for p in _PARTS):
             out.add(s)
     return out
+
+
+# A description made of these words only, one of them a charge, is a charge - "PACKED AND DELIVERED AIR FREIGHT".
+# One word more ("PACKING TAPE", "SHIPPING CAP", "EXPORT PACKAGING", "RETURNABLE PACKAGING CRATES") is goods.
+_CHARGE_NOUN = {"freight", "fee", "fees", "charge", "charges", "cost", "costs", "surcharge", "surcharges", "postage",
+                "handling", "insurance"}
+_CHARGE_WORDS = _CHARGE_NOUN | {
+    "air", "sea", "ocean", "inland", "international", "domestic", "shipping", "shipment", "shipped", "delivery", "delivered",
+    "packing", "packaging", "packed", "transport", "transportation", "courier", "forwarding", "documentation", "document",
+    "customs", "clearance", "fuel", "security", "admin", "bank", "misc", "miscellaneous", "other", "export", "import",
+    "service", "order", "pickup", "d", "o", "cc", "and", "for", "of", "the"}
+_MISC_LINE = re.compile(r"^\W*misc(?:\.|ellaneous)?\s+(?:charges?|fees?|costs?)\W*$", re.I)
+_CHARGE_PART = re.compile(r"freight|fracht|versand", re.I)
+
+
+def is_charge(description: str, part: str = "") -> bool:
+    words = re.findall(r"[^\W\d_]+", (description or "").lower())
+    if not set(words) & _CHARGE_NOUN:
+        return False
+    # "SHIPPING HANDLING TEREX", part TEREX-FREIGHT: the seller's own part number calls it freight.
+    return set(words) <= _CHARGE_WORDS or bool(_CHARGE_PART.search(part or ""))
+
+
+def charge_lines(job_fvs: list) -> tuple[set, dict[int, str]]:
+    """(import lines that are a charge, not goods, as (set, row), {set: amount of its line named "misc charges"}).
+
+    4S, 30 Dec 2026: a charge among the products is not a product, and its money goes nowhere - only a line that
+    says misc charges is the misc charge. An invoice whose every line is a charge is left as it is."""
+    lines: dict[int, dict[int, dict[str, str]]] = {}
+    for fv in job_fvs:
+        if fv.row_index is not None and (fv.value or "").strip():
+            lines.setdefault(fv.set_index or 1, {}).setdefault(fv.row_index, {}).setdefault(fv.label_name, fv.value.strip())
+    out: set = set()
+    misc: dict[int, str] = {}
+    for s, rows in lines.items():
+        named = {r: row for r, row in rows.items() if row.get(_IMPORT_DESC)}
+        mine = {r for r, row in named.items()
+                if is_charge(row[_IMPORT_DESC], " ".join(row.get(p, "") for p in _PARTS))}
+        if not mine or len(mine) == len(named):
+            continue
+        out |= {(s, r) for r in mine}
+        amount = sum(_cents(named[r].get("product_amount")) or 0 for r in mine if _MISC_LINE.match(named[r][_IMPORT_DESC]))
+        if amount:
+            misc[s] = f"{amount / 100:.2f}"
+    return out, misc
 
 
 def container_ok(number: str) -> bool:
