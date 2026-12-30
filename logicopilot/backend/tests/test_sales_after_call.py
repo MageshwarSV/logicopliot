@@ -179,3 +179,21 @@ def test_home_starts_with_discussion_and_demo_pending(client, db_session):
     h = client.get(f"{BASE}/home").json()
     assert h["discussion_pending"]["count"] == 2 and [x["company"] for x in h["discussion_pending"]["leads"]] == ["Late", "Soon"]
     assert [(d["company"], d["over"]) for d in h["demo_pending"]["demos"]] == [("Over", True), ("Coming", False), ("Nodate", False)]
+
+
+def test_ceo_view_what_needs_a_push_and_the_week_per_person(client, db_session):
+    from app.models.sales import SalesAppointment
+    _sales(client, db_session)
+    now = datetime.now(timezone.utc)
+    ids = [_lead(client, company=n, phone=f"984000002{i}")["id"] for i, n in enumerate(("Late", "Nodemo", "Fine", "Fresh", "Nostep"))]
+    for lid, st, due in zip(ids, ("decision_pending", "demo_scheduled", "discussion", "new", "decision_pending"), (-3, 2, 2, -3, None)):
+        l = db_session.get(SalesLead, lid)
+        l.stage, l.stage_at, l.next_action_at = st, now, now + timedelta(days=due) if due else None
+    db_session.add_all([SalesAppointment(lead_id=ids[1], at=now - timedelta(days=1)), SalesAppointment(lead_id=ids[2], at=now + timedelta(days=1), with_name="Senthil")])
+    db_session.commit()
+    client.post(f"{BASE}/leads/{ids[3]}/after-call", json={"result": "busy", "next_step": "call", "when": _soon()})
+    c = client.get(f"{BASE}/home").json()["ceo"]
+    assert [(a["company"], a["why"]) for a in c["attention"]] == [("Late", "3 days late"), ("Nodemo", "No demo result"), ("Nostep", "No next step")]
+    assert c["decision_late"] == 1 and [d["company"] for d in c["coming"]] == ["Fine"]
+    me = next(p for p in c["people"] if p["name"] == "Visha")
+    assert (me["calls"], me["connected"]) == (1, 0)

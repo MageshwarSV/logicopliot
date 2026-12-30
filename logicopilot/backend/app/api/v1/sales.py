@@ -1978,6 +1978,69 @@ def my_week(db: Session = Depends(get_db), ctx: Ctx = Depends(_ctx)) -> dict:
             "moved_forward": forward, "won": won, "targets": prog, "hint": _week_hint(db, ctx, prog, now)}
 
 
+def _ceo_view(db: Session, now: datetime, leads: list[SalesLead], appts: list[SalesAppointment], week0: datetime) -> dict:
+    """The CEO view of the Dashboard (30 Dec 2026): where the business stands and which leads need a push - the ones
+    past New / Trying whose next step is late or missing, whose demo has no result, or that sit too long in a stage -
+    what each person did this week, and the demos to come."""
+    today = now.astimezone(IST).date()
+    live = [r for r in leads if r.stage in OPEN_STAGES]
+    planned: dict[str, list[SalesAppointment]] = {}
+    for a in sorted((a for a in appts if a.status == "planned"), key=lambda a: _aware(a.at)):
+        planned.setdefault(a.lead_id, []).append(a)
+
+    def late_days(r: SalesLead) -> int:
+        return max(0, (today - _aware(r.next_action_at).astimezone(IST).date()).days) if r.next_action_at else 0
+
+    attention = []
+    for r in live:
+        if r.stage in ("new", "trying", "on_hold"):
+            continue
+        late, demos = late_days(r), planned.get(r.id, [])
+        over = [a for a in demos if _aware(a.at) <= now - DEMO_RESULT_AFTER]
+        stuck = _stuck(r, _stage_days(r, now), demos[0] if demos else None, now)
+        why = f"{late} day{'' if late == 1 else 's'} late" if late else "No demo result" if over \
+            else "No next step" if r.next_action_at is None and not demos else stuck["text"] if stuck else ""
+        if why:
+            notes = [f"{r.jobs_month} jobs a month"] if r.jobs_month else []
+            if over:
+                notes.append(f"{len(over)} demo{'' if len(over) == 1 else 's'} with no result")
+            attention.append({"lead_id": r.id, "company": r.company, "stage": r.stage, "owner_name": r.owner_name,
+                              "note": " · ".join(notes), "why": why, "late": late})
+    attention.sort(key=lambda x: (-x["late"], x["company"].lower()))
+
+    people: dict[str, dict] = {}
+
+    def row(name: str) -> dict:
+        return people.setdefault(name, {"name": name, "calls": 0, "connected": 0, "demos": 0, "won": 0, "lost": 0, "late": 0})
+
+    for u in db.query(User).filter(User.role == SALES, User.is_active.is_(True)).all():
+        row(_name(u))
+    for a in db.query(SalesActivity).filter(SalesActivity.created_at >= week0, SalesActivity.by_id.isnot(None),
+                                            SalesActivity.kind.in_(("call", "stage"))).all():
+        if a.kind == "call":
+            row(a.by_name)["calls"] += 1
+            row(a.by_name)["connected"] += not _is_missed(a.outcome or "")
+        else:
+            to = a.note.split(" -> ", 1)[-1].split(":")[0].strip()
+            if to in ("Won", "Lost"):
+                row(a.by_name)[to.lower()] += 1
+    for a in appts:
+        if a.booked_by_name and a.status != "cancelled" and a.created_at is not None and _aware(a.created_at) >= week0:
+            row(a.booked_by_name)["demos"] += 1
+    for r in live:
+        if late_days(r):
+            row(r.owner_name or "Nobody")["late"] += 1
+
+    names = {r.id: r.company for r in live}
+    coming = [{"lead_id": a.lead_id, "company": names[a.lead_id], "at": _iso(a.at), "with_name": a.with_name}
+              for a in sorted((a for a in appts if a.status == "planned" and a.lead_id in names
+                               and _aware(a.at) > now - DEMO_RESULT_AFTER), key=lambda a: _aware(a.at))]
+    deciding = [r for r in live if r.stage == "decision_pending"]
+    return {"decision_late": sum(1 for r in deciding if late_days(r)), "attention": attention[:8], "attention_count": len(attention),
+            "people": sorted(people.values(), key=lambda p: (-p["calls"], p["name"].lower())),
+            "week_from": _iso(week0), "coming": coming[:5], "coming_count": len(coming)}
+
+
 @router.get("/home")
 def home(db: Session = Depends(get_db), ctx: Ctx = Depends(_ctx)) -> dict:
     """The website's Home (2026-12-22, replaces the dashboard): five numbers, leads with no next step (and how
@@ -2045,6 +2108,7 @@ def home(db: Session = Depends(get_db), ctx: Ctx = Depends(_ctx)) -> dict:
         "first_calls": len(first_calls),
         "discussion_pending": {"count": len(talking), "leads": [lead_out(r, talk_next.get(r.id)) for r in talking[:6]]},
         "demo_pending": {"count": len(demo_pending), "demos": demo_pending[:6]},
+        "ceo": _ceo_view(db, now, leads, appts, week0),
         "work_first": [lead_out(r, nxt.get(r.id)) for r in best],
         "pipeline": {st: sum(1 for r in leads if r.stage == st) for st in STAGES},
         "fits": {"ready": fits.get("ready", 0), "coming": fits.get("coming", 0),

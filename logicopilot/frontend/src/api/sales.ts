@@ -115,7 +115,15 @@ export interface HomeMeeting {
   id: string; lead_id: string; at: string; company?: string; status: string; demo_type: string; place: string; note: string;
   area: string; step?: string; followup?: boolean; with_name?: string;
 }
+/** The CEO view of the Dashboard (30 Dec 2026). */
+export interface CeoView {
+  decision_late: number; attention_count: number; week_from: string; coming_count: number;
+  attention: { lead_id: string; company: string; stage: Stage; owner_name: string | null; note: string; why: string; late: number }[];
+  people: { name: string; calls: number; connected: number; demos: number; won: number; lost: number; late: number }[];
+  coming: { lead_id: string; company: string; at: string; with_name: string }[];
+}
 export interface Home {
+  ceo: CeoView;
   name: string; team: boolean;
   tiles: { customers: number; customers_month: number; ready: number; open: number; total: number; calls: number; connected: number;
     demos: number; demos_booked_today: number; no_next: number };
