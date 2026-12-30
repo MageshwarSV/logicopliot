@@ -2404,7 +2404,13 @@ def _process_one_message(
             _prealert_cache["rec"] = rec if rec and rec.get("hawb") else None
         return _prealert_cache["rec"]
 
-    if not files and not excel_files and _prealert_shipment():
+    # Only for one shipment of a split pre-alert, or a held job being resumed. Any other mail with nothing
+    # attached is no pre-alert, however well its text names a shipment: the waybill written here counted as
+    # an attachment, so only_generated_waybill below never saw it (30 Dec 2026: JOB-AE4D58, a reply about a
+    # revised invoice in a DHL thread of 2 Dec; also JOB-E81177, JOB-B2FA5D, JOB-4825F9). Kept as "no
+    # documents", so a later mail that brings them still goes through (mail_intake.documents_but_no_job).
+    may_write_waybill = resume_job is not None or (prealert_on and bool(msg.get(_ps.SHIPMENT_HEADER)))
+    if not files and not excel_files and may_write_waybill and _prealert_shipment():
         # Nothing attached, but the mail itself says what the shipment is: its generated Air
         # Waybill becomes the job's document instead of the mail being thrown back.
         files.append((_ps.awb_filename(_prealert_shipment()), _ps.build_awb_pdf(_prealert_shipment())))
