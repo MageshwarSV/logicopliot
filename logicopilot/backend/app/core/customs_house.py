@@ -16,6 +16,10 @@ the entry is filed at the house of the branch (ICD Hyderabad). JOB-87B7F0 was se
 4S had the same mistake put right by hand the day before (MUM/SE/0936 -> HYD/SE/1764). So a house its branch
 has never used, by air or sea, gives way to the one this exporter's ERP jobs at that branch use. An empty box
 is left alone: a job with too little read may not even say whether it goes by air or sea.
+
+JOB-01CC13 (30 Dec 2026): the invoice says ICD BANGALORE, the AI gave the airport's code (INBLR4) on a sea
+export and another code on the packing list. On a template for one way only (Sea Export), that is no doubt about
+the mode: every code read has to give way when none of them is a house the branch uses for that way.
 """
 from __future__ import annotations
 
@@ -112,7 +116,7 @@ def export_house(db: Session, job, branch: str, items: list | None = None) -> li
     from app.core.auto_erp_complete import _Fields
     from app.core.auto_erp_items import field_item
     from app.core.excel_entry import _code_in_brackets
-    from app.core.export_ports import _REG_LOAD, _columns, _words, stream_of, usual_port
+    from app.core.export_ports import _REG_LOAD, _columns, _words, both_ways, stream_of, usual_port
     from app.models.erp_job_register import ErpJobRegister as Reg
     from app.models.job import JobFieldValue
     from app.models.template_group import TemplateGroup
@@ -130,20 +134,26 @@ def export_house(db: Session, job, branch: str, items: list | None = None) -> li
     exporter = _words(next((v for fv in fvs if fv.label_name != label and (v := (fv.value or "").strip())), ""))
     if not boxes or not exporter or any(fv.corrected_value is not None or fv.value_source == "skill" for fv in boxes):
         return []
-    held = {_code_in_brackets(v).strip().upper() for fv in boxes if (v := (fv.value or "").strip())}
-    if len(held) != 1:
+    said = {v: _code_in_brackets(v).strip().upper() for fv in boxes if (v := (fv.value or "").strip())}
+    held = {c for c in said.values() if _REG_LOAD.match(f"({c})")}
+    # A box without a code ("ICD BANGALORE") is no objection when it names the place of one with a code
+    # ("Bangalore (INBLR4)"); any other text is left for a person.
+    places = [w for v, c in said.items() if c in held and (w := _words(v.split("(")[0])) and w != c]
+    if not held or any(c not in held and not any(f" {w} " in f" {_words(v)} " for w in places)
+                       for v, c in said.items()):
         return []
-    code = held.pop()
     stream = stream_of(db, job, group)
-    # An air house ends in 4. A code of the other kind means the job's transport mode is in doubt.
-    if not _REG_LOAD.match(f"({code})") or (stream == "Air") != code.endswith("4"):
+    # An air house ends in 4. Where the job itself says air or sea, a code of the other kind means that
+    # is in doubt, and so do two codes.
+    one_way = not both_ways(group)
+    if not one_way and (len(held) != 1 or (stream == "Air") != next(iter(held)).endswith("4")):
         return []
     used: list[tuple[str, bool]] = []
     for load, party, by in db.query(Reg.load_port, Reg.party_name, Reg.trans_mode).filter(
             Reg.tenant_id == job.tenant_id, Reg.job_type == "Export", Reg.branch == at).all():
         if not (m := _REG_LOAD.match(load or "")):
             continue
-        if m.group(1) == code:
+        if m.group(1) in held and (by == stream or not one_way):
             return []
         if by == stream:
             used.append((m.group(1), _words(party) == exporter))
@@ -156,8 +166,10 @@ def export_house(db: Session, job, branch: str, items: list | None = None) -> li
     value = next((o for o in choices if _code_in_brackets(o).upper() == house), "") if choices else house
     if not value:
         return []
-    why = (f"{code} is not a customs house the {branch} branch uses; {n} of this exporter's {total} ERP jobs "
-           f"there use {house} - please check")
+    by_way = f" for {stream.lower()} exports" if one_way else ""
+    are = "is not a customs house" if len(held) == 1 else "are not customs houses"
+    why = (f"{', '.join(sorted(held))} {are} the {branch} branch uses{by_way}; {n} of this exporter's {total} "
+           f"ERP jobs there use {house} - please check")
     for fv in boxes:
         fv.extracted_value, fv.value_source, fv.source_note = value, SOURCE, why
     db.flush()

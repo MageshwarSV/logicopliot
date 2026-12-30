@@ -2,6 +2,7 @@
 import pytest
 
 from app.core import customs_house as ch
+from app.models.erp_job_register import ErpJobRegister
 from app.models.custom_field import CustomField
 from app.models.custom_field_reference import CustomFieldReferenceValue as Ref
 from app.models.job import Job, JobFieldValue
@@ -76,15 +77,16 @@ def test_unknown_city_or_mode_stays_empty(db_session, job):
 HETERO = "HETERO LABS LIMITED"
 
 
-def _export(db, held, *, own=("INSNF6",) * 5, others=("INSNF6",) * 60, branch="HYD", options=None, mode="Sea Export"):
-    from app.models.erp_job_register import ErpJobRegister
+def _export(db, held, *, own=("INSNF6",) * 5, others=("INSNF6",) * 60, branch="HYD", options=None, mode="Sea Export",
+            both=False):
     from app.models.template_group import TemplateGroup
     from tests.conftest import make_tenant
 
     t = make_tenant(db)
     g = TemplateGroup(tenant_id=t.id, name="Pharma", status="approved", mode=mode, entry_mode="excel",
                       excel_config={"sheets": [{"sheet": "GENERAL", "columns": [
-                          {"column": "B", "header": "CustomHouseCode", "field": "Customs House Code"}]}]})
+                          {"column": "B", "header": "CustomHouseCode", "field": "Customs House Code",
+                           **({"by_mode": {"A": {}}} if both else {})}]}]})
     db.add(g)
     db.commit()
     if options:
@@ -110,17 +112,34 @@ def test_a_house_the_branch_never_uses_gives_way_to_the_exporters_usual_one(db_s
     assert items[0]["status"] == "confirm" and "5 of this exporter's 5" in items[0]["how"]
 
 
+@pytest.mark.parametrize("held", [
+    "Bangalore (INBLR4)",                                   # JOB-01CC13: the airport's code on a sea export
+    ["Bangalore (INBLR4)", "Chennai (INMAA1)"],             # ... and another code on the packing list
+    ["Bangalore (INBLR4)", "ICD BANGALORE"],                # JOB-96D1D8: the same place, without a code
+])
+def test_an_airport_code_on_a_sea_only_template_gives_way_too(db_session, held):
+    j, items = _export(db_session, held, own=("INWFD6",) * 5, others=("INWFD6",) * 60, branch="BLR"), []
+    db_session.add(ErpJobRegister(tenant_id=j.tenant_id, erp_job_no="BLR/AE/00001/26-27", job_type="Export",
+                                  trans_mode="Air", branch="BLR", party_name="SOMEONE ELSE",
+                                  load_port="(INBLR4) Bengaluru Air Cargo"))
+    db_session.commit()
+    assert ch.safe_fill(db_session, j, "Bangalore", items) and set(_house(db_session, j)) == {"INWFD6"}
+    assert "for sea exports" in items[0]["how"]
+
+
 @pytest.mark.parametrize("case", [
     dict(held="INSNF6", own=("INFMA6",) * 5),                                # the branch does use it
     dict(held=None),                                                         # nothing read: air or sea?
-    dict(held="INNSA4"),                                                     # an air house on a sea job
+    dict(held="INNSA4", both=True),                                          # air or sea is in doubt
+    dict(held=["INNSA1", "INMAA1"], both=True),
+    dict(held=["Nhava Sheva (INNSA1)", "ICD HOSUR"]),                        # another place, without a code
+    dict(held=["INNSA1", "INSNF6"]),                                         # one of them is the branch's
     dict(held="INNSA1", others=("INSNF6",) * 10),                            # too few jobs to say "never"
     dict(held="INNSA1", own=("INSNF6", "INFMA6", "INSNF6", "INFMA6")),       # no habit of this exporter
     dict(held="INNSA1", own=()),
     dict(held="INNSA1", branch="MUM"),                                       # another branch's jobs say nothing
     dict(held="INNSA1", mode="Sea Import"),
     dict(held="INNSA1", options=["Nhava Sheva (INNSA1)"]),                   # not a value the box can hold
-    dict(held=["INNSA1", "INMAA1"]),
 ])
 def test_otherwise_the_house_is_left_as_it_is(db_session, case):
     j = _export(db_session, **case)

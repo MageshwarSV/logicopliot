@@ -71,13 +71,17 @@ def _columns(config: dict | None, headers=_HEADERS) -> dict[str, str]:
     return out
 
 
+def both_ways(group) -> bool:
+    """One template for sea and air (excel_entry._for_mode): the job says which."""
+    return any(c.get("by_mode") for s in (group.excel_config or {}).get("sheets") or [] for c in s.get("columns") or [])
+
+
 def stream_of(db: Session, job, group) -> str:
     """"Air" or "Sea", as the ERP job register writes it."""
     stream = "Air" if "air" in (getattr(group, "mode", "") or "").lower() else "Sea"
-    if any(c.get("by_mode") for s in (group.excel_config or {}).get("sheets") or [] for c in s.get("columns") or []):
+    if both_ways(group):
         from app.core.erp_script_pick import transport_code
 
-        # One template for sea and air (excel_entry._for_mode): the job says which.
         stream = {"A": "Air", "S": "Sea"}.get(transport_code(db, job), stream)
     return stream
 
