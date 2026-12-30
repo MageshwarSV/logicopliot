@@ -60,6 +60,7 @@ import { SettingsPage } from "../pages/super-admin/SettingsPage";
 import { EmailPullerPage } from "../pages/super-admin/EmailPullerPage";
 import { MailIntakePage } from "../pages/super-admin/MailIntakePage";
 import { OocCopiesPage } from "../pages/super-admin/OocCopiesPage";
+import { FirstCopiesPage } from "../pages/super-admin/FirstCopiesPage";
 import { OocForwardingPage } from "../pages/tenant-admin/OocForwardingPage";
 import { ErpRegisterPage } from "../pages/super-admin/ErpRegisterPage";
 import { BiSnapshotLibraryPage } from "../pages/super-admin/BiSnapshotLibraryPage";
@@ -231,6 +232,14 @@ export function AppRoutes() {
       />
       {/* ERP job register moved out of Skill Studio (16 Dec 2026) */}
       <Route path="/skills/register" element={<Navigate to="/super-admin/erp-register" replace />} />
+      <Route
+        path="/super-admin/first-copies"
+        element={
+          <ProtectedRoute allowedRoles={["super_admin"]}>
+            <FirstCopiesPage />
+          </ProtectedRoute>
+        }
+      />
       <Route
         path="/super-admin/ooc-copies"
         element={
