@@ -59,15 +59,17 @@ def test_only_document_numbers_and_dates():
     assert "enlarged" not in SPECS[0]["prompt"]
 
 
-def test_check_asks_the_other_model_once_and_changes_only_what_differs():
+def test_check_asks_the_usual_model_again_and_changes_only_what_differs():
     asked = []
 
     def read(pics, specs, model=None, tenant_id=None):
         asked.append(model)
         return {"Invoice No": "JTST2612W226-N", "Invoice Date": "25-Dec-2026"}
     values = {"Invoice No": "J1ST2612W226-N", "Invoice Date": "23-Dec-2026", "Consignee Name": "FLEX"}
-    marks = c.check(values, c.specs_for(SPECS), ["x"], read=read, model="one", other_model="two", tenant_id="t")
-    assert asked == ["one", "two"]
+    costly = []
+    marks = c.check(values, c.specs_for(SPECS), ["x"], read=read, model="one", other_model="two", tenant_id="t",
+                    costly=costly)
+    assert asked == ["one", "one"] and costly == []        # both enlarged readings agree: the costly model rests
     assert values == {"Invoice No": "JTST2612W226-N", "Invoice Date": "25-Dec-2026", "Consignee Name": "FLEX"}
     assert marks["Invoice No"][0] == c.SOURCE and "J1ST2612W226-N" in marks["Invoice No"][1]
 
@@ -123,3 +125,68 @@ def test_a_file_that_cannot_be_opened_counts_as_typed(tmp_path):
     (tmp_path / "b.pdf").write_bytes(b"not a pdf")
     assert c.scanner_text(tmp_path / "b.pdf") is False
     assert c.scanner_text(None) is False and c.scanner_text(tmp_path / "x.xlsx") is False
+
+
+def _reader(answers, asked):
+    def read(pics, specs, model=None, tenant_id=None):
+        asked.append(model)
+        return answers[len(asked) - 1]
+    return read
+
+
+def test_the_costly_model_decides_only_when_the_usual_one_keeps_differing():
+    """MAA/AI/39832: read CH20282495, CH20262495, CH20282495 - the page prints CH20262495."""
+    asked, costly, values = [], [], {"Invoice No": "CH20282495", "Invoice Date": "23-Feb-2026"}
+    read = _reader([{"Invoice No": "CH20262495", "Invoice Date": "29-Dec-2026"},
+                    {"Invoice No": "CH20282495", "Invoice Date": "29-Dec-2026"},
+                    {"Invoice No": "CH20262495", "Invoice Date": "29-Dec-2026"}], asked)
+    marks = c.check(values, c.specs_for(SPECS), ["x"], read=read, model="luna", other_model="terra", tenant_id="t",
+                    where="doc", costly=costly)
+    assert asked == ["luna", "luna", "terra"] and costly == ["doc"]
+    assert values == {"Invoice No": "CH20262495", "Invoice Date": "29-Dec-2026"}
+    assert set(marks) == {"Invoice No", "Invoice Date"}
+
+
+def test_the_costly_model_is_asked_once_for_both_fields_and_never_for_a_value_that_is_not_there():
+    asked, costly, values = [], [], {"Invoice No": "FT20261216116", "Invoice Date": "23-Dec-2026"}
+    read = _reader([{"Invoice No": "FT2026121616", "Invoice Date": "25-Dec-2026"}, {},
+                    {"Invoice No": "FT20261216116", "Invoice Date": "23-Dec-2026"}], asked)
+    assert c.check(values, c.specs_for(SPECS), ["x"], read=read, model="luna", other_model="terra", tenant_id="t",
+                   where="doc", costly=costly) == {}
+    assert asked == ["luna", "luna", "terra"] and costly == ["doc"]
+    asked, values = [], {"Invoice Date": "24-Dec-2026"}
+    marks = c.check(values, c.specs_for(SPECS[1:2]), ["x"], read=_reader([{}, {}], asked), model="luna",
+                    other_model="terra", tenant_id="t", one_page=True)
+    assert asked == ["luna", "luna"] and marks["Invoice Date"][0] == c.UNSURE
+
+
+@pytest.mark.parametrize("reads,rate,cost,pages", [
+    (0, 2.5, 1.25, 0), (1, 2.5, 1.25, 1), (2, 2.5, 1.25, 1), (3, 2.5, 1.25, 2), (3, 3.5, 1.25, 2), (1, 1.0, 1.25, 2),
+    (1, 0, 1.25, 1), (4, 2.5, 0, 0)])
+def test_pages_that_cover_the_costly_readings(reads, rate, cost, pages):
+    assert c.pages_for(reads, rate, cost) == pages
+
+
+def test_the_pages_are_added_to_the_job_once_per_scan(db_session):
+    from types import SimpleNamespace
+
+    from app.core.billing import default_billing_config
+    from app.models.addon_usage import AddonUsage
+    from app.models.billable_page_event import BillablePageEvent
+    from app.models.tenant import Tenant
+
+    db = db_session
+    db.add(Tenant(id="t1", name="Customer"))
+    config = default_billing_config("t1")
+    config.cargora_tier1_rate_per_page = 2.0
+    db.add(config)
+    db.commit()
+    job = SimpleNamespace(id="j1", tenant_id="t1", reference="JOB-1", group_id=None, status="extracting")
+    assert c.bill_costly_reads(db, job, []) == 0
+    assert c.bill_costly_reads(db, job, ["d1", "d2"]) == 2      # 2 x 1.25 at 2.00 a page
+    assert c.bill_costly_reads(db, job, ["d1", "d2"]) == 0      # read again: not billed again
+    assert c.bill_costly_reads(db, job, ["d1", "d3"]) == 1
+    db.commit()
+    rows = db.query(BillablePageEvent).all()
+    assert sorted((r.job_id, r.page_count, r.is_rerun) for r in rows) == [("j1", 1, True), ("j1", 2, True)]
+    assert db.query(AddonUsage).count() == 3

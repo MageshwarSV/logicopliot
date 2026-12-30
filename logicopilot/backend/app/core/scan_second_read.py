@@ -12,8 +12,11 @@ WHICH  the same ticked fields ("copy exactly from the PDF text"), on a document 
        text layer - and of those only document numbers and the document's own date.
 HOW    the page's upper half in two enlarged pictures plus the whole page, with the field's own instructions.
          the same as the first reading      -> nothing more is asked (about 9 scans in 10)
-         different                          -> a second AI model reads the same pictures, told neither reading
+         different                          -> the usual model reads the same pictures once more, told neither reading
          both enlarged readings agree       -> that value goes in, shown "to check"
+         they do not                        -> the other, costly model reads them too (30 Dec 2026: on 252 scans the
+                                               usual model alone put 21 values right and none wrong, but kept
+                                               CH20282495 for a page printing CH20262495); its reading decides
          they do not                        -> the first reading stays, shown "to check"
        Never the enlarged reading alone: on 132 production scans of 22-29 Dec it lost a digit of two numbers the
        first reading had right (FT20261216116).
@@ -25,11 +28,14 @@ Any failure leaves the first reading as it is.
 from __future__ import annotations
 
 import logging
+import math
 import re
 import shutil
+from datetime import datetime, timezone
 from difflib import SequenceMatcher
 from pathlib import Path
 
+from app.core.config import get_settings
 from app.core.document_dates import _parse, is_document_date
 from app.core.invoice_number_check import _ALIKE, SOURCE, UNSURE, alike, near, norm
 
@@ -138,9 +144,15 @@ def _plain(value: str) -> str:
     return value.translate(_ALIKE)
 
 
+def _agree(label: str, x: str, y: str) -> bool:
+    if is_document_date(label):
+        return bool(x and y) and _same_date(x, y)
+    return bool(norm(x)) and norm(x) == norm(y)
+
+
 def settle(label: str, first: str | None, second: str | None, third,
            one_page: bool = False) -> tuple[str | None, str | None]:
-    """(the value to keep, None / SOURCE / UNSURE). `third()` = the other model's reading, asked only if needed."""
+    """(the value to keep, None / SOURCE / UNSURE). `third()` = the deciding reading, asked only if needed."""
     a, b = (first or "").strip(), (second or "").strip()
     is_date = is_document_date(label)
     if not b:
@@ -149,14 +161,13 @@ def settle(label: str, first: str | None, second: str | None, third,
         if is_date and a and one_page and not (third() or "").strip():
             return first, UNSURE
         return first, None
+    def same(x: str, y: str) -> bool:
+        return _agree(label, x, y)
+
     if is_date:
-        def same(x: str, y: str) -> bool:
-            return bool(x and y) and _same_date(x, y)
         if _parse(b) is None:
             return first, None
     else:
-        def same(x: str, y: str) -> bool:
-            return bool(norm(x)) and norm(x) == norm(y)
         if a and not same(a, b) and not near(norm(a), norm(b)) and not alike(norm(a), norm(b)):
             return first, None          # another number of the page
     if same(a, b):
@@ -174,20 +185,30 @@ def settle(label: str, first: str | None, second: str | None, third,
 
 def check(extracted: dict, specs: list[dict], pics: list[Path], *, read, model: str | None,
           other_model: str, tenant_id: str | None, where: str = "",
-          one_page: bool = False) -> dict[str, tuple[str, str]]:
+          one_page: bool = False, costly: list[str] | None = None) -> dict[str, tuple[str, str]]:
     """Put right in `extracted` what the enlarged page shows otherwise. {label: (value_source, note)} of the
-    fields changed or left to check. `read` = extract_document_fields_from_images (or its prefetched twin)."""
+    fields changed or left to check. `read` = extract_document_fields_from_images (or its prefetched twin).
+    `costly` gets `where` added when the costly model was asked: its cost is billed (bill_costly_reads)."""
     marks: dict[str, tuple[str, str]] = {}
     if not specs or not pics:
         return marks
     try:
         second = read(pics, specs, model=model, tenant_id=tenant_id) or {}
-        asked: dict = {}
+        asked: dict[str, dict] = {}
+
+        def ask(which: str, name: str | None) -> dict:
+            if which not in asked:
+                asked[which] = read(pics, specs, model=name, tenant_id=tenant_id) or {}
+            return asked[which]
 
         def third(label: str) -> str | None:
-            if not asked:
-                asked["got"] = read(pics, specs, model=other_model, tenant_id=tenant_id) or {}
-            return asked["got"].get(label)
+            shown = (second.get(label) or "").strip()
+            again = (ask("again", model).get(label) or "").strip()
+            if not shown or _agree(label, shown, again):
+                return again
+            if "other" not in asked and costly is not None:
+                costly.append(where)
+            return ask("other", other_model).get(label)
 
         for s in specs:
             label = s["label"]
@@ -205,3 +226,39 @@ def check(extracted: dict, specs: list[dict], pics: list[Path], *, read, model: 
     except Exception:  # noqa: BLE001 - a check, never a reason to stop
         logger.warning("%s: second read of the scan failed", where, exc_info=True)
     return marks
+
+
+def pages_for(reads: int, page_rate: float, read_cost: float) -> int:
+    """The pages that cover `reads` readings by the costly model at this customer's price of a page: at least one."""
+    if reads <= 0 or read_cost <= 0:
+        return 0
+    return max(1, math.ceil(round(reads * read_cost / page_rate, 6))) if page_rate > 0 else 1
+
+
+def bill_costly_reads(db, job, job_document_ids: list[str]) -> int:
+    """Owner's rule (30 Dec 2026): when the costly model had to read a scan, pages are added to that job to cover it,
+    whatever the customer pays for a page. Extra to its own papers, so counted with the rerun pages. A document is
+    billed for this once, however often it is read. Returns the pages added. Does not commit."""
+    from app.core.billing import record_billable_pages
+    from app.models.addon_usage import SCAN_READ, AddonUsage
+    from app.models.tenant_billing_config import TenantBillingConfig
+
+    try:
+        with db.begin_nested():         # billing must never break the reading it follows
+            ids = set(job_document_ids)
+            ids -= {ref for (ref,) in db.query(AddonUsage.ref).filter(
+                AddonUsage.kind == SCAN_READ, AddonUsage.ref.in_(ids))}
+            config = db.query(TenantBillingConfig).filter(TenantBillingConfig.tenant_id == job.tenant_id).first()
+            rate = float(config.cargora_tier1_rate_per_page if config is not None else 2.5)
+            pages = pages_for(len(ids), rate, get_settings().second_read_cost_inr)
+            if pages:
+                now = datetime.now(timezone.utc)
+                db.add_all([AddonUsage(tenant_id=job.tenant_id, kind=SCAN_READ, ref=ref, quantity=1, used_at=now)
+                            for ref in sorted(ids)])
+                record_billable_pages(db, job, pages, is_rerun=True)
+                logger.info("job %s: %d page(s) added for %d scan(s) the costly model read", job.reference, pages,
+                            len(ids))
+        return pages
+    except Exception:  # noqa: BLE001
+        logger.exception("job %s: pages for the costly model's readings not recorded", job.reference)
+        return 0

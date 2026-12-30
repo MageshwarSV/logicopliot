@@ -4,6 +4,8 @@ is not a page - one row per use, never deleted, like OocCharge for OOC copies.
 kind        ref (unique per kind)        quantity
 exbond      the Ex-Bond BOE item's id    1 ERP entry - written when the entry finishes with a job number
 bond_pack   the job's id                 3 pages - written the first time the job's bond pack is saved
+scan_read   the job document's id        1 scan the costly model had to read (app/core/scan_second_read.py). Only the
+                                         record that it was billed: its pages are in billable_page_events
 
 Rows are written whatever the customer's billing choice; app/core/billing.addon_usage counts only
 the rows from the customer's add-on start date, and only when "Usage based" is chosen
@@ -19,6 +21,7 @@ from app.models.mixins import TimestampMixin, UUIDPrimaryKeyMixin
 
 EXBOND = "exbond"
 BOND_PACK = "bond_pack"
+SCAN_READ = "scan_read"
 BOND_PACK_PAGES = 3   # Note for Order + FORM + Space Certificate
 
 
