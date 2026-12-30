@@ -21,7 +21,7 @@ import { ImportPage, NotificationsPage } from "./ImportPage";
 import { ErpsPage } from "./ErpsPage";
 import { OnboardingPage } from "./OnboardingPage";
 import { getAccess } from "../../api/salesOnboarding";
-import { AfterCall, PhoneSetup, PhoneTabs } from "./PhoneApp";
+import { AfterCall, PhoneTabs } from "./PhoneApp";
 import * as Pwa from "./salesPwa";
 
 const LeadMap = lazy(() => import("./LeadMap"));       // the map library loads only when the map is opened
@@ -111,7 +111,6 @@ function Shell() {
             <CalendarDays className="h-4 w-4 text-brand-600" />{TODAY.format(new Date())}</span>
         </div>
       }>
-      {pathname.replace(/\/$/, "") === "/sales" && <PhoneSetup />}
       <Routes key={saved}>
         <Route index element={<HomePage />} />
         <Route path="demo" element={<DemoPage />} />

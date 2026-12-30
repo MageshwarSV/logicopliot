@@ -9,7 +9,7 @@ import * as S from "../../api/sales";
 import { Button } from "../../components/ui/Button";
 import { StatCard } from "../../components/ui/Card";
 import { DataTable } from "../../components/ui/DataTable";
-import { ErrorText, Section, StagePill, istDateTime, useLoad } from "./crm";
+import { ErrorText, PhoneList, Section, StagePill, istDateTime, useLoad } from "./crm";
 import { DemoFeedbackModal } from "./modals";
 
 const RESULT: Record<string, string> = {
@@ -50,28 +50,32 @@ export function DemoPage() {
 
   return (
     <div className="space-y-5">
-      <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
-        <StatCard label="Booked" value={coming.data ? upcoming.length : "…"} icon={<CalendarClock className="h-5 w-5" />} tone="brand" />
-        <StatCard label="Need a result" value={coming.data ? noResult.length : "…"} icon={<MessageSquareText className="h-5 w-5" />} tone="accent" />
-        <StatCard label="Done this month" value={done.data ? thisMonth : "…"} icon={<CheckCheck className="h-5 w-5" />} tone="emerald" />
+      <div className="grid grid-cols-3 gap-2 sm:gap-4">
+        <StatCard edge label="Booked" value={coming.data ? upcoming.length : "…"} icon={<CalendarClock className="h-5 w-5" />} tone="brand" />
+        <StatCard edge label="Need a result" value={coming.data ? noResult.length : "…"} icon={<MessageSquareText className="h-5 w-5" />} tone="accent" />
+        <StatCard edge label="Done this month" value={done.data ? thisMonth : "…"} icon={<CheckCheck className="h-5 w-5" />} tone="emerald" />
       </div>
       <ErrorText msg={coming.error ?? done.error} />
 
       {noResult.length > 0 && (
-        <Section title={`Demo done? No result yet · ${noResult.length}`}>
-            <DataTable rows={noResult} keyFor={(d) => d.id} onRowClick={open}
+        <Section edge="rose" title={`Demo done? No result yet · ${noResult.length}`}>
+            <PhoneList rows={noResult} keyFor={(d) => d.id} to={(d) => `/sales/lead/${d.lead_id}`} title={(d) => d.company ?? ""} empty=""
+              sub={(d) => <span className="font-medium text-rose-600">{istDateTime(d.at)}{d.with_name ? ` · with ${d.with_name}` : ""}</span>} action={(d) => <Button size="sm" onClick={() => setFeedback(d)}>Give result</Button>} />
+            <div className="hidden md:block"><DataTable rows={noResult} keyFor={(d) => d.id} onRowClick={open}
               columns={[
                 { header: "When", render: (d) => <span className="font-medium text-rose-600">{istDateTime(d.at)}</span> },
                 { header: "Company", render: (d) => <span className="font-medium text-ink">{d.company}</span> },
                 { header: "With", render: (d) => d.with_name || "-" },
                 { header: "", className: "text-right", render: (d) => (
                   <span onClick={stop}><Button size="sm" onClick={() => setFeedback(d)}>Give result</Button></span>) },
-              ]} />
+              ]} /></div>
         </Section>
       )}
 
-      <Section title={`Upcoming demos · ${upcoming.length}`}>
-          <DataTable rows={upcoming} keyFor={(d) => d.id} onRowClick={open}
+      <Section edge="cyan" title={`Upcoming demos · ${upcoming.length}`}>
+          <PhoneList rows={upcoming} keyFor={(d) => d.id} to={(d) => `/sales/lead/${d.lead_id}`} title={(d) => d.company ?? ""} empty="No demo booked. Book demos from Follow up."
+            sub={(d) => `${d.demo_type === "online" ? "Online" : "At their office"} · with ${d.with_name || "nobody yet"}`} right={(d) => <span className="font-medium text-cyan-700">{istDateTime(d.at)}</span>} />
+          <div className="hidden md:block"><DataTable rows={upcoming} keyFor={(d) => d.id} onRowClick={open}
             emptyMessage="No demo booked. Book demos from Follow up - each demo is a step to a decision."
             columns={[
               { header: "When", render: (d) => <span className="font-medium text-ink">{istDateTime(d.at)}</span> },
@@ -79,17 +83,19 @@ export function DemoPage() {
               { header: "Where", render: (d) => <Where d={d} /> },
               { header: "Who joins", render: (d) => d.attendees || "-" },
               { header: "With", render: (d) => d.with_name || "-" },
-            ]} />
+            ]} /></div>
       </Section>
 
-      <Section title={`Completed · ${done.data?.counts.completed ?? completed.length}`}>
-          <DataTable rows={completed.slice(0, 50)} keyFor={(d) => d.id} onRowClick={open} emptyMessage="No demo completed yet."
+      <Section edge="emerald" title={`Completed · ${done.data?.counts.completed ?? completed.length}`}>
+          <PhoneList rows={completed.slice(0, 50)} keyFor={(d) => d.id} to={(d) => `/sales/lead/${d.lead_id}`} title={(d) => d.company ?? ""} empty="No demo completed yet."
+            sub={(d) => `${istDateTime(d.at)} · ${resultOf(d)}`} right={(d) => d.stage && <StagePill stage={d.stage} />} />
+          <div className="hidden md:block"><DataTable rows={completed.slice(0, 50)} keyFor={(d) => d.id} onRowClick={open} emptyMessage="No demo completed yet."
             columns={[
               { header: "When", render: (d) => istDateTime(d.at) },
               { header: "Company", render: (d) => <span className="font-medium text-ink">{d.company}</span> },
               { header: "Result", render: (d) => <div><div className="font-medium">{resultOf(d)}</div>{d.outcome_note && <div className="text-xs text-slate-500">{d.outcome_note}</div>}</div> },
               { header: "Lead now", render: (d) => (d.stage ? <StagePill stage={d.stage} /> : "-") },
-            ]} />
+            ]} /></div>
         {completed.length > 50 && <p className="mt-2 text-xs text-slate-500">The latest 50 shown - the Calendar has the rest.</p>}
       </Section>
 

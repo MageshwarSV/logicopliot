@@ -776,11 +776,11 @@ export function AppShell({
         />
       </aside>
 
-      <div className="flex-1 overflow-y-auto">
+      <div className={`flex-1 overflow-y-auto ${portal === "sales" ? "sales-look" : ""}`}>
         {/* Sticky: on a long job screen the title, the status and the way back all scrolled
             away, so which job you were in and how it was doing had to be remembered rather
             than read. z-20 keeps it over the pinned document preview underneath. */}
-        <header className={`sticky top-0 z-20 flex items-center justify-between gap-4 border-b border-slate-200 bg-white/90 py-4 backdrop-blur-sm dark:border-slate-800 dark:bg-slate-900/90 ${dark ? "px-4 sm:px-6 lg:px-8" : "px-8"}`}>
+        <header className={`${portal === "sales" ? "sales-top " : ""}sticky top-0 z-20 flex items-center justify-between gap-4 border-b border-slate-200 bg-white/90 py-4 backdrop-blur-sm dark:border-slate-800 dark:bg-slate-900/90 ${dark ? "px-4 sm:px-6 lg:px-8" : "px-8"}`}>
           <div className="flex min-w-0 items-center gap-4">
             {dark && (
               <button type="button" onClick={() => setDrawer(true)} aria-label="Open menu"

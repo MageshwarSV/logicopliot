@@ -34,7 +34,7 @@ export function setupSalesPwa(): void {
   // room for the iPhone's bottom bar (env(safe-area-inset-bottom)), and the phone styles in index.css
   document.querySelector('meta[name="viewport"]')?.setAttribute("content", "width=device-width, initial-scale=1.0, viewport-fit=cover");
   document.documentElement.classList.add("sales-app");
-  add("meta", { name: "theme-color", content: "#7c3aed" });
+  add("meta", { name: "theme-color", content: "#09153a" });
   add("meta", { name: "apple-mobile-web-app-capable", content: "yes" });
   add("meta", { name: "mobile-web-app-capable", content: "yes" });
   add("meta", { name: "apple-mobile-web-app-title", content: "Axiora Sales" });

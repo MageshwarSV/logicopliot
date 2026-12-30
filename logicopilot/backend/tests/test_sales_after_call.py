@@ -193,7 +193,33 @@ def test_ceo_view_what_needs_a_push_and_the_week_per_person(client, db_session):
     db_session.commit()
     client.post(f"{BASE}/leads/{ids[3]}/after-call", json={"result": "busy", "next_step": "call", "when": _soon()})
     c = client.get(f"{BASE}/home").json()["ceo"]
-    assert [(a["company"], a["why"]) for a in c["attention"]] == [("Late", "3 days late"), ("Nodemo", "No demo result"), ("Nostep", "No next step")]
+    assert [(a["company"], a["why"]) for a in c["attention"]] == [("Nodemo", "No demo result")]
+    assert [(a["company"], a["why"]) for a in c["deciding"]] == [("Late", "3 days late"), ("Nostep", "No next step")]
     assert c["decision_late"] == 1 and [d["company"] for d in c["coming"]] == ["Fine"]
     me = next(p for p in c["people"] if p["name"] == "Visha")
     assert (me["calls"], me["connected"]) == (1, 0)
+
+
+def test_implementation_steps_and_their_dates(client, db_session):
+    from app.models.sales import SalesCustomer
+    _sales(client, db_session)
+    lid = _lead(client, company="Setting Up Co", phone="9840000771")["id"]
+    now = datetime.now(timezone.utc)
+    db_session.get(SalesLead, lid).stage = "implementation_pending"
+    db_session.add(SalesCustomer(lead_id=lid, company="Setting Up Co", won_at=now, handed_over_at=now))
+    db_session.commit()
+    c = client.get(f"{BASE}/home").json()["ceo"]["implementation"][0]
+    assert c["setup"] == {} and c["onboarding"] == "not_started"
+    url = f"{BASE}/customers/{c['id']}"
+    day = lambda n: (now + timedelta(days=n)).date().isoformat()  # noqa: E731
+    step = lambda s, on: client.patch(url, json={"step": s, "on": on})  # noqa: E731
+    assert step("nda", day(-2)).status_code == 400                       # not started yet
+    assert step("start", day(3)).status_code == 400                      # in the future
+    assert step("start", day(-5)).json()["onboarding"] == "in_progress"
+    assert step("nda", day(-9)).status_code == 400                       # before the start
+    assert client.patch(url, json={"waiting_for": "NDA from them"}).json()["setup"]["waiting_for"] == "NDA from them"
+    assert step("nda", day(-2)).json()["setup"] == {"start": day(-5), "nda": day(-2)}
+    assert step("start", None).status_code == 400
+    assert step("live", day(-1)).json()["onboarding"] == "live"
+    assert step("live", None).json()["onboarding"] == "in_progress"
+    assert client.get(f"{BASE}/home").json()["ceo"]["implementation"][0]["setup"]["nda"] == day(-2)

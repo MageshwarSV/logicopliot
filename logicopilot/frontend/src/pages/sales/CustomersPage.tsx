@@ -6,13 +6,14 @@ import { presetRange } from "../../utils/dateRanges";
 import { Plus } from "lucide-react";
 import { Button } from "../../components/ui/Button";
 import { LeadPickerModal, TargetsModal, WonModal } from "./modals";
+import { ImplementationCard } from "./Implementation";
 import * as S from "../../api/sales";
 import { Card, StatCard } from "../../components/ui/Card";
 import { DataTable } from "../../components/ui/DataTable";
 import { DateRangeFilter, FilterBar, FilterSelect } from "../../components/ui/FilterBar";
 import { Pill } from "../../components/ui/StatusBadge";
 import {
-  ErrorText, LEVEL_LABEL, LOST_LABEL, ONBOARDING_LABEL, PLAN_LABEL, SOURCE_LABEL, STAGE_LABEL, Section, StagePill, apiError,
+  ErrorText, LEVEL_LABEL, LOST_LABEL, ONBOARDING_LABEL, PLAN_LABEL, PhoneList, SOURCE_LABEL, STAGE_LABEL, Section, StagePill, apiError, edgeOf,
   istDate, plainDate, rupees, useLoad, useSales,
 } from "./crm";
 
@@ -27,6 +28,7 @@ export function CustomersPage() {
     setMsg(null);
     try { await S.editCustomer(c.id, b); reload(); } catch (e) { setMsg(apiError(e, "Could not save.")); }
   };
+  const setups = (data?.customers ?? []).filter((c) => c.stage === "implementation_pending");
   const total = (data?.customers ?? []).reduce((s, c) => s + c.est_revenue, 0);
   return (
     <div className="space-y-5">
@@ -34,13 +36,18 @@ export function CustomersPage() {
         <Button onClick={() => setPicking(true)}><span className="inline-flex items-center gap-1.5"><Plus className="h-4 w-4" />Add Customer</span></Button>
       </div>
       <div className="grid grid-cols-2 gap-4 lg:grid-cols-4">
-        <StatCard label="Customers" value={data?.customers.length ?? "…"} icon={<Trophy className="h-5 w-5" />} tone="emerald" />
-        <StatCard label="Estimated monthly revenue" value={rupees(total)} icon={<IndianRupee className="h-5 w-5" />} tone="brand" />
-        <StatCard label="Being set up (Implementation Pending)" value={(data?.customers ?? []).filter((c) => c.stage === "implementation_pending").length} icon={<Users className="h-5 w-5" />} tone="accent" />
-        <StatCard label="Live" value={(data?.customers ?? []).filter((c) => c.onboarding === "live").length} icon={<Trophy className="h-5 w-5" />} tone="cyan" />
+        <StatCard edge label="Customers" value={data?.customers.length ?? "…"} icon={<Trophy className="h-5 w-5" />} tone="emerald" />
+        <StatCard edge label="Estimated monthly revenue" value={rupees(total)} icon={<IndianRupee className="h-5 w-5" />} tone="brand" />
+        <StatCard edge label="Being set up (Implementation Pending)" value={setups.length} icon={<Users className="h-5 w-5" />} tone="accent" />
+        <StatCard edge label="Live" value={(data?.customers ?? []).filter((c) => c.onboarding === "live").length} icon={<Trophy className="h-5 w-5" />} tone="cyan" />
       </div>
       <ErrorText msg={error ?? msg} />
-      <Card>
+      {setups.length > 0 && <div className="grid gap-5 lg:grid-cols-2">{setups.map((c) => <ImplementationCard key={c.id} customer={c} onSaved={reload} />)}</div>}
+      <Card className={`p-5 md:hidden ${edgeOf("emerald")}`}>
+        <PhoneList rows={data?.customers ?? []} keyFor={(c) => c.id} to={(c) => `/sales/lead/${c.lead_id}`} title={(c) => c.company} empty="No customers yet - mark a lead Won to add one."
+          sub={(c) => [c.city, c.salesperson_name, c.est_revenue ? `${rupees(c.est_revenue)}/month` : ""].filter(Boolean).join(" · ")} right={(c) => c.stage && <StagePill stage={c.stage} />} />
+      </Card>
+      <Card className={`hidden md:block ${edgeOf("emerald")}`}>
         {data && (
           <DataTable rows={data.customers} keyFor={(c) => c.id} onRowClick={(c) => nav(`/sales/lead/${c.lead_id}`)} emptyMessage="No customers yet - mark a lead Won to add one."
             columns={[
@@ -91,21 +98,21 @@ export function ReportsPage() {
         <>
           <div className="grid gap-5 lg:grid-cols-5">
             <div className="grid grid-cols-2 gap-4 lg:col-span-2 lg:grid-cols-1">
-              <StatCard label="Won deals" value={data.won_lost.won} valueCaption={`${rupees(data.won_lost.won_revenue)} a month`} icon={<Trophy className="h-5 w-5" />} tone="amber" />
-              <StatCard label="Active deals" value={data.pipeline.filter((p) => ["demo_scheduled", "decision_pending", "implementation_pending"].includes(p.stage)).reduce((a, p) => a + p.count, 0)}
+              <StatCard edge label="Won deals" value={data.won_lost.won} valueCaption={`${rupees(data.won_lost.won_revenue)} a month`} icon={<Trophy className="h-5 w-5" />} tone="amber" />
+              <StatCard edge label="Active deals" value={data.pipeline.filter((p) => ["demo_scheduled", "decision_pending", "implementation_pending"].includes(p.stage)).reduce((a, p) => a + p.count, 0)}
                         valueCaption="demo scheduled, decision or implementation pending" icon={<TrendingUp className="h-5 w-5" />} tone="accent" />
-              <StatCard label="Expected revenue" value={rupees(data.expected_revenue.total)} valueCaption="open proposals, a month" icon={<IndianRupee className="h-5 w-5" />} tone="emerald" />
-              <StatCard label="Conversion rate" value={`${data.lead_conversion.rate}%`} valueCaption={`${data.lead_conversion.won} of ${data.lead_conversion.leads} leads won`} icon={<Users className="h-5 w-5" />} tone="brand" />
+              <StatCard edge label="Expected revenue" value={rupees(data.expected_revenue.total)} valueCaption="open proposals, a month" icon={<IndianRupee className="h-5 w-5" />} tone="emerald" />
+              <StatCard edge label="Conversion rate" value={`${data.lead_conversion.rate}%`} valueCaption={`${data.lead_conversion.won} of ${data.lead_conversion.leads} leads won`} icon={<Users className="h-5 w-5" />} tone="brand" />
             </div>
             <Section title="Leads by source" className="lg:col-span-3">
               <SourceBars rows={data.by_source} />
             </Section>
           </div>
           <div className="grid grid-cols-2 gap-4 lg:grid-cols-4">
-            <StatCard label="Lead to customer" value={`${data.lead_conversion.rate}%`} valueCaption={`${data.lead_conversion.won} of ${data.lead_conversion.leads} leads`} icon={<Percent className="h-5 w-5" />} tone="brand" />
-            <StatCard label="Demo to customer" value={`${data.demo_conversion.rate}%`} valueCaption={`${data.demo_conversion.won_after_demo} of ${data.demo_conversion.demos_done} demos`} icon={<Percent className="h-5 w-5" />} tone="violet" />
-            <StatCard label="Won / lost" value={`${data.won_lost.won} / ${data.won_lost.lost}`} valueCaption={`${rupees(data.won_lost.won_revenue)} a month won`} icon={<Trophy className="h-5 w-5" />} tone="emerald" />
-            <StatCard label="Lost" value={data.won_lost.lost} valueCaption="see the reasons below" icon={<BarChart3 className="h-5 w-5" />} tone="rose" />
+            <StatCard edge label="Lead to customer" value={`${data.lead_conversion.rate}%`} valueCaption={`${data.lead_conversion.won} of ${data.lead_conversion.leads} leads`} icon={<Percent className="h-5 w-5" />} tone="brand" />
+            <StatCard edge label="Demo to customer" value={`${data.demo_conversion.rate}%`} valueCaption={`${data.demo_conversion.won_after_demo} of ${data.demo_conversion.demos_done} demos`} icon={<Percent className="h-5 w-5" />} tone="violet" />
+            <StatCard edge label="Won / lost" value={`${data.won_lost.won} / ${data.won_lost.lost}`} valueCaption={`${rupees(data.won_lost.won_revenue)} a month won`} icon={<Trophy className="h-5 w-5" />} tone="emerald" />
+            <StatCard edge label="Lost" value={data.won_lost.lost} valueCaption="see the reasons below" icon={<BarChart3 className="h-5 w-5" />} tone="rose" />
           </div>
           <div className="grid gap-5">
             <Section title="Pipeline distribution" icon={<BarChart3 />}>

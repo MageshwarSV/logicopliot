@@ -266,3 +266,11 @@ body {
 }
 .whatsnew-pulse { outline: 2px solid var(--color-accent-500); outline-offset: 2px; animation: whatsnew-ring 1.6s ease-out infinite; }
 @media (prefers-reduced-motion: reduce) { .whatsnew-pulse { animation: none; } }
+
+/* The Sales CRM's navy look (30 Dec 2026): navy top bar with light icons, a light blue page. */
+.sales-look { background: var(--color-brand-100); background: color-mix(in srgb, var(--color-brand-100) 60%, var(--color-slate-100)); }
+.sales-top { background: var(--color-ink); border-color: var(--color-ink); }
+.sales-top h1 { color: white; }
+.sales-top h1 + p { color: var(--color-brand-200); }
+.sales-top :is(button, a):is(.h-9.w-9, .h-10.w-10) { color: var(--color-brand-100); border-color: color-mix(in srgb, white 25%, transparent); }
+.sales-top :is(button, a):is(.h-9.w-9, .h-10.w-10):hover { color: white; background: color-mix(in srgb, white 14%, transparent); }
