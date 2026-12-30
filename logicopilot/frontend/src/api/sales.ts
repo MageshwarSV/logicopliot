@@ -77,7 +77,7 @@ export type LeadFull = Lead & {
   activities: Activity[]; demos: Demo[]; followups: FollowUp[]; proposals: Proposal[]; customer: Customer | null;
   contacts: Contact[]; erp_info: SalesErp | null;
 };
-export interface Me { id: string; name: string; role: string; level: Level; sees_all: boolean; meet_link?: string; contact_name?: string; contact_phone?: string }
+export interface Me { id: string; name: string; role: string; level: Level; sees_all: boolean; meet_link?: string; contact_name?: string; contact_phone?: string; join_name?: string; join_phone?: string }
 /** Set by the Sales admin per person (Sales > Team): New leads the phone hands them a day, and weekly targets. */
 export interface Targets { daily_new: number; calls: number; discussions: number; demos: number; decisions: number; handovers: number }
 export interface Member { id: string; name: string; email: string; role: string; level: Level; targets: Targets }
@@ -223,7 +223,7 @@ export const updateDemo = (id: string, b: { action: "reschedule" | "cancel" | "f
   d(apiClient.patch<Demo>(`${base}/demos/${id}`, b));
 
 export const noteInvite = (id: string, via: "whatsapp" | "email", to: string) => d(apiClient.post<Demo>(`${base}/demos/${id}/invite`, { via, to }));
-export const setMeetLink = (b: { link: string; contact_name: string; contact_phone: string }) => d(apiClient.put<{ meet_link: string; filled: number }>(`${base}/meet-link`, b));
+export const setMeetLink = (b: { link: string; contact_name: string; contact_phone: string; join_name: string; join_phone: string }) => d(apiClient.put<{ meet_link: string; filled: number }>(`${base}/meet-link`, b));
 
 export const planFollowUp = (leadId: string, b: NextFollowUp) => d(apiClient.post<FollowUp>(`${base}/leads/${leadId}/followups`, b));
 export const listFollowUps = (view: string, owner = "") =>

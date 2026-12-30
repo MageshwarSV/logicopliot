@@ -129,7 +129,8 @@ class SystemSetting(Base, UUIDPrimaryKeyMixin, TimestampMixin):
     # NULL or a missing portal = its default.
     portal_themes: Mapped[dict | None] = mapped_column(JSON, nullable=True)
     # Sales portal (Sales > Team): {"meet_link": the team's one meeting link, put into every online demo;
-    # "contact_name" / "contact_phone": who a customer calls to change a demo}
+    # "contact_name" / "contact_phone": who a customer calls to change a demo; "join_name" / "join_phone": the
+    # teammate who joins every demo}
     sales_config: Mapped[dict | None] = mapped_column(JSON, nullable=True)
     # Mail intake master switch (Super Admin > Mail intake; app/core/mail_intake.py): off = no customer
     # mailbox is read at all, whatever each one's own mode. On by default. Who flipped it last, and when.

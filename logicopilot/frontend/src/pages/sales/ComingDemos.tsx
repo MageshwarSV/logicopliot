@@ -39,6 +39,7 @@ const BTN = "inline-flex min-h-11 items-center justify-center gap-1.5 rounded-lg
 /** The next demo. On its day it is orange. */
 export function NextDemo({ demo: d, onInvite }: { demo: S.Demo; onInvite: (d: S.Demo) => void }) {
   useMinute();
+  const joins = useSales().me?.join_name;
   const today = daysTo(d.at) <= 0;
   const at = new Date(d.at);
   const online = d.demo_type === "online";
@@ -55,7 +56,7 @@ export function NextDemo({ demo: d, onInvite }: { demo: S.Demo; onInvite: (d: S.
           <p className="mt-1 text-lg font-semibold">{LONG.format(at)}</p>
           <Link to={`/sales/lead/${d.lead_id}`} className="mt-3 block text-xl font-bold hover:underline">{d.company}</Link>
           <ul className="mt-2 space-y-1 text-sm">
-            <li className="flex items-start gap-2"><User className="mt-0.5 h-4 w-4 shrink-0" /><span>Demo by <b>{d.with_name || "nobody yet"}</b></span></li>
+            <li className="flex items-start gap-2"><User className="mt-0.5 h-4 w-4 shrink-0" /><span>Demo by <b>{d.with_name || "nobody yet"}</b>{joins && joins !== d.with_name ? `, ${joins} joins` : ""}</span></li>
             {(d.attendees || d.contact_name) && <li className="flex items-start gap-2"><Users className="mt-0.5 h-4 w-4 shrink-0" /><span>{d.attendees || d.contact_name}</span></li>}
             <li className="flex items-start gap-2">{online ? <Video className="mt-0.5 h-4 w-4 shrink-0" /> : <MapPin className="mt-0.5 h-4 w-4 shrink-0" />}
               <span>{online ? "Online" : place}{online && place && <b className="ml-1.5 rounded bg-white px-1.5 py-0.5 text-rose-700">{place}</b>}</span></li>
