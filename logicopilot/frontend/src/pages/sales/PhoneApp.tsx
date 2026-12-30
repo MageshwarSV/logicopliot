@@ -197,12 +197,19 @@ function Chips<K extends string>({ label, items, value, onPick }: { label: strin
   );
 }
 
+type Then = "" | "on_hold" | "lost";
+/** After the last attempt (30 Dec 2026): try once more, put it On Hold with a call-back date, or close it. */
+const THENS: { key: Then; label: string }[] = [
+  { key: "", label: "Try one more time" }, { key: "on_hold", label: "On Hold" }, { key: "lost", label: "Lost - no response" },
+];
+
 /** The phone app's after-call sheet on the website: what happened, then always a next step (or why there is none). */
 /** `result`: already known (Outreach asked), so it is not asked again. */
 export function AfterCallModal({ leadId, result: known = "", onClose, onDone }: { leadId: string; result?: S.CallResult | ""; onClose: () => void; onDone: () => void }) {
   const [lead, setLead] = useState<S.LeadFull | null>(null);
   const [result, setResult] = useState<S.CallResult | "">(known);
-  const [step, setStep] = useState<S.NextStep | "">("");
+  const [step, setStep] = useState<S.NextStep | "">(known === "no_answer" || known === "busy" ? "call" : "");
+  const [then, setThen] = useState<Then>("");
   const [at, setAt] = useState(istInput(1, 11));
   const [note, setNote] = useState("");
   const [erp, setErp] = useState("");
@@ -212,16 +219,21 @@ export function AfterCallModal({ leadId, result: known = "", onClose, onDone }: 
   const [error, setError] = useState<string | null>(null);
   useEffect(() => { S.getLead(leadId).then(setLead).catch((e) => setError(apiError(e, "Could not open the lead."))); }, [leadId]);
   const ends = result === "wrong_number" || result === "not_interested";
-  const pick = (r: S.CallResult) => { setResult(r); if ((r === "no_answer" || r === "busy") && !step) setStep("call"); };
+  const missed = result === "no_answer" || result === "busy";
+  const tries = (lead?.no_answer_count ?? 0) + 1;
+  const last = missed && tries >= S.TRIES;
+  const lost = last && then === "lost";
+  const pickThen = (k: Then) => { setThen(k); setStep("call"); setAt(istInput(k === "on_hold" ? 30 : 1, 11)); };
+  const pick = (r: S.CallResult) => { setResult(r); setThen(""); if ((r === "no_answer" || r === "busy") && !step) setStep("call"); };
   const save = async () => {
     if (!result) { setError("Pick what happened."); return; }
-    if (!step && !(ends && reason.trim())) { setError(ends ? "Pick a next step, or say why there is none." : "Pick the next step - a lead always has one."); return; }
-    if (step && !at) { setError("Pick when."); return; }
+    if (!lost && !step && !(ends && reason.trim())) { setError(ends ? "Pick a next step, or say why there is none." : "Pick the next step - a lead always has one."); return; }
+    if (!lost && step && !at) { setError("Pick when."); return; }
     setBusy(true); setError(null);
     try {
       await S.afterCall(leadId, {
-        kind: "call", result, next_step: step, when: step && step !== "demo" ? istToIso(at) : null, note: note.trim(), erp: erp.trim(),
-        no_next_reason: step ? "" : reason.trim(), demo: step === "demo" ? { at: istToIso(at), demo_type: "online" } : null,
+        kind: "call", result, then: last ? then : "", next_step: lost ? "" : step, when: !lost && step && step !== "demo" ? istToIso(at) : null, note: note.trim(), erp: erp.trim(),
+        no_next_reason: step ? "" : reason.trim(), demo: !lost && step === "demo" ? { at: istToIso(at), demo_type: "online" } : null,
         jobs_month: result === "spoke" ? num(jobs) || null : null,
       });
       onDone();
@@ -236,13 +248,17 @@ export function AfterCallModal({ leadId, result: known = "", onClose, onDone }: 
         {closed ? <p className="text-sm text-slate-600">This lead is closed, so there is nothing to log.</p> : (
           <>
             {!known && <Chips label="What happened *" items={RESULTS} value={result} onPick={pick} />}
-            {result === "no_answer" && wa && (lead?.no_answer_count ?? 0) + 1 >= 3 && (
-              <p className="rounded-lg bg-amber-50 px-3.5 py-2.5 text-sm text-amber-900">{(lead?.no_answer_count ?? 0) + 1} calls not picked. <a className="font-semibold underline" href={wa} target="_blank" rel="noreferrer">Send a WhatsApp instead</a></p>
+            {missed && lead && !last && <p className="text-sm text-slate-600">Attempt {tries} of {S.TRIES}.</p>}
+            {last && (
+              <div className="space-y-3 rounded-lg bg-amber-50 p-3.5">
+                <p className="text-sm font-semibold text-amber-900">{tries} attempts, not reached.{wa && <> <a className="underline" href={wa} target="_blank" rel="noreferrer">Send a WhatsApp</a></>}</p>
+                <Chips label="What now?" items={THENS} value={then} onPick={pickThen} />
+              </div>
             )}
-            <Chips label={ends ? "Next step" : "Next step *"} items={STEPS} value={step} onPick={(k) => setStep(ends && step === k ? "" : k)} />
-            {step ? (
+            {!lost && then !== "on_hold" && <Chips label={ends ? "Next step" : "Next step *"} items={STEPS} value={step} onPick={(k) => setStep(ends && step === k ? "" : k)} />}
+            {lost ? null : step ? (
               <div className="space-y-2">
-                <Input label={step === "demo" ? "Demo date and time (IST) *" : "When (IST) *"} type="datetime-local" value={at} onChange={(e) => setAt(e.target.value)} />
+                <Input label={step === "demo" ? "Demo date and time (IST) *" : then === "on_hold" ? "Call back on (IST) *" : "When (IST) *"} type="datetime-local" value={at} onChange={(e) => setAt(e.target.value)} />
                 <div className="flex flex-wrap gap-2">
                   {WHENS.map((w) => <Button key={w.days} type="button" size="sm" variant="secondary" onClick={() => setAt(istInput(w.days, 11))}>{w.label}</Button>)}
                 </div>

@@ -9,7 +9,7 @@ import { Alert, Linking, Pressable, RefreshControl, ScrollView, Text, TextInput,
 
 import { ApiError, api } from "../../../lib/api";
 import {
-  FIT_LABEL, INTEREST_LABEL, INTEREST_TONE, KIND_LABEL, LOST_REASONS, OPEN_STAGES, SOURCE_LABEL, STAGE_LABEL, STAGE_TONE,
+  FIT_LABEL, INTEREST_LABEL, INTEREST_TONE, KIND_LABEL, LOST_REASONS, OPEN_STAGES, SOURCE_LABEL, STAGE_LABEL, STAGE_TONE, TRIES,
   STEP_LABEL, callLead, isPast, openMap, whatsapp, type Contact, type LeadFull, type Stage,
 } from "../../../lib/sales";
 import {
@@ -21,7 +21,7 @@ import { useLoad } from "../../../lib/useLoad";
 
 type Tab = "activity" | "details" | "pitch";
 const BAR: { stage: Stage; label: string }[] = [
-  { stage: "new", label: "New" }, { stage: "discussion", label: "Discussion" }, { stage: "demo_scheduled", label: "Demo" },
+  { stage: "new", label: "New" }, { stage: "trying", label: "Trying" }, { stage: "discussion", label: "Discussion" }, { stage: "demo_scheduled", label: "Demo" },
   { stage: "decision_pending", label: "Decision" }, { stage: "implementation_pending", label: "Implementation" }, { stage: "won", label: "Won" },
 ];
 const EDIT_SOURCES = ["reference", "whatsapp", "event", "website", "cold_call", "linkedin", "other"];
@@ -163,6 +163,9 @@ export default function LeadScreen() {
             );
           })}
         </ScrollView>
+        {l.stage === "trying" ? (
+          <Text style={{ color: c.sub, fontSize: T.caption, marginTop: 8 }}>{l.no_answer_count ? `Not reached yet - ${l.no_answer_count} of ${TRIES} attempts made.` : "Not reached yet."}</Text>
+        ) : null}
         {l.stage === "on_hold" || l.stage === "lost" ? (
           <Text style={{ color: c.sub, fontSize: T.caption, marginTop: 8 }}>{STAGE_LABEL[l.stage]}{l.stage === "on_hold" ? " - tap a stage to move it again." : " - a manager reopens it on the website."}</Text>
         ) : null}

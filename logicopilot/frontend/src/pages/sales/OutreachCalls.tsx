@@ -35,7 +35,7 @@ export function OutreachCalls() {
   const [called, setCalled] = useState(stored);
   const [later, setLater] = useState<string[]>([]);    // call-backs skipped for now
   const [sure, setSure] = useState<S.CallResult | "">("");
-  const [spoke, setSpoke] = useState(false);
+  const [sheet, setSheet] = useState<S.CallResult | "">("");     // Spoke, or the last attempt: the sheet asks more
   const [goalOpen, setGoalOpen] = useState(false);
   const [busy, setBusy] = useState("");
   const [msg, setMsg] = useState<string | null>(null);
@@ -57,12 +57,13 @@ export function OutreachCalls() {
     try { await f(); } catch (e) { setMsg(apiError(e, "Could not save.")); } finally { setBusy(""); }
   };
   const next = async (text: string) => {
-    remember(""); setCalled(""); setFirst(""); setSaved(text); setSpoke(false);
+    remember(""); setCalled(""); setFirst(""); setSaved(text); setSheet("");
     setData(await S.getToday());
     window.scrollTo({ top: 0 });
   };
   const quick = (r: (typeof QUICK)[number]) => {
     if (r.end && sure !== r.key) { setSure(r.key); return; }
+    if (!r.end && (lead.no_answer_count ?? 0) + 1 >= S.TRIES) { setSheet(r.key); return; }
     void run(r.key, async () => {
       await S.afterCall(lead.id, { kind: "call", result: r.key, next_step: r.end ? "" : "call", when: r.end ? null : istToIso(nextWorkday()),
         note: "", erp: "", no_next_reason: r.end ? r.label : "", demo: null, jobs_month: null });
@@ -107,7 +108,7 @@ export function OutreachCalls() {
       ) : (
         <Card className="space-y-4 p-5">
           <div>
-            <p className="text-xs font-semibold text-accent-700">{lead.pick_id ? "New lead" : (lead.no_answer_count ? `Call back · not picked ${lead.no_answer_count} time${lead.no_answer_count === 1 ? "" : "s"}` : "Call due")}</p>
+            <p className="text-xs font-semibold text-accent-700">{lead.pick_id ? "New lead" : (lead.no_answer_count ? `Call back · ${lead.no_answer_count} of ${S.TRIES} attempts made` : "Call due")}</p>
             <h2 className="mt-1 text-2xl font-bold text-ink">{lead.company}</h2>
             <p className="mt-1 text-base text-slate-600">{[lead.contact_name, place(lead)].filter(Boolean).join(" · ")}</p>
           </div>
@@ -117,7 +118,7 @@ export function OutreachCalls() {
           {called === lead.id && (
             <div className="grid grid-cols-2 gap-2">
               <p className="col-span-2 text-sm font-medium text-slate-700">What happened?</p>
-              <Button className="col-span-2 min-h-12" disabled={!!busy} onClick={() => setSpoke(true)}>Spoke</Button>
+              <Button className="col-span-2 min-h-12" disabled={!!busy} onClick={() => setSheet("spoke")}>Spoke</Button>
               {QUICK.map((r) => (
                 <Button key={r.key} variant={sure === r.key ? "danger" : "secondary"} className="min-h-12" disabled={!!busy} isLoading={busy === r.key} onClick={() => quick(r)}>
                   {sure === r.key ? "Tap again to save" : r.label}</Button>
@@ -148,7 +149,7 @@ export function OutreachCalls() {
           </ul>
         </Card>
       )}
-      {spoke && lead && <AfterCallModal leadId={lead.id} result="spoke" onClose={() => setSpoke(false)} onDone={() => void run("spoke", () => next(`${lead.company}: Spoke`))} />}
+      {sheet && lead && <AfterCallModal leadId={lead.id} result={sheet} onClose={() => setSheet("")} onDone={() => void run(sheet, () => next(lead.company))} />}
     </div>
   );
 }
