@@ -4,11 +4,12 @@
  * lead is now. Backend GET /sales/demos?view=upcoming and ?view=completed. */
 import { useState } from "react";
 import { useNavigate } from "react-router-dom";
-import { CalendarClock, CheckCheck, MessageSquareText, Video } from "lucide-react";
+import { CalendarClock, CheckCheck, MessageSquareText } from "lucide-react";
 import * as S from "../../api/sales";
 import { Button } from "../../components/ui/Button";
 import { StatCard } from "../../components/ui/Card";
 import { DataTable } from "../../components/ui/DataTable";
+import { DemoRows, InviteModal, NextDemo } from "./ComingDemos";
 import { ErrorText, PhoneList, Section, StagePill, istDateTime, useLoad } from "./crm";
 import { DemoFeedbackModal } from "./modals";
 
@@ -17,28 +18,19 @@ const RESULT: Record<string, string> = {
   technical_discussion: "Technical talk next", not_interested: "Not a fit", no_show: "No show",
 };
 const resultOf = (d: S.Demo) => (d.status === "no_show" ? "No show" : RESULT[d.outcome] ?? "Done");
-const isLink = (s: string) => /^https?:\/\//i.test(s.trim());
 function monthStart(): number {
   const ist = new Date(Date.now() + 330 * 60000);
   return Date.UTC(ist.getUTCFullYear(), ist.getUTCMonth(), 1) - 330 * 60000;
 }
 const stop = (e: { stopPropagation: () => void }) => e.stopPropagation();
 
-function Where({ d }: { d: S.Demo }) {
-  if (d.demo_type === "online") {
-    return isLink(d.place)
-      ? <a href={d.place.trim()} target="_blank" rel="noreferrer" onClick={stop} className="inline-flex items-center gap-1 font-medium text-brand-700 hover:underline"><Video className="h-4 w-4" />Join</a>
-      : <span className="text-slate-600">Online</span>;
-  }
-  return <span className="text-slate-600">{d.place || "At their office"}</span>;
-}
-
 export function DemoPage() {
   const nav = useNavigate();
   const coming = useLoad(() => S.listDemos("upcoming"));
   const done = useLoad(() => S.listDemos("completed"));
   const [feedback, setFeedback] = useState<S.Demo | null>(null);
-  const now = Date.now();
+  const [invite, setInvite] = useState<S.Demo | null>(null);
+  const now = Date.now() - 3600000;           // a demo is asked about an hour after its start; till then it is still on
   const planned = coming.data?.demos ?? [];
   const noResult = planned.filter((d) => new Date(d.at).getTime() < now).sort((a, b) => a.at.localeCompare(b.at));
   const upcoming = planned.filter((d) => new Date(d.at).getTime() >= now);
@@ -57,6 +49,15 @@ export function DemoPage() {
       </div>
       <ErrorText msg={coming.error ?? done.error} />
 
+      <Section edge="cyan" title={`Upcoming demos · ${upcoming.length}`}>
+          {upcoming.length === 0 ? <p className="text-sm text-slate-500">No demo booked. Book demos from Follow up - each demo is a step to a decision.</p> : (
+            <div className="space-y-2.5">
+              <NextDemo demo={upcoming[0]} onInvite={setInvite} />
+              <DemoRows demos={upcoming.slice(1)} onInvite={setInvite} />
+            </div>
+          )}
+      </Section>
+
       {noResult.length > 0 && (
         <Section edge="rose" title={`Demo done? No result yet · ${noResult.length}`}>
             <PhoneList rows={noResult} keyFor={(d) => d.id} to={(d) => `/sales/lead/${d.lead_id}`} title={(d) => d.company ?? ""} empty=""
@@ -72,20 +73,6 @@ export function DemoPage() {
         </Section>
       )}
 
-      <Section edge="cyan" title={`Upcoming demos · ${upcoming.length}`}>
-          <PhoneList rows={upcoming} keyFor={(d) => d.id} to={(d) => `/sales/lead/${d.lead_id}`} title={(d) => d.company ?? ""} empty="No demo booked. Book demos from Follow up."
-            sub={(d) => `${d.demo_type === "online" ? "Online" : "At their office"} · with ${d.with_name || "nobody yet"}`} right={(d) => <span className="font-medium text-cyan-700">{istDateTime(d.at)}</span>} />
-          <div className="hidden md:block"><DataTable rows={upcoming} keyFor={(d) => d.id} onRowClick={open}
-            emptyMessage="No demo booked. Book demos from Follow up - each demo is a step to a decision."
-            columns={[
-              { header: "When", render: (d) => <span className="font-medium text-ink">{istDateTime(d.at)}</span> },
-              { header: "Company", render: (d) => <div><div className="font-medium text-ink">{d.company}</div><div className="text-xs text-slate-500">{d.contact_name}</div></div> },
-              { header: "Where", render: (d) => <Where d={d} /> },
-              { header: "Who joins", render: (d) => d.attendees || "-" },
-              { header: "With", render: (d) => d.with_name || "-" },
-            ]} /></div>
-      </Section>
-
       <Section edge="emerald" title={`Completed · ${done.data?.counts.completed ?? completed.length}`}>
           <PhoneList rows={completed.slice(0, 50)} keyFor={(d) => d.id} to={(d) => `/sales/lead/${d.lead_id}`} title={(d) => d.company ?? ""} empty="No demo completed yet."
             sub={(d) => `${istDateTime(d.at)} · ${resultOf(d)}`} right={(d) => d.stage && <StagePill stage={d.stage} />} />
@@ -99,6 +86,7 @@ export function DemoPage() {
         {completed.length > 50 && <p className="mt-2 text-xs text-slate-500">The latest 50 shown - the Calendar has the rest.</p>}
       </Section>
 
+      {invite && <InviteModal demo={invite} onClose={() => setInvite(null)} onDone={reload} />}
       {feedback && <DemoFeedbackModal demo={feedback} onClose={() => setFeedback(null)} onDone={() => { setFeedback(null); reload(); }} />}
     </div>
   );

@@ -128,6 +128,8 @@ class SystemSetting(Base, UUIDPrimaryKeyMixin, TimestampMixin):
     # {"saas": "#0a4fd6", "tenant": "#0f1b3d", ...} - only colours from app/core/portal_themes.PALETTE.
     # NULL or a missing portal = its default.
     portal_themes: Mapped[dict | None] = mapped_column(JSON, nullable=True)
+    # Sales portal: {"meet_link": the team's one meeting link, put into every online demo} (Sales > Team)
+    sales_config: Mapped[dict | None] = mapped_column(JSON, nullable=True)
     # Mail intake master switch (Super Admin > Mail intake; app/core/mail_intake.py): off = no customer
     # mailbox is read at all, whatever each one's own mode. On by default. Who flipped it last, and when.
     mail_intake_on: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True, server_default="true")

@@ -5,6 +5,7 @@ import * as S from "../../api/sales";
 import { Card } from "../../components/ui/Card";
 import { Pill } from "../../components/ui/StatusBadge";
 import { STAGE_LABEL, STAGE_WASH, Section, edgeOf, istDateTime, type Edge } from "./crm";
+import { DemoRows, NextDemo, daysTo } from "./ComingDemos";
 import { ImplementationCard, setupDays } from "./Implementation";
 
 export type View = "ceo" | "sales";
@@ -60,9 +61,10 @@ function PushList({ rows }: { rows: S.Push[] }) {
 }
 const ROW = "flex min-h-14 items-center justify-between gap-3 rounded-lg px-2 py-2.5 hover:bg-slate-50";
 
-export function CeoView({ data, onSaved }: { data: S.Home; onSaved: () => void }) {
+export function CeoView({ data, onSaved, onInvite }: { data: S.Home; onSaved: () => void; onInvite: (d: S.Demo) => void }) {
   const c = data.ceo;
   const p = data.pipeline;
+  const todays = c.coming.length > 0 && daysTo(c.coming[0].at) <= 0;      // shown above everything by the Dashboard
   const setups = c.implementation;
   const waiting = setups.filter((x) => !x.setup.start);
   const longest = Math.max(0, ...(waiting.length ? waiting : setups).map(setupDays));
@@ -81,17 +83,11 @@ export function CeoView({ data, onSaved }: { data: S.Home; onSaved: () => void }
       <div className="grid gap-5 lg:grid-cols-2">
         <Section edge="cyan" title="Coming demos" actions={<Link to="/sales/calendar" className="text-sm font-semibold text-brand-600 hover:text-brand-700">Calendar ›</Link>}>
           {c.coming.length === 0 ? <p className="text-sm text-slate-500">No demo booked.</p> : (
-            <ul className="-mx-2 divide-y divide-slate-100">
-              {c.coming.map((d) => (
-                <li key={`${d.lead_id}-${d.at}`}>
-                  <Link to={`/sales/lead/${d.lead_id}`} className={ROW}>
-                    <span className="min-w-0"><span className="block truncate font-semibold text-ink">{d.company}</span>
-                      <span className="block text-xs text-slate-500">With {d.with_name || "nobody yet"}</span></span>
-                    <span className="shrink-0 text-sm text-slate-600">{istDateTime(d.at)}</span>
-                  </Link>
-                </li>
-              ))}
-            </ul>
+            <div className="space-y-2.5">
+              {!todays && <NextDemo demo={c.coming[0]} onInvite={onInvite} />}
+              <DemoRows demos={c.coming.slice(1)} onInvite={onInvite} />
+              {todays && c.coming.length === 1 && <p className="text-sm text-slate-500">Only today's demo is booked.</p>}
+            </div>
           )}
         </Section>
         <Section edge="rose" title={`To decide · ${p.decision_pending}`} actions={<Link to="/sales/followup" className="text-sm font-semibold text-brand-600 hover:text-brand-700">Follow up ›</Link>}>

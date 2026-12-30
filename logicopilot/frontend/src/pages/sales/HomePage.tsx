@@ -8,6 +8,7 @@ import { CalendarClock, ChevronRight, MapPin, Plus, Trophy, Video } from "lucide
 import * as S from "../../api/sales";
 import { Button } from "../../components/ui/Button";
 import { Card } from "../../components/ui/Card";
+import { InviteModal, NextDemo, daysTo } from "./ComingDemos";
 import { CeoView, ViewSwitch, firstView, type View } from "./CeoView";
 import { ErpPill, ErrorText, Section, edgeOf, istDateTime, rupees, useLoad, useSales } from "./crm";
 import { LeadFormModal } from "./LeadsPage";
@@ -106,11 +107,13 @@ export function HomePage() {
   const [adding, setAdding] = useState(false);
   const [planning, setPlanning] = useState<string[] | null>(null);
   const [feedback, setFeedback] = useState<S.Demo | null>(null);
+  const [invite, setInvite] = useState<S.Demo | null>(null);
   const [msg, setMsg] = useState<string | null>(null);
   if (error) return <ErrorText msg={error} />;
   if (!data) return <p className="text-sm text-slate-500">Loading…</p>;
   const view = picked ?? firstView(me?.level);
   const t = data.tiles;
+  const next = data.ceo.coming[0];
   const planFirst = async () => {
     const r = await S.listLeads({ stage: "open", fit: "ready", contact: "never", due: "none", sort: "best" });
     if (!r.leads.length) setMsg("No Ready-ERP lead is waiting for a first call.");
@@ -139,7 +142,8 @@ export function HomePage() {
       </div>
 
       <div className="-mt-10 space-y-5">
-      {view === "ceo" ? <CeoView data={data} onSaved={reload} /> : <>
+      {next && (view === "sales" || daysTo(next.at) <= 0) && <NextDemo demo={next} onInvite={setInvite} />}
+      {view === "ceo" ? <CeoView data={data} onSaved={reload} onInvite={setInvite} /> : <>
       <Morning data={data} onFeedback={setFeedback} />
 
       <Card className={`p-5 ${edgeOf("accent")}`}>
@@ -259,6 +263,7 @@ export function HomePage() {
       {planning && planning.length > 0 && (
         <NextStepModal ids={planning} spreadDefault={10} title={`Plan first calls - ${planning.length} Ready-ERP leads never called`}
           onClose={() => setPlanning(null)} onDone={(text) => { setPlanning(null); setMsg(text); reload(); }} />)}
+      {invite && <InviteModal demo={invite} onClose={() => setInvite(null)} onDone={reload} />}
       {feedback && <DemoFeedbackModal demo={feedback} onClose={() => setFeedback(null)} onDone={() => { setFeedback(null); reload(); }} />}
     </div>
   );

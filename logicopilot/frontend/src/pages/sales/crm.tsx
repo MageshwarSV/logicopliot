@@ -112,8 +112,8 @@ export function useLoad<T>(fn: () => Promise<T>, deps: unknown[] = []) {
 
 // ------------------------------------------------------------------ who am I, the team
 
-interface SalesCtx { me: S.Me | null; team: S.Member[]; reloadTeam: () => void; erps: S.SalesErp[]; reloadErps: () => void }
-const Ctx = createContext<SalesCtx>({ me: null, team: [], reloadTeam: () => {}, erps: [], reloadErps: () => {} });
+interface SalesCtx { me: S.Me | null; team: S.Member[]; reloadTeam: () => void; reloadMe: () => void; erps: S.SalesErp[]; reloadErps: () => void }
+const Ctx = createContext<SalesCtx>({ me: null, team: [], reloadTeam: () => {}, reloadMe: () => {}, erps: [], reloadErps: () => {} });
 
 export function SalesProvider({ children }: { children: ReactNode }) {
   const [me, setMe] = useState<S.Me | null>(null);
@@ -121,8 +121,9 @@ export function SalesProvider({ children }: { children: ReactNode }) {
   const [erps, setErps] = useState<S.SalesErp[]>([]);
   const reloadTeam = useCallback(() => { S.getTeam().then(setTeam).catch(() => {}); }, []);
   const reloadErps = useCallback(() => { S.listErps().then(setErps).catch(() => {}); }, []);
-  useEffect(() => { S.getMe().then(setMe).catch(() => {}); reloadTeam(); reloadErps(); }, [reloadTeam, reloadErps]);
-  return <Ctx.Provider value={{ me, team, reloadTeam, erps, reloadErps }}>{children}</Ctx.Provider>;
+  const reloadMe = useCallback(() => { S.getMe().then(setMe).catch(() => {}); }, []);
+  useEffect(() => { reloadMe(); reloadTeam(); reloadErps(); }, [reloadMe, reloadTeam, reloadErps]);
+  return <Ctx.Provider value={{ me, team, reloadTeam, reloadMe, erps, reloadErps }}>{children}</Ctx.Provider>;
 }
 export const useSales = () => useContext(Ctx);
 

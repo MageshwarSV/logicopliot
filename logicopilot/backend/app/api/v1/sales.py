@@ -372,7 +372,7 @@ def demo_out(a: SalesAppointment, lead: SalesLead | None = None) -> dict:
            "streams": _streams_list(a.streams), "erp": a.erp, "manual_process": a.manual_process,
            "jobs_month": a.jobs_month, "pain_points": a.pain_points, "created_at": _iso(a.created_at)}
     if lead is not None:
-        out.update({"company": lead.company, "contact_name": lead.contact_name, "phone": lead.phone, "stage": lead.stage})
+        out.update({"company": lead.company, "contact_name": lead.contact_name, "phone": lead.phone, "email": lead.email, "stage": lead.stage})
     return out
 
 
@@ -512,8 +512,40 @@ def delete_erp(erp_id: str, db: Session = Depends(get_db), ctx: Ctx = Depends(_c
 # ------------------------------------------------------------------ me, team
 
 @router.get("/me")
-def me(ctx: Ctx = Depends(_ctx)) -> dict:
-    return {"id": ctx.user.id, "name": ctx.name, "role": ctx.user.role, "level": ctx.level, "sees_all": True}
+def me(db: Session = Depends(get_db), ctx: Ctx = Depends(_ctx)) -> dict:
+    return {"id": ctx.user.id, "name": ctx.name, "role": ctx.user.role, "level": ctx.level, "sees_all": True,
+            "meet_link": meet_link(db)}
+
+
+def meet_link(db: Session) -> str:
+    """The team's one permanent meeting link ("" = not set)."""
+    from app.core.system_settings import get_system_settings
+    return (get_system_settings(db).sales_config or {}).get("meet_link", "")
+
+
+class MeetLinkIn(BaseModel):
+    link: str = ""
+
+
+@router.put("/meet-link")
+def set_meet_link(payload: MeetLinkIn, db: Session = Depends(get_db), ctx: Ctx = Depends(_ctx)) -> dict:
+    """The Sales admin saves the team's meeting link: every online demo booked from now on gets it, and so do the
+    online demos to come that have none. A demo that has its own link keeps it."""
+    from app.core.system_settings import get_system_settings
+    if ctx.level != "admin":
+        raise HTTPException(status_code=403, detail="Only a Sales admin can change the meeting link.")
+    link = payload.link.strip()
+    if link and not re.fullmatch(r"https://[^\s/]+\.[^\s/]+/\S+", link):
+        raise HTTPException(status_code=400, detail="Paste the whole link, starting with https://")
+    row = get_system_settings(db)
+    row.sales_config = {**(row.sales_config or {}), "meet_link": link[:500]}
+    filled = 0
+    if link:
+        for a in db.query(SalesAppointment).filter(SalesAppointment.status == "planned", SalesAppointment.demo_type == "online",
+                                                   SalesAppointment.place == "", SalesAppointment.at > datetime.now(timezone.utc)).all():
+            a.place, filled = link[:500], filled + 1
+    db.commit()
+    return {"meet_link": link[:500], "filled": filled}
 
 
 @router.get("/team")
@@ -1629,8 +1661,9 @@ def _book_demo(db: Session, lead: SalesLead, payload: DemoIn, ctx: Ctx, backgrou
     who = _member(db, payload.with_id) if payload.with_id else ctx.user
     if who is None:
         raise HTTPException(status_code=400, detail="Pick who conducts the demo.")
-    a = SalesAppointment(lead_id=lead.id, at=payload.at, place=(payload.place or (lead.address if payload.demo_type == "in_person" else "")).strip()[:500],
-                         with_id=who.id, with_name=_name(who), booked_by_name=ctx.name)
+    place = payload.place.strip() or (lead.address or "" if payload.demo_type == "in_person" else meet_link(db))
+    a = SalesAppointment(lead_id=lead.id, at=payload.at, place=place.strip()[:500],
+                         with_id=who.id, with_name=_name(who), booked_by_name=ctx.name, booked_by_id=ctx.user.id)
     _demo_fields(a, payload)
     db.add(a)
     for k in ("erp", "pain_points"):
@@ -1653,6 +1686,35 @@ def schedule_demo(lead_id: str, payload: DemoIn, background: BackgroundTasks, db
                   ctx: Ctx = Depends(_ctx)) -> dict:
     lead = _lead_for(db, lead_id, ctx, write=True)
     a = _book_demo(db, lead, payload, ctx, background)
+    db.commit()
+    return demo_out(a, lead)
+
+
+class InviteIn(BaseModel):
+    via: str                             # whatsapp | email
+    to: str
+
+
+@router.post("/demos/{demo_id}/invite")
+def demo_invite(demo_id: str, payload: InviteIn, db: Session = Depends(get_db), ctx: Ctx = Depends(_ctx)) -> dict:
+    """The person opened the demo's invite in their own WhatsApp / mail app (Cargora sends nothing itself): keep the
+    number / email on the lead when it has none, and note it in the lead's history."""
+    a = db.get(SalesAppointment, demo_id)
+    lead = db.get(SalesLead, a.lead_id) if a is not None else None
+    if lead is None:
+        raise HTTPException(status_code=404, detail="No such demo")
+    to = payload.to.strip()
+    if payload.via == "whatsapp":
+        if len(re.sub(r"\D", "", to)) < 10:
+            raise HTTPException(status_code=400, detail="Enter a mobile number with 10 digits.")
+        lead.phone = lead.phone or to[:40]
+    elif payload.via == "email":
+        if not re.fullmatch(r"[^@\s,;?&]+@[^@\s,;?&]+\.[^@\s,;?&]+", to):
+            raise HTTPException(status_code=400, detail="Enter an email address.")
+        lead.email = lead.email or to[:255]
+    else:
+        raise HTTPException(status_code=400, detail="WhatsApp or email.")
+    _log(db, lead, ctx.user, "note", f"Demo invite for {_when(a.at)} opened in {'WhatsApp' if payload.via == 'whatsapp' else 'email'} for {to}")
     db.commit()
     return demo_out(a, lead)
 
@@ -2053,8 +2115,8 @@ def _ceo_view(db: Session, now: datetime, leads: list[SalesLead], appts: list[Sa
         if late_days(r):
             row(r.owner_name or "Nobody")["late"] += 1
 
-    names = {r.id: r.company for r in live}
-    coming = [{"lead_id": a.lead_id, "company": names[a.lead_id], "at": _iso(a.at), "with_name": a.with_name}
+    names = {r.id: r for r in live}
+    coming = [demo_out(a, names[a.lead_id])
               for a in sorted((a for a in appts if a.status == "planned" and a.lead_id in names
                                and _aware(a.at) > now - DEMO_RESULT_AFTER), key=lambda a: _aware(a.at))]
     setting = {r.id: r for r in live if r.stage == "implementation_pending"}

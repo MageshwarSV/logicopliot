@@ -6,8 +6,8 @@ When we send (each to the one person it concerns, never to the whole team):
   on an event   a meeting booked for you by someone else; a lead given to you by someone else;
                 the collecting agent finished the run you started
   on a schedule (loop every 5 minutes, one process sends - like the support alerts)
-                09:00 IST morning summary: your meetings, calls due and late today
-                30 minutes before a meeting you go to
+                09:00 IST morning summary: calls due and late today
+                demos you conduct or booked: 09:00 all of today's in one message; 1 hour before each
                 a call-back you own is due now
 Every message carries the app-icon number = the leads waiting in Focus.
 The same messages also reach the Cargora Support phone app (2026-12-21: a sales login sees only Sales
@@ -36,7 +36,7 @@ log = logging.getLogger(__name__)
 IST = ZoneInfo("Asia/Kolkata")
 CHECK_EVERY = 300
 DIGEST_HOUR = 9
-MEETING_LEAD = timedelta(minutes=30)
+HOUR_LEAD = timedelta(minutes=62)         # "in 1 hour" (a pass every 5 minutes: 57-62 minutes before)
 from app.models.sales import OPEN_STAGES  # noqa: E402
 LOCK_KEY = "sales_push:lock"
 
@@ -200,31 +200,41 @@ def check_once(db: Session, now: datetime | None = None, client: httpx.Client | 
         for uid in users:
             if not claim(db, f"digest:{uid}:{today}"):
                 continue
-            meets = db.query(SalesAppointment).filter(SalesAppointment.with_id == uid,
-                                                      SalesAppointment.status == "planned",
-                                                      SalesAppointment.at >= start, SalesAppointment.at < end).count()
             due = calls_due(db, uid, now)
             late = calls_due(db, uid, now, late_only=True)
-            if not meets and not due:
+            if not due:
                 continue          # nothing to say today - claimed, so not asked again
-            parts = []
-            if meets:
-                parts.append(f"{meets} demo{'s' if meets != 1 else ''}")
-            if due:
-                parts.append(f"{due} follow-up{'s' if due != 1 else ''} due" + (f" ({late} late)" if late else ""))
-            sent += notify(db, [uid], "Good morning - your day", ", ".join(parts) + ".", "/sales/", "digest", client, now)
+            text = f"{due} follow-up{'s' if due != 1 else ''} due" + (f" ({late} late)" if late else "")
+            sent += notify(db, [uid], "Good morning - your day", text + ".", "/sales/", "digest", client, now)
 
-    # 2. 30 minutes before a demo you conduct
-    soon = db.query(SalesAppointment).filter(SalesAppointment.with_id.in_(users), SalesAppointment.status == "planned",
-                                             SalesAppointment.at > now, SalesAppointment.at <= now + MEETING_LEAD).all()
-    for a in soon:
-        at = _aware(a.at)
-        if not claim(db, f"meet:{a.id}:{at.isoformat()}"):
-            continue
-        lead = db.get(SalesLead, a.lead_id)
-        name = lead.company if lead else "a lead"
-        body = f"{_hm(at)} with {name}" + (f" - {a.place}" if a.place else "")
-        sent += notify(db, [a.with_id], "Demo in 30 minutes", body, f"/sales/lead/{a.lead_id}", f"meet-{a.id}", client, now)
+    # 2. Demos, to who conducts one and who booked it (Senthil, 30 Dec 2026): at 09:00 one message with all of
+    # today's demos, and an hour before each one
+    demos = db.query(SalesAppointment).filter(SalesAppointment.status == "planned", SalesAppointment.at > now,
+                                              SalesAppointment.at < max(end, now + HOUR_LEAD)).order_by(SalesAppointment.at).all()
+    names = dict(db.query(SalesLead.id, SalesLead.company).filter(SalesLead.id.in_({a.lead_id for a in demos})).all()) if demos else {}
+    theirs: dict[str, list] = {}
+    for a in demos:
+        for uid in dict.fromkeys(u for u in (a.with_id, a.booked_by_id) if u in users):
+            theirs.setdefault(uid, []).append(a)
+
+    def line(a, uid: str) -> str:
+        where = "online" if a.demo_type == "online" else "at their office"
+        return (f"{_hm(_aware(a.at))} {names.get(a.lead_id, 'a lead')} ({where})"
+                + (f", by {a.with_name}" if a.with_name and uid != a.with_id else ""))
+    for uid, mine in theirs.items():
+        today_ = [a for a in mine if _aware(a.at) < end]
+        if today_ and now.astimezone(IST).hour >= DIGEST_HOUR and claim(db, f"demos:{uid}:{today}"):
+            n = len(today_)
+            sent += notify(db, [uid], f"{n} demo{'s' if n != 1 else ''} today", "\n".join(line(a, uid) for a in today_),
+                           "/sales/demo", "demos-today", client, now)
+        for a in mine:
+            at = _aware(a.at)
+            if at - now > HOUR_LEAD or not claim(db, f"meet:{a.id}:{uid[:8]}:{at.isoformat()}"):
+                continue
+            mins = round((at - now).total_seconds() / 60)
+            missing = " No meeting link yet." if a.demo_type == "online" and not a.place else ""
+            sent += notify(db, [uid], "Demo in 1 hour" if mins > 50 else f"Demo in {mins} minutes",
+                           f"{line(a, uid)}. Please be available.{missing}", "/sales/demo", f"meet-{a.id}", client, now)
 
     # 3. A follow-up you own is due now (within the last check window; older ones are in the summary)
     due = db.query(SalesFollowUp).filter(SalesFollowUp.owner_id.in_(users), SalesFollowUp.status == "open",
