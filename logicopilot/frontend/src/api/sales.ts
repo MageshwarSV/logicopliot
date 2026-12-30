@@ -44,7 +44,7 @@ export interface Demo {
   id: string; lead_id: string; at: string; place: string; with_id: string | null; with_name: string; booked_by_name: string;
   status: "planned" | "done" | "cancelled" | "no_show"; note: string; outcome: string; outcome_note: string;
   demo_type: "online" | "in_person"; attendees: string; streams: string[]; erp: string; manual_process: string;
-  jobs_month: number | null; pain_points: string; created_at: string | null;
+  jobs_month: number | null; pain_points: string; created_at: string | null; remind?: { name: string; phone: string } | null;
   company?: string; contact_name?: string; phone?: string; email?: string; stage?: Stage;
 }
 export interface Proposal {
@@ -77,7 +77,7 @@ export type LeadFull = Lead & {
   activities: Activity[]; demos: Demo[]; followups: FollowUp[]; proposals: Proposal[]; customer: Customer | null;
   contacts: Contact[]; erp_info: SalesErp | null;
 };
-export interface Me { id: string; name: string; role: string; level: Level; sees_all: boolean; meet_link?: string }
+export interface Me { id: string; name: string; role: string; level: Level; sees_all: boolean; meet_link?: string; contact_name?: string; contact_phone?: string }
 /** Set by the Sales admin per person (Sales > Team): New leads the phone hands them a day, and weekly targets. */
 export interface Targets { daily_new: number; calls: number; discussions: number; demos: number; decisions: number; handovers: number }
 export interface Member { id: string; name: string; email: string; role: string; level: Level; targets: Targets }
@@ -93,7 +93,7 @@ export type LeadPatch = Partial<Omit<LeadIn, "company" | "phone">> & { company?:
 export interface NextFollowUp { kind: FollowUpKind; due_at: string; note?: string; owner_id?: string | null }
 export interface DemoIn {
   at: string; demo_type: "online" | "in_person"; with_id?: string | null; place?: string; attendees?: string; streams?: string[];
-  erp?: string; manual_process?: string; jobs_month?: number | null; pain_points?: string; note?: string;
+  erp?: string; manual_process?: string; jobs_month?: number | null; pain_points?: string; note?: string; remind?: boolean; remind_name?: string; remind_phone?: string;
 }
 export interface ProposalIn {
   plan: string; platform_fee: number; price_page: number; price_page_above: number; tier_pages: number; est_pages: number;
@@ -223,7 +223,7 @@ export const updateDemo = (id: string, b: { action: "reschedule" | "cancel" | "f
   d(apiClient.patch<Demo>(`${base}/demos/${id}`, b));
 
 export const noteInvite = (id: string, via: "whatsapp" | "email", to: string) => d(apiClient.post<Demo>(`${base}/demos/${id}/invite`, { via, to }));
-export const setMeetLink = (link: string) => d(apiClient.put<{ meet_link: string; filled: number }>(`${base}/meet-link`, { link }));
+export const setMeetLink = (b: { link: string; contact_name: string; contact_phone: string }) => d(apiClient.put<{ meet_link: string; filled: number }>(`${base}/meet-link`, b));
 
 export const planFollowUp = (leadId: string, b: NextFollowUp) => d(apiClient.post<FollowUp>(`${base}/leads/${leadId}/followups`, b));
 export const listFollowUps = (view: string, owner = "") =>

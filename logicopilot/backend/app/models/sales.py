@@ -186,6 +186,8 @@ class SalesAppointment(Base, UUIDPrimaryKeyMixin, TimestampMixin):
     with_name: Mapped[str] = mapped_column(String(255), nullable=False, default="")
     booked_by_name: Mapped[str] = mapped_column(String(255), nullable=False, default="")
     booked_by_id: Mapped[str | None] = mapped_column(String(36), nullable=True)      # gets the reminders too
+    # the customer's WhatsApp reminder an hour before: {"name", "phone"}; None = off (core/sales_customer_remind.py)
+    remind: Mapped[dict | None] = mapped_column(JSON(none_as_null=True), nullable=True)
     status: Mapped[str] = mapped_column(String(20), nullable=False, default="planned")
     note: Mapped[str] = mapped_column(Text, nullable=False, default="")
     outcome_note: Mapped[str] = mapped_column(Text, nullable=False, default="")

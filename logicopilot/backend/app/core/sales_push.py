@@ -300,6 +300,8 @@ def start_loop() -> None:
                     db = SessionLocal()
                     try:
                         check_once(db)
+                        from app.core import sales_customer_remind
+                        sales_customer_remind.send_due(db)
                     finally:
                         db.close()
             except Exception:  # noqa: BLE001 - notifications must never hurt the app

@@ -3,12 +3,12 @@
  * Invite opens the person's own WhatsApp or mail app with the message written - they press Send. */
 import { useEffect, useState } from "react";
 import { Link } from "react-router-dom";
-import { Mail, MapPin, MessageCircle, Phone, Send, User, Users, Video } from "lucide-react";
+import { BellRing, Mail, MapPin, MessageCircle, Phone, Send, User, Users, Video } from "lucide-react";
 import * as S from "../../api/sales";
 import { Button } from "../../components/ui/Button";
 import { Input } from "../../components/ui/Input";
 import { Modal } from "../../components/ui/Modal";
-import { ErrorText, apiError, telOf, waOf } from "./crm";
+import { ErrorText, apiError, telOf, useSales, waOf } from "./crm";
 
 const TZ = "Asia/Kolkata";
 const fmt = (o: Intl.DateTimeFormatOptions, locale = "en-GB") => new Intl.DateTimeFormat(locale, { timeZone: TZ, ...o });
@@ -59,6 +59,7 @@ export function NextDemo({ demo: d, onInvite }: { demo: S.Demo; onInvite: (d: S.
             {(d.attendees || d.contact_name) && <li className="flex items-start gap-2"><Users className="mt-0.5 h-4 w-4 shrink-0" /><span>{d.attendees || d.contact_name}</span></li>}
             <li className="flex items-start gap-2">{online ? <Video className="mt-0.5 h-4 w-4 shrink-0" /> : <MapPin className="mt-0.5 h-4 w-4 shrink-0" />}
               <span>{online ? "Online" : place}{online && place && <b className="ml-1.5 rounded bg-white px-1.5 py-0.5 text-rose-700">{place}</b>}</span></li>
+            {d.remind && <li className="flex items-start gap-2"><BellRing className="mt-0.5 h-4 w-4 shrink-0" /><span>WhatsApp to {d.remind.name || d.remind.phone} 1 hour before</span></li>}
           </ul>
         </div>
         <div className="mt-4 grid auto-cols-fr grid-flow-col gap-2 md:w-96">
@@ -99,25 +100,26 @@ export function DemoRows({ demos, onInvite }: { demos: S.Demo[]; onInvite: (d: S
 }
 
 /** What the customer gets. */
-function inviteText(d: S.Demo): string {
+function inviteText(d: S.Demo, call: string): string {
   const at = new Date(d.at);
   const where = d.demo_type === "online" ? (isLink(d.place) ? `Join here: ${d.place.trim()}` : "") : d.place ? `Place: ${d.place}` : "";
   return [`Hello${d.contact_name ? ` ${d.contact_name}` : ""},`, "",
-    `Your Cargora demo is on ${LONG.format(at)} at ${TIME.format(at)} (IST).`, ...(where ? [where] : []), "",
-    `Regards,`, d.with_name || "Cargora team"].join("\n");
+    `Your Cargora AI demo is on ${LONG.format(at)} at ${TIME.format(at)} (IST).`, ...(where ? [where] : []), "",
+    `To change the time, please call ${call}.`, "", "Regards,", "Cargora AI team"].join("\n");
 }
 
 export function InviteModal({ demo: d, onClose, onDone }: { demo: S.Demo; onClose: () => void; onDone: () => void }) {
   const [phone, setPhone] = useState(d.phone ?? "");
   const [email, setEmail] = useState(d.email ?? "");
-  const [text, setText] = useState(() => inviteText(d));
+  const { me } = useSales();
+  const [text, setText] = useState(() => inviteText(d, [me?.contact_name || "Viswa", me?.contact_phone].filter(Boolean).join(": ")));
   const [error, setError] = useState<string | null>(null);
   const wa = waOf(phone);
   const mailOk = /^[^@\s,;?&]+@[^@\s,;?&]+\.[^@\s,;?&]+$/.test(email.trim());
   const open = (via: "whatsapp" | "email") => {
     // opened straight from the tap: the iPhone blocks a window opened after a wait
     if (via === "whatsapp") window.open(`${wa}?text=${encodeURIComponent(text)}`, "_blank", "noopener");
-    else window.location.href = `mailto:${email.trim()}?subject=${encodeURIComponent(`Cargora demo - ${LONG.format(new Date(d.at))}, ${TIME.format(new Date(d.at))}`)}&body=${encodeURIComponent(text)}`;
+    else window.location.href = `mailto:${email.trim()}?subject=${encodeURIComponent(`Cargora AI demo - ${LONG.format(new Date(d.at))}, ${TIME.format(new Date(d.at))}`)}&body=${encodeURIComponent(text)}`;
     S.noteInvite(d.id, via, via === "whatsapp" ? phone : email.trim()).then(onDone).catch((e) => setError(apiError(e, "The invite opened, but was not noted on the lead.")));
   };
   return (

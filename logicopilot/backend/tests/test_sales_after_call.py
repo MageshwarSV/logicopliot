@@ -284,3 +284,17 @@ def test_the_teams_meeting_link_goes_into_online_demos_and_the_invite_is_noted(c
     row = db_session.get(SalesLead, lead)
     assert row.email == "ram@sun.in" and row.phone.endswith("9840000991")        # the lead's own number stays
     assert db_session.query(SalesActivity).filter(SalesActivity.lead_id == lead, SalesActivity.note.like("Demo invite%")).count() == 2
+
+
+def test_the_customers_reminder_is_on_only_when_asked_and_needs_a_number(client, db_session):
+    _sales(client, db_session)
+    lead = _lead(client, company="Remind", phone="9840000771")["id"]
+    at = (datetime.now(timezone.utc) + timedelta(days=2)).isoformat()
+    book = lambda **k: client.post(f"{BASE}/leads/{lead}/demos", json={"at": at, **k})  # noqa: E731
+    assert book().json()["remind"] is None
+    assert book(remind=True, remind_phone="12").status_code == 400
+    d = book(remind=True, remind_name="Ram", remind_phone="98400 00771").json()
+    assert d["remind"] == {"name": "Ram", "phone": "98400 00771"}
+    edit = lambda **k: client.patch(f"{BASE}/demos/{d['id']}", json={"action": "edit", "details": {"at": at, **k}}).json()["remind"]  # noqa: E731
+    assert edit(note="x") == d["remind"] and edit(remind=False) is None
+    assert client.get(f"{BASE}/me").json()["contact_name"] == "Viswa"

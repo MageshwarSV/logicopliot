@@ -50,7 +50,7 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session, sessionmaker
 
 from app.core.deps import get_db, require_role
-from app.core import sales_collector, sales_push
+from app.core import sales_collector, sales_customer_remind, sales_push
 from app.core.config import get_settings
 from app.models.sales import (CALL_RESULTS, DEMO_NEEDS, KIND_STEP, NEXT_STEPS, STEP_KIND, BUSINESS_TYPES, DEMO_OUTCOMES, FOLLOWUP_KINDS, LEVELS, LOST_REASONS, ONBOARDING, OPEN_STAGES, ACTIVE_STAGES,
                               ERP_FITS, SETUP_STEPS, SOURCES, STAGES, STREAMS, SalesActivity, SalesAppointment, SalesCollectRun, SalesCustomer,
@@ -370,7 +370,7 @@ def demo_out(a: SalesAppointment, lead: SalesLead | None = None) -> dict:
            "with_name": a.with_name, "booked_by_name": a.booked_by_name, "status": a.status, "note": a.note,
            "outcome": a.outcome, "outcome_note": a.outcome_note, "demo_type": a.demo_type, "attendees": a.attendees,
            "streams": _streams_list(a.streams), "erp": a.erp, "manual_process": a.manual_process,
-           "jobs_month": a.jobs_month, "pain_points": a.pain_points, "created_at": _iso(a.created_at)}
+           "jobs_month": a.jobs_month, "pain_points": a.pain_points, "created_at": _iso(a.created_at), "remind": a.remind}
     if lead is not None:
         out.update({"company": lead.company, "contact_name": lead.contact_name, "phone": lead.phone, "email": lead.email, "stage": lead.stage})
     return out
@@ -514,7 +514,7 @@ def delete_erp(erp_id: str, db: Session = Depends(get_db), ctx: Ctx = Depends(_c
 @router.get("/me")
 def me(db: Session = Depends(get_db), ctx: Ctx = Depends(_ctx)) -> dict:
     return {"id": ctx.user.id, "name": ctx.name, "role": ctx.user.role, "level": ctx.level, "sees_all": True,
-            "meet_link": meet_link(db)}
+            "meet_link": meet_link(db), **sales_customer_remind.contact(db)}
 
 
 def meet_link(db: Session) -> str:
@@ -525,6 +525,8 @@ def meet_link(db: Session) -> str:
 
 class MeetLinkIn(BaseModel):
     link: str = ""
+    contact_name: str | None = None      # who a customer calls to change a demo; None = as it is
+    contact_phone: str | None = None
 
 
 @router.put("/meet-link")
@@ -538,7 +540,10 @@ def set_meet_link(payload: MeetLinkIn, db: Session = Depends(get_db), ctx: Ctx =
     if link and not re.fullmatch(r"https://[^\s/]+\.[^\s/]+/\S+", link):
         raise HTTPException(status_code=400, detail="Paste the whole link, starting with https://")
     row = get_system_settings(db)
-    row.sales_config = {**(row.sales_config or {}), "meet_link": link[:500]}
+    contact = {k: v.strip()[:80] for k, v in (("contact_name", payload.contact_name), ("contact_phone", payload.contact_phone)) if v is not None}
+    if contact.get("contact_phone") and len(re.sub(r"\D", "", contact["contact_phone"])) < 10:
+        raise HTTPException(status_code=400, detail="Enter a mobile number with 10 digits.")
+    row.sales_config = {**(row.sales_config or {}), "meet_link": link[:500], **contact}
     filled = 0
     if link:
         for a in db.query(SalesAppointment).filter(SalesAppointment.status == "planned", SalesAppointment.demo_type == "online",
@@ -1230,6 +1235,9 @@ class DemoIn(BaseModel):
     jobs_month: int | None = None
     pain_points: str = ""
     note: str = ""
+    remind: bool | None = None           # WhatsApp to the customer an hour before; None = as it is (off for a new one)
+    remind_name: str = ""
+    remind_phone: str = ""
 
 
 class AfterCallIn(BaseModel):
@@ -1651,6 +1659,11 @@ def _demo_fields(a: SalesAppointment, p: DemoIn) -> None:
     a.streams, a.erp = _streams_in(p.streams), p.erp.strip()[:100]
     a.manual_process, a.pain_points, a.note = p.manual_process.strip(), p.pain_points.strip(), p.note.strip()
     a.jobs_month = p.jobs_month if p.jobs_month and p.jobs_month > 0 else None
+    if p.remind is not None:
+        phone = p.remind_phone.strip()
+        if p.remind and len(re.sub(r"\D", "", phone)) < 10:
+            raise HTTPException(status_code=400, detail="Enter the customer's WhatsApp number for the reminder, or switch the reminder off.")
+        a.remind = {"name": p.remind_name.strip()[:60], "phone": phone[:40]} if p.remind else None
 
 
 def _book_demo(db: Session, lead: SalesLead, payload: DemoIn, ctx: Ctx, background: BackgroundTasks) -> SalesAppointment:
