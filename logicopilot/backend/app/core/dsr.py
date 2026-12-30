@@ -695,7 +695,8 @@ def runs(db: Session, tenant_id: str, limit: int = 8) -> list[dict]:
 
 def to_read(db: Session, tenant_id: str, profile_id: str = "") -> tuple[list, dict[str, str]]:
     """(register rows, {job number: full / bond / light}): the open jobs of the switched-on DSRs (or of the one DSR
-    asked for), and the bonded jobs a first copy waits on. The one read longest ago first."""
+    asked for), and the bonded jobs a first copy waits on. The one read longest ago first; a job that could not be
+    opened last time comes after all others (fewest tries first), so it never holds them up."""
     from app.core import job_details as jd
 
     mine = [p for p in profiles(db, tenant_id) if (p.id == profile_id if profile_id else p.enabled)]
@@ -712,7 +713,12 @@ def to_read(db: Session, tenant_id: str, profile_id: str = "") -> tuple[list, di
         else:
             kinds[no] = jd.BOND
     never = datetime.min.replace(tzinfo=timezone.utc)
-    order = sorted(rows.values(), key=lambda r: _aware(seen[r.erp_job_no].read_at) or never if r.erp_job_no in seen else never)
+
+    def turn(r) -> tuple:
+        d = seen.get(r.erp_job_no)
+        return (d.tries or 0, _aware(d.read_at) or never) if d is not None else (0, never)
+
+    order = sorted(rows.values(), key=turn)
     return order, kinds
 
 
@@ -767,7 +773,7 @@ def run(db: Session, tenant_id: str, *, profile_id: str = "", reader=None) -> di
                 reader(branch, mode, items, on_done, stop)
             elif logins is not None:
                 oq._read_on_branch(sess, logins[oq._code(items[0].erp_job_no)], mode, items, on_done, today,
-                                   step=jd.look(kinds), stop=stop)
+                                   step=jd.look(kinds), stop=stop, go_on=True)
             else:
                 oq._read_from_erp(sess, branch, mode, items, on_done, today, step=jd.look(kinds), stop=stop)
         except NotNow as exc:                  # busy with ERP entries or not logged in: nothing wrong with the jobs

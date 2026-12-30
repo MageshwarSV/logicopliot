@@ -198,8 +198,8 @@ def test_the_night_turn_is_light_and_goes_through_the_branch_logins(db_session, 
     assert kinds == {rows[0].erp_job_no: jd.LIGHT} and order == [rows[0]]
     seen = []
 
-    def on_branch(_db, bs, mode, items, on_done, _today, *, step, stop):
-        assert not stop()
+    def on_branch(_db, bs, mode, items, on_done, _today, *, step, stop, go_on):
+        assert not stop() and go_on
         seen.append((bs["branch"], mode, step.task))
         for r in items:
             on_done(r, {"show_me": {"tabs": ["Tracking"], "data": {"milestones": {"Out of charge": "12-Dec-2026 05:44"}}}})
@@ -225,3 +225,13 @@ def test_a_busy_login_marks_no_job_as_failed(db_session, monkeypatch):
     out = dsr.run(db_session, t.id)
     assert out["failed"] == 0 and out["left"] == 1 and "busy" in out["error"]
     assert db_session.query(ErpJobDetail).count() == 0
+
+
+def test_a_job_that_did_not_open_is_read_last(db_session, monkeypatch):
+    t, rows = _world(db_session)
+    p = db_session.query(DsrProfile).filter(DsrProfile.name == "A").one()
+    monkeypatch.setattr(dsr, "live_jobs", lambda _db, _p: rows[:3])
+    jd.save(db_session, t.id, rows[0].erp_job_no, None, "TargetClosedError: gone")            # never read, failed
+    jd.save(db_session, t.id, rows[1].erp_job_no, {"tabs": ["General"], "missed": [], "data": {"be_no": "1"}})
+    order, _kinds = dsr.to_read(db_session, t.id, p.id)
+    assert [r.erp_job_no for r in order] == [rows[2].erp_job_no, rows[1].erp_job_no, rows[0].erp_job_no]
