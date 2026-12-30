@@ -128,7 +128,12 @@ def test_a_script_without_the_step_is_left_alone(tmp_path):
 
 
 def test_a_file_that_cannot_be_made_to_fit_is_left_out_and_said(tmp_path, monkeypatch):
-    monkeypatch.setattr(jp, "_smaller", lambda *a: None)
+    from app.core import paper_pdf
+
+    def no(*a):
+        raise RuntimeError("too big")
+
+    monkeypatch.setattr(paper_pdf, "under", no)
     steps = [_each("Invoice", max_mb=0.001)]
     uploads, values = {}, {}
     jp.prepare(_job(tmp_path), JOB, steps, uploads, values, tmp_path / "out")
@@ -140,8 +145,10 @@ def test_a_file_that_cannot_be_made_to_fit_is_left_out_and_said(tmp_path, monkey
 def test_an_excel_becomes_a_pdf(tmp_path, monkeypatch):
     src = tmp_path / "inv.xlsx"
     src.write_bytes(b"xl")
-    monkeypatch.setattr(jp, "_office_to_pdf", lambda s, sheet, work: _pdf(tmp_path / "made.pdf"))
-    out = jp.fit_file(src, "Invoice #2", tmp_path / "out", 4 * 1024 * 1024)
+    from app.core import paper_pdf
+
+    monkeypatch.setattr(paper_pdf, "excel_to_pdf", lambda s, sheet, work: _pdf(tmp_path / "made.pdf"))
+    [out] = jp.fit_file(src, "Invoice #2", tmp_path / "out", 4 * 1024 * 1024)
     assert out.name == "Invoice_2.pdf" and out.read_bytes().startswith(b"%PDF")
 
 
