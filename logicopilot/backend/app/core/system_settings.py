@@ -169,6 +169,45 @@ def clear_openai_admin_key(db: Session) -> None:
     db.commit()
 
 
+def get_openai_sit_admin_key(db: Session) -> str | None:
+    """The Admin key of the test server's own OpenAI account (app/core/sit_ai_cost.py), or None."""
+    row = get_system_settings(db)
+    if not row.openai_sit_admin_key_encrypted:
+        return None
+    try:
+        return decrypt_secret(row.openai_sit_admin_key_encrypted)
+    except Exception:  # noqa: BLE001
+        logger.exception("could not decrypt the stored SIT OpenAI Admin key")
+        return None
+
+
+def set_openai_sit_admin_key(db: Session, plaintext: str) -> None:
+    """Checked live, and refused when it opens the SAME OpenAI account as this server's own Admin key:
+    the same money would then be an expense twice."""
+    from app.core.openai_admin import OpenAIAdminAPIError, fetch_projects
+
+    plaintext = plaintext.strip()
+    if not plaintext:
+        raise InvalidOpenAIAdminKey("An Admin API key is required.")
+    _verify_openai_admin_key(plaintext)
+    own = get_openai_admin_key(db)
+    if own:
+        try:
+            same = own == plaintext or bool(set(fetch_projects(own)) & set(fetch_projects(plaintext)))
+        except OpenAIAdminAPIError as exc:
+            raise InvalidOpenAIAdminKey(str(exc)) from exc
+        if same:
+            raise InvalidOpenAIAdminKey("this key is of the production account - its cost is counted already. "
+                                        "Use the Admin key of SIT's own OpenAI account.")
+    get_system_settings(db).openai_sit_admin_key_encrypted = encrypt_secret(plaintext)
+    db.commit()
+
+
+def clear_openai_sit_admin_key(db: Session) -> None:
+    get_system_settings(db).openai_sit_admin_key_encrypted = None
+    db.commit()
+
+
 class InvalidWorkerCount(Exception):
     """Outside 1..max_email_poll_workers() - never saved, so a number this server cannot
     actually sustain never takes effect."""

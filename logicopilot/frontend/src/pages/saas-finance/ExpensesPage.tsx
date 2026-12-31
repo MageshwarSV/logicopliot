@@ -1,13 +1,12 @@
 /** Finance > Expenses (16 Dec 2026): Cargora's own money going out, next to the invoices coming in.
  *  Renamed Income & Expense on 22 Dec 2026.
- *  Tabs: Overview (income and expense for a period at a glance) / Income (one-off income typed in, any customer) / Expenses (entry + bill, categories) / Repeating (rent, servers, subscriptions - added each month as
- *  pending) / Salaries (staff, a month's pay with deductions) / Reports (P&L by month, by category, runway,
+ *  Tabs: Overview (income and expense for a period at a glance) / Income (one-off income typed in, any customer) / Expenses (entry + bill, categories) / Salaries (staff, a month's pay with deductions) / Reports (P&L by month, by category, runway,
  *  profit per customer, Excel for the CA). The AI cost is added by itself each month. Counted on the paid date. */
 import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent, type ReactNode } from "react";
 import { useSearchParams } from "react-router-dom";
 import {
   ArrowRight, BarChart3, HandCoins, Bot, CalendarClock, CheckCircle2, Download, FileText, LayoutDashboard, Landmark, Paperclip, Pencil,
-  Plus, Receipt, Repeat, Tags, Trash2, TrendingUp, Users, Wallet,
+  Plus, Receipt, Tags, Trash2, TrendingUp, Users, Wallet,
 } from "lucide-react";
 import { AppShell } from "../../components/AppShell";
 import { Card, StatCard } from "../../components/ui/Card";
@@ -38,14 +37,15 @@ const day = (iso: string) => new Date(iso).toLocaleDateString("en-IN", { day: "2
 const modeLabel = (m: string) => api.PAYMENT_MODES.find((x) => x.key === m)?.label ?? m;
 const SOURCE: Record<string, { label: string; tone: Tone }> = {
   manual: { label: "Entered", tone: "slate" }, recurring: { label: "Repeating", tone: "brand" },
-  ai: { label: "AI cost (auto)", tone: "violet" }, salary: { label: "Salary", tone: "accent" },
+  ai: { label: "AI cost (auto)", tone: "violet" }, ai_sit: { label: "R&D AI cost (auto)", tone: "brand" }, salary: { label: "Salary", tone: "accent" },
 };
+
+const isAi = (r: api.Expense) => r.source === "ai" || r.source === "ai_sit";
 
 const TABS = [
   { key: "overview", label: "Overview", icon: <LayoutDashboard className="h-4 w-4" /> },
   { key: "income", label: "Income", icon: <HandCoins className="h-4 w-4" /> },
   { key: "expenses", label: "Expenses", icon: <Receipt className="h-4 w-4" /> },
-  { key: "repeating", label: "Repeating", icon: <Repeat className="h-4 w-4" /> },
   { key: "salaries", label: "Salaries", icon: <Users className="h-4 w-4" /> },
   { key: "reports", label: "Reports", icon: <BarChart3 className="h-4 w-4" /> },
 ];
@@ -76,7 +76,6 @@ export function SaasFinanceExpensesPage() {
           startAdding={adding} onStarted={() => setParams({ tab: "income" }, { replace: true })} />}
         {tab === "expenses" && <ExpensesTab categories={categories} reloadCategories={loadCategories} onError={onError} onInfo={onInfo}
           startAdding={adding} onStarted={() => setParams({ tab: "expenses" }, { replace: true })} />}
-        {tab === "repeating" && <RepeatingTab categories={categories} onError={onError} onInfo={onInfo} />}
         {tab === "salaries" && <SalariesTab onError={onError} onInfo={onInfo} />}
         {tab === "reports" && <ReportsTab onError={onError} onInfo={onInfo} />}
       </div>
@@ -393,7 +392,7 @@ function ExpensesTab({ categories, reloadCategories, onError, onInfo, startAddin
   useEffect(() => { const t = window.setTimeout(() => { setQ(typed); setPage(1); }, 400); return () => window.clearTimeout(t); }, [typed]);
   useEffect(() => { setPage(1); }, [from, to, category, status, per]);
 
-  const usable = categories.filter((c) => c.active && c.kind !== "salary" && c.kind !== "ai");
+  const usable = categories.filter((c) => c.active && c.kind === "other");
   // Overview's "Add expense" opens the form here once the categories are in.
   // Open the form ONCE - re-running it on every render reset what was typed (the date went back to today).
   const opened = useRef(false);
@@ -437,7 +436,7 @@ function ExpensesTab({ categories, reloadCategories, onError, onInfo, startAddin
       </div>) },
     { header: "Bill", render: (r) => r.has_bill
       ? <Button size="sm" variant="ghost" title={r.bill_name} onClick={() => void api.openBill(r.id).catch((e) => onError(apiError(e, "Could not open the bill.")))}><FileText className="h-4 w-4" /> Open</Button>
-      : r.source === "ai" ? <span className="text-slate-300">—</span>
+      : isAi(r) ? <span className="text-slate-300">—</span>
         : <Button size="sm" variant="ghost" onClick={() => { fileFor.current = r.id; fileInput.current?.click(); }}><Paperclip className="h-4 w-4" /> Attach</Button> },
     { header: "", render: (r) => (
       <div className="flex justify-end gap-1">
@@ -448,7 +447,7 @@ function ExpensesTab({ categories, reloadCategories, onError, onInfo, startAddin
           <Button size="sm" variant="secondary" title="Change" onClick={() => setDraft({ id: r.id, paid_on: r.paid_on, category_id: r.category_id, payee: r.payee,
             description: r.description, amount: r.amount, gst_amount: r.gst_amount, payment_mode: r.payment_mode, note: r.note })}><Pencil className="h-4 w-4" /></Button>
         )}
-        {r.source !== "ai" && r.source !== "salary" && (
+        {!isAi(r) && r.source !== "salary" && (
           <Button size="sm" variant="secondary" title="Remove" onClick={() => {
             if (window.confirm(r.source === "recurring" ? "Skip this month's repeating expense?" : "Remove this expense?"))
               void act(() => api.deleteExpense(r.id), "Removed.");
@@ -497,8 +496,9 @@ function ExpensesTab({ categories, reloadCategories, onError, onInfo, startAddin
         )}
       </Card>
       <InfoNote>
-        Salaries are recorded under Salaries, and the AI cost is added by itself each month from API Cost & Usage. Repeating
-        expenses (rent, servers, subscriptions) appear here each month as "To confirm" - press Mark paid when they are paid.
+        Salaries are recorded under Salaries, and the AI cost is added by itself each month: production from
+        API Cost & Usage, our test server (SIT) from its own OpenAI account (its key is in Platform Settings). Repeating
+        ones (rent, servers, laptops) are set up under Payment Reminders and appear here on their day as "To confirm" - press Mark paid when they are paid.
         Everything counts on the day it was paid.
       </InfoNote>
 
@@ -567,81 +567,6 @@ function CategoryEditor({ categories, reload, onError }: { categories: api.Expen
         <Button type="submit" disabled={!name.trim()}><Plus className="h-4 w-4" /> Add</Button>
       </form>
     </div>
-  );
-}
-
-// --- Repeating -----------------------------------------------------------------------------------------------
-
-type RecDraft = api.RecurringIn & { id: string | null };
-
-function RepeatingTab({ categories, onError, onInfo }: Notify & { categories: api.ExpenseCategory[] }) {
-  const [rows, setRows] = useState<api.Recurring[] | null>(null);
-  const [draft, setDraft] = useState<RecDraft | null>(null);
-  const load = useCallback(() => { api.listRecurring().then(setRows).catch((e) => onError(apiError(e, "Could not load."))); }, [onError]);
-  useEffect(() => { load(); }, [load]);
-  const usable = categories.filter((c) => c.active && c.kind === "other");
-  const monthly = (rows ?? []).filter((r) => r.active).reduce((a, r) => a + r.amount, 0);
-  const save = async (ev: FormEvent) => {
-    ev.preventDefault();
-    if (!draft) return;
-    try { const { id, ...body } = draft; await api.saveRecurring(id, body); onInfo(`Saved: ${draft.payee || "repeating expense"}.`); setDraft(null); load(); }
-    catch (e) { onError(apiError(e, "Could not save.")); }
-  };
-  const columns: Column<api.Recurring>[] = [
-    { header: "Paid to", render: (r) => <div><p className="font-medium text-ink">{r.payee || "-"}</p><p className="text-xs text-slate-500">{r.description}</p></div> },
-    { header: "Category", render: (r) => <Pill tone="brand">{r.category}</Pill> },
-    { header: "Every month on", render: (r) => <span className="text-sm text-slate-700">Day {r.day_of_month}</span> },
-    { header: "Amount", className: "text-right tabular-nums", render: (r) => formatInr(r.amount) },
-    { header: "GST", className: "text-right tabular-nums", render: (r) => r.gst_amount ? formatInr(r.gst_amount) : <span className="text-slate-300">—</span> },
-    { header: "From", render: (r) => <span className="text-sm text-slate-600">{monthLabel(r.start_month)}</span> },
-    { header: "Status", render: (r) => r.active ? <Pill tone="emerald">Active</Pill> : <Pill>Stopped</Pill> },
-    { header: "", render: (r) => <div className="flex justify-end"><Button size="sm" variant="secondary" title="Change" onClick={() => setDraft({ ...r })}><Pencil className="h-4 w-4" /></Button></div> },
-  ];
-  return (
-    <>
-      <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
-        <StatCard tinted tone="brand" icon={<Repeat className="h-5 w-5" />} label="Repeating expenses" value={(rows ?? []).filter((r) => r.active).length} />
-        <StatCard tinted tone="violet" icon={<Wallet className="h-5 w-5" />} label="Every month (before GST)" value={formatInr(monthly)} />
-      </div>
-      <Card className="px-5 py-4">
-        <SectionHeading icon={<Repeat className="h-5 w-5" />} title="Repeating expenses" actions={
-          <Button size="sm" onClick={() => setDraft({ id: null, category_id: usable[0]?.id ?? "", payee: "", description: "", amount: 0, gst_amount: 0,
-            payment_mode: "bank", day_of_month: 1, start_month: thisMonth(), active: true })}><Plus className="h-4 w-4" /> Add repeating</Button>} />
-        <DataTable columns={columns} rows={rows ?? []} keyFor={(r) => r.id} emptyMessage="None yet - add rent, servers, subscriptions." />
-      </Card>
-      <InfoNote>
-        Each one is added under Expenses on its day every month as "To confirm"; press Mark paid when it is paid (change the
-        amount there if the bill differs). A change applies from the next month added; Stop ends it - months already added stay.
-      </InfoNote>
-      <Modal open={draft !== null} onClose={() => setDraft(null)} title={draft?.id ? "Change repeating expense" : "Add repeating expense"} maxWidth="max-w-xl">
-        {draft && (
-          <form className="grid gap-4 sm:grid-cols-2" onSubmit={save}>
-            <Input label="Paid to" value={draft.payee} required placeholder="e.g. Landlord, E2E Networks" onChange={(e) => setDraft({ ...draft, payee: e.target.value })} />
-            <Select label="Category" value={draft.category_id} required onChange={(e) => setDraft({ ...draft, category_id: e.target.value })}>
-              <option value="">Choose</option>{usable.map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}
-            </Select>
-            <Input label="Amount before GST (₹)" type="number" min={0} step="0.01" required value={draft.amount || ""} onChange={(e) => setDraft({ ...draft, amount: Number(e.target.value) || 0 })} />
-            <Input label="GST (₹)" type="number" min={0} step="0.01" value={draft.gst_amount || ""} onChange={(e) => setDraft({ ...draft, gst_amount: Number(e.target.value) || 0 })} />
-            <Input label="Day of the month" type="number" min={1} max={31} value={draft.day_of_month} onChange={(e) => setDraft({ ...draft, day_of_month: Number(e.target.value) || 1 })} />
-            <Input label="Starting month" type="month" value={draft.start_month} disabled={!!draft.id} onChange={(e) => setDraft({ ...draft, start_month: e.target.value })} />
-            <Select label="Paid by" value={draft.payment_mode} onChange={(e) => setDraft({ ...draft, payment_mode: e.target.value as api.PaymentMode })}>
-              {api.PAYMENT_MODES.map((m) => <option key={m.key} value={m.key}>{m.label}</option>)}
-            </Select>
-            <Input label="Description" value={draft.description} onChange={(e) => setDraft({ ...draft, description: e.target.value })} />
-            {draft.id && (
-              <div className="flex items-center justify-between rounded-lg border border-slate-200 p-3 sm:col-span-2">
-                <span className="text-sm font-medium text-ink">Active</span>
-                <Toggle checked={draft.active} label="Active" onChange={() => setDraft({ ...draft, active: !draft.active })} />
-              </div>
-            )}
-            <div className="flex justify-end gap-2 sm:col-span-2">
-              <Button type="button" variant="secondary" onClick={() => setDraft(null)}>Cancel</Button>
-              <Button type="submit">Save</Button>
-            </div>
-          </form>
-        )}
-      </Modal>
-    </>
   );
 }
 

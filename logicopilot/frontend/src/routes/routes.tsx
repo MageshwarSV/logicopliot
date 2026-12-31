@@ -105,6 +105,8 @@ import { SaasFinanceUsageBillingPage } from "../pages/saas-finance/UsageBillingP
 import { SaasFinanceInvoicesPage } from "../pages/saas-finance/InvoicesPage";
 import { SaasFinancePaymentsPage } from "../pages/saas-finance/PaymentsPage";
 import { SaasFinanceExpensesPage } from "../pages/saas-finance/ExpensesPage";
+import { ProfitLossPage } from "../pages/saas-finance/ProfitLossPage";
+import { PaymentRemindersPage } from "../pages/saas-finance/PaymentRemindersPage";
 import { SaasFinancePricingPlansPage } from "../pages/saas-finance/PricingPlansPage";
 import { SaasFinanceReportsPage } from "../pages/saas-finance/ReportsPage";
 import { SaasFinanceInvoicePrintPage } from "../pages/saas-finance/InvoicePrintPage";
@@ -927,6 +929,22 @@ export function AppRoutes() {
         element={
           <ProtectedRoute allowedRoles={["saas_finance"]}>
             <SaasFinanceExpensesPage />
+          </ProtectedRoute>
+        }
+      />
+      <Route
+        path="/saas-finance/payment-reminders"
+        element={
+          <ProtectedRoute allowedRoles={["saas_finance"]}>
+            <PaymentRemindersPage />
+          </ProtectedRoute>
+        }
+      />
+      <Route
+        path="/saas-finance/profit-loss"
+        element={
+          <ProtectedRoute allowedRoles={["saas_finance"]}>
+            <ProfitLossPage />
           </ProtectedRoute>
         }
       />

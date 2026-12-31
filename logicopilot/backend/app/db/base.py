@@ -55,7 +55,7 @@ from app.models.manual_invoice import ManualInvoice  # noqa: F401
 from app.models.job_deletion import JobDeletion  # noqa: F401
 from app.models.field_value_edit import FieldValueEdit  # noqa: F401
 from app.models.prompt_change import PromptChange  # noqa: F401
-from app.models.api_cost import ApiCostDaily, ApiCostDailyCustomer, ApiCostRun, ApiTestSpend, OpenAICredit  # noqa: F401
+from app.models.api_cost import ApiCostDaily, ApiCostDailyCustomer, ApiCostRun, ApiTestSpend, OpenAICredit, SitAiCostDaily  # noqa: F401
 from app.models.common_list import CommonListChange, CommonListItem  # noqa: F401
 from app.models.customs_tariff import CthTariffSuggestion, CustomsTariff, CustomsTariffUpload  # noqa: F401
 from app.models.pending_email import PendingEmail  # noqa: F401

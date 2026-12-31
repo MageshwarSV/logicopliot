@@ -7,12 +7,12 @@ export const PAYMENT_MODES: { key: PaymentMode; label: string }[] = [
   { key: "cash", label: "Cash" }, { key: "other", label: "Other" },
 ];
 
-export interface ExpenseCategory { id: string; name: string; kind: "salary" | "ai" | "other"; active: boolean }
+export interface ExpenseCategory { id: string; name: string; kind: "salary" | "ai" | "ai_sit" | "other"; active: boolean }
 export interface SalaryParts { gross: number; pf: number; esi: number; tds: number; pt: number; other: number; net: number }
 export interface Expense {
   id: string; paid_on: string; month: string; category_id: string; category: string; payee: string; description: string;
   amount: number; gst_amount: number; total: number; payment_mode: PaymentMode; status: "paid" | "pending";
-  source: "manual" | "recurring" | "ai" | "salary"; staff_id: string | null; staff: string; salary: SalaryParts | null;
+  source: "manual" | "recurring" | "ai" | "ai_sit" | "salary"; staff_id: string | null; staff: string; salary: SalaryParts | null;
   has_bill: boolean; bill_name: string; note: string; created_by: string;
 }
 export interface ExpensePage {
@@ -25,9 +25,20 @@ export interface ExpenseIn {
 }
 export interface Recurring {
   id: string; category_id: string; category: string; payee: string; description: string; amount: number; gst_amount: number;
-  payment_mode: PaymentMode; day_of_month: number; start_month: string; active: boolean;
+  payment_mode: PaymentMode; day_of_month: number; start_month: string; every_months: number; next_month: string; active: boolean;
+  next_due: string | null; payments_left: number | null; is_laptop: boolean; person: string;
 }
-export type RecurringIn = Omit<Recurring, "id" | "category">;
+export type DueWhen = "overdue" | "today" | "week" | "month" | "later";
+export interface Due {
+  recurring_id: string; month: string; due: string; days_left: number; when: DueWhen; payee: string; description: string; category: string;
+  every_months: number; amount: number; gst_amount: number; total: number; is_laptop: boolean; person: string; payment_mode: PaymentMode;
+}
+export interface DueList { rows: Due[]; people: string[] }
+export const REPEAT_EVERY: { months: number; label: string }[] = [
+  { months: 1, label: "Monthly" }, { months: 3, label: "3 months" }, { months: 6, label: "6 months" },
+  { months: 12, label: "1 year" }, { months: 36, label: "3 years" },
+];
+export type RecurringIn = Omit<Recurring, "id" | "category" | "next_month" | "next_due">;
 export interface StaffRow {
   id: string; name: string; role_title: string; monthly_gross: number; joined_on: string | null; active: boolean; note: string;
   salary: (SalaryParts & { expense_id: string; paid_on: string; payment_mode: PaymentMode }) | null;
@@ -90,6 +101,14 @@ export async function listRecurring(): Promise<Recurring[]> {
 export async function saveRecurring(id: string | null, body: RecurringIn): Promise<void> {
   if (id) await apiClient.patch(`/expenses/recurring/list/${id}`, body);
   else await apiClient.post("/expenses/recurring/list", body);
+}
+
+export async function listDue(): Promise<DueList> {
+  const { data } = await apiClient.get<DueList>("/expenses/due/list");
+  return data;
+}
+export async function madePayment(body: { recurring_id: string; month: string; paid_on: string; amount: number; gst_amount: number }): Promise<void> {
+  await apiClient.post("/expenses/due/made", body);
 }
 
 export async function listStaff(month: string): Promise<StaffList> {

@@ -13,6 +13,8 @@ export interface SystemSettings {
   /** A SEPARATE key from the one above (see setOpenAIAdminKey) - only used to read real
    *  spend for Spend Analytics, never to make calls. */
   openai_admin_key_set: boolean;
+  /** The test server's own OpenAI account - read for Finance > Expenses only. */
+  openai_sit_admin_key_set: boolean;
   email_poll_workers: number;
   /** What THIS server can actually sustain (one thread per CPU core) - a hard ceiling,
    *  not a suggestion; the backend refuses anything above it. */
@@ -319,6 +321,14 @@ export async function disconnectOpenAIAdminKey(): Promise<{ openai_admin_key_set
     "/system-settings/openai-admin-key",
   );
   return data;
+}
+
+/** The Admin key of the TEST server's own OpenAI account: its cost is an expense of its own in Finance. */
+export async function setOpenAISitAdminKey(apiKey: string): Promise<void> {
+  await apiClient.post("/system-settings/openai-sit-admin-key", { api_key: apiKey });
+}
+export async function disconnectOpenAISitAdminKey(): Promise<void> {
+  await apiClient.delete("/system-settings/openai-sit-admin-key");
 }
 
 export interface OpenAICostDay {

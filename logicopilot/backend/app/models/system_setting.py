@@ -40,6 +40,8 @@ class SystemSetting(Base, UUIDPrimaryKeyMixin, TimestampMixin):
     # encryption/write-only handling as the key above. NULL means Spend Analytics shows only
     # this app's own local counts, with no real dollar figure.
     openai_admin_key_encrypted: Mapped[str | None] = mapped_column(Text, nullable=True)
+    # The Admin key of our TEST server's own OpenAI account: only reads what SIT spent, for Finance > Expenses.
+    openai_sit_admin_key_encrypted: Mapped[str | None] = mapped_column(Text, nullable=True)
 
     # How many mailboxes the email poller reads at once (see email_puller._pull_inbox).
     # Defaults to 1 deliberately - safe on any server size - rather than guessing a number

@@ -36,7 +36,7 @@ def test_add_an_expense_with_its_bill_and_list_it(client, db_session, tmp_path, 
     monkeypatch.setattr(get_settings(), "uploads_dir", str(tmp_path))
     _finance(client, db_session)
     cats = client.get("/api/v1/expenses/categories/list").json()
-    assert {"Salary", "AI / API", "Servers & cloud", "Office rent"} <= {c["name"] for c in cats}
+    assert {"Salary", "Page Processing Cost", "Servers & cloud", "Office rent"} <= {c["name"] for c in cats}
     rent = next(c for c in cats if c["name"] == "Office rent")
     r = client.post("/api/v1/expenses", headers=H, json={"paid_on": date.today().isoformat(), "category_id": rent["id"],
                                                           "payee": "Landlord", "amount": 20000, "gst_amount": 3600})
@@ -68,6 +68,70 @@ def test_repeating_expense_is_added_once_a_month_as_pending(db_session):
     assert ex._spent(db_session, "2026-10", "2026-12")[0] == {}                   # pending is not spent
 
 
+def test_a_repeating_expense_can_be_every_3_months(client, db_session):
+    _finance(client, db_session, "fin-q@x.com")
+    servers = _cat(db_session, "Servers & cloud")
+    body = {"category_id": servers.id, "payee": "SquareBrothers", "amount": 5757, "gst_amount": 1036.26,
+            "day_of_month": 22, "start_month": "2027-02", "every_months": 3}
+    assert client.post("/api/v1/expenses/recurring/list", headers=H, json=body | {"every_months": 2}).status_code == 400
+    rid = client.post("/api/v1/expenses/recurring/list", headers=H, json=body).json()["id"]
+    months = lambda: sorted(m for (m,) in db_session.query(Expense.month).filter(Expense.recurring_id == rid,
+                                                                                Expense.month >= "2027-01"))
+    ex.sync_recurring(db_session, today=date(2027, 2, 21))
+    assert months() == []                                                         # not due yet
+    ex.sync_recurring(db_session, today=date(2027, 8, 21))
+    assert months() == ["2027-02", "2027-05"]
+    ex.sync_recurring(db_session, today=date(2027, 8, 22))
+    assert months() == ["2027-02", "2027-05", "2027-08"]
+    assert client.get("/api/v1/expenses/recurring/list").json()[0]["every_months"] == 3
+    # the plan changes to 1 year with the next payment (Nov 2027): the next one after it is Nov 2028
+    assert client.get("/api/v1/expenses/recurring/list").json()[0]["next_month"] == "2027-11"
+    url, year = f"/api/v1/expenses/recurring/list/{rid}", body | {"every_months": 12, "amount": 20000}
+    assert client.patch(url, headers=H, json=year | {"start_month": "2027-08"}).status_code == 400    # added already
+    assert client.patch(url, headers=H, json=year | {"start_month": "2027-11"}).status_code == 200
+    db_session.expire_all()
+    ex.sync_recurring(db_session, today=date(2028, 11, 21))
+    assert months() == ["2027-02", "2027-05", "2027-08", "2027-11"]
+    ex.sync_recurring(db_session, today=date(2028, 11, 22))
+    assert months()[-1] == "2028-11"
+
+
+def test_payment_reminders_and_laptops(client, db_session):
+    _finance(client, db_session, "fin-due@x.com")
+    cat = _cat(db_session, "Servers & cloud").id
+    today = date.today()
+    this, nxt = ex.ym(today), ex.add_months(ex.ym(today), 1)
+    add = lambda **b: client.post("/api/v1/expenses/recurring/list", headers=H, json={
+        "category_id": cat, "amount": 1000, "gst_amount": 180, "day_of_month": today.day, "start_month": this} | b).json()["id"]
+    emi = add(payee="Laptop A", is_laptop=True, person=" Divya ", payments_left=2)
+    add(payee="Laptop B", is_laptop=True, amount=0, gst_amount=0)                 # spare and paid for: no reminder
+    get = lambda: client.get("/api/v1/expenses/due/list").json()
+    rows = get()["rows"]
+    assert [(r["payee"], r["month"], r["when"]) for r in rows] == [("Laptop A", this, "today"), ("Laptop A", nxt, rows[1]["when"])]
+    assert get()["people"] == ["Divya"] and rows[0]["total"] == 1180
+    pay = lambda m: client.post("/api/v1/expenses/due/made", headers=H, json={
+        "recurring_id": emi, "month": m, "paid_on": today.isoformat(), "amount": 1000, "gst_amount": 180}).status_code
+    assert pay(ex.add_months(this, 5)) == 400                                     # not the next one
+    assert pay(this) == 200 and pay(this) == 400                                  # never twice
+    assert pay(nxt) == 200 and get()["rows"] == []                                # paid early; the 2nd was the last
+    ex.sync_recurring(db_session, today=date(today.year + 1, 12, 31))
+    assert db_session.query(Expense).filter_by(recurring_id=emi).count() == 2
+    got = {r["payee"]: r for r in client.get("/api/v1/expenses/recurring/list").json()}
+    assert (got["Laptop A"]["person"], got["Laptop A"]["payments_left"], got["Laptop A"]["next_due"]) == ("Divya", 0, None)
+    assert got["Laptop B"]["person"] == ""
+
+
+def test_what_is_late_due_this_week_and_later(db_session):
+    cat = _cat(db_session, "Servers & cloud").id
+    for name, day, start in (("late", 5, "2026-12"), ("today", 10, "2026-12"), ("week", 17, "2026-12"), ("month", 25, "2026-12"), ("later", 5, "2027-02")):
+        db_session.add(RecurringExpense(category_id=cat, payee=name, amount=1, day_of_month=day, start_month=start, every_months=12))
+    db_session.commit()
+    now = date(2026, 12, 10)
+    ex.sync_recurring(db_session, now)
+    rows = {r["payee"]: r["when"] for r in ex.payments_due(db_session, now) if r["due"] < "2027-06"}
+    assert rows == {"late": "overdue", "today": "today", "week": "week", "month": "month", "later": "later"}
+
+
 def test_ai_cost_is_added_by_itself_each_month(db_session):
     db_session.add_all([ApiCostDaily(usage_date=date(2026, 11, 3), project_id=TOTAL_PROJECT, cost_usd=10, cost_inr=850),
                         ApiCostDaily(usage_date=date(2026, 11, 4), project_id=TOTAL_PROJECT, cost_usd=2, usd_inr_rate=85),
@@ -94,6 +158,55 @@ def test_ai_cost_is_counted_once_and_our_tests_are_no_customers_cost(db_session)
     db_session.commit()
     assert ex.ai_cost_by_month(db_session, "2026-11", "2026-11") == {"2026-11": 900}      # still paid to OpenAI
     assert ex.customer_profit(db_session, "2026-11", "2026-11")[0]["ai_cost"] == 540
+
+
+def test_sit_cost_is_an_expense_of_its_own_and_no_customers_cost(client, db_session, monkeypatch):
+    from app.core import openai_admin, sit_ai_cost, system_settings
+    from app.models.api_cost import SitAiCostDaily
+
+    today, day = date(2026, 11, 20), date(2026, 11, 3)
+    t = make_tenant(db_session, "4S Logistics")
+    db_session.add_all([ApiCostDaily(usage_date=day, project_id=TOTAL_PROJECT, cost_usd=10, cost_inr=900, usd_inr_rate=90),
+                        ApiCostDailyCustomer(usage_date=day, tenant_id=t.id, pages_billed=30)])
+    db_session.commit()
+    ex.ensure_categories(db_session)
+    ex.sync_ai_cost(db_session, today)
+    assert db_session.query(ExpenseCategory).filter_by(kind="ai_sit").count() == 0        # no key: nothing new
+    assert sit_ai_cost.refresh(db_session, today) is None
+
+    monkeypatch.setattr(system_settings, "get_openai_sit_admin_key", lambda db: "k")
+    cost = {"2026-11-03": 2.0, "2026-11-04": 0.0}
+    monkeypatch.setattr(openai_admin, "fetch_daily_costs", lambda k, a, b: dict(cost))
+    sit_ai_cost.refresh(db_session, today)
+    ex.sync_ai_cost(db_session, today)
+    cost["2026-11-03"] = 3.0                                                              # read again: corrected, not added
+    sit_ai_cost.refresh(db_session, today)
+    ex.sync_ai_cost(db_session, today)
+    assert db_session.query(SitAiCostDaily).count() == 1
+    names = dict(db_session.query(ExpenseCategory.id, ExpenseCategory.name))
+    assert sorted((names[e.category_id], e.amount) for e in db_session.query(Expense)) == [
+        ("Page Processing Cost", 900), ("R&D AI Cost", 270)]
+    assert ex.customer_profit(db_session, "2026-11", "2026-11")[0]["ai_cost"] == 900
+    _finance(client, db_session, "fin-sit@x.com")
+    sit = db_session.query(Expense).filter_by(source="ai_sit").one()
+    assert client.delete(f"/api/v1/expenses/{sit.id}", headers=H).status_code == 400
+
+
+def test_the_production_key_is_refused_as_the_sit_key(db_session, monkeypatch):
+    import pytest
+
+    from app.core import openai_admin, system_settings as ss
+
+    monkeypatch.setattr(ss, "_verify_openai_admin_key", lambda k: None)
+    monkeypatch.setattr(ss, "get_openai_admin_key", lambda db: "prod-key")
+    monkeypatch.setattr(openai_admin, "fetch_projects", lambda k: {"p2": "x"} if k == "sit-key" else {"p1": "y"})
+    for same in ("prod-key", "another-key-of-production"):
+        with pytest.raises(ss.InvalidOpenAIAdminKey):
+            ss.set_openai_sit_admin_key(db_session, same)
+    ss.set_openai_sit_admin_key(db_session, "sit-key")
+    assert ss.get_openai_sit_admin_key(db_session) == "sit-key"
+    ss.clear_openai_sit_admin_key(db_session)
+    assert ss.get_openai_sit_admin_key(db_session) is None
 
 
 def test_salary_month_with_deductions_and_the_pnl(client, db_session):
