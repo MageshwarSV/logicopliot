@@ -722,10 +722,11 @@ def to_read(db: Session, tenant_id: str, profile_id: str = "") -> tuple[list, di
     return order, kinds
 
 
-def run(db: Session, tenant_id: str, *, profile_id: str = "", reader=None) -> dict:
+def run(db: Session, tenant_id: str, *, profile_id: str = "", reader=None, since: datetime | None = None) -> dict:
     """The quotation robot's night turn over to_read()'s jobs: one list per branch + Air/Sea, on the branch logins (each
     branch at the same time, one job at a time, an ERP entry always first) or the spare login, as the quotation read.
-    `reader(branch, mode, rows, on_done, stop)` replaces the ERP visit (tests)."""
+    `reader(branch, mode, rows, on_done, stop)` replaces the ERP visit (tests). `since`: the run goes on after a restart
+    of the server - the jobs read from that moment on are not read again."""
     import threading
     import time
     from concurrent.futures import ThreadPoolExecutor
@@ -740,6 +741,10 @@ def run(db: Session, tenant_id: str, *, profile_id: str = "", reader=None) -> di
     sch = schedule(db)
     logins = oq.branch_logins(db, tenant_id)
     rows, kinds = to_read(db, tenant_id, profile_id)
+    if since is not None:
+        seen = details(db, tenant_id, [r.erp_job_no for r in rows])
+        rows = [r for r in rows if r.erp_job_no not in seen or not seen[r.erp_job_no].read_at
+                or _aware(seen[r.erp_job_no].read_at) < since]
     out = {"jobs": len(rows), "read": 0, "failed": 0, "no_branch_login": 0, "left": 0}
     groups: dict[tuple[str, str], list] = {}
     for r in rows:

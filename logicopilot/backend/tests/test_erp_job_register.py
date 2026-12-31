@@ -179,7 +179,7 @@ def test_coverage_report_for_the_tenant_admin_and_production_support(client, db_
     assert client.get("/api/v1/coverage", params={"tenant_id": t.id}).json()["gap"] == 2
 
 
-def test_a_register_run_left_running_by_a_restart_is_closed(db_session):
+def test_a_register_run_left_running_by_a_restart_goes_on(db_session):
     """6 Dec 2026: a run left "running" by a deploy blocked every later robot run and the night learning."""
     from datetime import datetime, timedelta, timezone
 
@@ -192,7 +192,8 @@ def test_a_register_run_left_running_by_a_restart_is_closed(db_session):
     db_session.commit()
     sched._fail_interrupted(db_session)
     db_session.refresh(a)
-    assert a.status == "failed" and "restart" in a.error
+    assert a.status == "requested" and a.report["resumed"] == 1        # 31 Dec 2026: it goes on by itself
+    db_session.delete(a)
     b = ErpLearningRun(kind="register", status="running", counts={}, report={"from": "2026-11-01", "to": "2026-11-30"},
                        started_at=datetime.now(timezone.utc) - timedelta(hours=7))
     db_session.add(b)
