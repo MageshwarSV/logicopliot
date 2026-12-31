@@ -7,6 +7,7 @@ import {
   OnboardingCustomer, OnboardingSteps, useOnboardingCustomer, useOnboardingFullScreen,
 } from "../../components/onboarding/OnboardingSteps";
 import { TemplateFieldEditor, type TemplateFieldSection } from "../../components/onboarding/TemplateFieldEditor";
+import { AutoNumberSection } from "../../components/onboarding/AutoNumberSection";
 import * as onboardingApi from "../../api/onboarding";
 import * as reviewsApi from "../../api/reviews";
 import { listZipPasswords, addZipPassword, deleteZipPassword, type ZipPassword } from "../../api/zipPasswords";
@@ -37,13 +38,14 @@ const HELP = "text-[11px] leading-snug text-slate-500 dark:text-slate-400";
 
 type SectionKey =
   | "documents" | "fields" | "rules" | "mail" | "processing" | "erp" | "reference" | "crossdoc"
-  | "combined" | "users" | "samples" | "approval" | "names" | "e2e" | "auto";
+  | "combined" | "users" | "samples" | "approval" | "names" | "e2e" | "auto" | "numbers";
 
 const SECTIONS: { key: SectionKey; label: string }[] = [
   { key: "e2e", label: "End-to-end test" },
   { key: "auto", label: "Auto ERP Submission" },
   { key: "documents", label: "Documents" },
   { key: "fields", label: "Template fields" },
+  { key: "numbers", label: "Auto number" },
   { key: "rules", label: "Template rules" },
   { key: "mail", label: "Mail intake & zips" },
   { key: "processing", label: "Processing" },
@@ -172,6 +174,7 @@ export function OnboardingTemplateSettingsPage() {
               {section === "auto" && <AutoErpSection group={group} />}
               {section === "documents" && <DocumentsSection group={group} act={act} />}
               {section === "fields" && <FieldsSection group={group} act={act} openField={openField} />}
+              {section === "numbers" && <AutoNumberSection group={group} />}
               {section === "rules" && <RulesSection group={group} act={act} />}
               {section === "mail" && <MailSection group={group} act={act} />}
               {section === "processing" && <ProcessingSection group={group} act={act} />}

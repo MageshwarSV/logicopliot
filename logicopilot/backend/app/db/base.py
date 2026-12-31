@@ -31,6 +31,7 @@ from app.models.email_seen import EmailSeen  # noqa: F401
 from app.models.job_event import JobEvent  # noqa: F401
 from app.models.support_activity import SupportActivity  # noqa: F401
 from app.models.value_fix import ValueFix, ValueFixWatch  # noqa: F401
+from app.models.auto_number import AutoNumberIssue, AutoNumberSeries  # noqa: F401
 from app.models.bi_whatsapp import BiChannel, BiDestination, BiLibraryItem, BiRender, BiSchedule, BiSend, BiSettings  # noqa: F401
 from app.models.wa_cloud import WaCloudMessage, WaCloudStatusEvent  # noqa: F401
 from app.models.support_whatsapp import SupportWaChannel, SupportWaGroup, SupportWaMessage, SupportWaQuestion, SupportWaReport  # noqa: F401

@@ -84,6 +84,7 @@ from app.api.v1.onboarding_erp import router as onboarding_erp_router
 from app.api.v1.onboarding_erp_docs import router as onboarding_erp_docs_router
 from app.api.v1.auto_erp import router as auto_erp_router
 from app.api.v1.auto_erp_items import router as auto_erp_items_router
+from app.api.v1.auto_numbers import router as auto_numbers_router
 from app.api.v1.automatic_jobs import router as automatic_jobs_router
 from app.api.v1.common_lists import router as common_lists_router
 from app.api.v1.customs_tariff import router as customs_tariff_router
@@ -184,3 +185,4 @@ api_router.include_router(customs_tariff_router)
 api_router.include_router(common_lists_router)
 api_router.include_router(automatic_jobs_router)
 api_router.include_router(onboarding_template_router)
+api_router.include_router(auto_numbers_router)

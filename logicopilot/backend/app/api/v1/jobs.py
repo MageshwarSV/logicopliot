@@ -14105,6 +14105,11 @@ def run_extraction(
     clear_waybill_charges(db, job)
     clear_charges_by_incoterm(db, job)
     scan_second_read.bill_costly_reads(db, job, _costly)
+    # A field that gets the customer's own next number (Template Settings > Auto number): here, past the duplicate
+    # check, so a copy uses up no number. Nothing without a switched-on series. See app/core/auto_number.py.
+    from app.core import auto_number
+
+    auto_number.safe_apply(db, job)
 
     job.status = "extracted"
     job.extraction_finished_at = datetime.now(timezone.utc)
@@ -15523,6 +15528,11 @@ def correct_field_value(
     # emptied -> MAWB Date emptied) - see _enforce_requires_value_of.
     if fv.row_index is None and (not saved.strip() or _SAYS_NONE.match(saved)):
         _enforce_requires_value_of(db, job_for_rules, only_required_label=fv.label_name)
+    # A running number that goes by this field (Branch) follows it - see app/core/auto_number.py.
+    if fv.row_index is None:
+        from app.core import auto_number
+
+        auto_number.safe_apply(db, job_for_rules, changed_label=fv.label_name)
     db.commit()
     db.refresh(fv)
     tdoc = db.get(TemplateDocument, fv.template_document_id) if fv.template_document_id else None
