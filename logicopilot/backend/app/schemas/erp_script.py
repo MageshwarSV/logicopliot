@@ -101,6 +101,9 @@ class ErpStep(BaseModel):
     # waits out the full click timeout - so this is how a Super Admin records "press it
     # anyway" for a control that would otherwise never become clickable on its own.
     force_enable: bool | None = None
+    # This button closes the form's boxes itself (Update on the Shipment tab): locked boxes after it
+    # are normal and do not stop the run. What the ERP says in words still does.
+    locks_ok: bool | None = None
 
     # Marks this step as the SUCCESS SIGNAL: the text or element that proves the ERP accepted
     # the entry. When it passes the job is completed; when it fails the screen is handed to AI

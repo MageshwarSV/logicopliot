@@ -3493,6 +3493,13 @@ export function ErpScriptRecorderPage() {
                       </Select>
                     </>
                   )}
+                  {(s.action === "click" || s.action === "submit") && (
+                    <div className="flex items-center gap-2 pt-6 text-sm text-slate-700">
+                      <Toggle checked={!!s.locks_ok} onChange={() => patchStep(i, { locks_ok: !s.locks_ok })}
+                        label="The ERP closes the boxes after this button" />
+                      The ERP closes the boxes after this button - that is normal, go on
+                    </div>
+                  )}
                   {s.action === "fill" && s.row_key == null && (
                     <>
                       <Input

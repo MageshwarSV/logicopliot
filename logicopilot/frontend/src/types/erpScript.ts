@@ -55,6 +55,9 @@ export interface ErpStep {
    *  enable it (e.g. a dependent dropdown auto-filled and locked when there's only one option).
    *  Playwright otherwise just waits out the full click timeout on a disabled element. */
   force_enable?: boolean | null;
+  /** This button closes the form's boxes itself (Update on a list of lines) - that is normal, the
+   *  run goes on. Without it, a form whose boxes are nearly all locked stops the run. */
+  locks_ok?: boolean | null;
   /** 🧠 AI zone: on a MANUAL job the AI may take over only inside these steps (when a step's
    *  element is not on screen, the AI clears whatever is in the way). Outside them the step is
    *  just skipped. Auto ERP jobs let the AI take over anywhere regardless. */

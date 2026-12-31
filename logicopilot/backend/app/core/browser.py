@@ -6605,7 +6605,7 @@ def _play_steps(
             ctx.on("page", lambda q: q.on("crash", _mark_dead("a browser tab crashed")))
             from app.core.llm import ai_choose_action, ai_classify_outcome, resolve_ai_value
 
-            def check_blocked() -> dict | None:
+            def check_blocked(done: dict) -> dict | None:
                 """ASP.NET-style validation messages (and modal popups like SOFTLINK's own
                 "Invalid Data Found" dialog) first, generic AI duplicate/blocked guessing second.
 
@@ -6620,7 +6620,9 @@ def _play_steps(
                     return {"outcome": "validation",
                             "reason": "The ERP didn't accept this entry: " + "; ".join(errs[:3])
                                       + ". Fix that, then press Retry."}
-                return _detect_block(page)
+                # `locks_ok` on the step: this button closes the boxes itself (Update on a list of
+                # lines), so locked boxes after it are the normal screen, not a refused entry.
+                return None if done.get("locks_ok") else _detect_block(page)
 
             _ai_takeover_count: dict = {"n": 0}
 
@@ -7895,7 +7897,7 @@ def _play_steps(
                         # of JOB-290770: Save logged "ok", nothing had actually been saved, and
                         # the two next recorded elements never appeared.
                         if action in ("click", "fill", "select", "autocomplete", "submit", "manual_entry"):
-                            blocked = check_blocked()
+                            blocked = check_blocked(step)
                             if blocked:
                                 log.append(f"Form locked after step {i + 1} — {blocked['outcome']}: {blocked['reason']}")
                                 break
@@ -7940,7 +7942,7 @@ def _play_steps(
                                 if action in ("click", "submit"):
                                     last_click_step["step"] = step
                                 if action in ("click", "fill", "select", "autocomplete", "submit", "manual_entry"):
-                                    blocked = check_blocked()
+                                    blocked = check_blocked(step)
                                     if blocked:
                                         log.append(f"Form locked after step {i + 1} — {blocked['outcome']}: {blocked['reason']}")
                                 i += 1
@@ -7985,7 +7987,7 @@ def _play_steps(
                                     if action in ("click", "submit"):
                                         last_click_step["step"] = step
                                     if action in ("click", "fill", "select", "autocomplete", "submit", "manual_entry"):
-                                        blocked = check_blocked()
+                                        blocked = check_blocked(step)
                                         if blocked:
                                             log.append(f"Form locked after step {i + 1} — "
                                                       f"{blocked['outcome']}: {blocked['reason']}")
@@ -8031,7 +8033,7 @@ def _play_steps(
                             if action in ("click", "submit"):
                                 last_click_step["step"] = step
                             if action in ("click", "fill", "select", "autocomplete", "submit", "manual_entry"):
-                                blocked = check_blocked()
+                                blocked = check_blocked(step)
                                 if blocked:
                                     log.append(f"Form locked after step {i + 1} — {blocked['outcome']}: {blocked['reason']}")
                             i += 1

@@ -108,3 +108,20 @@ def test_nothing_to_repeat_for_stops_the_run(erp):
     assert "nothing to repeat for" in _run(erp, steps)["reason"]
     steps[0]["is_optional"] = True
     assert _run(erp, steps)["status"] == "ok"
+
+
+def test_boxes_the_update_button_closes_do_not_stop_the_run(tmp_path, monkeypatch):
+    pytest.importorskip("playwright")
+    import app.core.llm as llm
+
+    monkeypatch.setattr(llm, "ai_classify_outcome", lambda *a, **k: {})   # no answer = "blocked"
+    page = tmp_path / "ship.html"
+    page.write_text("<input id=a><input id=b><input id=c><button id=u onclick=\"document.querySelectorAll("
+                    "'input').forEach(e=>e.disabled=true)\">Update</button><button id=x onclick=\"n.textContent"
+                    "='closed'\">Close</button><p id=n>open</p>", encoding="utf8")
+    steps = [{"action": "fill", "selector": "#a", "value": "1"}, {"action": "click", "selector": "#u"},
+             {"action": "click", "selector": "#x"}, {"action": "get_text", "selector": "#n", "capture_as": "end"}]
+    assert _run(page.as_uri(), steps)["status"] != "ok"
+    steps[1]["locks_ok"] = steps[2]["locks_ok"] = True
+    got = _run(page.as_uri(), steps)
+    assert got["status"] == "ok" and got["captured"]["end"]["value"] == "closed", got["log"]
