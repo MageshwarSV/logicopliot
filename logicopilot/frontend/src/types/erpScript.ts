@@ -58,6 +58,8 @@ export interface ErpStep {
   /** This button closes the form's boxes itself (Update on a list of lines) - that is normal, the
    *  run goes on. Without it, a form whose boxes are nearly all locked stops the run. */
   locks_ok?: boolean | null;
+  /** Pressed again (twice at most) when the ERP answered with nothing and the success check finds no number. */
+  press_again?: boolean | null;
   /** 🧠 AI zone: on a MANUAL job the AI may take over only inside these steps (when a step's
    *  element is not on screen, the AI clears whatever is in the way). Outside them the step is
    *  just skipped. Auto ERP jobs let the AI take over anywhere regardless. */

@@ -104,6 +104,9 @@ class ErpStep(BaseModel):
     # This button closes the form's boxes itself (Update on the Shipment tab): locked boxes after it
     # are normal and do not stop the run. What the ERP says in words still does.
     locks_ok: bool | None = None
+    # Save, before the job number is read: when the ERP answers this press with nothing at all - no
+    # message, no number - it is pressed again (twice at most) before the number is given up.
+    press_again: bool | None = None
 
     # Marks this step as the SUCCESS SIGNAL: the text or element that proves the ERP accepted
     # the entry. When it passes the job is completed; when it fails the screen is handed to AI
