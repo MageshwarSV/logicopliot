@@ -235,7 +235,8 @@ def pay_salary(db: Session, staff, month: str, *, gross: float, deductions: dict
 def _revenue(db: Session, from_month: str, to_month: str, by_source: dict[str, float] | None = None):
     """(invoiced before GST by month, collected incl. GST by month, invoiced before GST by tenant).
     by_source, when given, is filled with invoiced before GST per kind: usage (monthly) / other (manual invoices) /
-    income (one-off income typed in under Income - counted on the day received, as invoiced and as collected)."""
+    income (one-off income typed in under Income - counted on the day received, as invoiced and as collected),
+    and the same per month under "usage:2026-11"."""
     src = by_source if by_source is not None else {}
     from app.models.invoice import Invoice
     from app.models.manual_invoice import ManualInvoice
@@ -249,7 +250,8 @@ def _revenue(db: Session, from_month: str, to_month: str, by_source: dict[str, f
         if from_month <= m <= to_month and status != "cancelled":
             invoiced[m] = invoiced.get(m, 0.0) + float(sub or 0)
             by_tenant[tid] = by_tenant.get(tid, 0.0) + float(sub or 0)
-            src["usage"] = src.get("usage", 0.0) + float(sub or 0)
+            for k in ("usage", f"usage:{m}"):
+                src[k] = src.get(k, 0.0) + float(sub or 0)
         pm = (paid_at or "")[:7]
         if status == "paid" and from_month <= pm <= to_month:
             collected[pm] = collected.get(pm, 0.0) + float(total or 0)
@@ -262,7 +264,8 @@ def _revenue(db: Session, from_month: str, to_month: str, by_source: dict[str, f
         if from_month <= m <= to_month:
             invoiced[m] = invoiced.get(m, 0.0) + float(sub or 0)
             by_tenant[tid] = by_tenant.get(tid, 0.0) + float(sub or 0)
-            src["other"] = src.get("other", 0.0) + float(sub or 0)
+            for k in ("other", f"other:{m}"):
+                src[k] = src.get(k, 0.0) + float(sub or 0)
         pm = (paid_at or "")[:7]
         if status == "paid" and from_month <= pm <= to_month:
             collected[pm] = collected.get(pm, 0.0) + float(total or 0)
@@ -274,7 +277,8 @@ def _revenue(db: Session, from_month: str, to_month: str, by_source: dict[str, f
         m = ym(received_on)
         invoiced[m] = invoiced.get(m, 0.0) + float(amount or 0)
         collected[m] = collected.get(m, 0.0) + float(total or 0)
-        src["income"] = src.get("income", 0.0) + float(amount or 0)
+        for k in ("income", f"income:{m}"):
+            src[k] = src.get(k, 0.0) + float(amount or 0)
     return invoiced, collected, by_tenant
 
 
@@ -313,6 +317,8 @@ def report(db: Session, from_month: str, to_month: str, today: date | None = Non
     for m in months(from_month, to_month):
         rows.append({"month": m, "invoiced": round(invoiced.get(m, 0.0), 2), "collected": round(collected.get(m, 0.0), 2),
                      "spent": round(spent.get(m, 0.0), 2), "profit": round(invoiced.get(m, 0.0) - spent.get(m, 0.0), 2),
+                     **{k: round(by_source.get(f"{src}:{m}", 0.0), 2)
+                        for k, src in (("invoiced_usage", "usage"), ("invoiced_other", "other"), ("income_manual", "income"))},
                      "by_category": {cid: round(v, 2) for (mm, cid), v in by_month_cat.items() if mm == m}})
     total_inv, total_spent = sum(invoiced.values()), sum(spent.values())
     categories = sorted(({"id": cid, "name": cats[cid].name if cid in cats else "?", "amount": round(v, 2),

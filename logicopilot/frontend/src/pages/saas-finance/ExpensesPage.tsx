@@ -1,6 +1,6 @@
 /** Finance > Expenses (16 Dec 2026): Cargora's own money going out, next to the invoices coming in.
  *  Renamed Income & Expense on 22 Dec 2026.
- *  Tabs: Overview (income and expense for a period at a glance) / Income (one-off income typed in, any customer) / Expenses (entry + bill, categories) / Salaries (staff, a month's pay with deductions) / Reports (P&L by month, by category, runway,
+ *  Tabs: Overview (income and expense for a period at a glance) / Income (one-off income typed in, any customer) / Expenses (one line per category, its expenses open on a click; entry + bill) / Salaries (staff, a month's pay with deductions) / Reports (P&L by month, by category, runway,
  *  profit per customer, Excel for the CA). The AI cost is added by itself each month. Counted on the paid date. */
 import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent, type ReactNode } from "react";
 import { useSearchParams } from "react-router-dom";
@@ -366,18 +366,23 @@ const emptyDraft = (cat = ""): Draft => ({
   id: null, paid_on: today(), category_id: cat, payee: "", description: "", amount: 0, gst_amount: 0, payment_mode: "bank", note: "",
 });
 
-function ExpensesTab({ categories, reloadCategories, onError, onInfo, startAdding = false, onStarted }: Notify & {
+function ExpensesTab({ categories, reloadCategories, onError: pageError, onInfo: pageInfo, startAdding = false, onStarted }: Notify & {
   categories: api.ExpenseCategory[]; reloadCategories: () => void; startAdding?: boolean; onStarted?: () => void;
 }) {
   const [from, setFrom] = useState(thisMonth());
   const [to, setTo] = useState(thisMonth());
-  const [category, setCategory] = useState("");
+  const [open, setOpen] = useState<{ id: string; name: string } | null>(null);     // the category whose expenses are shown
   const [status, setStatus] = useState("");
   const [typed, setTyped] = useState("");
   const [q, setQ] = useState("");
   const [page, setPage] = useState(1);
   const [per, setPer] = useState(50);
   const [data, setData] = useState<api.ExpensePage | null>(null);
+  const [detail, setDetail] = useState<api.ExpensePage | null>(null);
+  // Also shown inside the popup: the page's own message is behind it.
+  const [said, setSaid] = useState<{ text: string; bad: boolean } | null>(null);
+  const onError = useCallback((text: string) => { pageError(text); setSaid(text ? { text, bad: true } : null); }, [pageError]);
+  const onInfo = useCallback((text: string) => { pageInfo(text); setSaid({ text, bad: false }); }, [pageInfo]);
   const [draft, setDraft] = useState<Draft | null>(null);
   const [bill, setBill] = useState<File | null>(null);
   const [cats, setCats] = useState(false);
@@ -385,12 +390,25 @@ function ExpensesTab({ categories, reloadCategories, onError, onInfo, startAddin
   const fileInput = useRef<HTMLInputElement>(null);
 
   const load = useCallback(() => {
-    api.listExpenses({ from, to, category, status, q, page, pageSize: per })
+    api.listExpenses({ from, to, status, q, page: 1, pageSize: 10 })
       .then(setData).catch((e) => onError(apiError(e, "Could not load the expenses.")));
-  }, [from, to, category, status, q, page, per, onError]);
+  }, [from, to, status, q, onError]);
+  const openId = open?.id;
+  const asked = useRef(0);
+  const loadDetail = useCallback(() => {
+    const mine = ++asked.current;       // a slower answer for another category is not shown
+    if (!openId) { setDetail(null); return; }
+    api.listExpenses({ from, to, category: openId, status, q, page, pageSize: per })
+      .then((d) => { if (mine === asked.current) setDetail(d); })
+      .catch((e) => onError(apiError(e, "Could not load the expenses.")));
+  }, [from, to, openId, status, q, page, per, onError]);
+  const reload = () => { load(); loadDetail(); };
   useEffect(() => { load(); }, [load]);
-  useEffect(() => { const t = window.setTimeout(() => { setQ(typed); setPage(1); }, 400); return () => window.clearTimeout(t); }, [typed]);
-  useEffect(() => { setPage(1); }, [from, to, category, status, per]);
+  useEffect(() => { loadDetail(); }, [loadDetail]);
+  useEffect(() => { const t = window.setTimeout(() => setQ(typed), 400); return () => window.clearTimeout(t); }, [typed]);
+  const show = (g: api.ExpenseGroup) => { setPage(1); setDetail(null); setSaid(null); setOpen({ id: g.id, name: g.name }); };
+  const groups = data?.categories ?? [];
+  const most = Math.max(1, ...groups.map((g) => g.amount));
 
   const usable = categories.filter((c) => c.active && c.kind === "other");
   // Overview's "Add expense" opens the form here once the categories are in.
@@ -412,16 +430,15 @@ function ExpensesTab({ categories, reloadCategories, onError, onInfo, startAddin
       const saved = id ? (await api.changeExpense(id, body), id) : await api.addExpense(body);
       if (bill) await api.uploadBill(saved, bill);
       onInfo(`Saved: ${draft.payee || "expense"} - ${formatInr(draft.amount + draft.gst_amount)}.`);
-      setDraft(null); setBill(null); load();
+      setDraft(null); setBill(null); reload();
     } catch (e) { onError(apiError(e, "Could not save the expense.")); }
   };
   const act = async (fn: () => Promise<void>, done: string) => {
-    try { await fn(); onInfo(done); load(); } catch (e) { onError(apiError(e, "That did not work.")); }
+    try { await fn(); onInfo(done); reload(); } catch (e) { onError(apiError(e, "That did not work.")); }
   };
 
   const columns: Column<api.Expense>[] = [
     { header: "Paid on", render: (r) => <span className="whitespace-nowrap text-sm text-slate-700">{day(r.paid_on)}</span> },
-    { header: "Category", render: (r) => <Pill tone="brand">{r.category}</Pill> },
     { header: "Payee / description", render: (r) => (
       <div className="max-w-72"><p className="truncate font-medium text-ink" title={r.payee}>{r.payee || "-"}</p>
         <p className="truncate text-xs text-slate-500" title={r.description}>{r.description}</p></div>) },
@@ -466,14 +483,9 @@ function ExpensesTab({ categories, reloadCategories, onError, onInfo, startAddin
         <StatCard tinted tone="amber" icon={<CalendarClock className="h-5 w-5" />} label="To confirm" value={data?.summary.pending ?? 0}
           valueCaption="Repeating, added this month" onClick={() => setStatus(status === "pending" ? "" : "pending")} active={status === "pending"} />
       </div>
-      <FilterBar onReset={category || status || typed ? () => { setCategory(""); setStatus(""); setTyped(""); } : undefined}>
+      <FilterBar onReset={status || typed ? () => { setStatus(""); setTyped(""); } : undefined}>
         <div className="w-40"><Input label="From month" type="month" value={from} onChange={(e) => setFrom(e.target.value || thisMonth())} /></div>
         <div className="w-40"><Input label="To month" type="month" value={to} min={from} onChange={(e) => setTo(e.target.value || thisMonth())} /></div>
-        <FilterField label="Category">
-          <FilterSelect value={category} onChange={(e) => setCategory(e.target.value)}>
-            <option value="">All</option>{categories.map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}
-          </FilterSelect>
-        </FilterField>
         <FilterField label="Status" width="w-36">
           <FilterSelect value={status} onChange={(e) => setStatus(e.target.value)}>
             <option value="">All</option><option value="paid">Paid</option><option value="pending">To confirm</option>
@@ -482,17 +494,37 @@ function ExpensesTab({ categories, reloadCategories, onError, onInfo, startAddin
         <div className="min-w-56 flex-1"><Input label="Search" value={typed} placeholder="Payee, description, note" onChange={(e) => setTyped(e.target.value)} /></div>
       </FilterBar>
       <Card className="px-5 py-4">
-        <SectionHeading icon={<Receipt className="h-5 w-5" />} title={`Expenses (${data?.total ?? 0})`} actions={
+        <SectionHeading icon={<Receipt className="h-5 w-5" />} title="Expenses by category" actions={
           <div className="flex gap-2">
             <Button variant="secondary" size="sm" onClick={() => setCats(true)}><Tags className="h-4 w-4" /> Categories</Button>
             <Button size="sm" onClick={() => { setBill(null); setDraft(emptyDraft(usable[0]?.id)); }}><Plus className="h-4 w-4" /> Add expense</Button>
           </div>} />
-        <DataTable columns={columns} rows={data?.rows ?? []} keyFor={(r) => r.id} emptyMessage="No expenses in these months yet." />
-        {data && data.total > 0 && (
-          <div className="mt-3"><Pagination page={page} pageSize={per} total={data.total} onPageChange={setPage} noun="expenses"
-            extra={<label className="mr-3 flex items-center gap-2 text-xs text-slate-500">Rows per page
-              <FilterSelect value={per} onChange={(e) => setPer(Number(e.target.value))} className="py-1">
-                {[25, 50, 100, 200].map((n) => <option key={n} value={n}>{n}</option>)}</FilterSelect></label>} /></div>
+        {!data ? <p className="py-6 text-center text-sm text-slate-500">Loading…</p>
+          : !groups.length ? <p className="py-6 text-center text-sm text-slate-500">No expenses in these months yet.</p> : (
+          <ul className="divide-y divide-slate-100">
+            {groups.map((g) => (
+              <li key={g.id}>
+                <button type="button" onClick={() => show(g)}
+                  className="flex w-full items-center gap-4 rounded-lg px-2 py-3 text-left transition-colors hover:bg-slate-50">
+                  <span className="min-w-0 flex-1">
+                    <span className="flex flex-wrap items-center gap-2">
+                      <span className="font-medium text-ink">{g.name}</span>
+                      <span className="text-xs text-slate-500">{g.count} {g.count === 1 ? "expense" : "expenses"}</span>
+                      {g.pending > 0 && <Pill tone="amber">{g.pending} to confirm · {formatInr(g.pending_amount)}</Pill>}
+                    </span>
+                    <span className="mt-2 block h-1.5 overflow-hidden rounded-full bg-slate-100">
+                      <span className="block h-full rounded-full bg-brand-500" style={{ width: `${(g.amount * 100) / most}%` }} />
+                    </span>
+                  </span>
+                  <span className="shrink-0 text-right tabular-nums">
+                    <span className="block font-semibold text-ink">{formatInr(g.amount)}</span>
+                    <span className="block text-xs text-slate-500">{g.gst ? `+ ${formatInr(g.gst)} GST` : "no GST"}</span>
+                  </span>
+                  <ArrowRight className="h-4 w-4 shrink-0 text-slate-400" />
+                </button>
+              </li>
+            ))}
+          </ul>
         )}
       </Card>
       <InfoNote>
@@ -507,9 +539,29 @@ function ExpensesTab({ categories, reloadCategories, onError, onInfo, startAddin
         e.target.value = "";
         if (f && fileFor.current) void act(() => api.uploadBill(fileFor.current, f), `Bill attached: ${f.name}.`);
       }} />
+      <Modal open={open !== null} onClose={() => setOpen(null)} dismissible={draft === null} maxWidth="max-w-6xl"
+        title={`${open?.name ?? ""} · ${from === to ? monthLabel(from) : `${monthLabel(from)} – ${monthLabel(to)}`}`}>
+        {said && <p className={`mb-3 rounded-lg px-3 py-2 text-sm ${said.bad ? "bg-rose-50 text-rose-700" : "bg-emerald-50 text-emerald-800"}`}>{said.text}</p>}
+        {!detail ? <p className="py-6 text-center text-sm text-slate-500">Loading…</p> : (
+          <>
+            <p className="mb-3 text-sm text-slate-600">
+              Spent <b className="text-ink">{formatInr(detail.summary.spent)}</b> before GST, GST <b className="text-ink">{formatInr(detail.summary.gst)}</b>
+              {(status || q) && " (only what the filters on the page let through)"}
+            </p>
+            <DataTable columns={columns} rows={detail.rows} keyFor={(r) => r.id} emptyMessage="Nothing left in this category." />
+            {detail.total > 25 && (
+              <div className="mt-3"><Pagination page={page} pageSize={per} total={detail.total} onPageChange={setPage} noun="expenses"
+                extra={<label className="mr-3 flex items-center gap-2 text-xs text-slate-500">Rows per page
+                  <FilterSelect value={per} onChange={(e) => { setPer(Number(e.target.value)); setPage(1); }} className="py-1">
+                    {[25, 50, 100, 200].map((n) => <option key={n} value={n}>{n}</option>)}</FilterSelect></label>} /></div>
+            )}
+          </>
+        )}
+      </Modal>
       <Modal open={draft !== null} onClose={() => setDraft(null)} title={draft?.id ? "Change expense" : "Add expense"} maxWidth="max-w-xl">
         {draft && (
           <form className="grid gap-4 sm:grid-cols-2" onSubmit={save}>
+            {said?.bad && <p className="rounded-lg bg-rose-50 px-3 py-2 text-sm text-rose-700 sm:col-span-2">{said.text}</p>}
             <Input label="Paid on" type="date" value={draft.paid_on} required onChange={(e) => setDraft({ ...draft, paid_on: e.target.value })} />
             <Select label="Category" value={draft.category_id} required onChange={(e) => setDraft({ ...draft, category_id: e.target.value })}>
               <option value="">Choose</option>{usable.map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}

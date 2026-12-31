@@ -16,7 +16,7 @@ from datetime import date, datetime, timezone
 from sqlalchemy import func
 from sqlalchemy.orm import Session
 
-from app.core.billing import calculate_bill, compute_usage, default_billing_config, ensure_invoices_finalized
+from app.core.billing import billing_today, calculate_bill, compute_usage, default_billing_config, ensure_invoices_finalized
 from app.models.invoice import Invoice
 from app.models.tenant import Tenant
 from app.models.tenant_billing_config import TenantBillingConfig
@@ -44,7 +44,7 @@ def summarize_tenant_bill(db: Session, tenant: Tenant, period_start: date) -> Te
     Invoice row yet, same rule the tenant-facing page itself follows), a past month read from
     its (auto-finalized-on-first-view) Invoice row. Mirrors get_billing_usage's own current-vs-
     past branch in app/api/v1/tenants.py exactly, without touching that function."""
-    today = datetime.now(timezone.utc).date()
+    today = billing_today()
     ensure_invoices_finalized(db, tenant.id)
 
     if period_start < today.replace(day=1):

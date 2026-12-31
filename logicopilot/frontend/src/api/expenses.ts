@@ -17,8 +17,10 @@ export interface Expense {
 }
 export interface ExpensePage {
   total: number; page: number; page_size: number; from: string; to: string;
-  summary: { spent: number; gst: number; count: number; pending: number }; rows: Expense[];
+  summary: { spent: number; gst: number; count: number; pending: number }; rows: Expense[]; categories: ExpenseGroup[];
 }
+/** One category of the list: its paid expenses added up, and what is still to confirm. */
+export interface ExpenseGroup { id: string; name: string; count: number; pending: number; amount: number; gst: number; pending_amount: number }
 export interface ExpenseIn {
   paid_on: string; category_id: string; payee: string; description: string; amount: number; gst_amount: number;
   payment_mode: PaymentMode; note: string;
@@ -49,7 +51,7 @@ export interface SalaryIn {
   month: string; gross: number; pf: number; esi: number; tds: number; pt: number; other: number; paid_on: string;
   payment_mode: PaymentMode; note: string;
 }
-export interface PnlMonth { month: string; invoiced: number; collected: number; spent: number; profit: number; by_category: Record<string, number> }
+export interface PnlMonth { month: string; invoiced: number; invoiced_usage: number; invoiced_other: number; income_manual: number; collected: number; spent: number; profit: number; by_category: Record<string, number> }
 export interface CustomerProfit { tenant_id: string; name: string; invoiced: number; ai_cost: number; pages: number; profit: number; margin: number | null }
 export interface Report {
   from: string; to: string; months: PnlMonth[];

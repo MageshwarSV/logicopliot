@@ -37,3 +37,7 @@ class InvoiceSettings(Base, TimestampMixin):
     # When an invoice falls due: "next_month_first" = the 1st of the month after the invoice
     # date (the default); "days" = the invoice date + due_days.
     due_rule: Mapped[str] = mapped_column(String(20), nullable=False, default="next_month_first")
+    # Mails that go by themselves (app/core/invoice_auto.py): since when they are on (UTC, to the
+    # second), None = off. Only invoices raised / payments recorded after that moment are mailed.
+    auto_invoice_since: Mapped[str | None] = mapped_column(String(30), nullable=True)
+    auto_receipt_since: Mapped[str | None] = mapped_column(String(30), nullable=True)

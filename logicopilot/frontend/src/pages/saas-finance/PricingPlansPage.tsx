@@ -1,3 +1,4 @@
+import { Tags } from "lucide-react";
 import { AppShell } from "../../components/AppShell";
 import { TenantPricingForm } from "../../components/TenantPricingForm";
 
@@ -6,10 +7,8 @@ import { TenantPricingForm } from "../../components/TenantPricingForm";
  *  read-only here and edited under Super Admin > Platform Settings > Pricing). */
 export function SaasFinancePricingPlansPage() {
   return (
-    <AppShell title="Pricing & Plans" subtitle="What each customer is charged - platform fee, page rates, TrackContainer.in plan and GST.">
-      <div className="max-w-5xl">
-        <TenantPricingForm />
-      </div>
+    <AppShell title="Pricing & Plans" subtitle="What each customer is charged." icon={<Tags className="h-6 w-6" />}>
+      <TenantPricingForm />
     </AppShell>
   );
 }

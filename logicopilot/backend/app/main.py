@@ -671,6 +671,17 @@ def create_app() -> FastAPI:
             logging.getLogger(__name__).exception("could not start support alerts")
 
     @app.on_event("startup")
+    def _start_invoice_auto() -> None:
+        """Invoices at the month's end and payment receipts by email (app/core/invoice_auto.py) -
+        website processes only, one of them sends; idle until switched on in Invoice Settings."""
+        try:
+            from app.core.invoice_auto import start_loop
+
+            start_loop()
+        except Exception:  # noqa: BLE001 - must never stop the app starting
+            logging.getLogger(__name__).exception("could not start automatic invoice mails")
+
+    @app.on_event("startup")
     def _start_sales_push() -> None:
         """Sales portal phone notifications (app/core/sales_push.py) - website processes only,
         one of them sends; idle until the VAPID keys are in the .env. Never stops the app starting."""

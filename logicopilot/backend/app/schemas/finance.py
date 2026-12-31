@@ -57,4 +57,6 @@ class FinanceInvoiceRow(BaseModel):
     # Unpaid and for a month before the customer's go-live date - may be deleted.
     removable: bool = False
     emailed_at: str | None = None
+    receipt_emailed_at: str | None = None
+    auto_email_error: str | None = None
     paid_at: str | None

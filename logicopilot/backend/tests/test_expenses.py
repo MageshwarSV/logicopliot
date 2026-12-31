@@ -240,6 +240,7 @@ def test_salary_month_with_deductions_and_the_pnl(client, db_session):
     ai = 900 if ex.add_months(ex.ym(date.today()), -2) <= "2026-11" else 0
     assert (nov["invoiced"], nov["collected"], nov["spent"]) == (80000, 94400, 52000 + ai)
     assert nov["profit"] == 28000 - ai
+    assert (nov["invoiced_usage"], nov["invoiced_other"], nov["income_manual"]) == (80000, 0, 0)
     # the Overview's income split and entries per expense type
     assert (rep["totals"]["invoiced_usage"], rep["totals"]["invoiced_other"]) == (80000, 0)
     sal = next(c for c in rep["categories"] if c["amount"] == 52000)
@@ -288,6 +289,8 @@ def test_one_off_income_counts_as_income_on_the_day_received(client, db_session)
     rep = client.get("/api/v1/expenses/report/pnl", params={"from_month": "2026-10", "to_month": "2026-10"}).json()
     assert rep["totals"]["income_manual"] == 20000 and rep["totals"]["invoiced"] == 20000 and rep["totals"]["collected"] == 23600
     assert rep["months"][0]["profit"] == 20000
+    m = rep["months"][0]                                        # the monthly Profit & Loss shows the same split
+    assert (m["invoiced_usage"], m["invoiced_other"], m["income_manual"]) == (0, 0, 20000)
     assert client.patch(f"/api/v1/expenses/income/list/{iid}", headers=H, json={
         "received_on": "2026-11-02", "customer": "ABC Traders", "amount": 15000}).status_code == 200
     oct_ = client.get("/api/v1/expenses/report/pnl", params={"from_month": "2026-10", "to_month": "2026-10"}).json()
@@ -303,3 +306,20 @@ def test_only_finance_adds_income(client, db_session):
     assert login(client, u.email).status_code == 200
     r = client.post("/api/v1/expenses/income/list", headers=H, json={"received_on": "2026-10-05", "customer": "X", "amount": 1})
     assert r.status_code == 403
+
+
+def test_the_list_is_added_up_by_category(client, db_session):
+    """The page shows one line per category; a click asks for that category's own expenses."""
+    _finance(client, db_session, "fincat@x.com")
+    rent, travel = _cat(db_session, "Office rent"), _cat(db_session, "Travel")
+    d = date(2026, 10, 5)
+    for c, a, g, st in ((rent, 1000, 180, "paid"), (travel, 200, 0, "paid"), (travel, 300.5, 0, "paid"), (travel, 50, 9, "pending")):
+        db_session.add(Expense(paid_on=d, category_id=c.id, amount=a, gst_amount=g, total=a + g, month="2026-10", status=st))
+    db_session.commit()
+    p = {"from_month": "2026-10", "to_month": "2026-10"}
+    got = client.get("/api/v1/expenses", params=p).json()
+    assert [(g["name"], g["count"], g["amount"], g["gst"], g["pending"], g["pending_amount"]) for g in got["categories"]] == [
+        ("Office rent", 1, 1000, 180, 0, 0), ("Travel", 2, 500.5, 0, 1, 59)]
+    assert sum(g["amount"] for g in got["categories"]) == got["summary"]["spent"]
+    one = client.get("/api/v1/expenses", params={**p, "category_id": travel.id}).json()
+    assert one["total"] == 3 and one["summary"]["spent"] == 500.5 and len(one["categories"]) == 2

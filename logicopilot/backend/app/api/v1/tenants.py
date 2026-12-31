@@ -11,7 +11,7 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from app.core.billing import (
-    HIGHLIGHTS, billing_started, calculate_bill, compute_usage, default_billing_config, ensure_invoices_finalized,
+    HIGHLIGHTS, billing_started, billing_today, calculate_bill, compute_usage, default_billing_config, ensure_invoices_finalized,
     list_job_billing, list_job_billing_export,
 )
 from app.core.dashboard_metrics import (
@@ -524,7 +524,7 @@ def get_billing_usage(
     if tenant is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Tenant not found")
 
-    today = datetime.now(timezone.utc).date()
+    today = billing_today()
     if month:
         try:
             period_start = date.fromisoformat(f"{month}-01")
@@ -1214,6 +1214,8 @@ def mark_invoice_paid(
     invoice.status = "paid" if payload.paid else "unpaid"
     # To the second: paid_at is String(30), and a full isoformat() (32 chars) is refused by Postgres.
     invoice.paid_at = datetime.now(timezone.utc).isoformat(timespec="seconds") if payload.paid else None
+    if not payload.paid:            # paid again later: a new receipt goes (app/core/invoice_auto.py)
+        invoice.receipt_emailed_at = invoice.receipt_emailed_to = invoice.auto_email_error = None
     db.commit()
     db.refresh(invoice)
     return InvoiceOut.model_validate(invoice)

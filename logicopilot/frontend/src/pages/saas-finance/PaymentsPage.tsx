@@ -4,6 +4,7 @@ import { Button } from "../../components/ui/Button";
 import { Alert } from "../../components/ui/Alert";
 import { DataTable, type Column } from "../../components/ui/DataTable";
 import type { FinanceInvoiceRow } from "../../api/saasFinance";
+import { confirmPaid } from "./InvoiceEmailModal";
 import { useFinanceInvoices } from "./useFinanceInvoices";
 import { formatInr, isOverdue, monthLabel } from "./financeFormat";
 
@@ -35,7 +36,7 @@ export function SaasFinancePaymentsPage() {
       header: "",
       render: (r) =>
         r.status === "unpaid" ? (
-          <Button variant="secondary" size="sm" isLoading={markingId === r.id} onClick={() => markPaid(r.id, r.tenant_id)}>
+          <Button variant="secondary" size="sm" isLoading={markingId === r.id} onClick={() => { if (confirmPaid(r.invoice_number)) void markPaid(r.id, r.tenant_id); }}>
             Mark Paid
           </Button>
         ) : null,

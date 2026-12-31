@@ -13,11 +13,25 @@ const field = "w-full rounded-md border border-slate-300 px-2 py-1.5 text-sm dar
 /** Comma / semicolon separated; a pasted "Name" <email> stays whole (the server reads it). */
 const split = (s: string) => s.split(/[,;]+/).map((x) => x.trim()).filter(Boolean);
 
-export function emailedNote(iso: string | null | undefined): string | null {
+export function emailedNote(iso: string | null | undefined, what = "Emailed"): string | null {
   if (!iso) return null;
   const d = new Date(iso);
-  return `Emailed ${d.toLocaleDateString("en-IN", { day: "2-digit", month: "short" })}, ${d.toLocaleTimeString("en-IN", { hour: "2-digit", minute: "2-digit" })}`;
+  return `${what} ${d.toLocaleDateString("en-IN", { day: "2-digit", month: "short" })}, ${d.toLocaleTimeString("en-IN", { hour: "2-digit", minute: "2-digit" })}`;
 }
+
+/** Under an invoice's status: when it and its receipt were emailed, or why one could not be. */
+export function MailNotes({ row }: { row: { emailed_at?: string | null; receipt_emailed_at?: string | null; auto_email_error?: string | null } }) {
+  const said = [emailedNote(row.emailed_at), emailedNote(row.receipt_emailed_at, "Receipt emailed")].filter(Boolean);
+  return (
+    <>
+      {said.map((x) => <span key={x} className="mt-1 block whitespace-nowrap text-xs text-slate-500">{x}</span>)}
+      {row.auto_email_error && <span className="mt-1 block w-52 whitespace-normal text-xs text-rose-600">{row.auto_email_error}</span>}
+    </>
+  );
+}
+
+export const confirmPaid = (number: string | null) =>
+  window.confirm(`Mark ${number ?? "this invoice"} as paid? If receipts are switched on in Invoice Settings, the customer gets one by email 2 minutes later.`);
 
 export function InvoiceEmailModal({ target, onClose, onSent }: {
   target: { kind: InvoiceKind; invoiceId: string; tenantId: string } | null;

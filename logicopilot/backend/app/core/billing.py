@@ -51,13 +51,31 @@ def platform_plans_list() -> list[dict]:
 
 
 def _month_bounds(period_start: date) -> tuple[datetime, datetime]:
-    """[start, end) half-open UTC datetime range covering period_start's calendar month."""
-    start_dt = datetime(period_start.year, period_start.month, 1, tzinfo=timezone.utc)
-    if period_start.month == 12:
-        end_dt = datetime(period_start.year + 1, 1, 1, tzinfo=timezone.utc)
-    else:
-        end_dt = datetime(period_start.year, period_start.month + 1, 1, tzinfo=timezone.utc)
-    return start_dt, end_dt
+    """[start, end) half-open UTC datetime range covering period_start's calendar month. One
+    month always ends exactly where the next one starts, so no page is billed twice or missed."""
+    nxt = date(period_start.year + period_start.month // 12, period_start.month % 12 + 1, 1)
+    return _month_opens(period_start), _month_opens(nxt)
+
+
+# Months used to turn at midnight UTC (5:30 AM in India). From the 1st of this month they turn at
+# midnight India time, so the invoice can be raised and emailed right after midnight. The month
+# before it is 5 1/2 hours shorter: those hours count in the new month. Never move this date to a
+# month already invoiced - its first hours would be billed twice.
+IST = timezone(timedelta(hours=5, minutes=30))
+INDIA_MONTHS_FROM = date(2027, 2, 1)
+RAISE_AFTER = timedelta(minutes=30)     # 12:30 AM: pages read just before midnight are in by then
+
+
+def _month_opens(first: date) -> datetime:
+    tz = IST if first >= INDIA_MONTHS_FROM else timezone.utc
+    return datetime(first.year, first.month, 1, tzinfo=tz).astimezone(timezone.utc)
+
+
+def billing_today(now: datetime | None = None) -> date:
+    """Today, as billing counts it: a month before this date's month is over and may be invoiced."""
+    now = now or datetime.now(timezone.utc)
+    india = (now.astimezone(IST) - RAISE_AFTER).date()
+    return india if india >= INDIA_MONTHS_FROM else now.astimezone(timezone.utc).date()
 
 
 class UsageResult(NamedTuple):
@@ -846,7 +864,7 @@ def ensure_invoices_finalized(db: Session, tenant_id: str) -> None:
     if config is None or not config.billing_start_date:
         return
 
-    today = datetime.now(timezone.utc).date()
+    today = billing_today()
     current_month_start = today.replace(day=1)
     start_basis = config.created_at.date()
     if config.billing_start_date:

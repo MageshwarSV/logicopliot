@@ -108,6 +108,7 @@ def list_finance_invoices(
             total_jobs=inv.total_jobs, total_pages=inv.total_pages, platform_fee=inv.platform_fee,
             usage_charges=inv.usage_charges, gst_amount=inv.gst_amount, total_amount=inv.total_amount,
             status=inv.status, paid_at=inv.paid_at, emailed_at=inv.emailed_at,
+            receipt_emailed_at=inv.receipt_emailed_at, auto_email_error=inv.auto_email_error,
             removable=_invoice_removable(configs.get(inv.tenant_id), inv),
         )
         for inv in invoices
@@ -297,6 +298,21 @@ class InvoiceSettingsIO(_BaseModel):
     email_from_name: str | None = None
     email_from: str | None = None
     email_cc: str | None = None
+    # Mails that go by themselves (app/core/invoice_auto.py); can only be on where mail is set up.
+    auto_invoice_email: bool | None = None
+    auto_receipt_email: bool | None = None
+    mail_ready: bool | None = None          # read only
+
+
+_AUTO = {"auto_invoice_email": "auto_invoice_since", "auto_receipt_email": "auto_receipt_since"}
+
+
+def _settings_out(row) -> InvoiceSettingsIO:
+    from app.core.invoice_email import mail_configured
+
+    return InvoiceSettingsIO(
+        **{k: getattr(row, k) for k in InvoiceSettingsIO.model_fields if k not in _AUTO and k != "mail_ready"},
+        **{k: bool(getattr(row, col)) for k, col in _AUTO.items()}, mail_ready=mail_configured())
 
 
 def _settings_row(db: Session):
@@ -320,7 +336,7 @@ def get_invoice_settings(
 ) -> InvoiceSettingsIO:
     row = _settings_row(db)
     db.commit()
-    return InvoiceSettingsIO(**{k: getattr(row, k) for k in InvoiceSettingsIO.model_fields})
+    return _settings_out(row)
 
 
 @router.put("/invoice-settings", response_model=InvoiceSettingsIO)
@@ -337,6 +353,7 @@ def save_invoice_settings(
         data["gstin"] = data["gstin"].strip().upper()
         if not data.get("state_code") and data["gstin"][:2].isdigit():
             data["state_code"] = data["gstin"][:2]
+    data.pop("mail_ready", None)
     if "due_days" in data and (data["due_days"] is None or not 0 <= data["due_days"] <= 365):
         raise HTTPException(status_code=422, detail="Due days must be between 0 and 365.")
     from app.core import invoice_email as ie
@@ -353,7 +370,15 @@ def save_invoice_settings(
             if key == "email_from" and len(addrs) != 1:
                 raise HTTPException(status_code=422, detail="The sender is one email address.")
             data[key] = ", ".join(addrs)
+    for k, col in _AUTO.items():
+        on = data.pop(k, None)
+        if on and not getattr(row, col):
+            if not ie.mail_configured():
+                raise HTTPException(status_code=422, detail="Email is not set up on this server, so nothing can be sent by itself.")
+            setattr(row, col, datetime.now(timezone.utc).isoformat(timespec="seconds"))
+        elif on is False:
+            setattr(row, col, None)
     for k, v in data.items():
         setattr(row, k, (v.strip() if isinstance(v, str) else v))
     db.commit()
-    return InvoiceSettingsIO(**{k: getattr(row, k) for k in InvoiceSettingsIO.model_fields})
+    return _settings_out(row)
