@@ -2,7 +2,8 @@
 
   Invoice   Once a month is over (12:30 AM on the 1st, India time - billing.billing_today), every
             customer's usage invoice is raised and emailed: the same PDF, addresses and message as
-            Finance's own Email button (app/core/invoice_email.py).
+            Finance's own Email button (app/core/invoice_email.py). On New Year's Day it is raised
+            as always, but the mail waits for 2 January.
   Receipt   Once an invoice is marked paid - by Finance, or by an online payment - a payment
             receipt PDF goes to the same addresses. Two minutes later, so that a wrong click can
             be taken back.
@@ -201,8 +202,9 @@ def run_once(db: Session, now: datetime | None = None, keep_lock=lambda: True) -
                 db.rollback()
                 logger.exception("could not raise the invoice of customer %s", tid)
         last = (today.replace(day=1) - timedelta(days=1)).replace(day=1)
+        new_year = (today.month, today.day) == (1, 1)       # no bill as a New Year's greeting
         for inv in db.query(Invoice).filter(Invoice.period_start == last.isoformat()).order_by(Invoice.fy_sequence).all():
-            if _invoice_due(inv) and _utc(inv.created_at) >= max(since, now - WINDOW):
+            if not new_year and _invoice_due(inv) and _utc(inv.created_at) >= max(since, now - WINDOW):
                 due.append(("invoice", "usage", inv))
 
     since = _when(settings.auto_receipt_since)

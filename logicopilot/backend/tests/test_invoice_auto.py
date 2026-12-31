@@ -66,13 +66,28 @@ def test_the_month_before_is_raised_and_mailed_once(db_session, world, monkeypat
     c.created_at = datetime(before.year, before.month, 1, tzinfo=timezone.utc)
     db_session.add(c)
     db_session.commit()
-    monkeypatch.setattr(billing, "billing_today", lambda now=None: this)
+    monkeypatch.setattr(billing, "billing_today", lambda now=None: this.replace(day=2))
     assert ia.run_once(db_session) == 1 and ia.run_once(db_session) == 0
     inv = db_session.query(Invoice).filter(Invoice.tenant_id == t.id).one()
     assert inv.period_start == before.isoformat() and inv.emailed_at and inv.emailed_to.startswith("ap@acme.in")
     _sender, to, cc, subject, _body, pdf, _name = sent[0]
     assert to == ["ap@acme.in"] and cc == ["cfo@acme.in", "accounts@axioralabs.ai"]
     assert inv.invoice_number in subject and pdf == b"%PDF invoice"
+
+
+def test_on_new_years_day_it_is_raised_but_mailed_on_the_second(db_session, world, monkeypatch):
+    t, s, sent, _ = world
+    c = TenantBillingConfig(tenant_id=t.id, billing_start_date="2026-12-01")
+    c.created_at = datetime(2026, 12, 1, tzinfo=timezone.utc)
+    db_session.add(c)
+    db_session.commit()
+    day = {"is": date(2027, 1, 1)}
+    monkeypatch.setattr(billing, "billing_today", lambda now=None: day["is"])
+    assert ia.run_once(db_session) == 0 and sent == []
+    inv = db_session.query(Invoice).filter(Invoice.tenant_id == t.id).one()
+    assert inv.period_start == "2026-12-01" and inv.emailed_at is None
+    day["is"] = date(2027, 1, 2)
+    assert ia.run_once(db_session) == 1 and ia.run_once(db_session) == 0 and len(sent) == 1
 
 
 def test_an_invoice_raised_before_it_was_switched_on_is_not_mailed(db_session, world, monkeypatch):

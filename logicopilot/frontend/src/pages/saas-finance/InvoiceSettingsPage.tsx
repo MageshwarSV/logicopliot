@@ -123,7 +123,7 @@ export function SaasFinanceInvoiceSettingsPage() {
                   </div>
                   <fieldset className="flex flex-col gap-3 rounded-xl border border-slate-200 p-4 md:col-span-2">
                     <legend className="px-1 text-sm font-medium text-ink">Sent by itself</legend>
-                    {([["auto_invoice_email", "Monthly invoice", "Raised and emailed on the 1st, soon after 12:30 AM (the December 2026 invoice: soon after 5:30 AM)."],
+                    {([["auto_invoice_email", "Monthly invoice", "Raised and emailed on the 1st, soon after 12:30 AM. In January the email goes on the 2nd, not on New Year's Day (2 January 2027: soon after 5:30 AM)."],
                        ["auto_receipt_email", "Payment receipt", "Emailed 2 minutes after an invoice is marked paid or paid online."]] as const).map(([k, l, h]) => (
                       <label key={k} className="flex items-start gap-3 text-sm">
                         <input type="checkbox" className="mt-0.5 h-4 w-4 accent-brand-600" checked={!!s[k]} disabled={!s.mail_ready && !s[k]}
