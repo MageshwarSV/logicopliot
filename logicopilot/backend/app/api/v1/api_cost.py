@@ -13,6 +13,7 @@ from sqlalchemy.orm import Session
 
 from app.core import ai_balance, api_cost
 from app.core.deps import get_db, require_role
+from app.models.api_cost import ApiTestSpend
 from app.models.user import SAAS_FINANCE, SUPER_ADMIN, User
 
 router = APIRouter(prefix="/api-cost", tags=["api-cost"])
@@ -92,6 +93,36 @@ def credit_alerts(body: CreditAlertsBody, db: Session = Depends(get_db),
 
     set_config(db, None, None, ai_credit=body.model_dump())
     return ai_balance.status(db)
+
+
+class TestSpendBody(BaseModel):
+    usage_date: date
+    amount_usd: float = Field(gt=0, le=10000)
+    note: str = Field("", max_length=255)
+
+
+@router.post("/test-spend")
+def test_spend_add(body: TestSpendBody, db: Session = Depends(get_db),
+                   user: User = Depends(require_role(SUPER_ADMIN, SAAS_FINANCE))) -> dict:
+    """OpenAI money that went on our own tests that day - left out of the cost per page. No money moves."""
+    if body.usage_date > datetime.now(timezone.utc).date():
+        raise HTTPException(status_code=400, detail="That day has not come yet.")
+    row = ApiTestSpend(usage_date=body.usage_date, amount_usd=body.amount_usd, note=body.note.strip(),
+                       by_name=user.full_name or user.email)
+    db.add(row)
+    db.commit()
+    return {"id": row.id}
+
+
+@router.delete("/test-spend/{entry_id}")
+def test_spend_remove(entry_id: str, db: Session = Depends(get_db),
+                      _: User = Depends(require_role(SUPER_ADMIN, SAAS_FINANCE))) -> dict:
+    row = db.get(ApiTestSpend, entry_id)
+    if row is None:
+        raise HTTPException(status_code=404, detail="That entry is no longer there.")
+    db.delete(row)
+    db.commit()
+    return {"removed": True}
 
 
 class LiveBody(BaseModel):

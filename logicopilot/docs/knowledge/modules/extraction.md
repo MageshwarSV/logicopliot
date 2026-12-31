@@ -899,6 +899,13 @@ and what it costs. The same settings also appear in Template Settings (Step 6) u
 - Server (`.env`): `OPENAI_MODEL`, `VISION_ENGINE_MODEL`, `OCR_ENGINE`, `EXTRACTION_WORKERS`,
   `EXTRACT_QUEUE`, `PARALLEL_EXTRACT_WORKERS`, `PARALLEL_EXTRACT_MAX_TOTAL`,
   `PARALLEL_COMPUTED_WORKERS`, `PARALLEL_OCR_WORKERS`, `MONEY_CHECKS`.
+- Server (`.env`): `OPENAI_PROMPT_CACHE` - `explicit` (the default since 31 Dec 2026) or `off`. Left alone, OpenAI
+  writes every prompt to its cache at 25% extra, and ours were hardly ever read back because each ends in a
+  different page. `explicit` writes only the fixed instruction of a page-picture read (header fields, product rows),
+  and one instruction stays on one key, since the cache is not shared between our OpenAI projects. A key at its
+  limit hands the call to the next one at once. What the AI is sent does not change. **Not done on purpose:**
+  sending a computed field's documents first and its question last - cheaper, but it gave wrong values when tested
+  (IGST Payment Status, HBL Date, AD Code, Quotation Name).
 - Platform: `extraction_engine`, `extraction_paused`, `large_job_parallel_calls`.
 - Per template: the Document Processing settings above, plus each field's prompt, format hint and
   multi-value flag.

@@ -106,7 +106,43 @@ def _shrink_oversized_images(kwargs: dict) -> dict:
     return {**kwargs, "messages": new_messages} if changed else kwargs
 
 
-def create_chat_completion_with_retry(client=None, *, timeout: float = 30, tenant_id: str | None = None, **kwargs):
+# Set when OpenAI refuses the cache parameters: this process then sends every call as it did before.
+_prompt_cache_refused = False
+
+
+def _with_prompt_cache(kwargs: dict, cache_instruction: bool) -> dict:
+    """The same request, with OpenAI's prompt cache used on purpose (31 Dec 2026).
+
+    Left alone, gpt-6 models write EVERY prompt to the cache at 25% extra, and ours were hardly ever
+    read back: each ends in a different page picture. Explicit mode writes nothing by itself.
+    `cache_instruction` puts the one cache point after the instruction text that opens the message -
+    for a read whose instruction is the same for every document of its type. The text, the pictures
+    and their order are not touched, so the model reads exactly what it read before. Returns a copy."""
+    if (_prompt_cache_refused or get_settings().openai_prompt_cache != "explicit"
+            or not str(kwargs.get("model") or "").startswith("gpt-6")):
+        return kwargs
+    out = {**kwargs, "extra_body": {**(kwargs.get("extra_body") or {}),
+                                    "prompt_cache_options": {"mode": "explicit"}}}
+    if cache_instruction:
+        messages = list(kwargs.get("messages") or [])
+        content = messages[0].get("content") if messages else None
+        if isinstance(content, list) and content and content[0].get("type") == "text":
+            first = {**content[0], "prompt_cache_breakpoint": {"mode": "explicit"}}
+            messages[0] = {**messages[0], "content": [first, *content[1:]]}
+            out["messages"] = messages
+    return out
+
+
+def _instruction_key(kwargs: dict) -> str | None:
+    """What decides the key a cached instruction stays on: its own text (and the model)."""
+    try:
+        return f"{kwargs.get('model')}:{kwargs['messages'][0]['content'][0]['text']}"
+    except (KeyError, IndexError, TypeError):
+        return None
+
+
+def create_chat_completion_with_retry(client=None, *, timeout: float = 30, tenant_id: str | None = None,
+                                      cache_instruction: bool = False, **kwargs):
     """The one place every OpenAI chat-completion call in this codebase goes through, instead
     of calling `client.chat.completions.create(**kwargs)` directly. Every caller here used to
     catch ANY exception from that bare call and silently degrade to an empty/default value,
@@ -136,8 +172,13 @@ def create_chat_completion_with_retry(client=None, *, timeout: float = 30, tenan
     `tenant_id`, when given, routes this call through THAT tenant's own OpenAI key/pool
     instead of the global one - see app/core/openai_pool.py's own module docstring. Omitted
     (the default) means the global pool, unchanged - including every Template Wizard demo/
-    test-extract call site, which must never be tenant-scoped."""
-    from openai import AuthenticationError, RateLimitError
+    test-extract call site, which must never be tenant-scoped.
+
+    `cache_instruction`: the first text of the message is a fixed instruction, the same for every
+    document of its type - see _with_prompt_cache. Such a call first goes to the key that holds
+    that instruction; if that key is at its limit it moves to the rotation at once, without waiting."""
+    global _prompt_cache_refused
+    from openai import AuthenticationError, BadRequestError, RateLimitError
 
     from app.core import ai_practice
     from app.core.openai_pool import get_openai_client, get_pool_size, mark_key_cooldown
@@ -158,10 +199,16 @@ def create_chat_completion_with_retry(client=None, *, timeout: float = 30, tenan
     # and counting only unique ids would loop forever on a key that fails the same way every
     # time (insufficient_quota, say). A fixed number of passes always terminates regardless.
     max_passes = get_pool_size(tenant_id) if own_client else 1
+    prefer = None
+    if own_client and cache_instruction and max_passes > 1 and "extra_body" in _with_prompt_cache(kwargs, True):
+        prefer = _instruction_key(kwargs)
+        max_passes += 1 if prefer else 0
     last_exc: Exception | None = None
     for _pass in range(max_passes):
+        pinned = bool(prefer) and _pass == 0
         if own_client:
-            client, key_id = get_openai_client(timeout=timeout, tenant_id=tenant_id)
+            client, key_id = get_openai_client(timeout=timeout, tenant_id=tenant_id,
+                                               **({"prefer": prefer} if pinned else {}))
         else:
             key_id = "default"  # a caller-supplied client has no pool id to cool down
         # The SAME document read twice must answer the SAME way twice - found live, two jobs
@@ -194,13 +241,22 @@ def create_chat_completion_with_retry(client=None, *, timeout: float = 30, tenan
         for attempt in range(_MAX_RATE_LIMIT_RETRIES + 1):
             try:
                 started = time.monotonic()
-                resp = client.chat.completions.create(**kwargs)
+                try:
+                    resp = client.chat.completions.create(**_with_prompt_cache(kwargs, cache_instruction))
+                except BadRequestError as exc:
+                    if "prompt_cache" not in str(exc):
+                        raise
+                    logger.warning("OpenAI refused the prompt cache settings - sending without them: %s", exc)
+                    _prompt_cache_refused = True
+                    resp = client.chat.completions.create(**kwargs)
                 if practice == "record":
                     ai_practice.save(kwargs, resp, time.monotonic() - started)
                 return resp
             except RateLimitError as exc:
                 last_exc = exc
                 wait = _rate_limit_wait_seconds(exc)
+                if pinned and wait is not None:
+                    break  # only this key is busy: the rotation has others, no wait and no cooldown
                 if wait is not None and attempt < _MAX_RATE_LIMIT_RETRIES:
                     time.sleep(wait)
                     continue

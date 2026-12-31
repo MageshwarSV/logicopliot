@@ -6,7 +6,7 @@ import { formatDateTime } from "../../utils/dateTime";
 import * as api from "../../api/apiCost";
 import { OpenAICreditCard } from "./OpenAICreditCard";
 import { SpendAnalyticsPanel } from "./SpendAnalyticsPage";
-import type { CostRow, CostTotals, CustomerPages, DayDetail, MonthRow } from "../../api/apiCost";
+import type { CostRow, CostTotals, CustomerPages, DayDetail, MonthRow, TestSpend } from "../../api/apiCost";
 
 const FIELD = "rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-sm dark:border-slate-700 dark:bg-slate-900";
 
@@ -60,6 +60,58 @@ function CustomerTable({ rows }: { rows: CustomerPages[] }) {
   );
 }
 
+/** Money that went on our own tests: typed here, kept in OpenAI's total, left out of the cost per page. */
+function TestSpendCard({ rows, onChange }: { rows: TestSpend[]; onChange: () => void }) {
+  const [day, setDay] = useState(new Date().toISOString().slice(0, 10));
+  const [amount, setAmount] = useState("");
+  const [note, setNote] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  async function act(what: () => Promise<void>) {
+    setBusy(true);
+    setError(null);
+    try { await what(); onChange(); return true; }
+    catch (e) { setError(errorText(e, "Could not save. Try again.")); return false; }
+    finally { setBusy(false); }
+  }
+
+  return (
+    <Card className="mb-4 p-5">
+      <h2 className="font-semibold text-slate-900 dark:text-slate-50">Spent on our own tests</h2>
+      <p className="mb-3 text-xs text-slate-500">Stays in the OpenAI spend and is left out of the cost per page. Use OpenAI's day (05:30 IST to 05:30 IST).</p>
+      <form className="flex flex-wrap items-end gap-2" onSubmit={async (e) => {
+        e.preventDefault();
+        if (await act(() => api.addTestSpend(day, Number(amount), note))) { setAmount(""); setNote(""); }
+      }}>
+        <label className="grid gap-1 text-xs font-medium text-slate-500">Day
+          <input type="date" required value={day} max={new Date().toISOString().slice(0, 10)} onChange={(e) => setDay(e.target.value)} className={FIELD} />
+        </label>
+        <label className="grid gap-1 text-xs font-medium text-slate-500">Amount (USD)
+          <input type="number" required min="0.01" max="10000" step="0.01" value={amount} onChange={(e) => setAmount(e.target.value)} className={`${FIELD} w-28`} />
+        </label>
+        <label className="grid min-w-0 flex-1 gap-1 text-xs font-medium text-slate-500">What was tested
+          <input type="text" maxLength={255} value={note} onChange={(e) => setNote(e.target.value)} className={`${FIELD} w-full min-w-40`} />
+        </label>
+        <button type="submit" disabled={busy || !(Number(amount) > 0)} className="rounded-lg bg-brand-600 px-3 py-1.5 text-sm font-semibold text-white hover:bg-brand-700 disabled:opacity-50">Add</button>
+      </form>
+      {error && <p className="mt-2 text-sm text-rose-600">{error}</p>}
+      {rows.length > 0 && (
+        <ul className="mt-3 divide-y divide-slate-100 text-sm dark:divide-slate-800">
+          {rows.map((t) => (
+            <li key={t.id} className="flex flex-wrap items-center gap-3 py-1.5">
+              <span className="whitespace-nowrap font-medium">{t.usage_date}</span>
+              <span className="tabular-nums">{usd(t.amount_usd)}</span>
+              <span className="min-w-0 flex-1 text-slate-500">{t.note || "—"}{t.by_name && ` · ${t.by_name}`}</span>
+              <button type="button" disabled={busy} onClick={() => act(() => api.removeTestSpend(t.id))} className="text-xs font-medium text-rose-600 hover:underline disabled:opacity-50">Remove</button>
+            </li>
+          ))}
+        </ul>
+      )}
+    </Card>
+  );
+}
+
 type Period = "today" | "yesterday" | "month" | "custom";
 const PERIODS: [Period, string][] = [["today", "Today"], ["yesterday", "Yesterday"], ["month", "This month"], ["custom", "Custom"]];
 
@@ -85,6 +137,7 @@ export function ApiCostPage() {
   const [days, setDays] = useState<CostRow[]>([]);
   const [totals, setTotals] = useState<CostTotals | null>(null);
   const [fetchedAt, setFetchedAt] = useState<string | null>(null);
+  const [tests, setTests] = useState<TestSpend[]>([]);
   const [months, setMonths] = useState<MonthRow[]>([]);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -101,7 +154,7 @@ export function ApiCostPage() {
     setLoading(true);
     setError(null);
     api.live(range.from, range.to)
-      .then((d) => { if (!live) return; setDays(d.days); setTotals(d.totals); setFetchedAt(d.fetched_at); })
+      .then((d) => { if (!live) return; setDays(d.days); setTotals(d.totals); setTests(d.test_spend ?? []); setFetchedAt(d.fetched_at); })
       .catch((e) => { if (live) setError(errorText(e, "Could not get the cost from OpenAI. Try again.")); })
       .finally(() => { if (live) setLoading(false); });
     api.getMonthly().then((m) => { if (live) setMonths(m.months); }).catch(() => undefined);
@@ -170,15 +223,18 @@ export function ApiCostPage() {
       {error && <Card className="mb-4 p-4 text-sm text-rose-600">{error}</Card>}
 
       {totals && (
-        <div className="mb-4 grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
+        <div className="mb-4 grid gap-3 sm:grid-cols-2 lg:grid-cols-5">
           <Tile label={`OpenAI spend · ${periodLabel}`} value={usd(totals.cost_usd)} sub={inr(totals.cost_inr)} tone="border-brand-200 bg-brand-50 text-brand-900 dark:border-brand-500/30 dark:bg-brand-500/10 dark:text-brand-100" />
+          <Tile label="Of that, our own tests" value={usd(totals.test_usd)} sub={`${inr(totals.test_inr)} · for pages ${usd(totals.cost_usd - totals.test_usd)}`} tone="border-amber-200 bg-amber-50 text-amber-900 dark:border-amber-500/30 dark:bg-amber-500/10 dark:text-amber-100" />
           <Tile label="Pages billed" value={num(totals.pages_billed)} sub={`${num(totals.original_pages)} original · ${num(totals.rerun_pages)} re-run`} tone="border-cyan-200 bg-cyan-50 text-cyan-900 dark:border-cyan-500/30 dark:bg-cyan-500/10 dark:text-cyan-100" />
-          <Tile label="Cost per page" value={inr(totals.cost_per_page_inr, 3)} sub={usd(totals.cost_per_page_usd, 4)} tone="border-emerald-200 bg-emerald-50 text-emerald-900 dark:border-emerald-500/30 dark:bg-emerald-500/10 dark:text-emerald-100" />
+          <Tile label="Cost per page" value={inr(totals.cost_per_page_inr, 3)} sub={`${usd(totals.cost_per_page_usd, 4)}${totals.test_usd ? " · without tests" : ""}`} tone="border-emerald-200 bg-emerald-50 text-emerald-900 dark:border-emerald-500/30 dark:bg-emerald-500/10 dark:text-emerald-100" />
           <Tile label="Classified / unclassified pages" value={`${num(totals.classified_pages)} / ${num(totals.unclassified_pages)}`}
             sub={`${num(totals.total_jobs)} jobs${totals.provisional_days ? ` · ${totals.provisional_days} day(s) still settling` : ""}`}
             tone="border-slate-200 bg-white text-slate-900 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-100" />
         </div>
       )}
+
+      {totals && <TestSpendCard rows={tests} onChange={() => setReload((n) => n + 1)} />}
 
       <Card className="mb-4">
         <div className="flex items-center justify-between border-b border-slate-200 px-5 py-3 dark:border-slate-800">
@@ -197,12 +253,13 @@ export function ApiCostPage() {
               <th className="px-3 py-2.5 text-right font-medium">Jobs</th>
               <th className="px-3 py-2.5 text-right font-medium">Cost (USD)</th>
               <th className="px-3 py-2.5 text-right font-medium">Cost (INR)</th>
+              <th className="px-3 py-2.5 text-right font-medium">Tests (USD)</th>
               <th className="px-3 py-2.5 text-right font-medium">Per page</th>
               <th className="px-5 py-2.5 font-medium">Status</th>
             </tr></thead>
             <tbody>
               {!loading && days.length === 0 && !error && (
-                <tr><td colSpan={11} className="px-5 py-12 text-center text-sm text-slate-500">Nothing for this period yet.</td></tr>
+                <tr><td colSpan={12} className="px-5 py-12 text-center text-sm text-slate-500">Nothing for this period yet.</td></tr>
               )}
               {days.map((d) => (
                 <Fragment key={d.usage_date}>
@@ -217,12 +274,13 @@ export function ApiCostPage() {
                     <td className="px-3 py-2.5 text-right tabular-nums">{num(d.total_jobs)}</td>
                     <td className="px-3 py-2.5 text-right tabular-nums">{usd(d.cost_usd, 3)}</td>
                     <td className="px-3 py-2.5 text-right tabular-nums">{inr(d.cost_inr)}</td>
+                    <td className="px-3 py-2.5 text-right tabular-nums">{d.test_usd ? usd(d.test_usd) : "—"}</td>
                     <td className="px-3 py-2.5 text-right tabular-nums">{inr(d.cost_per_page_inr, 3)}</td>
                     <td className="px-5 py-2.5"><Status s={d.status} /></td>
                   </tr>
                   {open === d.usage_date && (
                     <tr className="border-b border-slate-100 bg-slate-50 dark:border-slate-800 dark:bg-slate-800/40">
-                      <td colSpan={11} className="px-5 py-4">
+                      <td colSpan={12} className="px-5 py-4">
                         <div className="grid gap-5 lg:grid-cols-2">
                           <div className="min-w-0">
                             <h3 className="mb-2 text-xs font-semibold uppercase tracking-wide text-slate-500">Cost by OpenAI project</h3>

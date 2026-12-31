@@ -59,6 +59,18 @@ class OpenAICredit(Base, UUIDPrimaryKeyMixin, TimestampMixin):
     by_name: Mapped[str] = mapped_column(String(255), nullable=False, default="")
 
 
+class ApiTestSpend(Base, UUIDPrimaryKeyMixin, TimestampMixin):
+    """OpenAI money that went on our own tests that day, typed by a person. It stays in the day's cost
+    (it was really paid) and is left out of the cost per page. One day can have several."""
+
+    __tablename__ = "api_test_spend"
+
+    usage_date: Mapped[date] = mapped_column(Date, nullable=False, index=True)
+    amount_usd: Mapped[float] = mapped_column(Float, nullable=False)
+    note: Mapped[str] = mapped_column(String(255), nullable=False, default="")
+    by_name: Mapped[str] = mapped_column(String(255), nullable=False, default="")
+
+
 class ApiCostDailyCustomer(Base, UUIDPrimaryKeyMixin, TimestampMixin):
     """Pages each customer used that day. No cost here, by design."""
 

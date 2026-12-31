@@ -17,6 +17,7 @@ at call time. Refreshed the same way: once at startup, again right after any ten
 saved.
 """
 
+import hashlib
 import logging
 import threading
 import time
@@ -128,7 +129,7 @@ def get_pool_size(tenant_id: str | None = None) -> int:
     return max(1, len(_ensure_loaded(_pool_key_for(tenant_id))))
 
 
-def get_openai_client(*, timeout: float, tenant_id: str | None = None):
+def get_openai_client(*, timeout: float, tenant_id: str | None = None, prefer: str | None = None):
     """(client, key_id) - key_id is "default" when no pool is configured for this call
     (today's only behavior for a tenant with no pool of its own, or none given at all:
     Settings.openai_api_key via the existing env-var override), otherwise the
@@ -139,7 +140,11 @@ def get_openai_client(*, timeout: float, tenant_id: str | None = None):
     down at once (every project rate-limited simultaneously - OpenAI itself having a bad
     moment, not this app's fault), picks whichever cools down soonest rather than refusing
     outright - a slightly-too-early retry is better than failing a call outright when there
-    is nothing else to try."""
+    is nothing else to try.
+
+    `prefer` (any text, e.g. a hash of the instruction): the same text gets the same key while that
+    key is live - OpenAI's prompt cache was not shared between our projects (tested 31 Dec 2026).
+    A cooling key is never preferred; the call then takes its turn in the rotation as usual."""
     from openai import OpenAI
 
     pool_key = _pool_key_for(tenant_id)
@@ -149,6 +154,10 @@ def get_openai_client(*, timeout: float, tenant_id: str | None = None):
         return OpenAI(api_key=settings.openai_api_key, timeout=timeout), "default"
 
     now = time.monotonic()
+    if prefer:
+        kid, key = pool[int(hashlib.sha256(prefer.encode("utf-8")).hexdigest(), 16) % len(pool)]
+        if _cooldowns.get(kid, 0.0) <= now:
+            return OpenAI(api_key=key, timeout=timeout), kid
     with _lock:
         live = [(kid, key) for kid, key in pool if _cooldowns.get(kid, 0.0) <= now]
         if not live:

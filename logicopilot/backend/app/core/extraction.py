@@ -2171,6 +2171,7 @@ def extract_document_fields_from_images(
         resp = create_chat_completion_with_retry(
             timeout=90,
             tenant_id=tenant_id,
+            cache_instruction=True,
             model=effective_model,
             # Pinned: these are transcription tasks, not creative ones. At the API default
             # (1.0) the same document yielded CH20261122 as "CH20231182" and 6/12/2026 as
@@ -2327,6 +2328,7 @@ def extract_document_rows_from_images(
             # kept generous even now that a batch is capped at 6 pages.
             timeout=180,
             tenant_id=tenant_id,
+            cache_instruction=True,
             model=effective_model,
             # On a reasoning-family model this pin is translated/dropped - see
             # reasoning_safe_chat_params.

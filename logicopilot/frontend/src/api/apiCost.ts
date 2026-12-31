@@ -30,13 +30,20 @@ export interface CostRow {
   total_jobs: number;
   cost_per_page_usd: number | null;
   cost_per_page_inr: number | null;
+  /** OpenAI money that went on our own tests: part of the cost, left out of the cost per page. */
+  test_usd?: number;
+  test_inr?: number | null;
   status: "provisional" | "final" | "failed";
   fetched_at: string | null;
   reconciled_at: string | null;
   customers?: CustomerPages[];
 }
 
+export interface TestSpend { id: string; usage_date: string; amount_usd: number; note: string; by_name: string }
+
 export interface CostTotals {
+  test_usd: number;
+  test_inr: number;
   cost_usd: number;
   cost_inr: number;
   pages_billed: number;
@@ -88,9 +95,17 @@ export async function runDays(date_from: string, date_to?: string) {
 
 /** Fetch OpenAI's real cost for these days now (and save them as daily records). */
 export async function live(date_from: string, date_to: string) {
-  const { data } = await apiClient.post<{ date_from: string; date_to: string; days: CostRow[]; totals: CostTotals; fetched_at: string }>(
+  const { data } = await apiClient.post<{ date_from: string; date_to: string; days: CostRow[]; totals: CostTotals; test_spend: TestSpend[]; fetched_at: string }>(
     "/api-cost/live", { date_from, date_to }, { timeout: 120000 });
   return data;
+}
+
+export async function addTestSpend(usage_date: string, amount_usd: number, note: string) {
+  await apiClient.post("/api-cost/test-spend", { usage_date, amount_usd, note });
+}
+
+export async function removeTestSpend(id: string) {
+  await apiClient.delete(`/api-cost/test-spend/${id}`);
 }
 
 export interface CreditStatus {

@@ -87,6 +87,10 @@ class Settings(BaseSettings):
     # that document's extraction call; the rest get page images when there is no OCR text.
     # OFF by default (and everywhere today): computed fields work exactly as before.
     fold_ai_fields: bool = False
+    # OpenAI prompt cache (app/core/llm.py, 31 Dec 2026). "explicit" = nothing is written to OpenAI's
+    # cache (a write costs 25% extra) except the fixed instruction of a page-picture read, which is
+    # read back at a tenth of the price. What the model is sent does not change. "off" = as before.
+    openai_prompt_cache: str = "explicit"
     uploads_dir: str = "uploads"
     # Self-learning ERP loop (app/core/erp_learning.py). OFF until switched on per server; while
     # off nothing pulls from an ERP or compares jobs. Wait days: how long after Cargora sent a job

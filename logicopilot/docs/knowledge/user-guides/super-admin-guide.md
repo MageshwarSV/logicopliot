@@ -146,7 +146,8 @@ Each page is its own menu item under **Platform Settings** (the same pages also 
   queue cards with **Refresh Now**, then **Large jobs**.
 - **AI & Extraction** - extraction engine, per-tenant AI processing.
 - **OpenAI Keys** - key pool and spend.
-- **API Cost & Usage** - real daily AI cost next to the pages it paid for.
+- **API Cost & Usage** - real daily AI cost next to the pages it paid for. **Spent on our own tests**: type the day
+  and the amount; it stays in the OpenAI spend and is left out of the cost per page.
 - **Reference Data**.
 
 ## 8. System alerts
