@@ -221,3 +221,39 @@ def test_a_job_the_erp_already_has_is_the_customer_s_duplicate_and_is_billed(db_
     tenant, group, _inv, _ctx = _setup(db_session, name="Bill Tenant 4")
     _billed_job(db_session, tenant, group, "JOB-ERP", 7, gk2_status="already_submitted")
     assert _pages(db_session, tenant) == 7
+
+
+# ---- 3. a job still waiting for its invoice, and the mail that brings it (31 Dec 2026) ----------
+
+def _invoice_mail(subject, mid, filename):
+    return _plain(subject, mid).replace(b"INV.pdf", filename.encode())
+
+
+def test_a_mail_with_the_invoice_is_read_when_the_first_job_still_waits_for_it(db_session):
+    tenant, group, inv, ctx = _setup(db_session)
+    first = _earlier_job(db_session, tenant, group, "JOB-0C13E2", "RAF0738345")
+    first.status, first.completed_at = "extracted", None
+    db_session.commit()
+    subject = "Pre-alert // RAF0738345 // documents"
+    result, _ = _run(db_session, ctx, _invoice_mail(subject, "a@x", "HAWB.pdf"), inv)
+    assert result.get("duplicate") is True                              # no invoice in it: held as before
+    result, _ = _run(db_session, ctx, _invoice_mail(subject, "b@x", "RAF_Commercial Invoice_1.pdf"), inv)
+    assert result.get("job_id") and not result.get("duplicate")
+
+
+def test_a_labelled_bill_is_treated_the_same_and_a_finished_job_still_holds_the_mail(db_session):
+    tenant, group, inv, ctx = _setup(db_session)
+    first = _earlier_job(db_session, tenant, group, "JOB-3C3058", "6396094057")
+    first.status, first.completed_at = "extracted", None
+    db_session.add(EmailSeen(message_id="first@x", verdict="matched", job_id=first.id, sender="ops@agent.com",
+                             bl_number="6396094057"))
+    db_session.commit()
+    subject = "PRE ALERT // HAWB No : 6396094057"
+    result, _ = _run(db_session, ctx, _invoice_mail(subject, "c@x", "6396094057_Commercial Invoice_1.pdf"), inv)
+    assert result.get("job_id") and not result.get("duplicate")
+
+    first.status = "completed"
+    db_session.query(Job).filter(Job.id == result["job_id"]).update({"status": "completed"})
+    db_session.commit()
+    result, _ = _run(db_session, ctx, _invoice_mail(subject, "d@x", "6396094057_Commercial Invoice_1.pdf"), inv)
+    assert result.get("duplicate") is True

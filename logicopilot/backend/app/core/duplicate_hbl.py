@@ -240,6 +240,63 @@ def _untouched(job) -> bool:
             and not job.checklist_sent_at and not job.validation_approved)
 
 
+def _in_erp_register(db: Session, job) -> bool:
+    """The ERP already has this job's house bill or one of its invoices - also when it was entered there
+    by hand. Both are looked for: many ERP jobs carry no house bill (18 Dec 2026: 6396094057 is there as
+    MAA/SI/04415 with its invoice number only)."""
+    from app.models.erp_job_register import ErpJobRegister
+
+    known = job_house_bills(db, job.id) | _job_values(db, job.id, _INVOICE_KEYS)
+    if not known:
+        return False
+    since = (datetime.now(timezone.utc) - timedelta(days=ERP_WINDOW_DAYS)).date()
+    rows = (db.query(ErpJobRegister.hbl_no, ErpJobRegister.mbl_no, ErpJobRegister.invoice_no)
+            .filter(ErpJobRegister.tenant_id == job.tenant_id, ErpJobRegister.job_date >= since).all())
+    return any(normalise_bl(part) in known for row in rows for value in row
+               for part in re.split(r"[,;\s]+", value or "") if part)
+
+
+def _mandatory_missing(db: Session, job) -> set[str]:
+    """The kinds of mandatory document (template setting "required") this job has no file for."""
+    from app.models.job import JobDocument
+    from app.models.template_document import TemplateDocument
+
+    have = {d for (d,) in db.query(JobDocument.template_document_id)
+            .filter(JobDocument.job_id == job.id, JobDocument.file_path.isnot(None)).all()}
+    return {kind for did, kind in db.query(TemplateDocument.id, TemplateDocument.doc_type)
+            .filter(TemplateDocument.group_id == job.group_id, TemplateDocument.is_required.is_(True)).all()
+            if did not in have}
+
+
+def waits_for_papers(db: Session, job) -> set[str]:
+    """The mandatory documents this job still waits for - empty when it waits for none, when somebody
+    worked on it, or when the ERP already has the shipment (4S entered it by hand: a second job would
+    enter it twice)."""
+    if not _untouched(job):
+        return set()
+    missing = _mandatory_missing(db, job)
+    return missing if missing and not _in_erp_register(db, job) else set()
+
+
+def mail_brings_the_invoice(db: Session, job, msg) -> bool:
+    """`msg` names a shipment `job` already has, but the job still waits for its invoice and this mail
+    carries a file its sender named as one: it is read, not held on Duplicate Emails (18-31 Dec 2026:
+    AWB 6396094057, 9898663600, RAF0738345). Its job then takes the place of the first one, or is held
+    like any other copy when the file was no invoice after all (same_house_bill). Never raises."""
+    from app.core.mail_intake import named_invoices
+
+    try:
+        if job is None or "Invoice" not in waits_for_papers(db, job):
+            return False
+        from app.core.email_puller import _decode
+
+        return bool(named_invoices([_decode(p.get_filename()) for p in msg.walk() if p.get_filename()]))
+    except Exception:  # noqa: BLE001 - held for a person to decide, as before
+        logger.exception("could not check whether a mail brings the missing invoice")
+        db.rollback()
+        return False
+
+
 def same_house_bill(db: Session, job):
     """The job `job` duplicates by house bill, or None. Called at the end of extraction.
 
@@ -269,12 +326,24 @@ def same_house_bill(db: Session, job):
         _hold_as_duplicates(db, earlier, job, found)
         earlier = []
         others = [o for o in others if o.status != "possible_duplicate"]
+    if (earlier and not _mandatory_missing(db, job) and all(waits_for_papers(db, o) for o in earlier)
+            and not _in_erp_register(db, job)):
+        # Every earlier job still waits for a mandatory document and this one has them all: this is
+        # the shipment, and the unfinished ones go on hold (31 Dec 2026: HEL0174769 - the agent's
+        # pre-alert came without the invoice, 4S sent the 7 invoices the next day, and that job was
+        # put away as a copy of the unfinished one).
+        _hold_as_duplicates(db, earlier, job, found)
+        earlier = []
+        others = [o for o in others if o.status != "possible_duplicate"]
     if earlier:
         return earlier[0]
     later = others
     if not later:
         return None
     if all(_untouched(o) for o in later):
+        complete = [o for o in later if not _mandatory_missing(db, o)]
+        if complete and _mandatory_missing(db, job):
+            return complete[0]          # the later mail brought every document, this one did not
         _hold_as_duplicates(db, later, job, found)
         return None
     return later[0]

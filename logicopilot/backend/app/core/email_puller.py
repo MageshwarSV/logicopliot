@@ -2207,6 +2207,11 @@ def _process_one_message(
         dup_tenants = {g.tenant_id for g in ([single_group] if single_group else candidates) if g is not None}
         original = find_original(db, bl_number=bl_number, sender=sender,
                                  tenant_id=next(iter(dup_tenants)) if len(dup_tenants) == 1 else None)
+        if original is not None:
+            from app.core.duplicate_hbl import mail_brings_the_invoice
+
+            if mail_brings_the_invoice(db, db.get(Job, original.job_id), msg):
+                original = None         # the first job still waits for the invoice this mail carries
         if original is None and resume_job is None and copy_being_read(
                 db, bl_number=bl_number, sender=sender, message_id=mid) is not None:
             # A copy of the same pre-alert is being read this minute and has no job yet.
@@ -2238,7 +2243,8 @@ def _process_one_message(
     if not reexamine and resume_job is None:
         try:
             from app.core import prealert_shipments as _ps_hdr
-            from app.core.duplicate_hbl import job_for_split_shipment, job_for_subject
+            from app.core.duplicate_hbl import (job_for_split_shipment, job_for_subject,
+                                                mail_brings_the_invoice)
 
             hbl_tenants = {g.tenant_id for g in ([single_group] if single_group else candidates) if g is not None}
             if len(hbl_tenants) == 1:
@@ -2248,6 +2254,8 @@ def _process_one_message(
                     hbl_job, hbl = job_for_split_shipment(db, tenant_for_hbl, own.get("hawb"), mid)
                 else:
                     hbl_job, hbl = job_for_subject(db, tenant_for_hbl, subject)
+                if hbl_job is not None and mail_brings_the_invoice(db, hbl_job, msg):
+                    hbl_job = None      # the first job still waits for the invoice this mail carries
                 if hbl_job is not None:
                     from types import SimpleNamespace
 

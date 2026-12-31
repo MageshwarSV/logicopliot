@@ -10,6 +10,7 @@ from app.api.v1.jobs import run_extraction
 from app.core.duplicate_hbl import (is_master_awb, job_for_subject, job_house_bills, same_house_bill,
                                     same_shipment_in_erp, subject_numbers)
 from app.core.system_settings import set_extraction_engine
+from app.models.erp_job_register import ErpJobRegister
 from app.models.field_mark import FieldMark
 from app.models.job import Job, JobDocument, JobFieldValue
 from app.models.template_document import TemplateDocument
@@ -428,3 +429,96 @@ def test_a_direct_awb_known_only_by_its_master_is_still_caught(db_session):
     orig = _job(db_session, t, g, "MAA/AI/1", "176-68972735", days_ago=1)
     new = _job(db_session, t, g, "JOB-NEW", "17668972735", status="extracting")
     assert same_house_bill(db_session, new).id == orig.id
+
+
+# ---- the first mail came without the invoice, a later one brings it (31 Dec 2026, HEL0174769) ------
+
+def _required(db, tenant, group):
+    tds = [TemplateDocument(tenant_id=tenant.id, group_id=group.id, name=n, doc_type=n, is_required=True)
+           for n in ("Invoice", "BL")]
+    db.add_all(tds)
+    db.commit()
+    return tds
+
+
+def _file(db, job, td, name):
+    db.add(JobDocument(tenant_id=job.tenant_id, job_id=job.id, template_document_id=td.id, original_name=name,
+                       file_path=f"uploads/{name}", page_count=1, file_index=0))
+    db.commit()
+
+
+def _waiting(db, **kw):
+    t = make_tenant(db)
+    g = _group(db, t)
+    inv, bl = _required(db, t, g)
+    first = _job(db, t, g, "JOB-F48DA1", "HEL0174769", days_ago=1, **kw)
+    _file(db, first, bl, "HAWB.pdf")
+    return t, g, inv, bl, first
+
+
+def test_the_mail_with_the_invoice_takes_the_place_of_the_job_still_waiting_for_it(db_session):
+    t, g, inv, bl, first = _waiting(db_session)
+    real = _job(db_session, t, g, "JOB-7844ED", "HEL0174769", status="extracting")
+    _file(db_session, real, bl, "HAWB copy.pdf")
+    _file(db_session, real, inv, "invoice.pdf")
+    assert same_house_bill(db_session, real) is None
+    db_session.refresh(first)
+    assert first.status == "possible_duplicate" and first.duplicate_of_job_id == real.id
+
+
+def test_a_second_mail_that_lacks_the_invoice_too_is_still_the_copy(db_session):
+    t, g, inv, bl, first = _waiting(db_session)
+    again = _job(db_session, t, g, "JOB-AGAIN", "HEL0174769", status="extracting")
+    _file(db_session, again, bl, "HAWB.pdf")
+    assert same_house_bill(db_session, again).id == first.id
+
+
+def test_a_complete_first_job_or_one_somebody_worked_on_keeps_the_shipment(db_session):
+    t, g, inv, bl, first = _waiting(db_session)
+    _file(db_session, first, inv, "invoice.pdf")
+    new = _job(db_session, t, g, "JOB-NEW", "HEL0174769", status="extracting")
+    _file(db_session, new, bl, "HAWB.pdf")
+    _file(db_session, new, inv, "invoice.pdf")
+    assert same_house_bill(db_session, new).id == first.id
+
+    worked = _job(db_session, t, g, "JOB-WORKED", "HEL0174770", days_ago=1, review_started_at=datetime.now(timezone.utc))
+    _file(db_session, worked, bl, "HAWB.pdf")
+    new2 = _job(db_session, t, g, "JOB-NEW2", "HEL0174770", status="extracting")
+    _file(db_session, new2, bl, "HAWB.pdf")
+    _file(db_session, new2, inv, "invoice.pdf")
+    assert same_house_bill(db_session, new2).id == worked.id
+
+
+def test_a_shipment_entered_in_the_erp_by_hand_never_gets_a_second_job(db_session):
+    t, g, inv, bl, first = _waiting(db_session)
+    now = datetime.now(timezone.utc)
+    db_session.add(ErpJobRegister(tenant_id=t.id, erp_job_no="MAA/AI/1/26-27", job_date=now.date(),
+                                  hbl_no="HEL-0174769", first_seen_at=now, last_seen_at=now))
+    db_session.commit()
+    new = _job(db_session, t, g, "JOB-NEW", "HEL0174769", status="extracting")
+    _file(db_session, new, bl, "HAWB.pdf")
+    _file(db_session, new, inv, "invoice.pdf")
+    assert same_house_bill(db_session, new).id == first.id
+
+
+def test_the_erp_job_is_also_recognised_by_its_invoice_number_alone(db_session):
+    t, g, inv, bl, first = _waiting(db_session)
+    now = datetime.now(timezone.utc)
+    db_session.add(ErpJobRegister(tenant_id=t.id, erp_job_no="MAA/SI/1/26-27", job_date=now.date(),
+                                  invoice_no="IDHY202611069", first_seen_at=now, last_seen_at=now))
+    db_session.commit()
+    new = _job(db_session, t, g, "JOB-NEW", "HEL0174769", status="extracting")
+    _file(db_session, new, bl, "HAWB.pdf")
+    _file(db_session, new, inv, "invoice.pdf")
+    _vals(db_session, t, new, Invoice_No="IDHY-202611069")
+    assert same_house_bill(db_session, new).id == first.id
+
+
+def test_the_first_mail_read_last_does_not_hide_the_one_with_the_invoice(db_session):
+    t, g, inv, bl, first = _waiting(db_session, status="extracting")
+    later = _job(db_session, t, g, "JOB-LATER", "HEL0174769")
+    _file(db_session, later, bl, "HAWB.pdf")
+    _file(db_session, later, inv, "invoice.pdf")
+    assert same_house_bill(db_session, first).id == later.id
+    db_session.refresh(later)
+    assert later.status == "extracted"
