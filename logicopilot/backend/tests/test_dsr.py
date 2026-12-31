@@ -1,7 +1,7 @@
 """DSR - Daily Status Report: reading a Live IMPEX job's screen, building JUSDA's sheets, the Excel, the night
 read's schedule and turn, and the Tenant Admin endpoints."""
 import io
-from datetime import date, datetime, timezone
+from datetime import date, datetime, timedelta, timezone
 
 from app.core import dsr, dsr_formats
 from app.core import erp_learning_scheduler as sched
@@ -240,3 +240,56 @@ def test_endpoints(client, db_session, monkeypatch):
     login(client, other.email)
     assert client.get(f"/api/v1/dsr/{pid}").status_code == 404                        # their own company only
     assert client.delete(f"/api/v1/dsr/{pid}").status_code == 404
+
+
+def test_a_read_cut_off_by_a_restart_goes_on_by_itself(db_session, monkeypatch):
+    """31 Dec 2026: a deploy at 01:31 ended the night's DSR read until a person pressed Read now."""
+    from app.core import erp_learning
+
+    t, p = _setup(db_session)
+    monkeypatch.setattr(erp_learning, "schedule", lambda db=None: {"branch_codes": {}})
+    began = datetime(2026, 12, 17, 17, 30, tzinfo=timezone.utc)                                      # 23:00 India
+    monkeypatch.setattr(sched, "_now", lambda: began + timedelta(minutes=20))
+    db_session.add(ErpLearningRun(kind="dsr", tenant_id=t.id, status="running", started_at=began,
+                                  report={"trigger": "schedule", "slot": "2026-12-17"}))
+    db_session.add(ErpJobDetail(tenant_id=t.id, erp_job_no="MAA/SI/04171/26-27", data={},
+                                read_at=began + timedelta(minutes=5)))                              # read before the restart
+    db_session.commit()
+    sched._fail_interrupted(db_session)
+    run = db_session.query(ErpLearningRun).filter(ErpLearningRun.kind == "dsr").one()
+    assert run.status == "requested" and run.report["resumed"] == 1 and run.report["slot"] == "2026-12-17"
+    ran = []
+    assert sched.dsr_tick(db_session, now=began + timedelta(minutes=21), execute=ran.append) == "dsr" and ran == [run.id]
+
+    seen = []
+    monkeypatch.setattr(dsr, "_now", lambda: began + timedelta(minutes=21))
+    dsr.run(db_session, t.id, since=datetime.fromisoformat(run.report["first_started"]),
+            reader=lambda branch, mode, rows, on_done, stop: seen.extend(r.erp_job_no for r in rows))
+    assert sorted(seen) == ["MAA/SI/04224/26-27", "MAA/SI/04225/26-27"]                              # only what is left
+
+    for _ in range(2):                                    # cut off again and again: twice more is tried, then closed
+        run.status = "running"
+        db_session.commit()
+        sched._fail_interrupted(db_session)
+    assert run.status == "failed" and "restart" in run.error
+
+
+def test_the_register_goes_on_without_the_days_it_finished(db_session, monkeypatch):
+    t = make_tenant(db_session, name="4S")
+    began = datetime(2026, 12, 31, 0, 30, tzinfo=timezone.utc)
+    monkeypatch.setattr(sched, "_now", lambda: began + timedelta(minutes=20))
+
+    def cut_off(**report):
+        run = ErpLearningRun(kind="register", tenant_id=t.id, status="running", started_at=began,
+                             report={"from": "2026-12-10", "to": "2026-12-13", "skip": ["2026-12-11"], **report})
+        db_session.add(run)
+        db_session.commit()
+        sched._fail_interrupted(db_session)
+        return run
+    run = cut_off(kinds=["pending"], days_done={"pending": ["2026-12-10"]})
+    assert run.status == "requested" and run.report["skip"] == ["2026-12-10", "2026-12-11"]
+    run = cut_off(days_done={"pending": ["2026-12-10", "2026-12-12"], "completed": ["2026-12-10"]})  # both reports are due
+    assert run.status == "requested" and run.report["skip"] == ["2026-12-10", "2026-12-11"]
+    assert cut_off(stop_requested=True).status == "failed"                                           # a person had stopped it
+    monkeypatch.setattr(sched, "_now", lambda: began + timedelta(hours=7))
+    assert cut_off().status == "failed"                                                              # too long ago

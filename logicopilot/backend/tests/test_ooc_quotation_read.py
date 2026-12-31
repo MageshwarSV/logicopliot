@@ -150,8 +150,9 @@ def test_robot_calls_the_queue_pull_not_the_explorer(monkeypatch):
     assert done == [row]
 
 
-def test_a_quotation_run_cut_off_by_a_restart_is_closed(db_session):
-    """16 Dec 2026 (prod): a deploy killed the run, its row stayed "running" and blocked every robot run."""
+def test_a_quotation_run_cut_off_by_a_restart_goes_on(db_session):
+    """16 Dec 2026 (prod): a deploy killed the run, its row stayed "running" and blocked every robot run.
+    31 Dec 2026: it is asked for again, so the jobs still in the queue are read."""
     from datetime import datetime, timezone
 
     from app.core import erp_learning_scheduler as sched
@@ -162,4 +163,4 @@ def test_a_quotation_run_cut_off_by_a_restart_is_closed(db_session):
     db_session.commit()
     sched._fail_interrupted(db_session)
     db_session.refresh(r)
-    assert r.status == "failed" and "restart" in r.error
+    assert r.status == "requested" and r.report["resumed"] == 1

@@ -31,6 +31,7 @@ KIND = "shadow"
 TICK_SECONDS = 60
 RUN_TIMEOUT_SECONDS = 90 * 60
 MAX_RESUMES = 2              # queue engine: a run cut off by a restart goes on, at most this often
+RESUME_WITHIN = timedelta(hours=6)   # an ERP read cut off by a restart goes on only this long after it began
 BACKEND_DIR = Path(__file__).resolve().parents[2]
 _started = False
 
@@ -500,6 +501,26 @@ def tick(db, *, now: datetime | None = None, execute=_execute) -> str:
     return "night"
 
 
+def _go_on(r) -> bool:
+    """Ask again for a read a restart cut off, so that it goes on with what it had not read yet. False: it stays closed -
+    a person had pressed Stop, it was cut off MAX_RESUMES times already, or it began over RESUME_WITHIN ago."""
+    rep = dict(r.report or {})
+    began = _aware(r.started_at or r.created_at)
+    first = datetime.fromisoformat(rep["first_started"]) if rep.get("first_started") else began
+    if rep.get("stop_requested") or int(rep.get("resumed") or 0) >= MAX_RESUMES or first is None \
+            or _now() - first > RESUME_WITHIN:
+        return False
+    rep["resumed"], rep["first_started"] = int(rep.get("resumed") or 0) + 1, first.isoformat()
+    if r.kind == "register":                     # the days it finished (every report it was to read) are not read again
+        from app.core.erp_register_pull import REPORTS
+
+        done = rep.get("days_done") or {}
+        days = set.intersection(*(set(done.get(k) or []) for k in (rep.get("kinds") or REPORTS)))
+        rep["skip"] = sorted(set(rep.get("skip") or []) | days)
+    r.report, r.status, r.error = rep, "requested", ""
+    return True
+
+
 def _fail_interrupted(db) -> None:
     """A restart killed the run that was going. Queue engine: the run goes on - its jobs are still
     on the learning queue (put back first), it is requested again and resumes where it stopped (at
@@ -519,19 +540,16 @@ def _fail_interrupted(db) -> None:
         r.status, r.error, r.finished_at = "failed", "interrupted by a restart of the server", _now()
     for r in db.query(ErpLearningRun).filter(ErpLearningRun.kind == "pull", ErpLearningRun.status == "running").all():
         r.status, r.error, r.finished_at = "failed", "interrupted by a restart of the server", _now()
-    # an ERP job register run, too (6 Dec 2026: one left "running" by a deploy blocked every later robot
-    # run and the night learning); the days it had read are already saved
-    for r in db.query(ErpLearningRun).filter(ErpLearningRun.kind == "register", ErpLearningRun.status == "running").all():
+    # The ERP register, OOC quotation and DSR reads (31 Dec 2026): asked for again, so the next tick reads what is left -
+    # a deploy at 01:31 had ended the night's DSR read until a person pressed Read now. (Left "running" they blocked
+    # every later run, 6 and 16 Dec 2026.)
+    for r in db.query(ErpLearningRun).filter(ErpLearningRun.kind.in_(("register", "quotation", "dsr")),
+                                             ErpLearningRun.status == "running").all():
+        if _go_on(r):
+            logger.info("%s read %s: cut off by a restart - it goes on by itself", r.kind, r.id)
+            continue
         r.status, r.finished_at = "failed", _now()
-        r.error = "stopped by a restart of the server - the days read before it are saved; press Read again for the rest"
-    # an OOC quotation read run, too (16 Dec 2026: one left "running" by a deploy blocked every robot run
-    # for its 2.5-hour limit); the jobs it had read are saved, the rest are read at the next turn
-    for r in db.query(ErpLearningRun).filter(ErpLearningRun.kind == "quotation", ErpLearningRun.status == "running").all():
-        r.status, r.finished_at = "failed", _now()
-        r.error = "stopped by a restart of the server - the jobs read before it are saved; the rest are read next time"
-    for r in db.query(ErpLearningRun).filter(ErpLearningRun.kind == "dsr", ErpLearningRun.status == "running").all():
-        r.status, r.finished_at = "failed", _now()
-        r.error = "stopped by a restart of the server - the jobs read before it are saved; press Read now for the rest"
+        r.error = "stopped by a restart of the server - what was read before it is saved"
     db.commit()
     try:
         from app.core import erp_learning_queue as lq

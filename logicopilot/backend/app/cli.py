@@ -536,6 +536,7 @@ def dsr_run(run_id: str = typer.Option(..., help="The DSR read run (requested or
     """The quotation robot's night turn: the open jobs of the switched-on Daily Status Reports, read only, into
     erp_job_details - Tracking + Icegate, or every tab of a job never read in full (app/core/dsr.py run)."""
     import json
+    from datetime import datetime
 
     from app.core.dsr import run as run_dsr
     from app.models.erp_learning import ErpLearningRun
@@ -543,7 +544,9 @@ def dsr_run(run_id: str = typer.Option(..., help="The DSR read run (requested or
     db = SessionLocal()
     try:
         row = db.get(ErpLearningRun, run_id)
-        out = run_dsr(db, row.tenant_id, profile_id=(row.report or {}).get("profile_id") or "")
+        rep = row.report or {}
+        since = datetime.fromisoformat(rep["first_started"]) if rep.get("first_started") else None   # after a restart
+        out = run_dsr(db, row.tenant_id, profile_id=rep.get("profile_id") or "", since=since)
         typer.echo(json.dumps(out, indent=2, default=str))
     finally:
         db.close()
