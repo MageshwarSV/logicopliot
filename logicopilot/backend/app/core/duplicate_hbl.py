@@ -240,20 +240,48 @@ def _untouched(job) -> bool:
             and not job.checklist_sent_at and not job.validation_approved)
 
 
-def _in_erp_register(db: Session, job) -> bool:
-    """The ERP already has this job's house bill or one of its invoices - also when it was entered there
-    by hand. Both are looked for: many ERP jobs carry no house bill (18 Dec 2026: 6396094057 is there as
-    MAA/SI/04415 with its invoice number only)."""
+_PACKAGES = re.compile(r"^(?:package[_ ]count|no of packages|total packages)$", re.IGNORECASE)
+_WEIGHT = re.compile(r"^gross[_ ](?:wt|weight)$", re.IGNORECASE)
+
+
+def _number(value: str | None) -> float | None:
+    m = re.search(r"\d[\d,]*(?:\.\d+)?", value or "")
+    return round(float(m.group().replace(",", "")), 1) if m else None
+
+
+def _in_erp_register(db: Session, job, first_mail_at: datetime | None = None) -> str | None:
+    """The ERP job that already is this shipment - also one entered there by hand - or None.
+
+    By the house bill or an invoice number; and, since most ERP jobs carry no house bill and one with
+    several invoices only says "Various", by the number of packages and the gross weight on an ERP job no
+    Cargora job made, dated from the day of the first mail on (31 Dec 2026: HEL0174769, 7 invoices, 4 PKG
+    778 KGS, was entered by hand as MAA/AI/39996)."""
     from app.models.erp_job_register import ErpJobRegister
+    from app.models.job import JobFieldValue
 
     known = job_house_bills(db, job.id) | _job_values(db, job.id, _INVOICE_KEYS)
-    if not known:
-        return False
+    packages, weights = set(), set()
+    for label, corrected, extracted in (
+            db.query(JobFieldValue.label_name, JobFieldValue.corrected_value, JobFieldValue.extracted_value)
+            .filter(JobFieldValue.job_id == job.id, JobFieldValue.row_index.is_(None)).all()):
+        n = _number(corrected if corrected not in (None, "") else extracted)
+        if n and _PACKAGES.match(label or ""):
+            packages.add(n)
+        elif n and _WEIGHT.match(label or ""):
+            weights.add(n)
     since = (datetime.now(timezone.utc) - timedelta(days=ERP_WINDOW_DAYS)).date()
-    rows = (db.query(ErpJobRegister.hbl_no, ErpJobRegister.mbl_no, ErpJobRegister.invoice_no)
-            .filter(ErpJobRegister.tenant_id == job.tenant_id, ErpJobRegister.job_date >= since).all())
-    return any(normalise_bl(part) in known for row in rows for value in row
-               for part in re.split(r"[,;\s]+", value or "") if part)
+    first_day = (first_mail_at or job.created_at or datetime.now(timezone.utc)).date()
+    for r in (db.query(ErpJobRegister.erp_job_no, ErpJobRegister.hbl_no, ErpJobRegister.mbl_no,
+                       ErpJobRegister.invoice_no, ErpJobRegister.no_of_packages, ErpJobRegister.gross_wt,
+                       ErpJobRegister.cargora_job_id, ErpJobRegister.job_date)
+              .filter(ErpJobRegister.tenant_id == job.tenant_id, ErpJobRegister.job_date >= since).all()):
+        if any(normalise_bl(part) in known for value in (r.hbl_no, r.mbl_no, r.invoice_no)
+               for part in re.split(r"[,;\s]+", value or "") if part):
+            return r.erp_job_no
+        if (r.cargora_job_id is None and r.job_date >= first_day and _number(r.no_of_packages) in packages
+                and _number(r.gross_wt) in weights):
+            return r.erp_job_no
+    return None
 
 
 def _mandatory_missing(db: Session, job) -> set[str]:
@@ -276,6 +304,24 @@ def waits_for_papers(db: Session, job) -> set[str]:
         return set()
     missing = _mandatory_missing(db, job)
     return missing if missing and not _in_erp_register(db, job) else set()
+
+
+# The ERP Job Register is read about four times a day, so an ERP job entered by hand can be missing in it.
+HAND_ENTRY_HOURS = 2
+
+
+def may_be_entered_by_hand(db: Session, job) -> str | None:
+    """Why a job that took the place of one still waiting for its papers is not entered in the ERP by
+    itself, or None: the first mail came hours before, so somebody may have entered the shipment by hand."""
+    from app.models.job import Job
+
+    for first in (db.query(Job).filter(Job.tenant_id == job.tenant_id, Job.duplicate_of_job_id == job.id,
+                                       Job.created_at < job.created_at).order_by(Job.created_at).all()):
+        if job.created_at - first.created_at > timedelta(hours=HAND_ENTRY_HOURS) and _mandatory_missing(db, first):
+            return (f"the first mail for this shipment ({first.reference}) came without "
+                    f"{', '.join(sorted(_mandatory_missing(db, first)))}, and this one hours later. It may have been "
+                    f"entered in the ERP by hand by now - check there first, then submit.")
+    return None
 
 
 def mail_brings_the_invoice(db: Session, job, msg) -> bool:
@@ -327,7 +373,7 @@ def same_house_bill(db: Session, job):
         earlier = []
         others = [o for o in others if o.status != "possible_duplicate"]
     if (earlier and not _mandatory_missing(db, job) and all(waits_for_papers(db, o) for o in earlier)
-            and not _in_erp_register(db, job)):
+            and not _in_erp_register(db, job, earlier[0].created_at)):
         # Every earlier job still waits for a mandatory document and this one has them all: this is
         # the shipment, and the unfinished ones go on hold (31 Dec 2026: HEL0174769 - the agent's
         # pre-alert came without the invoice, 4S sent the 7 invoices the next day, and that job was

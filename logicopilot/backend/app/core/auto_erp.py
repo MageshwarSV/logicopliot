@@ -583,6 +583,15 @@ def maybe_auto_submit(db: Session, job) -> bool:
     if rule is None:
         return False
 
+    # The mail with the invoice came hours after a first one without it: MAA/AI/39996 was entered by hand
+    # in between, and the ERP Job Register is read only a few times a day. app/core/duplicate_hbl.py
+    from app.core.duplicate_hbl import may_be_entered_by_hand
+
+    _by_hand = may_be_entered_by_hand(db, job)
+    if _by_hand:
+        _hold(db, job, _by_hand)
+        return False
+
     missing = _missing_mandatory_documents(db, job)
     grp = db.get(TemplateGroup, job.group_id)
     script = ready_script(db, job)
