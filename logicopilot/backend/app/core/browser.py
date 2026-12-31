@@ -19,7 +19,7 @@ import threading
 import uuid
 import weakref
 
-from app.core import job_papers, repeat_steps
+from app.core import job_papers, repeat_steps, row_match
 
 logger = logging.getLogger(__name__)
 
@@ -1162,40 +1162,44 @@ def _row_selector(page, frames: list | None, text: str) -> str | None:
     return None
 
 
-_ROW_CELL_JS = r"""(_body, [key, column, token, want]) => {
-  const norm = (t) => (t || '').replace(/\s+/g, ' ').trim().toLowerCase();
+_ROW_CELL_JS = "(_body, [key, column, token, want, need, nth]) => {" + row_match.ROWS_JS + r"""
   const k = norm(key), c = norm(column);
   if (!k) return 'no value to find the row by';
   if (want !== 'tick' && !c) return 'no column';
-  const shown = (el) => { const r = el.getBoundingClientRect(); return r.width > 0 && r.height > 0; };
-  // 1. the column's heading - exact text first, then a heading that contains it
-  const rows = [...document.querySelectorAll('tr')].filter(r => shown(r) && norm(r.innerText).includes(k)
-      && ![...r.querySelectorAll('tr')].some(x => norm(x.innerText).includes(k)));
+  const rows = rowsOf(key, need);
   if (!rows.length) return 'no row holds ' + key;
-  if (want === 'tick') {
-    // the row's own selection checkbox - the first visible one in it
-    for (const row of rows) {
-      const cb = [...row.querySelectorAll('input[type=checkbox]')].find(shown);
-      if (cb) { cb.setAttribute('data-cg-rowfill', token); return 'ok'; }
-    }
-    return 'the row holding ' + key + ' has no checkbox';
+  // want "rows": the balance of every row that can take a line of this part, in table order.
+  // "tick" / "box": the `nth` of exactly those rows - its checkbox, or its box under the heading.
+  const tickOf = (row) => [...row.querySelectorAll('input[type=checkbox]')].find(shown);
+  if (want === 'tick' || (want !== 'box' && !c)) {
+    const free = rows.filter(tickOf);
+    if (want !== 'tick') return free.map(() => null);
+    if (!free[nth]) return 'the row holding ' + key + ' has no checkbox';
+    tickOf(free[nth]).setAttribute('data-cg-rowfill', token);
+    return 'ok';
   }
+  // the column's heading - exact text first, then a heading that contains it
   const heads = [...document.querySelectorAll('th, td')].filter(e => shown(e) && !e.querySelector('input,select,textarea'));
   const head = heads.find(e => norm(e.innerText) === c) || heads.find(e => norm(e.innerText).includes(c));
   if (!head) return 'no column headed ' + column;
   const hb = head.getBoundingClientRect();
   // the box in that row standing under the heading (by position - the header is often a
   //    table of its own above the grid)
-  for (const row of rows) {
-    for (const el of row.querySelectorAll('input:not([type=checkbox]):not([type=hidden]), textarea, select')) {
-      if (!shown(el)) continue;
-      const b = el.getBoundingClientRect(), mid = b.left + b.width / 2;
-      if (mid >= hb.left - 2 && mid <= hb.right + 2) {
-        el.setAttribute('data-cg-rowfill', token);
-        return 'ok';
-      }
-    }
+  const boxOf = (row) => [...row.querySelectorAll('input:not([type=checkbox]):not([type=hidden]), textarea, select')]
+    .find(el => { const b = el.getBoundingClientRect(), mid = b.left + b.width / 2;
+                  return shown(el) && mid >= hb.left - 2 && mid <= hb.right + 2; });
+  const free = rows.filter(r => boxOf(r) && (want !== 'rows+tick' || tickOf(r)));
+  if (want !== 'box') {
+    const bal = heads.find(e => norm(e.innerText).startsWith('balance'));
+    const bb = bal && bal.getBoundingClientRect();
+    return free.map(r => {
+      const td = bb && [...r.children].find(x => { const q = x.getBoundingClientRect(), m = q.left + q.width / 2;
+                                                  return m >= bb.left - 2 && m <= bb.right + 2; });
+      const i = td && td.querySelector('input:not([type=checkbox]):not([type=hidden])');
+      return td ? (i ? i.value : td.innerText).trim() : null;
+    });
   }
+  if (free[nth]) { boxOf(free[nth]).setAttribute('data-cg-rowfill', token); return 'ok'; }
   return 'the row holding ' + key + ' has no box under ' + column;
 }"""
 
@@ -1261,7 +1265,7 @@ def _row_table_rows(page, frames: list | None, column: str) -> list[str]:
 
 
 def _row_cell_selector(page, frames: list | None, key: str, column: str,
-                       want: str = "box") -> tuple[str, list] | None:
+                       want: str = "box", need: int = 1, nth: int = 0) -> tuple | None:
     """The input box in the row that HOLDS `key`, under the column headed `column`.
 
     For a grid whose rows are found by content, not position: Ex-Bond Details lists every item of
@@ -1273,7 +1277,9 @@ def _row_cell_selector(page, frames: list | None, key: str, column: str,
     header in a separate table above the rows (as ASP.NET grids often do) still works. The box is
     tagged with a one-off attribute and returned as a selector, with the frame chain it is in, so
     the ordinary fill (clear, type, check) does the rest. want="tick" returns the row's own
-    selection checkbox instead. None when nothing fits."""
+    selection checkbox instead; want="rows" / "rows+tick" the balances of every row that can take a
+    line of this part. `need` lines carry the part and this one goes into the `nth` such row
+    (row_match). None when nothing fits."""
     import uuid
 
     token = uuid.uuid4().hex[:12]
@@ -1288,12 +1294,15 @@ def _row_cell_selector(page, frames: list | None, key: str, column: str,
         for f in chain:
             scope = scope.frame_locator(f)
         try:
-            res = scope.locator("body").first.evaluate(_ROW_CELL_JS, [key, column, token, want], timeout=3000)
+            res = scope.locator("body").first.evaluate(
+                _ROW_CELL_JS, [key, column, token, want, need, nth], timeout=3000)
         except Exception as exc:  # noqa: BLE001 - a frame mid-navigation
             last = str(exc)[:80]
             continue
         if res == "ok":
             return f'[data-cg-rowfill="{token}"]', chain
+        if isinstance(res, list) and res:
+            return res, chain
         last = res
     logger.info("row fill: %s", last)
     return None
@@ -1333,10 +1342,13 @@ class RowNotFound(RuntimeError):
     the one missing key, so the failure names it instead of every key of the step."""
 
     def __init__(self, key: str, column: str, found: list[str], tick: bool = False,
-                 value: str = "", erp_rows: list[str] | None = None):
+                 value: str = "", erp_rows: list[str] | None = None, lines: int = 1, rows: int = 0):
         self.key, self.column, self.found = key, column, found
+        self.lines, self.rows = lines, rows
         self.value, self.erp_rows = value, list(erp_rows or [])
-        if tick:
+        if rows:
+            what = f"{key!r} is on {lines} lines but the ERP's table has {rows} row(s) for it"
+        elif tick:
             what = f"no row holding {key!r} has a checkbox to tick"
         else:
             what = f"no row holding {key!r} has a box under {column!r}"
@@ -1354,6 +1366,10 @@ class RowNotFound(RuntimeError):
                    + " || ".join(self.erp_rows) + ".")
         else:
             has = ""
+        if self.rows:
+            return (f"'{self.key}' is on {self.lines} lines of the mail but the ERP's table has "
+                    f"{self.rows} row{'s' if self.rows != 1 else ''} for it, so not every quantity has a "
+                    f"row.{has} Check the part numbers in the mail against the record in the ERP.")
         return (f"'{self.key}' is not in the ERP's table - no row holds it, so its "
                 f"'{self.column or 'row'}'{val} could not be filled.{found}{has} Check the value "
                 "in the mail against the record in the ERP.")
@@ -1368,25 +1384,35 @@ def _row_fill_all(page, frames: list | None, step: dict, pairs: list[tuple[str, 
     if not pairs:
         raise RuntimeError(f"no value for {step.get('row_key')!r} to find a row by")
     column = step.get("row_column") or ""
-    done = []
+    tick = bool(step.get("row_tick"))
+    # Every line gets a row of its own BEFORE anything is ticked (row_match).
+    by_key: dict[str, list[int]] = {}
+    for n, (key, _val) in enumerate(pairs):
+        by_key.setdefault(" ".join(key.lower().split()), []).append(n)
+    place: dict[int, tuple[int, int]] = {}
     found_keys: list[str] = []
-    for key, val in pairs:
-        if step.get("row_tick"):
-            hit = _row_cell_selector(page, frames, key, column, want="tick")
+    for lines in by_key.values():
+        key, vals = pairs[lines[0]][0], [pairs[n][1] for n in lines]
+        hit = _row_cell_selector(page, frames, key, column, want="rows+tick" if tick else "rows", need=len(lines))
+        balances = hit[0] if hit else []
+        at = row_match.pick(vals, balances)
+        if at is None:
+            raise RowNotFound(key, column, found_keys, tick=tick, value=vals[0], lines=len(lines),
+                              rows=len(balances), erp_rows=_row_table_rows(page, frames, column))
+        place.update({n: (r, len(lines)) for n, r in zip(lines, at)})
+        found_keys.append(key)
+    done = []
+    for n, (key, val) in enumerate(pairs):
+        nth, need = place[n]
+        for want in (["tick"] if tick else []) + (["box"] if column else []):
+            hit = _row_cell_selector(page, frames, key, column, want=want, need=need, nth=nth)
             if hit is None:
-                raise RowNotFound(key, column, found_keys, tick=True, value=val,
+                raise RowNotFound(key, column, found_keys, tick=want == "tick", value=val,
                                   erp_rows=_row_table_rows(page, frames, column))
-            _perform_step(page, {"action": "check", "selector": hit[0], "frames": hit[1]}, "true")
-            _settle_postback(page, frames=hit[1])
-        if column:
-            hit = _row_cell_selector(page, frames, key, column)
-            if hit is None:
-                raise RowNotFound(key, column, found_keys, value=val,
-                                  erp_rows=_row_table_rows(page, frames, column))
-            _perform_step(page, {"action": "fill", "selector": hit[0], "frames": hit[1]}, val)
+            _perform_step(page, {"action": "check" if want == "tick" else "fill",
+                                 "selector": hit[0], "frames": hit[1]}, "true" if want == "tick" else val)
             _settle_postback(page, frames=hit[1])
         done.append(f"{key} = {val}" if column else key)
-        found_keys.append(key)
     what = ("ticked and filled" if step.get("row_tick") and column else
             "ticked" if step.get("row_tick") else "filled")
     return f"{what} {len(done)} row(s): " + ", ".join(done)
@@ -6625,6 +6651,7 @@ def _play_steps(
                 return None if done.get("locks_ok") else _detect_block(page)
 
             _ai_takeover_count: dict = {"n": 0}
+            press_mark: dict = {"step": None, "log": 0}  # the last `press_again` button pressed
 
             def ai_takeover(goal_text: str) -> str:
                 """AI reads the current page's clickable elements and clicks the one that
@@ -6723,6 +6750,56 @@ def _play_steps(
                         _settle(page)
                     except Exception as exc:  # noqa: BLE001
                         log.append(f"step {j + 1} late press failed: {exc}"[:200])
+
+            def _number_there(step) -> bool:
+                if not present(step.get("selector"), step.get("frames") or [], timeout=300):
+                    return False
+                try:
+                    got = _read_text(_one(_scoped(page, step.get("frames") or [], step.get("selector"))),
+                                     step.get("capture_kind"))
+                except Exception:  # noqa: BLE001
+                    return False
+                return any(c.isdigit() for c in got or "")
+
+            def _press_again(at: int) -> None:
+                """The button marked `press_again` (Save) was pressed, and the ERP did nothing: no
+                message, no "saved" box, no job number. Pressed again, twice at most, instead of
+                leaving the save to Save & Close, which closes the page before the number can be read
+                (SOFTLINK Ex-Bond, 28 and 30 Dec 2026).
+
+                Never when the ERP answered the press in any way - it is saving, or it has refused."""
+                j, since = press_mark["step"], press_mark["log"]
+                if j is None or not j < at <= j + 4:
+                    return
+                btn = steps[j]
+                for turn in range(3):
+                    for tick in range(20):
+                        if (_number_there(steps[at]) or _validation_errors(page)
+                                or any(str(x).startswith("ALERT:") for x in log[since:])):
+                            return
+                        if tick % 4 == 0:
+                            _press_late_popups(at)
+                        page.wait_for_timeout(500)
+                    if turn == 2:
+                        return
+                    # Something may lie over the button: what the script itself knows how to put
+                    # away (its optional "Continue" / "Ok" presses) is put away first.
+                    for k, other in enumerate(steps[:j]):
+                        if (other.get("is_optional") and other.get("action") == "click" and other.get("selector")
+                                and re.search(r"\b(ok|continue)\b", (other.get("description") or "").lower())
+                                and present(other["selector"], other.get("frames") or [], timeout=100)):
+                            _perform_step(page, dict(other, _uploads=uploads), "")
+                            log.append(f"step {k + 1} pressed: {(other.get('description') or 'a notice')[:80]!r} "
+                                       f"was over the screen")
+                            _settle(page)
+                    if not present(btn.get("selector"), btn.get("frames") or [], timeout=2000):
+                        return
+                    log.append(f"step {j + 1} {btn.get('action')}: the ERP did not take it - no message and no "
+                               f"number after 10s{_whats_open(page)}; pressed again")
+                    perform(btn, "")
+                    _heal_page()
+                    _settle(page)
+                    _settle_postback(page, frames=btn.get("frames") or [])
 
             def perform(step, val) -> None:
                 """Run one element-bound step (element assumed present).
@@ -7633,6 +7710,8 @@ def _play_steps(
                         executed.add(i)
                         i += 1
                         continue
+                    if action == "get_text" and step.get("is_success_check") and press_mark["step"] is not None:
+                        _press_again(i)
                     here = present(sel, frames, timeout=REPLAY_WAIT_MS) if sel else False
                     if sel and not here:
                         # The SAME element, somewhere else. This ERP loads screen after screen
@@ -7816,6 +7895,8 @@ def _play_steps(
                             and present(_peek["selector"], _peek.get("frames") or [],
                                         timeout=GLANCE_MS))
                         last_action_was_double_click["flag"] = (action == "double_click")
+                        if step.get("press_again"):
+                            press_mark.update(step=i, log=len(log))
                         perform(step, val)
                         _heal_page()
                         # A FLOAT MENU shuts itself a moment after it opens. If this click just

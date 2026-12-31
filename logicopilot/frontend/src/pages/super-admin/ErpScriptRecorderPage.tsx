@@ -3500,6 +3500,13 @@ export function ErpScriptRecorderPage() {
                       The ERP closes the boxes after this button - that is normal, go on
                     </div>
                   )}
+                  {(s.action === "click" || s.action === "submit") && (
+                    <div className="flex items-center gap-2 pt-6 text-sm text-slate-700">
+                      <Toggle checked={!!s.press_again} onChange={() => patchStep(i, { press_again: !s.press_again })}
+                        label="Press again if the ERP did not take it" />
+                      Press again if the ERP did not take it - no message and no job number (for Save)
+                    </div>
+                  )}
                   {s.action === "fill" && s.row_key == null && (
                     <>
                       <Input
