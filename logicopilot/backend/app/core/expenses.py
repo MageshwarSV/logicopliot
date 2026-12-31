@@ -93,16 +93,21 @@ def sync_recurring(db: Session, today: date | None = None) -> int:
     return added
 
 
-def ai_cost_by_month(db: Session, from_month: str, to_month: str) -> dict[str, float]:
-    from app.models.api_cost import ApiCostDaily
+def _ai_day_cost(db: Session, start: date, end: date) -> list[tuple[date, float, float, float]]:
+    """(day, rupees, dollars, rate) from the day's ACCOUNT TOTAL row only. The same money is also stored per
+    OpenAI project, so adding every row counted it twice (found 31 Dec 2026)."""
+    from app.models.api_cost import TOTAL_PROJECT, ApiCostDaily as C
 
-    start, end = month_days(from_month)[0], month_days(to_month)[1]
+    rows = db.query(C.usage_date, C.cost_inr, C.cost_usd, C.usd_inr_rate).filter(
+        C.project_id == TOTAL_PROJECT, C.usage_date >= start, C.usage_date <= end)
+    return [(d, float((inr if inr is not None else (usd or 0) * (rate or 0)) or 0), float(usd or 0), float(rate or 0))
+            for d, inr, usd, rate in rows]
+
+
+def ai_cost_by_month(db: Session, from_month: str, to_month: str) -> dict[str, float]:
     out: dict[str, float] = {}
-    for d, inr, usd, rate in db.query(ApiCostDaily.usage_date, ApiCostDaily.cost_inr, ApiCostDaily.cost_usd,
-                                      ApiCostDaily.usd_inr_rate).filter(ApiCostDaily.usage_date >= start,
-                                                                       ApiCostDaily.usage_date <= end):
-        v = inr if inr is not None else (usd or 0) * (rate or 0)
-        out[ym(d)] = out.get(ym(d), 0.0) + float(v or 0)
+    for d, inr, _, _ in _ai_day_cost(db, month_days(from_month)[0], month_days(to_month)[1]):
+        out[ym(d)] = out.get(ym(d), 0.0) + inr
     return out
 
 
@@ -263,17 +268,21 @@ def report(db: Session, from_month: str, to_month: str, today: date | None = Non
 
 
 def customer_profit(db: Session, from_month: str, to_month: str) -> list[dict]:
-    """Each customer: invoiced (before GST) - its share of the AI cost (each day's cost split by pages)."""
-    from app.models.api_cost import ApiCostDaily, ApiCostDailyCustomer
+    """Each customer: invoiced (before GST) - its share of the AI cost (each day's cost, without our own
+    tests, split by pages)."""
+    from app.core.api_cost import test_spend
+    from app.models.api_cost import ApiCostDailyCustomer
     from app.models.tenant import Tenant
 
     _, _, revenue = _revenue(db, from_month, to_month)
     start, end = month_days(from_month)[0], month_days(to_month)[1]
+    tests: dict[str, float] = {}           # our own tests are Axiora's cost, no customer's
+    for t in test_spend(db, start, end):
+        tests[t["usage_date"]] = tests.get(t["usage_date"], 0.0) + t["amount_usd"]
     day_cost: dict[date, float] = {}
-    for d, inr, usd, rate in db.query(ApiCostDaily.usage_date, ApiCostDaily.cost_inr, ApiCostDaily.cost_usd,
-                                      ApiCostDaily.usd_inr_rate).filter(ApiCostDaily.usage_date >= start,
-                                                                       ApiCostDaily.usage_date <= end):
-        day_cost[d] = day_cost.get(d, 0.0) + float((inr if inr is not None else (usd or 0) * (rate or 0)) or 0)
+    for d, inr, usd, _ in _ai_day_cost(db, start, end):
+        test = min(tests.get(d.isoformat(), 0.0), usd)
+        day_cost[d] = inr * (1 - test / usd) if usd else inr
     pages: dict[date, dict[str, int]] = {}
     for d, tid, p in db.query(ApiCostDailyCustomer.usage_date, ApiCostDailyCustomer.tenant_id,
                               ApiCostDailyCustomer.pages_billed).filter(ApiCostDailyCustomer.usage_date >= start,

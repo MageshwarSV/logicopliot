@@ -3,7 +3,7 @@ profit per customer, the Excel - SaaS Finance and Super Admin only."""
 from datetime import date
 
 from app.core import expenses as ex
-from app.models.api_cost import ApiCostDaily, ApiCostDailyCustomer
+from app.models.api_cost import TOTAL_PROJECT, ApiCostDaily, ApiCostDailyCustomer, ApiTestSpend
 from app.models.expense import Expense, ExpenseCategory, RecurringExpense
 from app.models.invoice import Invoice
 from app.models.user import SAAS_FINANCE, TENANT_ADMIN
@@ -69,15 +69,31 @@ def test_repeating_expense_is_added_once_a_month_as_pending(db_session):
 
 
 def test_ai_cost_is_added_by_itself_each_month(db_session):
-    db_session.add_all([ApiCostDaily(usage_date=date(2026, 11, 3), project_id="p", cost_usd=10, cost_inr=850),
-                        ApiCostDaily(usage_date=date(2026, 11, 4), project_id="p", cost_usd=2, usd_inr_rate=85),
-                        ApiCostDaily(usage_date=date(2026, 12, 1), project_id="p", cost_usd=1, cost_inr=90)])
+    db_session.add_all([ApiCostDaily(usage_date=date(2026, 11, 3), project_id=TOTAL_PROJECT, cost_usd=10, cost_inr=850),
+                        ApiCostDaily(usage_date=date(2026, 11, 4), project_id=TOTAL_PROJECT, cost_usd=2, usd_inr_rate=85),
+                        ApiCostDaily(usage_date=date(2026, 12, 1), project_id=TOTAL_PROJECT, cost_usd=1, cost_inr=90)])
     db_session.commit()
     ex.sync_ai_cost(db_session, today=date(2026, 12, 2))
     ex.sync_ai_cost(db_session, today=date(2026, 12, 2))
     ai = {e.month: e for e in db_session.query(Expense).filter(Expense.source == "ai")}
     assert set(ai) == {"2026-11", "2026-12"} and ai["2026-11"].amount == 1020 and ai["2026-12"].amount == 90
     assert ai["2026-11"].paid_on == date(2026, 11, 30) and ai["2026-11"].status == "paid"
+
+
+def test_ai_cost_is_counted_once_and_our_tests_are_no_customers_cost(db_session):
+    day = date(2026, 11, 3)
+    t = make_tenant(db_session, "4S Logistics")
+    db_session.add_all([ApiCostDaily(usage_date=day, project_id=TOTAL_PROJECT, cost_usd=10, cost_inr=900, usd_inr_rate=90),
+                        ApiCostDaily(usage_date=day, project_id="a", cost_usd=6, cost_inr=540, usd_inr_rate=90),
+                        ApiCostDaily(usage_date=day, project_id="b", cost_usd=4, cost_inr=360, usd_inr_rate=90),
+                        ApiCostDailyCustomer(usage_date=day, tenant_id=t.id, pages_billed=30)])
+    db_session.commit()
+    assert ex.ai_cost_by_month(db_session, "2026-11", "2026-11") == {"2026-11": 900}
+    assert ex.customer_profit(db_session, "2026-11", "2026-11")[0]["ai_cost"] == 900
+    db_session.add(ApiTestSpend(usage_date=day, amount_usd=4, note="test", by_name="x"))
+    db_session.commit()
+    assert ex.ai_cost_by_month(db_session, "2026-11", "2026-11") == {"2026-11": 900}      # still paid to OpenAI
+    assert ex.customer_profit(db_session, "2026-11", "2026-11")[0]["ai_cost"] == 540
 
 
 def test_salary_month_with_deductions_and_the_pnl(client, db_session):
@@ -101,7 +117,7 @@ def test_salary_month_with_deductions_and_the_pnl(client, db_session):
                            total_pages=10, tier1_rate=1, tier1_pages=10, tier1_amount=30000, tier2_rate=0, tier2_pages=0,
                            tier2_amount=0, usage_charges=30000, subtotal=80000, gst_percent=18, gst_amount=14400,
                            total_amount=94400, status="paid", paid_at="2026-11-20T10:00:00"))
-    db_session.add_all([ApiCostDaily(usage_date=date(2026, 11, 3), project_id="p", cost_usd=10, cost_inr=900),
+    db_session.add_all([ApiCostDaily(usage_date=date(2026, 11, 3), project_id=TOTAL_PROJECT, cost_usd=10, cost_inr=900),
                         ApiCostDailyCustomer(usage_date=date(2026, 11, 3), tenant_id=t.id, pages_billed=30),
                         ApiCostDailyCustomer(usage_date=date(2026, 11, 3), tenant_id="other", pages_billed=60)])
     db_session.commit()
