@@ -107,7 +107,8 @@ def documents_but_no_job(db: Session, tenant_id: str, answered: list[str], subje
 
 
 def reply_naming_new_shipment(db: Session, rules: list["RuleView"], sender: str, subject: str, own: set[str],
-                              to, full, known, source_email: str, tenant_id: str) -> tuple["RuleView | None", str]:
+                              to, full, known, source_email: str, tenant_id: str,
+                              needs_invoice: bool = False) -> tuple["RuleView | None", str]:
     """A reply / forward ("RE:", "FW:") that no rule took, that is a new pre-alert after all: (the rule that
     takes it, why) - or (None, "").
 
@@ -120,7 +121,11 @@ def reply_naming_new_shipment(db: Session, rules: list["RuleView"], sender: str,
     job, so it is still held.
     24 Dec 2026: Jusda sent BL SNLGSKONP00020 only as "RE: SEA - Pre-alert : BL - SNLGSKONP00020" - skipped on
     imports@ and muthu@ (the AI check said "a reply about an existing shipment"), entered in the ERP by hand.
-    Needs the shipment check or the AI check on (`known`): without it "has no job" cannot be checked."""
+    Needs the shipment check or the AI check on (`known`): without it "has no job" cannot be checked.
+
+    `needs_invoice` (the mailbox's own setting, MailIntakeSource.reply_needs_invoice): a file must be named as an
+    invoice. Shipments a team works outside Cargora have no job either, and their replies carry e-way bills and
+    certificates: 6 of those on jose@, 27-31 Dec 2026, would each have made a job."""
     from app.core import shipment_check as sc
     from app.core.duplicate_hbl import job_for_bills, usable
     from app.core.email_bl import extract_bl_number
@@ -143,7 +148,7 @@ def reply_naming_new_shipment(db: Session, rules: list["RuleView"], sender: str,
         return None, ""
     parts = full() if full else None
     docs = [n for n, kind in (parts or {}).get("files", []) if kind in DOCUMENT_KINDS]
-    if not docs:
+    if not docs or (needs_invoice and not named_invoices(docs)):
         return None, ""
     job, _ = job_for_bills(db, tenant_id, nums)
     if job is not None:
@@ -157,6 +162,11 @@ _INVOICE_FILE = re.compile(r"(?<![a-z])(?:invoices?|inv|ci)(?![a-z])", re.IGNORE
 # ... and not one about it.
 _NOT_THE_INVOICE = re.compile(r"check\s*list|booking|confirm|pro\s*-?forma|quot|freight|debit|credit|import|no\.?\s*list"
                              r"|scomet|declaration|vgm|swb|b[_ /]?l copy", re.IGNORECASE)
+
+
+def named_invoices(names: list[str]) -> list[str]:
+    """The files their sender named as an invoice, without the ones only about it."""
+    return [n for n in names if _INVOICE_FILE.search(n.replace("_", " ")) and not _NOT_THE_INVOICE.search(n)]
 
 
 def reply_with_invoice(db: Session, rules: list["RuleView"], sender: str, subject: str, own: set[str], to, full,
@@ -188,7 +198,7 @@ def reply_with_invoice(db: Session, rules: list["RuleView"], sender: str, subjec
         return None, ""
     files = (full() or {}).get("files", []) if full else []
     docs = [n for n, kind in files if kind in DOCUMENT_KINDS and not _NOT_THE_INVOICE.search(n)]
-    invoices = [n for n in docs if _INVOICE_FILE.search(n.replace("_", " "))]
+    invoices = named_invoices(docs)
     first = next((known.made_no_job[n] for n in sorted(nums) if known.made_no_job.get(n) in NO_JOB_VERDICTS), None)
     if not invoices and not (docs and first):
         return None, ""
@@ -450,6 +460,23 @@ def _aware(t: datetime | None) -> datetime | None:
     return t.replace(tzinfo=t.tzinfo or timezone.utc) if t else None
 
 
+def _arrival_times(conn, uids: list[int]) -> dict[int, datetime]:
+    """The server's own arrival time (INTERNALDATE) of these mails; one it does not give is left out."""
+    out: dict[int, datetime] = {}
+    for i in range(0, len(uids), BATCH):
+        typ, got = conn.uid("FETCH", ",".join(str(u) for u in uids[i:i + BATCH]), "(UID INTERNALDATE)")
+        if typ != "OK":
+            raise RuntimeError(f"could not read arrival times ({typ})")
+        for part in got or []:
+            line = part[0] if isinstance(part, tuple) else part
+            if not isinstance(line, bytes):
+                continue
+            m, tt = re.search(rb"UID (\d+)", line), imaplib.Internaldate2tuple(line)
+            if m and tt:
+                out[int(m.group(1))] = datetime.fromtimestamp(time.mktime(tt), tz=timezone.utc)
+    return out
+
+
 def _first_uid_from(conn, start: datetime) -> int | None:
     """The first mail (UID) that arrived at or after `start`, or None when none has yet. The server's own
     arrival time (INTERNALDATE) decides; SEARCH SINCE is by date only, so a day earlier is asked for."""
@@ -457,19 +484,7 @@ def _first_uid_from(conn, start: datetime) -> int | None:
     typ, data = conn.uid("SEARCH", None, "SINCE", since)
     uids = sorted(int(x) for x in (data[0].split() if typ == "OK" and data and data[0] else []))
     for i in range(0, len(uids), BATCH):
-        chunk = ",".join(str(u) for u in uids[i:i + BATCH])
-        typ, got = conn.uid("FETCH", chunk, "(UID INTERNALDATE)")
-        if typ != "OK":
-            raise RuntimeError(f"could not read arrival times ({typ})")
-        times: list[tuple[int, datetime]] = []
-        for part in got or []:
-            line = part[0] if isinstance(part, tuple) else part
-            if not isinstance(line, bytes):
-                continue
-            m, tt = re.search(rb"UID (\d+)", line), imaplib.Internaldate2tuple(line)
-            if m and tt:
-                times.append((int(m.group(1)), datetime.fromtimestamp(time.mktime(tt), tz=timezone.utc)))
-        for uid, at in sorted(times):
+        for uid, at in sorted(_arrival_times(conn, uids[i:i + BATCH]).items()):
             if at >= start:
                 return uid
     return None
@@ -873,26 +888,37 @@ def check_source(db: Session, source, *, connect=None, connect_dest=None) -> dic
             MailIntakeLog.created_at >= _now() - timedelta(days=ONE_JOB_PER_THREAD_DAYS)).all() if m}
         todo = [u for u in all_uids if u > (source.last_uid or 0)][:MAX_PER_CHECK]
         # Shipment check (off by default): what Cargora already has for this customer, read once per check.
-        check_mode = source.shipment_check if source.shipment_check in sc.MODES else "off"
+        ship_mode = source.shipment_check if source.shipment_check in sc.MODES else "off"
         # AI check (off by default): asks about mails no rule took - see app/core/mail_ai.py
         from app.core import mail_ai
 
         ai_mode = source.ai_check if source.ai_check in mail_ai.MODES else "off"
-        ai_left = (min(mail_ai.MAX_PER_CHECK, mail_ai.DAILY_LIMIT - mail_ai.asked_today(db, source.id))
-                   if ai_mode != "off" and todo else 0)
+        ai_day_left = mail_ai.DAILY_LIMIT - mail_ai.asked_today(db, source.id) if ai_mode != "off" and todo else 0
+        ai_left = min(mail_ai.MAX_PER_CHECK, ai_day_left)
+        ai_in_use = ai_left > 0
         ai_box = mail_ai.destination(db, source) if ai_left > 0 and ai_mode == "on" and source.mode == "on" else None
         customer = ""
         if ai_left > 0:
             from app.models.tenant import Tenant
 
             customer = getattr(db.get(Tenant, source.tenant_id), "name", "") or ""
-        known = sc.Known(db, source.tenant_id) if (check_mode != "off" or ai_left > 0) and todo else None
+        all_known = sc.Known(db, source.tenant_id) if (ship_mode != "off" or ai_in_use) and todo else None
         if not todo:
             source.last_check_at, source.last_error = _now(), None
             db.commit()
             return counts
         heads = _fetch_headers(conn, todo)
+        # Each check works on mail that arrived from the moment it was switched on for; before it, as if off.
+        ship_from, ai_from = _aware(source.shipment_check_from), _aware(source.ai_check_from)
+        arrived = _arrival_times(conn, todo) if (ship_mode != "off" and ship_from) or (ai_in_use and ai_from) else {}
         for uid in todo:
+            if ai_in_use and ai_left <= 0 < ai_day_left - mail_ai.MAX_PER_CHECK:
+                break       # this check's share of AI questions is used: the next check goes on from here
+            at = arrived.get(uid) or _now()
+            ship_on = ship_mode != "off" and (ship_from is None or at >= ship_from)
+            ai_on = ai_in_use and (ai_from is None or at >= ai_from)
+            check_mode = ship_mode if ship_on else "off"
+            known = all_known if ship_on or ai_on else None
             h = heads.get(uid)
             if h is None:                       # deleted between SEARCH and FETCH
                 source.last_uid = uid
@@ -969,14 +995,14 @@ def check_source(db: Session, source, *, connect=None, connect_dest=None) -> dic
                 log.reason = (log.reason + f" | shipment check (Watch) would hold it: {held}")[:2000]
             ai_forward = None
             skip_word = refused_by_skip_word(approved, h["sender"], h["subject"]) \
-                if rule is None and ai_left > 0 else None
+                if rule is None and ai_on and ai_left > 0 else None
             if skip_word:
                 log.reason = (log.reason + f" | AI check not asked: a skip word of {skip_word}")[:2000]
             if rule is None:
                 # A new pre-alert sent as a reply ("RE: ... BL <a number with no job>") - a fixed rule, before the AI.
                 new_rule, new_why = (None, "") if answers else reply_naming_new_shipment(
                     db, approved, h["sender"], h["subject"], own, h.get("to"), full, known, source.email,
-                    source.tenant_id)
+                    source.tenant_id, needs_invoice=bool(source.reply_needs_invoice))
                 if new_rule is None:
                     new_rule, new_why = reply_with_invoice(
                         db, approved, h["sender"], h["subject"], own, h.get("to"), full, known, source.email,
@@ -987,7 +1013,7 @@ def check_source(db: Session, source, *, connect=None, connect_dest=None) -> dic
                     log.destination_email = new_rule.destination_email
                     log.reason = new_why[:2000]
                     answers = None          # not "Same shipment": the thread's earlier mail made no job
-            if rule is None and ai_left > 0 and not answers and not skip_word \
+            if rule is None and ai_on and ai_left > 0 and not answers and not skip_word \
                     and sc.outside(h["sender"], source.email, own) and not (nums and known.find(nums)):
                 parts = full()
                 files = mail_ai.documents(parts)
@@ -1056,8 +1082,8 @@ def check_source(db: Session, source, *, connect=None, connect_dest=None) -> dic
                     log.decision = "forwarded"
                     counts["forwarded"] += 1
                     source.last_forward_at = _now()
-                    if known is not None:
-                        known.add(h["subject"], source.email)
+                    if all_known is not None:
+                        all_known.add(h["subject"], source.email)
                 except Exception as exc:  # noqa: BLE001 - passed over, or stop here and try it again next check
                     counts["errors"] += 1
                     _reading.pop(source.id, None)

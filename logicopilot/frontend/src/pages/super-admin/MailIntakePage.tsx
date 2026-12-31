@@ -54,6 +54,13 @@ const AI_CHECK: { key: api.AiCheck; title: string; text: string }[] = [
   { key: "watch", title: "Watch", text: "Asks the AI and logs its answer - forwards nothing" },
   { key: "on", title: "On", text: "Forwards the mails the AI says are new pre-alerts (the mailbox must be on Automatic forwarding)" },
 ];
+const REPLIES: { needsInvoice: boolean; title: string; text: string }[] = [
+  { needsInvoice: false, title: "Any document", text: "A reply naming a shipment with no job is sent on when it carries any document" },
+  { needsInvoice: true, title: "Only with an invoice", text: "It is sent on only when a file is named as an invoice, or the AI check says yes" },
+];
+type StartAsk = { what: "mode" | "shipment_check" | "ai_check"; value: "watch" | "on"; fromNow: boolean; at: string };
+const START_TITLE: Record<StartAsk["what"], string> = { mode: "Start forwarding from when?",
+  shipment_check: "Start the shipment check from when?", ai_check: "Start the AI check from when?" };
 const AI_LABEL: Record<api.AiAnswer, string> = { yes: "AI: new pre-alert", no: "AI: not a pre-alert", unsure: "AI: unsure" };
 const AI_TONE: Record<api.AiAnswer, Tone> = { yes: "emerald", no: "slate", unsure: "amber" };
 /** The log's filter tab: a decision, or "flag:<shipment check mark>", or "ai:<answer>". */
@@ -207,7 +214,7 @@ export function MailIntakePage() {
   // no starting moment it reads every mail it holds, however old: 4S's shipments of 18
   // December came back as new jobs on the 24th and the ERP refused them one by one (24 Dec
   // 2026). The question is asked rather than defaulted so whoever switches it on decides.
-  const [startAsk, setStartAsk] = useState<null | { fromNow: boolean; at: string }>(null);
+  const [startAsk, setStartAsk] = useState<StartAsk | null>(null);
   const [everyEdit, setEveryEdit] = useState("0");
   const [recheckAt, setRecheckAt] = useState("");
   // Suggested rules (AI check): open / approved / rejected, and the words a person changed before approving
@@ -350,18 +357,44 @@ export function MailIntakePage() {
       return;
     }
     if (mode === "on") {
-      setStartAsk({ fromNow: true, at: toLocalInput(selected.start_from) || toLocalInput(new Date().toISOString()) });
+      setStartAsk({ what: "mode", value: "on", fromNow: true, at: toLocalInput(selected.start_from) || toLocalInput(new Date().toISOString()) });
       return;
     }
     run("mode", async () => { await api.updateSource(selected.id, { mode }); await loadSources(); });
   }
 
+  /** Shipment check / AI check: switching one further on asks from when it works; back to Watch or Off does not. */
+  function chooseCheck(what: "shipment_check" | "ai_check", title: string, value: "off" | "watch" | "on") {
+    if (!selected) return;
+    const now = selected[what] ?? "off";
+    if (now === value) return;
+    if (value !== "off" && now !== "on") {
+      setStartAsk({ what, value, fromNow: true, at: toLocalInput(new Date().toISOString()) });
+      return;
+    }
+    run(what, async () => {
+      await api.updateSource(selected.id, { [what]: value });
+      await loadSources();
+      setNotice(`${title} is now ${value === "off" ? "Off" : "Watch"} - from the next check.`);
+    });
+  }
+
   /** Switch it on, from the moment the question was answered with. */
-  function switchOnFrom(ask: { fromNow: boolean; at: string }) {
+  function switchOnFrom(ask: StartAsk) {
     if (!selected) return;
     const from = ask.fromNow ? new Date() : new Date(ask.at);
     if (!ask.fromNow && Number.isNaN(from.getTime())) { setNotice("Give a date and time to start from."); return; }
     setStartAsk(null);
+    const { what, value } = ask;
+    if (what !== "mode") {
+      run(what, async () => {
+        await api.updateSource(selected.id, { [what]: value, ...(ask.fromNow ? {} : { checks_from: from.toISOString() }) });
+        await loadSources();
+        setNotice(`${what === "ai_check" ? "AI check" : "Shipment check"} is ${value === "on" ? "On" : "in Watch"} for mail from ${from.toLocaleString()}.`
+          + (!ask.fromNow && from < new Date() ? " Mails skipped since then are judged again at the next checks." : ""));
+      });
+      return;
+    }
     run("mode", async () => {
       await api.updateSource(selected.id, { mode: "on", start_from: from.toISOString() });
       await loadSources();
@@ -772,10 +805,10 @@ export function MailIntakePage() {
                   <div className="flex flex-col gap-3 md:flex-row">
                     {SHIPMENT_CHECK.map((o) => (
                       <ModeCard key={o.key} active={(selected.shipment_check ?? "off") === o.key} title={o.title} text={o.text}
-                        disabled={busy === "shipcheck"} onClick={() => (selected.shipment_check ?? "off") !== o.key && run("shipcheck", async () => {
-                          await api.updateSource(selected.id, { shipment_check: o.key }); await loadSources();
-                          setNotice(`Shipment check ${o.title} - from the next check.`); })} />))}
+                        disabled={busy === "shipment_check"} onClick={() => chooseCheck("shipment_check", "Shipment check", o.key)} />))}
                   </div>
+                  {(selected.shipment_check ?? "off") !== "off" && selected.shipment_check_from && (
+                    <p className="mt-3 text-sm text-slate-600">Works on mail from {when(selected.shipment_check_from)}.</p>)}
                 </Block>
 
                 <MailIgnoreList key={selected.id} source={selected}
@@ -791,16 +824,29 @@ export function MailIntakePage() {
                   <div className="flex flex-col gap-3 md:flex-row">
                     {AI_CHECK.map((o) => (
                       <ModeCard key={o.key} active={(selected.ai_check ?? "off") === o.key} title={o.title} text={o.text}
-                        disabled={busy === "aicheck"} onClick={() => (selected.ai_check ?? "off") !== o.key && run("aicheck", async () => {
-                          await api.updateSource(selected.id, { ai_check: o.key }); await loadSources();
-                          setNotice(`AI check ${o.title} - from the next check.`); })} />))}
+                        disabled={busy === "ai_check"} onClick={() => chooseCheck("ai_check", "AI check", o.key)} />))}
                   </div>
+                  {(selected.ai_check ?? "off") !== "off" && selected.ai_check_from && (
+                    <p className="mt-3 text-sm text-slate-600">Works on mail from {when(selected.ai_check_from)}.</p>)}
                   {(selected.ai_check ?? "off") !== "off" && (
                     <p className="mt-3 text-sm text-slate-600">Last 24 h: {selected.ai_today?.yes ?? 0} new pre-alert(s), {selected.ai_today?.unsure ?? 0} unsure,
                       {" "}{selected.ai_today?.no ?? 0} not a pre-alert.{" "}
                       <button type="button" className="font-medium text-brand-600 underline" onClick={() => { setLogFilter("ai:unsure"); setTab("log"); }}>See the unsure ones</button></p>)}
                   {selected.ai_check === "on" && selected.mode !== "on" && (
                     <p className="mt-2 text-sm text-amber-700">The mailbox is in Watch only - the AI's answers are logged, nothing is forwarded.</p>)}
+                </Block>
+
+                <Block title="Replies about a shipment with no job" icon={<ScanSearch />}>
+                  <p className="mb-3 text-sm text-slate-600">With the shipment check or AI check on, a "RE:" mail naming a house bill Cargora
+                    has no job for is taken as a new pre-alert. Pick "Only with an invoice" when the team also works shipments outside Cargora:
+                    their replies carry e-way bills and certificates, and each would make a job.</p>
+                  <div className="flex flex-col gap-3 md:flex-row">
+                    {REPLIES.map((o) => (
+                      <ModeCard key={o.title} active={!!selected.reply_needs_invoice === o.needsInvoice} title={o.title} text={o.text}
+                        disabled={busy === "replies"} onClick={() => !!selected.reply_needs_invoice !== o.needsInvoice && run("replies", async () => {
+                          await api.updateSource(selected.id, { reply_needs_invoice: o.needsInvoice }); await loadSources();
+                          setNotice(`Replies: ${o.title} - from the next check.`); })} />))}
+                  </div>
                 </Block>
 
                 <Block title="Re-check from a time" icon={<RotateCcw />}>
@@ -1107,12 +1153,17 @@ export function MailIntakePage() {
         ))}
       </div>
 
-      <Modal open={!!startAsk} onClose={() => setStartAsk(null)} title="Start forwarding from when?" maxWidth="max-w-lg">
+      <Modal open={!!startAsk} onClose={() => setStartAsk(null)} title={START_TITLE[startAsk?.what ?? "mode"]} maxWidth="max-w-lg">
         {startAsk && (
           <div className="flex flex-col gap-4">
             <p className="text-sm text-slate-600">
-              <span className="font-medium text-ink">{selected?.email}</span> will forward matching mail and make jobs.
-              Mail older than the moment you pick is never sent, so a shipment already filed does not come back.
+              {startAsk.what === "mode" ? (<>
+                <span className="font-medium text-ink">{selected?.email}</span> will forward matching mail and make jobs.
+                Mail older than the moment you pick is never sent, so a shipment already filed does not come back.
+              </>) : (<>
+                The check works on mail that arrives in <span className="font-medium text-ink">{selected?.email}</span> from
+                the moment you pick. Older mail is left as it is.
+              </>)}
             </p>
             <label className="flex cursor-pointer items-start gap-3 rounded-lg border border-slate-200 p-3 hover:bg-slate-50">
               <input type="radio" checked={startAsk.fromNow} onChange={() => setStartAsk({ ...startAsk, fromNow: true })}
@@ -1127,14 +1178,15 @@ export function MailIntakePage() {
                 className="mt-1 h-4 w-4 accent-brand-600" />
               <span className="flex-1">
                 <span className="block text-sm font-medium text-ink">From a time I choose</span>
-                <span className="mb-2 block text-xs text-slate-500">To pick up mail that came in earlier today, say.</span>
+                <span className="mb-2 block text-xs text-slate-500">{startAsk.what === "mode" ? "To pick up mail that came in earlier today, say."
+                  : "A past time: mails skipped since then are judged again and can make jobs; forwarded ones are not sent twice. A future time waits until then."}</span>
                 <Input label="Start from" type="datetime-local" value={startAsk.at} disabled={startAsk.fromNow}
                   onChange={(e) => setStartAsk({ ...startAsk, at: e.target.value, fromNow: false })} />
               </span>
             </label>
             <div className="flex justify-end gap-2">
               <Button variant="secondary" onClick={() => setStartAsk(null)}>Cancel</Button>
-              <Button isLoading={busy === "mode"} onClick={() => switchOnFrom(startAsk)}>Switch on</Button>
+              <Button isLoading={busy === startAsk.what} onClick={() => switchOnFrom(startAsk)}>Switch on</Button>
             </div>
           </div>
         )}

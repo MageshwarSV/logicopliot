@@ -63,6 +63,13 @@ class MailIntakeSource(Base, UUIDPrimaryKeyMixin, TimestampMixin):
     # documents, about a shipment Cargora has not seen): new pre-alert yes / no / unsure. On (and the mailbox On)
     # forwards a yes; Watch only logs the answer.
     ai_check: Mapped[str] = mapped_column(String(10), nullable=False, default="off", server_default="off")
+    # From when each check works (asked when it is switched on: now, or a date and time): a mail that arrived before
+    # is decided as if that check were off. None = every mail read.
+    shipment_check_from: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    ai_check_from: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    # A reply about a shipment with no job (mail_intake.reply_naming_new_shipment) is sent on only when a file is
+    # named as an invoice; any other such reply is left to the AI check. Off = any document is enough.
+    reply_needs_invoice: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False, server_default="false")
     # Ignore list (21 Dec 2026): subject words, or senders (an entry with "@"), that this mailbox never sends on -
     # checked first, on the subject and sender only, before the rules and the AI check: such a mail is not
     # downloaded, not shown to the AI and makes no job (Expeditors "Arrival-Alert", DHL "Tomorrow Landing").

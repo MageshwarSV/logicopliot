@@ -89,6 +89,13 @@ def start_moment(*, switching_on: bool, current, given, now=None):
     return now or datetime.now(timezone.utc)
 
 
+def check_switched_on(old: str | None, new: str | None) -> bool:
+    """The shipment check or AI check starts doing something it did not do before (off -> watch / on, watch -> on):
+    then the moment it works from is set again. On -> Watch or Off asks nothing."""
+    rank = {"off": 0, "watch": 1, "on": 2}
+    return rank.get(new or "off", 0) > rank.get(old or "off", 0)
+
+
 def _source_or_404(db: Session, source_id: str) -> MailIntakeSource:
     s = db.get(MailIntakeSource, source_id)
     if s is None:
@@ -246,10 +253,27 @@ def update_source(source_id: str, payload: IntakeSourceUpdate, db: Session = Dep
             db.rollback()
             raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST,
                                 detail=f"A rule still forwards elsewhere ({exc.detail}) - change or switch off that rule first.")
-    if data.get("shipment_check"):
-        s.shipment_check = data["shipment_check"]
-    if data.get("ai_check"):
-        s.ai_check = data["ai_check"]
+    checks_from = data.get("checks_from")
+    if checks_from is not None and checks_from.tzinfo is None:
+        checks_from = checks_from.replace(tzinfo=timezone.utc)
+    read_again = None
+    for check in ("shipment_check", "ai_check"):
+        if not data.get(check):
+            continue
+        if check_switched_on(getattr(s, check), data[check]):
+            from app.core.mail_intake import _aware
+
+            now = datetime.now(timezone.utc)
+            if checks_from is not None and s.start_from is not None and checks_from < _aware(s.start_from):
+                db.rollback()
+                raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST,
+                                    detail="This mailbox starts later than that (Start pulling from) - pick a later time.")
+            setattr(s, f"{check}_from", checks_from or now)
+            if checks_from is not None and checks_from < now - timedelta(minutes=1):
+                read_again = checks_from
+        setattr(s, check, data[check])
+    if data.get("reply_needs_invoice") is not None:
+        s.reply_needs_invoice = data["reply_needs_invoice"]
     if data.get("ignore_list") is not None:
         s.ignore_list = data["ignore_list"]
     if "check_every_minutes" in data:
@@ -263,6 +287,12 @@ def update_source(source_id: str, payload: IntakeSourceUpdate, db: Session = Dep
         # still handled once (the log), so nothing already copied is copied twice
         s.start_from = None if data.get("clear_start") else data["start_from"]
         s.last_uid = None
+    if read_again is not None:
+        # a check switched on from a time in the past: the mails skipped since then are judged again at the next
+        # check, now with it on. What was already forwarded is never copied twice.
+        from app.core.mail_intake import recheck_from
+
+        recheck_from(db, s, read_again)
     db.commit()
     db.refresh(s)
     return _source_out(db, s)
