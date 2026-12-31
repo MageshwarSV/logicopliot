@@ -7788,6 +7788,11 @@ def _play_steps(
                                 _settle_postback(page, frames=step.get("frames") or [])
                                 attempts += 1
                             if not _value_present(page, step, val):
+                                if job_papers.may_skip(step, captured):
+                                    log.append(f"step {i + 1} {action}: the ERP did not take '{val}' - "
+                                               f"{step['_paper']} is left out, the rest goes on")
+                                    i += 1
+                                    continue
                                 value_error = {
                                     "field": intent,
                                     "field_label": step.get("field_label"),  # operator data field

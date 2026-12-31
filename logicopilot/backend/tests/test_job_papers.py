@@ -228,3 +228,53 @@ def test_a_packing_list_without_a_number_goes_to_the_invoice_with_its_quantity()
     assert jp._invoice_for({"Gross Wt": "13.0"}, inv, "Invoice No")["Invoice No"] == "A"
     assert jp._invoice_for({"Gross Wt": "9"}, inv, "Invoice No") == {}
     assert jp._invoice_for({"total_quantity": "5"}, [inv[0], {**inv[0], "Invoice No": "C"}], "Invoice No") == {}
+
+
+INV = {"book_match": "Invoice_No", "book_text": "[#{InvSrNo:0>4}] {Invoice_No}"}
+ONE = [{"InvSrNo": "1", "Invoice_No": "1714236", "Invoice_Date": "24-Dec-2026"}]
+
+
+def test_a_packing_list_with_another_number_goes_to_the_jobs_only_invoice():
+    pl = {**INV, "value": "Packing List"}
+    assert jp._book_values(pl, ONE, "1714239")["Excel text"] == "[#0001] 1714236"       # MAA/AI/39937
+    assert jp._book_values({**INV, "value": "Invoice"}, ONE, "1714239") == {}
+    assert jp._book_values(pl, ONE + [{"InvSrNo": "2", "Invoice_No": "B"}], "1714239") == {}
+
+
+def test_a_packing_list_for_a_range_of_invoices_goes_under_the_first():
+    rows = [{"InvSrNo": str(n), "Invoice_No": f"STI-4261214{28 + n}"} for n in range(1, 5)]
+    pl = {**INV, "value": "Packing List"}
+    assert jp._book_values(pl, rows, "STI-426121429-32")["InvSrNo"] == "1"              # MAA/AI/39972
+    assert jp._book_values(pl, rows, "STI-426121430 to 32")["InvSrNo"] == "2"
+    assert jp._book_values(pl, rows, "STI-426121429-77") == {}
+
+
+def test_a_waybill_without_a_date_gets_the_jobs_and_keeps_its_own_number():
+    awb = {"value": "Air Waybill", "match_document": "Air Waybill", "book_match": "HAWB_HBL_No"}
+    row = [{"HAWB_HBL_No": "2477062755", "HAWB_HBL_Date": "29-Dec-2026"}]
+    assert jp._book_values(awb, row, "3836873666") == {
+        "HAWB_HBL_No": "3836873666", "HAWB_HBL_Date": "29-Dec-2026"}
+    assert jp._book_values(awb, row, "2477082755")["HAWB_HBL_No"] == "2477062755"       # a misread
+
+
+REFUSING = ERP.replace("$('save').onclick", "$('ref').onchange=()=>{if($('ref').value=='A-1')$('ref').value=''};\n"
+                                            "$('save').onclick")
+CLOSES = FORM + [{"action": "if_else", "cond": "element", "selector": "#close", "timeout": 1,
+                  "then_steps": [{"action": "click", "selector": "#close", "not_saved": True}]}]
+
+
+@pytest.mark.parametrize("number, grid", [("MAA/SI/1", "380000|A-2|Invoice_2.pdf"), ("--- New Entry ---", None)])
+def test_a_refused_box_costs_one_document_not_the_run(tmp_path, number, grid):
+    pytest.importorskip("playwright")
+    page = tmp_path / "erp.html"
+    page.write_text(REFUSING.replace('value="MAA/SI/1"', f'value="{number}"'), encoding="utf8")
+    steps = [{"action": "get_text", "selector": "#job", "capture_as": "ERP_Job_No"}, _each("Invoice", CLOSES)]
+    uploads, values = {}, {}
+    jp.prepare(_job(tmp_path), JOB, steps, uploads, values, tmp_path / "out")
+    got = _run(page.as_uri(), steps, uploads, values)
+    if grid is None:                 # the job itself was never saved: still a failed run
+        assert got["status"] == "failed", got["log"]
+        return
+    assert got["captured"]["grid"]["value"] == grid, got["log"]
+    said = got["captured"]["documents_in_erp"]["value"]
+    assert "Attached: Invoice #2" in said and "add by hand: Invoice" in said
