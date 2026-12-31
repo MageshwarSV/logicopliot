@@ -63,10 +63,52 @@ def test_export_invoice_pages_leave_the_invoice_claim_and_the_real_invoice_stays
 
 def test_a_file_that_is_only_the_export_invoice_goes_into_no_slot(tmp_path):
     files = [{"name": "INV 740.pdf", "page_images": _pages(tmp_path, [None]),
-              "kept_pages": ["EXPORT INVOICE\nOriginal for Recipient"]}]
-    claims = [[{"key": "inv", "pages": [1], "evidence": "keyword", "source": "signature"}]]
+              "kept_pages": ["EXPORT INVOICE\nOriginal for Recipient"]},
+             {"name": "CI 740.pdf", "page_images": _pages(tmp_path, [None]), "kept_pages": ["COMMERCIAL INVOICE"]}]
+    inv = {"key": "inv", "pages": [1], "evidence": "keyword", "source": "signature"}
+    claims = [[dict(inv)], [dict(inv)]]
     assert withhold_unread_title_pages(files, claims, TITLES) == {0: {1: "EXPORT INVOICE"}}
-    assert claims == [[]]
+    assert claims == [[], [inv]]
+
+
+def _rane(tmp_path, eighth=""):
+    """JOB-1E8DBD: e-way bill, TAX INVOICE x 2, EXPORT INVOICE x 2 (the only paper with the price and the
+    currency), packing list x 2, and a sheet of rupee values with no title - the classifier's Invoice claims."""
+    titles = ["E-WAY BILL", "TAX INVOICE", "TAX INVOICE", "Export Invoice", "Export Invoice", "Packing List",
+              "Packing List", eighth]
+    files = [{"name": "20261230100303.pdf", "page_images": _pages(tmp_path, titles), "kept_pages": [""] * 8}]
+    return files, [[{"key": "inv", "pages": [2, 3, 4, 5, 8], "evidence": "e", "source": "model"},
+                    {"key": "pl", "pages": [6, 7], "evidence": "e", "source": "model"}]]
+
+
+def test_an_export_invoice_that_is_the_only_invoice_is_read(tmp_path):
+    files, claims = _rane(tmp_path)
+    want = {0: {2: "TAX INVOICE", 3: "TAX INVOICE"}}
+    assert withhold_unread_title_pages(files, claims, TITLES) == want
+    assert [(c["key"], c["pages"]) for c in claims[0]] == [("inv", [4, 5]), ("pl", [6, 7])]      # not the rupee sheet
+    assert withhold_unread_title_pages(files, claims, TITLES) == want      # the caller asks again for the headings
+
+
+def test_it_stays_unread_when_another_page_may_be_the_invoice(tmp_path):
+    from app.core.classifier_common import _TITLE_SIDECAR
+
+    files, claims = _rane(tmp_path, "INVOICE")
+    assert set(withhold_unread_title_pages(files, claims, TITLES)[0]) == {2, 3, 4, 5}
+    files, claims = _rane(tmp_path)
+    files[0]["kept_pages"][7] = "ACME LTD\nHyderabad\nPhone 1\nCOMMERCIAL INVOICE"      # said further down
+    assert set(withhold_unread_title_pages(files, claims, TITLES)[0]) == {2, 3, 4, 5}
+    files, claims = _rane(tmp_path)
+    files[0]["page_images"][7][1].with_name(f"page_8.png{_TITLE_SIDECAR}").unlink()      # its title was never read
+    assert set(withhold_unread_title_pages(files, claims, TITLES)[0]) == {2, 3, 4, 5}
+    files, claims = _rane(tmp_path)
+    files[0]["job_has_invoice"] = True
+    assert set(withhold_unread_title_pages(files, claims, TITLES)[0]) == {2, 3, 4, 5}
+
+
+def test_a_tax_invoice_is_never_read_even_alone(tmp_path):
+    files = [{"name": "GST.pdf", "page_images": _pages(tmp_path, ["TAX INVOICE"]), "kept_pages": [""]}]
+    claims = [[{"key": "inv", "pages": [1], "evidence": "e", "source": "model"}]]
+    assert withhold_unread_title_pages(files, claims, TITLES) == {0: {1: "TAX INVOICE"}}
 
 
 def test_a_scan_is_judged_by_the_title_the_page_reader_saw(tmp_path):

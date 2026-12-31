@@ -150,6 +150,54 @@ _FIELD_LABEL_WORDS = {"NO", "NUMBER", "NUM", "DATE", "DT", "REF"}
 _TERMS_PAGE = {"TERMS AND CONDITIONS", "TERMS CONDITIONS", "GENERAL TERMS AND CONDITIONS"}
 
 
+def names_invoice(text: str | None) -> bool:
+    """Does this title or line call the page an invoice? "Invoice No 123" only refers to one."""
+    return bool(re.search(r"\binvoice\b", _INVOICE_REFERENCE.sub(" ", str(text or "")), re.IGNORECASE))
+
+
+def title_kind(title: str | None) -> str | None:
+    """"invoice" or "packing" - what the printed title says the page is; None when it names neither, or both."""
+    invoice = names_invoice(title)
+    packing = bool(re.search(r"\bpacking\s*(?:list|slip)\b", str(title or ""), re.IGNORECASE))
+    return None if invoice == packing else "invoice" if invoice else "packing"
+
+
+def page_titles(path_by_page: dict) -> dict[int, str | None]:
+    """{page: the title the page-image reader saw} for a file's page pictures."""
+    return {n: _page_title_read(path) for n, path in path_by_page.items()}
+
+
+def _is_the_only_invoice(files: list[dict], claims_per_file: list[list[dict]],
+                         found: dict[int, dict[int, str]]) -> tuple[dict[int, set[int]], set]:
+    """({file index: pages} titled like "EXPORT INVOICE" that must be read after all, their slots): the mail has no
+    other invoice.
+
+    The setting is there because such a page repeats the commercial invoice beside it. JOB-1E8DBD (Rane, 31 Dec 2026):
+    the EXPORT INVOICE was the commercial invoice, the only page with the price and the currency; it was left out,
+    a rupee sheet with no title took the Invoice slot and the ERP refused the job. A TAX INVOICE (rupees, GST) never
+    comes back. A claimed page that calls itself an invoice, in its title or its text, is another invoice, and one
+    nobody looked at may be: then nothing changes; nor when these files join a job that has its invoice already
+    ("job_has_invoice", set by the upload)."""
+    if any(f.get("job_has_invoice") for f in files):
+        return {}, set()
+    back = {i: {n for n, t in pages.items() if "INVOICE" in _norm_title(t).split() and "TAX" not in _norm_title(t).split()}
+            for i, pages in found.items()}
+    keys = {c.get("key") for i, pages in back.items() for c in claims_per_file[i] if pages & set(c.get("pages") or [])}
+    if not keys:
+        return {}, set()
+    for i, f in enumerate(files[:len(claims_per_file)]):
+        texts, images = f.get("kept_pages") or [], dict(f.get("page_images") or [])
+        for n in {n for c in claims_per_file[i] if c.get("key") in keys for n in (c.get("pages") or [])}:
+            if n in found.get(i, {}):
+                continue
+            title, text = _page_title_read(images.get(n)), (texts[n - 1] or "") if n <= len(texts) else ""
+            if title is None and not text.strip():
+                return {}, set()
+            if any(names_invoice(t) for t in (title or "", *text.splitlines())):
+                return {}, set()
+    return {i: pages for i, pages in back.items() if pages}, keys
+
+
 def withhold_unread_title_pages(files: list[dict], claims_per_file: list[list[dict]],
                                 titles: list[str] | None) -> dict[int, dict[int, str]]:
     """Take every page titled with one of the template's unread titles out of every claim.
@@ -167,6 +215,7 @@ def withhold_unread_title_pages(files: list[dict], claims_per_file: list[list[di
     held: dict[int, dict[int, str]] = {}
     if not wanted:
         return held
+    found: dict[int, dict[int, str]] = {}
     for i, f in enumerate(files):
         if i >= len(claims_per_file):
             break
@@ -193,8 +242,22 @@ def withhold_unread_title_pages(files: list[dict], claims_per_file: list[list[di
             if hit:
                 pages[n] = hit
             prev = hit
+        if pages:
+            found[i] = pages
+    back, slots = _is_the_only_invoice(files, claims_per_file, found)
+    for i, claims in enumerate(claims_per_file if back else []):
+        # The page that had taken the slot is no invoice (nothing on it says so): it goes to Unclassified.
+        for c in [c for c in claims if c.get("key") in slots]:
+            c["pages"] = [n for n in (c.get("pages") or []) if n in back.get(i, ()) or n in found.get(i, {})]
+        claims_per_file[i] = [c for c in claims if c.get("pages") or c.get("key") not in slots]
+    for i, pages in back.items():
+        logger.info("classify %s: page(s) %s are read after all - the mail has no other invoice than %s",
+                    files[i].get("name"), sorted(pages), sorted({found[i][n] for n in pages}))
+        found[i] = {n: t for n, t in found[i].items() if n not in pages}
+    for i, pages in found.items():
         if not pages:
             continue
+        f = files[i]
         held[i] = pages
         kept = []
         for c in claims_per_file[i]:
