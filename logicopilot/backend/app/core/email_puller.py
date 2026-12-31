@@ -1529,6 +1529,11 @@ def _split_into_shipment_tasks(db: Session, base: dict, reexamine: bool) -> tupl
 
         msg = email.message_from_bytes(base["raw"])
         subject = _decode(msg.get("Subject")) or "(no subject)"
+        # A mail from an exception sender is never split either: the worker makes no job from it.
+        from app.core.exception_senders import exception_hit
+
+        if exception_hit(db, (base.get("src") or {}).get("email"), parseaddr(msg.get("From"))[1]):
+            return [{**base, "split_checked": True}], None
         # An Ex-Bond mail is never split (no model call): the worker sets it aside.
         if _exbond_hit(db, base["ctx"], (base.get("src") or {}).get("email"), subject, msg):
             return [{**base, "split_checked": True}], None
@@ -2082,6 +2087,18 @@ def _process_one_message(
     if not claimed:
         return {"from": sender, "subject": subject, "matched": None,
                 "reason": why_not, "skipped_by_log": True}
+
+    # ---- from a sender this mailbox makes no jobs for? (app/core/exception_senders.py)
+    if resume_job is None:
+        from app.core.exception_senders import VERDICT, exception_hit
+
+        entry = exception_hit(db, mail_email, sender)
+        if entry:
+            _record(db, mid, sender, subject, VERDICT,
+                    f"From {sender} - in the exception mails of {mail_email} ({entry}): no job made.",
+                    group_id=single_group.id if single_group is not None else None)
+            return {"from": sender, "subject": subject, "matched": None,
+                    "reason": "the sender is in this mailbox's exception mails - no job made"}
 
     # ---- an Ex-Bond mail, not a pre-alert? (app/core/exbond.py)
     #

@@ -53,6 +53,10 @@ class ConnectedMailbox(Base, UUIDPrimaryKeyMixin, TimestampMixin):
     # None = exbond.DEFAULT_PREALERT_SUBJECTS; [] = no such rule.
     prealert_subjects: Mapped[list | None] = mapped_column(JSON, nullable=True)
 
+    # Exception mails: From addresses (or whole "@domain"s) whose mails to this mailbox never make a
+    # job - see app/core/exception_senders.py.
+    exception_senders: Mapped[list | None] = mapped_column(JSON, nullable=True)
+
     # "Mail table → ERP" (Ex-Bond): what to do with the table of a mail set aside by
     # exbond_subjects - which ERP script to run per group, how the columns map to its fields,
     # reply on/off, dry run. None = only set the mail aside. See app/core/mail_table_runs.py.

@@ -17,6 +17,7 @@ import type { MailProvider } from "../../types/auth";
 import type { Tenant } from "../../types/tenant";
 import { HeldEmailsCard } from "./HeldEmailsCard";
 import { ExbondDrawer } from "./ExbondDrawer";
+import { ExceptionMails } from "./ExceptionMails";
 import { MailTableRunsCard } from "./MailTableRunsCard";
 import { Search } from "lucide-react";
 
@@ -245,6 +246,12 @@ export function EmailPullerPage() {
                     </div>
                     <p className="pb-2 text-xs text-slate-500">A change here is saved at once.</p>
                   </div>
+                <ExceptionMails
+                  mailbox={row}
+                  onSaved={(updated) =>
+                    setMailboxes((prev) => prev.map((m) => (m.id === updated.id ? updated : m)))
+                  }
+                />
                 <ExbondDrawer
                   mailbox={row}
                   onSaved={(updated) =>
