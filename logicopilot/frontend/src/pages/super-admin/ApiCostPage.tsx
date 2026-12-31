@@ -61,7 +61,8 @@ function CustomerTable({ rows }: { rows: CustomerPages[] }) {
 }
 
 /** Money that went on our own tests: typed here, kept in OpenAI's total, left out of the cost per page. */
-function TestSpendCard({ rows, onChange }: { rows: TestSpend[]; onChange: () => void }) {
+function TestSpendCard({ rows, days, onChange }: { rows: TestSpend[]; days: CostRow[]; onChange: () => void }) {
+  const rateOf = (day: string) => days.find((d) => d.usage_date === day)?.usd_inr_rate ?? null;
   const [day, setDay] = useState(new Date().toISOString().slice(0, 10));
   const [amount, setAmount] = useState("");
   const [note, setNote] = useState("");
@@ -101,7 +102,7 @@ function TestSpendCard({ rows, onChange }: { rows: TestSpend[]; onChange: () => 
           {rows.map((t) => (
             <li key={t.id} className="flex flex-wrap items-center gap-3 py-1.5">
               <span className="whitespace-nowrap font-medium">{t.usage_date}</span>
-              <span className="tabular-nums">{usd(t.amount_usd)}</span>
+              <span className="tabular-nums">{rateOf(t.usage_date) ? <>{inr(t.amount_usd * rateOf(t.usage_date)!)} <span className="text-xs text-slate-500">({usd(t.amount_usd)})</span></> : usd(t.amount_usd)}</span>
               <span className="min-w-0 flex-1 text-slate-500">{t.note || "—"}{t.by_name && ` · ${t.by_name}`}</span>
               <button type="button" disabled={busy} onClick={() => act(() => api.removeTestSpend(t.id))} className="text-xs font-medium text-rose-600 hover:underline disabled:opacity-50">Remove</button>
             </li>
@@ -225,7 +226,7 @@ export function ApiCostPage() {
       {totals && (
         <div className="mb-4 grid gap-3 sm:grid-cols-2 lg:grid-cols-5">
           <Tile label={`OpenAI spend · ${periodLabel}`} value={usd(totals.cost_usd)} sub={inr(totals.cost_inr)} tone="border-brand-200 bg-brand-50 text-brand-900 dark:border-brand-500/30 dark:bg-brand-500/10 dark:text-brand-100" />
-          <Tile label="Of that, our own tests" value={usd(totals.test_usd)} sub={`${inr(totals.test_inr)} · for pages ${usd(totals.cost_usd - totals.test_usd)}`} tone="border-amber-200 bg-amber-50 text-amber-900 dark:border-amber-500/30 dark:bg-amber-500/10 dark:text-amber-100" />
+          <Tile label="Of that, our own tests" value={inr(totals.test_inr)} sub={`${usd(totals.test_usd)} · for pages ${inr(totals.cost_inr - totals.test_inr)}`} tone="border-amber-200 bg-amber-50 text-amber-900 dark:border-amber-500/30 dark:bg-amber-500/10 dark:text-amber-100" />
           <Tile label="Pages billed" value={num(totals.pages_billed)} sub={`${num(totals.original_pages)} original · ${num(totals.rerun_pages)} re-run`} tone="border-cyan-200 bg-cyan-50 text-cyan-900 dark:border-cyan-500/30 dark:bg-cyan-500/10 dark:text-cyan-100" />
           <Tile label="Cost per page" value={inr(totals.cost_per_page_inr, 3)} sub={`${usd(totals.cost_per_page_usd, 4)}${totals.test_usd ? " · without tests" : ""}`} tone="border-emerald-200 bg-emerald-50 text-emerald-900 dark:border-emerald-500/30 dark:bg-emerald-500/10 dark:text-emerald-100" />
           <Tile label="Classified / unclassified pages" value={`${num(totals.classified_pages)} / ${num(totals.unclassified_pages)}`}
@@ -234,7 +235,7 @@ export function ApiCostPage() {
         </div>
       )}
 
-      {totals && <TestSpendCard rows={tests} onChange={() => setReload((n) => n + 1)} />}
+      {totals && <TestSpendCard rows={tests} days={days} onChange={() => setReload((n) => n + 1)} />}
 
       <Card className="mb-4">
         <div className="flex items-center justify-between border-b border-slate-200 px-5 py-3 dark:border-slate-800">
@@ -253,7 +254,7 @@ export function ApiCostPage() {
               <th className="px-3 py-2.5 text-right font-medium">Jobs</th>
               <th className="px-3 py-2.5 text-right font-medium">Cost (USD)</th>
               <th className="px-3 py-2.5 text-right font-medium">Cost (INR)</th>
-              <th className="px-3 py-2.5 text-right font-medium">Tests (USD)</th>
+              <th className="px-3 py-2.5 text-right font-medium">Tests (INR)</th>
               <th className="px-3 py-2.5 text-right font-medium">Per page</th>
               <th className="px-5 py-2.5 font-medium">Status</th>
             </tr></thead>
@@ -274,7 +275,7 @@ export function ApiCostPage() {
                     <td className="px-3 py-2.5 text-right tabular-nums">{num(d.total_jobs)}</td>
                     <td className="px-3 py-2.5 text-right tabular-nums">{usd(d.cost_usd, 3)}</td>
                     <td className="px-3 py-2.5 text-right tabular-nums">{inr(d.cost_inr)}</td>
-                    <td className="px-3 py-2.5 text-right tabular-nums">{d.test_usd ? usd(d.test_usd) : "—"}</td>
+                    <td className="px-3 py-2.5 text-right tabular-nums">{d.test_usd ? inr(d.test_inr) : "—"}</td>
                     <td className="px-3 py-2.5 text-right tabular-nums">{inr(d.cost_per_page_inr, 3)}</td>
                     <td className="px-5 py-2.5"><Status s={d.status} /></td>
                   </tr>
