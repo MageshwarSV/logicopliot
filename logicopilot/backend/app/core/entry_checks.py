@@ -328,8 +328,9 @@ def _fill_import(db: Session, job, items: list | None) -> list[str]:
 
 def _fill_export(db: Session, job, items: list | None) -> list[str]:
     """The ERP's drawback master lists a number with its rate column, "761699B"; many invoices print "761699", and
-    the ERP then refuses the whole entry. The letter is added only when the ERP already took that very number
-    with it for this company - of 257 numbers it accepted, 256 end in B, but which number exists is the ERP's to say."""
+    the ERP then refuses the whole entry. Of 257 numbers it accepted, 256 end in B. A number it already took as
+    printed stays as printed; every other one gets the letter - also one it has never seen: a bare number it does
+    not list is refused anyway (870811, Rane, JOB-1E8DBD, 31 Dec 2026)."""
     from sqlalchemy import func
 
     from app.core.auto_erp_items import field_item
@@ -341,15 +342,15 @@ def _fill_export(db: Session, job, items: list | None) -> list[str]:
         return []
     bare = [fv for fv in db.query(JobFieldValue).filter(JobFieldValue.job_id == job.id, JobFieldValue.label_name == _DBK).all()
             if fv.corrected_value is None and re.fullmatch(r"\d{4,8}", (fv.value or "").strip())]
-    wanted = {fv.value.strip() + "B" for fv in bare}
-    if not wanted:
+    if not bare:
         return []
     taken = func.coalesce(JobFieldValue.corrected_value, JobFieldValue.extracted_value)
+    numbers = {fv.value.strip() for fv in bare}
     known = {v for (v,) in db.query(taken).join(Job, Job.id == JobFieldValue.job_id).filter(
         Job.tenant_id == job.tenant_id, Job.gk2_status == "submitted", JobFieldValue.label_name == _DBK,
-        taken.in_(wanted)).distinct().all()}
+        taken.in_(numbers | {n + "B" for n in numbers})).distinct().all()}
     notes: list[str] = []
-    for number in sorted(known):
+    for number in sorted(n + "B" for n in numbers if n + "B" in known or n not in known):
         fvs = [fv for fv in bare if fv.value.strip() + "B" == number]
         why = f"the ERP lists drawback number {number[:-1]} as {number} - please check"
         for fv in fvs:

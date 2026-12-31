@@ -23,6 +23,13 @@ invoice 20, so the whole entry was held. It is left out when the money AND the p
 cent and to the piece, the sum of exactly one run of two or more numbered sets standing next to each other. Only
 neighbouring sets are added up: trying every combination of 19 invoices would find a sum by chance.
 
+A RUPEE COPY has a number, and is still not a second invoice: Indian exporters send the GST tax invoice, in rupees,
+with the export invoice, in the buyer's currency. JOB-1E319A (31 Dec 2026, Dr. Reddy's) had two invoices and went to
+the ERP as four; MTAR's rupee copies were on five jobs from 23 to 31 Dec, HYD/SE/1781 entered with both. It is left
+out when exactly one invoice in another currency has the same date and the same number of pieces, and the rupee
+total is that invoice's total at an exchange rate. A rupee invoice for other goods (JOB-3DB50C) matches nothing, and
+the next number of the same series is another invoice whatever it costs (EXEOU/26-27/0648 and 0649, JOB-55FB42).
+
 Only the ERP line-up leaves the copy out (jobs.entry_values_and_rows); the job screen still shows it.
 """
 from __future__ import annotations
@@ -69,7 +76,7 @@ def _summaries(job_fvs: list, invoice_sets: set) -> dict[int, dict]:
         k = fv.set_index
         if not k or k not in invoice_sets:
             continue
-        s = out.setdefault(k, {"number": "", "currency": "", "money": {}, "lines": {}, "pieces": {}})
+        s = out.setdefault(k, {"number": "", "currency": "", "date": "", "money": {}, "lines": {}, "pieces": {}})
         v = (fv.value or "").strip()
         if not v:
             continue
@@ -77,6 +84,8 @@ def _summaries(job_fvs: list, invoice_sets: set) -> dict[int, dict]:
         if fv.row_index is None:
             if label in inv_labels:
                 s["number"] = s["number"] or v
+            elif label == "invoice date":
+                s["date"] = s["date"] or v.upper()
             elif "currency" in label:
                 s["currency"] = s["currency"] or v.upper()[:3]
             elif _is_money(fv.label_name) and _cents(v) is not None:
@@ -119,8 +128,40 @@ def _added_up(s: dict, numbered: dict[int, dict]) -> list[int]:
     return hits[0] if len(hits) == 1 else []
 
 
+#: Rupees for one unit of the currency - wide on purpose: it only has to tell an exchange rate from another price.
+_RATE = {"USD": (60, 140), "EUR": (70, 160), "GBP": (80, 180), "CHF": (70, 180)}
+_ANY_RATE = (0.2, 400)
+
+
+def _worth(s: dict) -> int:
+    return max(s["money"].values(), default=0) or sum(s["lines"].values())
+
+
+def _next_in_series(a: str, b: str) -> bool:
+    """0648 and 0649 behind the same letters: two invoices. EXE0U/.../0623 and EXOU/.../0623: one, misread."""
+    from app.core.invoice_number_check import distance, norm
+
+    last = [(re.findall(r"\d+", x) or [""])[-1] for x in (a, b)]      # EXE00/26-27/0627 is 0627 too
+    return last[0] != last[1] and distance(norm(a), norm(b)) <= 3
+
+
+def _rupee_copy(s: dict, other: dict) -> bool:
+    """Is `s`, an invoice in rupees, the GST tax invoice of `other`, the one in the buyer's currency?"""
+    if s["currency"] != "INR" or other["currency"] in ("", "INR") or not s["number"] or not other["number"]:
+        return False
+    if s["date"] and other["date"] and s["date"] != other["date"]:
+        return False
+    if _next_in_series(s["number"], other["number"]):
+        return False
+    pieces = sum(s["pieces"].values())          # one line per product here, one per batch there
+    if pieces <= 0 or pieces != sum(other["pieces"].values()) or _worth(other) <= 0:
+        return False
+    low, high = _RATE.get(other["currency"], _ANY_RATE)
+    return low <= _worth(s) / _worth(other) <= high
+
+
 def copy_sets(job_fvs: list, invoice_sets: set) -> dict[int, int]:
-    """{numberless copy set: the numbered set it copies - the first one, for a summary of several}.
+    """{copy set: the numbered set it copies - the first one, for a summary of several}.
     `invoice_sets` = the sets an invoice document is in."""
     sums = _summaries(job_fvs, invoice_sets)
     numbered = {k: s for k, s in sums.items() if s["number"]}
@@ -135,4 +176,8 @@ def copy_sets(job_fvs: list, invoice_sets: set) -> dict[int, int]:
             run = _added_up(s, numbered)
             if run:
                 out[k] = run[0]
+    for k, s in numbered.items():
+        hits = [n for n, other in numbered.items() if n != k and _rupee_copy(s, other)]
+        if len(hits) == 1:
+            out[k] = hits[0]
     return out
