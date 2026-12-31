@@ -122,6 +122,8 @@ def read_system_settings(
         # A SEPARATE key from the one above (see app/core/openai_admin.py) - only ever used
         # to read real spend for Spend Analytics, never to make calls.
         "openai_admin_key_set": has_openai_admin_key(db),
+        # The test server's own OpenAI account, read for Finance > Expenses only.
+        "openai_sit_admin_key_set": bool(row.openai_sit_admin_key_encrypted),
         "email_poll_workers": row.email_poll_workers,
         # What THIS server can actually sustain - one thread per CPU core - so the UI can
         # show it as a hard ceiling rather than the admin guessing a safe number.
@@ -286,6 +288,40 @@ def delete_openai_admin_key_endpoint(
 ) -> dict:
     clear_openai_admin_key(db)
     return {"openai_admin_key_set": False}
+
+
+@router.post("/openai-sit-admin-key")
+def set_openai_sit_admin_key_endpoint(
+    payload: OpenAIKeyIn,
+    db: Session = Depends(get_db),
+    _: User = Depends(require_role(SUPER_ADMIN)),
+) -> dict:
+    """The Admin key of the TEST server's own OpenAI account. Only reads what it spent, which becomes the expense
+    "R&D AI Cost"; the last months are read at once."""
+    from app.core import sit_ai_cost
+    from app.core.system_settings import set_openai_sit_admin_key
+
+    try:
+        set_openai_sit_admin_key(db, payload.api_key)
+    except InvalidOpenAIAdminKey as exc:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=f"Not saved: {exc}")
+    try:
+        sit_ai_cost.refresh(db)
+    except Exception:  # noqa: BLE001 - the key is saved; the next API cost run reads it again
+        logging.getLogger(__name__).exception("SIT AI cost could not be read right after its key was saved")
+        db.rollback()
+    return {"openai_sit_admin_key_set": True}
+
+
+@router.delete("/openai-sit-admin-key")
+def delete_openai_sit_admin_key_endpoint(
+    db: Session = Depends(get_db),
+    _: User = Depends(require_role(SUPER_ADMIN)),
+) -> dict:
+    from app.core.system_settings import clear_openai_sit_admin_key
+
+    clear_openai_sit_admin_key(db)
+    return {"openai_sit_admin_key_set": False}
 
 
 class OpenAICostDay(BaseModel):

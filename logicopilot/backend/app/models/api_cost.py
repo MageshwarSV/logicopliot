@@ -71,6 +71,17 @@ class ApiTestSpend(Base, UUIDPrimaryKeyMixin, TimestampMixin):
     by_name: Mapped[str] = mapped_column(String(255), nullable=False, default="")
 
 
+class SitAiCostDaily(Base, UUIDPrimaryKeyMixin, TimestampMixin):
+    """What our test server's own OpenAI account cost that day. For Finance > Expenses only (app/core/sit_ai_cost.py)."""
+
+    __tablename__ = "sit_ai_cost_daily"
+
+    usage_date: Mapped[date] = mapped_column(Date, nullable=False, unique=True, index=True)
+    cost_usd: Mapped[float] = mapped_column(Float, nullable=False, default=0.0)
+    usd_inr_rate: Mapped[float | None] = mapped_column(Float, nullable=True)
+    cost_inr: Mapped[float | None] = mapped_column(Float, nullable=True)
+
+
 class ApiCostDailyCustomer(Base, UUIDPrimaryKeyMixin, TimestampMixin):
     """Pages each customer used that day. No cost here, by design."""
 

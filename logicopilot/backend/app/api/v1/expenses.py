@@ -6,6 +6,7 @@ POST   /expenses/{id}/paid            confirm a pending (repeating) expense as p
 POST   /expenses/{id}/bill            attach the bill (PDF / image); GET /expenses/{id}/bill opens it
 GET    /expenses/categories           categories; POST add; PATCH /expenses/categories/{id} rename / switch off
 GET    /expenses/recurring            repeating expenses; POST add; PATCH /expenses/recurring/{id} change / stop
+GET    /expenses/due/list             Payment Reminders: what is to be paid, soonest first; POST /expenses/due/made records one
 GET    /expenses/staff?month=         staff with that month's salary; POST add; PATCH change
 POST   /expenses/staff/{id}/salary    record a month's salary (gross, deductions, net)
 GET    /expenses/income/list?from_month=&to_month=   one-off income typed in; POST add; PATCH / DELETE /{id}
@@ -141,7 +142,7 @@ def _expense(db: Session, eid: str) -> Expense:
 @router.patch("/{eid}")
 def change_expense(eid: str, body: ExpenseIn, db: Session = Depends(get_db), _u: User = Depends(_finance)) -> dict:
     e = _expense(db, eid)
-    if e.source in ("ai", "salary"):
+    if e.source in (*ex.AI_SOURCES, "salary"):
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST,
                             detail="The AI cost is added by itself; a salary is changed under Salaries.")
     c = _cat(db, body.category_id)
@@ -178,7 +179,7 @@ def delete_expense(eid: str, db: Session = Depends(get_db), _u: User = Depends(_
     """Remove a wrong entry. The AI cost cannot be removed (it is added again from API Cost & Usage); a pending
     repeating expense removed is not added again for that month - it is kept as "skipped"."""
     e = _expense(db, eid)
-    if e.source == "ai":
+    if e.source in ex.AI_SOURCES:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="The AI cost is added by itself and cannot be removed.")
     if e.source == "recurring":
         e.status, e.amount, e.gst_amount, e.total = "skipped", 0.0, 0.0, 0.0
@@ -265,8 +266,8 @@ def change_category(cid: str, body: CategoryIn, db: Session = Depends(get_db), _
     name = " ".join(body.name.split())
     if db.query(ExpenseCategory.id).filter(ExpenseCategory.name.ilike(name), ExpenseCategory.id != cid).first():
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="That category is there already.")
-    if c.kind in ("salary", "ai") and not body.active:
-        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Salary and AI / API are always on.")
+    if c.kind in ex.AUTO_CATEGORY_NAMES and not body.active:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Salary and the AI cost are always on.")
     c.name, c.active = name, body.active
     db.commit()
     return {"ok": True}
@@ -283,31 +284,48 @@ class RecurringIn(BaseModel):
     payment_mode: str = "bank"
     day_of_month: int = Field(default=1, ge=1, le=31)
     start_month: str = ""
+    every_months: int = 1
+    payments_left: int | None = Field(default=None, ge=0, le=600)     # an EMI: ends by itself; None = until stopped
+    is_laptop: bool = False
+    person: str = Field(default="", max_length=120)                   # who has the laptop; empty = spare
     active: bool = True
 
 
-def _recurring_out(r: RecurringExpense, cats: dict) -> dict:
+def _every(n: int) -> int:
+    if n not in ex.REPEAT_EVERY:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Pick monthly, 3 months, 6 months, 1 year or 3 years")
+    return n
+
+
+def _recurring_out(r: RecurringExpense, cats: dict, added: set[str]) -> dict:
+    month = ex.next_due_month(r, added)
     return {"id": r.id, "category_id": r.category_id, "category": cats.get(r.category_id, "?"), "payee": r.payee,
             "description": r.description, "amount": r.amount, "gst_amount": r.gst_amount, "payment_mode": r.payment_mode,
-            "day_of_month": r.day_of_month, "start_month": r.start_month, "active": r.active}
+            "day_of_month": r.day_of_month, "start_month": r.start_month, "every_months": r.every_months or 1,
+            "next_month": month,
+            "next_due": ex.due_day(month, r.day_of_month).isoformat() if month else None, "is_laptop": r.is_laptop, "person": r.person,
+            "payments_left": None if r.times is None else max(r.times - len(added), 0), "active": r.active}
 
 
 @router.get("/recurring/list")
 def list_recurring(db: Session = Depends(get_db), _u: User = Depends(_finance)) -> list[dict]:
     cats = dict(db.query(ExpenseCategory.id, ExpenseCategory.name))
-    return [_recurring_out(r, cats) for r in db.query(RecurringExpense).order_by(RecurringExpense.active.desc(),
+    added = ex.added_months(db)
+    return [_recurring_out(r, cats, added.get(r.id, set())) for r in db.query(RecurringExpense).order_by(RecurringExpense.active.desc(),
                                                                                   RecurringExpense.day_of_month)]
 
 
 @router.post("/recurring/list", status_code=201)
 def add_recurring(body: RecurringIn, db: Session = Depends(get_db), _u: User = Depends(_finance)) -> dict:
     c = _cat(db, body.category_id)
-    if c.kind in ("salary", "ai"):
+    if c.kind in ex.AUTO_CATEGORY_NAMES:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Salary and the AI cost are added by themselves.")
     r = RecurringExpense(category_id=c.id, payee=body.payee.strip(), description=body.description.strip(),
                          amount=round(body.amount, 2), gst_amount=round(body.gst_amount, 2),
                          payment_mode=_mode(body.payment_mode), day_of_month=body.day_of_month,
-                         start_month=_month(body.start_month, ex.ym(date.today())), active=body.active)
+                         start_month=_month(body.start_month, ex.ym(date.today())),
+                         every_months=_every(body.every_months), active=body.active, times=body.payments_left,
+                         is_laptop=body.is_laptop, person=" ".join(body.person.split()))
     db.add(r)
     db.commit()
     ex.sync_recurring(db)
@@ -316,14 +334,66 @@ def add_recurring(body: RecurringIn, db: Session = Depends(get_db), _u: User = D
 
 @router.patch("/recurring/list/{rid}")
 def change_recurring(rid: str, body: RecurringIn, db: Session = Depends(get_db), _u: User = Depends(_finance)) -> dict:
-    """Change it (from the next month added) or stop it (active false). Months already added stay as they are."""
+    """Change it (from the next month added) or stop it (active false). Months already added stay as they are.
+    start_month here = the next month it is due, so a new plan (3 months -> 1 year) counts from the right month."""
     r = db.get(RecurringExpense, rid)
     if r is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Not found")
     c = _cat(db, body.category_id)
+    added = ex.added_months(db).get(r.id, set())
+    start = _month(body.start_month, r.start_month)
+    if start != r.start_month:
+        last = max(added, default="")
+        if start <= last:
+            raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST,
+                                detail=f"{last} is under Expenses already - pick a later month for the next one")
+        r.start_month = start
     r.category_id, r.payee, r.description = c.id, body.payee.strip(), body.description.strip()
     r.amount, r.gst_amount, r.payment_mode = round(body.amount, 2), round(body.gst_amount, 2), _mode(body.payment_mode)
-    r.day_of_month, r.active = body.day_of_month, body.active
+    r.times = None if body.payments_left is None else body.payments_left + len(added)
+    r.is_laptop, r.person = body.is_laptop, " ".join(body.person.split())
+    r.day_of_month, r.every_months, r.active = body.day_of_month, _every(body.every_months), body.active
+    db.commit()
+    return {"ok": True}
+
+
+# --- payment reminders ----------------------------------------------------------------------------------------
+
+@router.get("/due/list")
+def list_due(db: Session = Depends(get_db), _u: User = Depends(_finance)) -> dict:
+    """Everything to be paid, soonest first (when: overdue | today | week | month | later), and the names a laptop
+    can be given to."""
+    ex.sync_recurring(db)
+    names = {n for (n,) in db.query(Staff.name).filter(Staff.active.is_(True))} | {
+        p for (p,) in db.query(RecurringExpense.person).filter(RecurringExpense.is_laptop.is_(True)) if p}
+    return {"rows": ex.payments_due(db), "people": sorted(names)}
+
+
+class MadeIn(BaseModel):
+    recurring_id: str
+    month: str
+    paid_on: date
+    amount: float = Field(ge=0)
+    gst_amount: float = Field(default=0, ge=0)
+
+
+@router.post("/due/made")
+def made_payment(body: MadeIn, db: Session = Depends(get_db), user: User = Depends(_finance)) -> dict:
+    """This payment was made: it becomes a paid expense. It can be paid before it is due; never twice."""
+    r = db.query(RecurringExpense).filter(RecurringExpense.id == body.recurring_id).with_for_update().first()
+    if r is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Not found")
+    e = db.query(Expense).filter(Expense.recurring_id == r.id, Expense.month == body.month).first()
+    if e is None:
+        if body.month != ex.next_due_month(r, ex.added_months(db).get(r.id, set())):
+            raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="That is not the next payment - load the page again")
+        e = ex.expense_of(r, body.month)
+        db.add(e)
+    elif e.status != "pending":
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="That payment is recorded already")
+    e.paid_on, e.status, e.created_by = body.paid_on, "paid", _who(user)
+    e.amount, e.gst_amount = round(body.amount, 2), round(body.gst_amount, 2)
+    e.total = round(e.amount + e.gst_amount, 2)
     db.commit()
     return {"ok": True}
 

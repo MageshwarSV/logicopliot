@@ -8,6 +8,7 @@ import * as jobsApi from "../api/jobs";
 import * as duplicateEmailsApi from "../api/duplicateEmails";
 import * as exbondJobsApi from "../api/exbondJobs";
 import * as printingApi from "../api/printing";
+import { listDue } from "../api/expenses";
 import * as waApi from "../api/biWhatsapp";
 import * as mySkillsApi from "../api/mySkills";
 import { mayUseInbox } from "../api/supportWhatsapp";
@@ -21,11 +22,10 @@ import { Avatar } from "./ui/Avatar";
 import {
   LayersIcon, DocumentIcon, CreditCardIcon, UsersIcon, DatabaseIcon, GearIcon,
   BriefcaseIcon, ChartBarIcon, ChevronDownIcon, BuildingIcon,
-  CodeIcon, UserIcon, LockIcon, LogoutIcon,
-  CheckBadgeIcon, DownloadIcon,
+  CheckBadgeIcon, CodeIcon, UserIcon, LockIcon, LogoutIcon,
 } from "./ui/icons";
 import { BrandLogo } from "./BrandLogo";
-import { Archive, Brain, ClipboardList, Combine, Cpu, Layers, LayoutDashboard, MailCheck, MessageCircle, PanelLeftClose, PanelLeftOpen, Presentation, Send, Ship, UserCheck, Wallet, Warehouse } from "lucide-react";
+import { Archive, Brain, ClipboardList, Combine, Layers, LayoutDashboard, MailCheck, MessageCircle, PanelLeftClose, PanelLeftOpen, Presentation, Send, Ship, UserCheck, Wallet, Warehouse } from "lucide-react";
 import * as trackingApi from "../modules/tracking/api";
 import { PORTAL_DEFAULT, PORTAL_LABEL, portalFor, shade, usePortalThemes, type Portal } from "../utils/portal";
 import { pollWhileVisible } from "../utils/visiblePoll";
@@ -309,6 +309,15 @@ export function AppShell({
     }).catch(() => {});
     return () => { alive = false; };
   }, [user?.role]);
+
+  // Finance: how many payments are late or due within 7 days (Payment Reminders).
+  const [paymentsDue, setPaymentsDue] = useState(0);
+  useEffect(() => {
+    if (user?.role !== "saas_finance") return;
+    let alive = true;
+    listDue().then((d) => alive && setPaymentsDue(d.rows.filter((r) => ["overdue", "today", "week"].includes(r.when)).length)).catch(() => {});
+    return () => { alive = false; };
+  }, [user?.role, location.pathname]);
 
   // Skills: the Tenant Admin's / Manager's "Skills" link only once the Cargora team has allowed it (My Skills).
   // Not for operators (GK1 / GK2) - 2026-12-08: Skills is for the Tenant Admin, Manager and SaaS Admin only.
@@ -738,30 +747,30 @@ export function AppShell({
             </div>
           )}
 
+          {/* Opens and closes by category (31 Dec 2026), the same menu as the Tenant Admin's. */}
           {user?.role === "saas_finance" && (
-            <div className="mt-8">
-              <h3 className={groupHead}>Finance</h3>
-              <div className="mt-2 space-y-1">
-                {[
-                  { to: "/saas-finance", label: "Dashboard", Icon: DocumentIcon },
-                  { to: "/saas-finance/business-performance", label: "Business Performance", Icon: ChartBarIcon },
-                  { to: "/saas-finance/customers", label: "Customers", Icon: BuildingIcon },
-                  { to: "/saas-finance/usage-billing", label: "Usage & Billing", Icon: LayersIcon },
-                  { to: "/saas-finance/invoices", label: "Invoices", Icon: DocumentIcon },
-                  { to: "/saas-finance/payments", label: "Payments", Icon: CreditCardIcon },
-                  { to: "/saas-finance/expenses", label: "Income & Expense", Icon: Wallet },
-                  { to: "/saas-finance/ai-cost", label: "AI Cost", Icon: Cpu },
-                  { to: "/saas-finance/pricing-plans", label: "Pricing & Plans", Icon: CheckBadgeIcon },
-                  { to: "/saas-finance/invoice-settings", label: "Invoice Settings", Icon: GearIcon },
-                  { to: "/saas-finance/reports", label: "Reports", Icon: DownloadIcon },
-                ].map(({ to, label, Icon }) => (
-                  <Link key={to} to={to} className={navClass(to)}>
-                    <Icon className="h-4 w-4 shrink-0" />
-                    {label}
-                  </Link>
-                ))}
-              </div>
-            </div>
+            <TenantAdminNav pathname={location.pathname} dark={dark} groups={[
+              { id: "fin-billing", title: "Customers & Billing", Icon: BuildingIcon, items: [
+                { label: "Customers", to: "/saas-finance/customers" },
+                { label: "Usage & Billing", to: "/saas-finance/usage-billing" },
+                { label: "Invoices", to: "/saas-finance/invoices" },
+                { label: "Payments", to: "/saas-finance/payments" },
+              ] },
+              { id: "fin-money", title: "Accounts", Icon: Wallet, items: [
+                { label: "Income & Expense", to: "/saas-finance/expenses" },
+                { label: "Payment Reminders", to: "/saas-finance/payment-reminders", badge: paymentsDue || undefined, badgeTone: "alert" },
+                { label: "AI Cost", to: "/saas-finance/ai-cost" },
+              ] },
+              { id: "fin-reports", title: "Reports", Icon: ChartBarIcon, items: [
+                { label: "Profit & Loss", to: "/saas-finance/profit-loss" },
+                { label: "Business Performance", to: "/saas-finance/business-performance" },
+                { label: "Usage & Invoice Reports", to: "/saas-finance/reports" },
+              ] },
+              { id: "fin-settings", title: "Settings", Icon: GearIcon, items: [
+                { label: "Pricing & Plans", to: "/saas-finance/pricing-plans" },
+                { label: "Invoice Settings", to: "/saas-finance/invoice-settings" },
+              ] },
+            ]} />
           )}
             </>
           )}

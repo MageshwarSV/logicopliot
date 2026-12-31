@@ -1009,6 +1009,11 @@ export function SettingsPage() {
         )}
 
         {settings && (
+          <SitAdminKeyCard connected={settings.openai_sit_admin_key_set}
+            onChange={(set) => setSettings((prev) => (prev ? { ...prev, openai_sit_admin_key_set: set } : prev))} />
+        )}
+
+        {settings && (
           <div className="border-t border-slate-200 px-5 py-5 dark:border-slate-800">
             <div className="flex items-center justify-between gap-4">
               <div>
@@ -1044,5 +1049,45 @@ export function SettingsPage() {
         )}
       </Card>
     </AppShell>
+  );
+}
+
+/** The Admin key of the test server's (SIT) own OpenAI account - Finance shows its cost as a separate expense. */
+function SitAdminKeyCard({ connected, onChange }: { connected: boolean; onChange: (set: boolean) => void }) {
+  const [key, setKey] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+  const act = async (work: () => Promise<void>, set: boolean, fallback: string) => {
+    setBusy(true); setError("");
+    try { await work(); setKey(""); onChange(set); }
+    catch (e) { setError((e as { response?: { data?: { detail?: string } } }).response?.data?.detail ?? fallback); }
+    finally { setBusy(false); }
+  };
+  return (
+    <div className="border-t border-slate-200 px-5 py-5 dark:border-slate-800">
+      <h3 className="text-sm font-semibold text-slate-900 dark:text-slate-50">Test server (SIT) OpenAI Admin key</h3>
+      <p className="mt-1 text-xs text-slate-500 dark:text-slate-400">
+        Our test server has an OpenAI account of its own. Its Admin key only reads what was spent there. Finance then shows
+        it each month as the expense "R&amp;D AI Cost". It is never part of the cost per page or a customer's cost.
+      </p>
+      {connected ? (
+        <div className="mt-3 flex items-center justify-between gap-2 text-sm">
+          <span className="text-emerald-600 dark:text-emerald-400">Connected</span>
+          <Button size="sm" variant="ghost" disabled={busy}
+            onClick={() => void act(systemSettingsApi.disconnectOpenAISitAdminKey, false, "Could not disconnect the key.")}>Disconnect</Button>
+        </div>
+      ) : (
+        <div className="mt-3 flex flex-col gap-2 sm:flex-row sm:items-end">
+          <div className="flex-1">
+            <Input label="SIT Admin API key" type="password" autoComplete="off" value={key} placeholder="sk-admin-..."
+              onChange={(e) => setKey(e.target.value)} />
+          </div>
+          <Button size="sm" disabled={busy || !key.trim()}
+            onClick={() => void act(() => systemSettingsApi.setOpenAISitAdminKey(key.trim()), true, "Could not save the key.")}>
+            {busy ? "Verifying…" : "Connect"}</Button>
+        </div>
+      )}
+      {error && <p className="mt-2 rounded-lg bg-rose-50 px-3 py-2 text-xs text-rose-700 dark:bg-rose-500/10 dark:text-rose-300">{error}</p>}
+    </div>
   );
 }

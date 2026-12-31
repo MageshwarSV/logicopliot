@@ -1,12 +1,13 @@
 """Finance > Expenses (16 Dec 2026): Cargora's own money going out, next to the invoices and payments coming in.
 
-- ExpenseCategory: Salary, AI / API, Servers & cloud, ... - editable; kind "salary" / "ai" are the two the
-  system itself writes to (salary payments, the monthly AI cost).
+- ExpenseCategory: Salary, AI cost, Servers & cloud, ... - editable; kinds "salary", "ai", "ai_sit" are those the
+  system itself writes to (salary payments, the monthly AI cost of production and of our test server).
 - Expense: one payment out, counted on the day it was PAID (paid_on). amount is before GST; gst_amount the
   GST on the bill (input credit, kept apart); total = amount + gst_amount. status "pending" = a repeating
   expense added for this month, waiting for Finance to confirm it was paid; only "paid" rows count.
-  source: manual | recurring | ai | salary.
-- RecurringExpense: rent, servers, subscriptions - added once a month (as pending) on day_of_month.
+  source: manual | recurring | ai | ai_sit | salary.
+- RecurringExpense: rent, servers, subscriptions - added (as pending) on day_of_month every `every_months` months,
+  counted from start_month.
 - Staff + salary: one Expense (category Salary) per person per month, with the deductions in `salary`.
 - FinanceCash: the bank balance Finance types in, for the runway.
 - FinanceIncome (22 Dec 2026): one-off income typed in by Finance - from any customer, a Cargora customer or not
@@ -21,8 +22,8 @@ from sqlalchemy.orm import Mapped, mapped_column
 from app.db.base_class import Base
 from app.models.mixins import TimestampMixin, UUIDPrimaryKeyMixin
 
-CATEGORY_KINDS = ("salary", "ai", "other")
-SOURCES = ("manual", "recurring", "ai", "salary")
+CATEGORY_KINDS = ("salary", "ai", "ai_sit", "other")
+SOURCES = ("manual", "recurring", "ai", "ai_sit", "salary")
 STATUSES = ("paid", "pending")
 PAYMENT_MODES = ("bank", "card", "upi", "cash", "other")
 
@@ -70,6 +71,12 @@ class RecurringExpense(Base, UUIDPrimaryKeyMixin, TimestampMixin):
     payment_mode: Mapped[str] = mapped_column(String(10), nullable=False, default="bank")
     day_of_month: Mapped[int] = mapped_column(Integer, nullable=False, default=1)
     start_month: Mapped[str] = mapped_column(String(7), nullable=False)          # YYYY-MM, first month added
+    every_months: Mapped[int] = mapped_column(Integer, nullable=False, default=1, server_default="1")   # 1, 3, 6, 12, 36
+    # Payment Reminders (31 Dec 2026): an EMI ends by itself after `times` payments (NULL = until stopped); a laptop
+    # also says who has it (empty = spare). A laptop with amount 0 is paid for already: no reminder.
+    times: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    is_laptop: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False, server_default="false")
+    person: Mapped[str] = mapped_column(String(120), nullable=False, default="", server_default="")
     active: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True)
 
 

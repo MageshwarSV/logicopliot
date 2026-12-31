@@ -402,10 +402,21 @@ def run(days: list[date], kind: str, triggered_by: str | None = None) -> dict:
         errors.append(str(exc)[:500])
         for day in days:
             _mark_failed(db, day, str(exc))
+    summary: dict = {"days": done}
+    try:                                  # SIT's own account, for Finance only: never fails this run
+        from app.core import sit_ai_cost
+
+        sit = sit_ai_cost.refresh(db)
+        if sit is not None:
+            summary["sit"] = sit
+    except Exception as exc:  # noqa: BLE001
+        logger.exception("SIT AI cost could not be read")
+        db.rollback()
+        summary["sit"] = {"error": str(exc)[:300]}
     log = db.get(ApiCostRun, log.id)
     log.status = "failed" if errors else "ok"
     log.error = "\n".join(errors) or None
-    log.summary = {"days": done}
+    log.summary = summary
     log.finished_at = datetime.now(timezone.utc)
     db.commit()
     db.close()

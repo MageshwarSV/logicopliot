@@ -19,10 +19,15 @@ from datetime import date, datetime, timezone
 from sqlalchemy.orm import Session
 
 DEFAULT_CATEGORIES = [
-    ("Salary", "salary"), ("AI / API", "ai"), ("Servers & cloud", "other"), ("Software subscriptions", "other"),
+    ("Salary", "salary"), ("Page Processing Cost", "ai"), ("Servers & cloud", "other"), ("Software subscriptions", "other"),
     ("Office rent", "other"), ("Internet & phone", "other"), ("Travel", "other"), ("Marketing", "other"),
     ("CA / legal fees", "other"), ("Taxes & govt fees", "other"), ("Bank charges", "other"), ("Other", "other"),
 ]
+
+# Written by the system itself: always on, and never typed by hand (ai_sit = our test server's own OpenAI account).
+AUTO_CATEGORY_NAMES = {"salary": "Salary", "ai": "Page Processing Cost", "ai_sit": "R&D AI Cost"}
+AI_SOURCES = ("ai", "ai_sit")
+REPEAT_EVERY = (1, 3, 6, 12, 36)          # months between two payments of a repeating expense
 
 
 def ym(d: date) -> str:
@@ -64,33 +69,93 @@ def category_of_kind(db: Session, kind: str):
     ensure_categories(db)
     row = db.query(ExpenseCategory).filter(ExpenseCategory.kind == kind).order_by(ExpenseCategory.sort).first()
     if row is None:
-        row = ExpenseCategory(name="Salary" if kind == "salary" else "AI / API", kind=kind, sort=5)
+        row = ExpenseCategory(name=AUTO_CATEGORY_NAMES[kind], kind=kind, sort=25 if kind == "ai_sit" else 5)
         db.add(row)
         db.flush()
     return row
 
 
+def due_day(month: str, day: int) -> date:
+    first, last = month_days(month)
+    return first.replace(day=min(max(day, 1), last.day))
+
+
+def added_months(db: Session) -> dict[str, set[str]]:
+    """{repeating expense: its months that are under Expenses already}, paid, pending or skipped."""
+    from app.models.expense import Expense
+
+    out: dict[str, set[str]] = {}
+    for rid, m in db.query(Expense.recurring_id, Expense.month).filter(Expense.recurring_id.isnot(None)):
+        out.setdefault(rid, set()).add(m)
+    return out
+
+
+def next_due_month(r, added: set[str]) -> str:
+    """The first month of this repeating expense that is not under Expenses yet; "" when nothing more is to be paid."""
+    if (r.times is not None and len(added) >= r.times) or (r.is_laptop and r.amount + r.gst_amount <= 0):
+        return ""
+    last, m = max(added, default=""), r.start_month
+    while m <= last:
+        m = add_months(m, r.every_months or 1)
+    return m
+
+
+def expense_of(r, month: str, **values):
+    """One payment of a repeating expense, as an Expense row."""
+    from app.models.expense import Expense
+
+    return Expense(**({"paid_on": due_day(month, r.day_of_month), "category_id": r.category_id, "payee": r.payee,
+                       "description": r.description, "amount": r.amount, "gst_amount": r.gst_amount,
+                       "total": round(r.amount + r.gst_amount, 2), "payment_mode": r.payment_mode, "status": "pending",
+                       "source": "recurring", "month": month, "recurring_id": r.id, "created_by": "Repeating expense"} | values))
+
+
 def sync_recurring(db: Session, today: date | None = None) -> int:
-    """Add this month's (and any missed month's) repeating expenses as pending, once each. Returns how many."""
-    from app.models.expense import Expense, RecurringExpense
+    """Add every repeating expense that is due by today as pending, once each (missed ones too). One paid every 3 months
+    falls on its start month and each 3rd month after it. Returns how many."""
+    from app.models.expense import RecurringExpense
 
     today = today or date.today()
-    added = 0
+    n, have = 0, added_months(db)
     for r in db.query(RecurringExpense).filter(RecurringExpense.active.is_(True)).all():
-        have = {m for (m,) in db.query(Expense.month).filter(Expense.recurring_id == r.id)}
-        for m in months(r.start_month, ym(today)):
-            first, last = month_days(m)
-            due = first.replace(day=min(max(r.day_of_month, 1), last.day))
-            if m in have or due > today:
-                continue
-            db.add(Expense(paid_on=due, category_id=r.category_id, payee=r.payee, description=r.description,
-                           amount=r.amount, gst_amount=r.gst_amount, total=round(r.amount + r.gst_amount, 2),
-                           payment_mode=r.payment_mode, status="pending", source="recurring", month=m,
-                           recurring_id=r.id, created_by="Repeating expense"))
-            added += 1
-    if added:
+        added = have.setdefault(r.id, set())
+        while (m := next_due_month(r, added)) and due_day(m, r.day_of_month) <= today:
+            db.add(expense_of(r, m))
+            added.add(m)
+            n += 1
+    if n:
         db.commit()
-    return added
+    return n
+
+
+def payments_due(db: Session, today: date | None = None) -> list[dict]:
+    """What is to be paid, soonest first: every repeating expense that came due and is not paid, and the next
+    payment of each one after that."""
+    from app.models.expense import Expense, ExpenseCategory, RecurringExpense
+
+    today = today or date.today()
+    have, cats = added_months(db), dict(db.query(ExpenseCategory.id, ExpenseCategory.name))
+    recs = {r.id: r for r in db.query(RecurringExpense)}
+    out = []
+
+    def add(r, month: str, due: date, amount: float, gst: float) -> None:
+        left = (due - today).days
+        out.append({"recurring_id": r.id, "month": month, "due": due.isoformat(), "days_left": left, "payee": r.payee,
+                    "description": r.description, "category": cats.get(r.category_id, "?"), "every_months": r.every_months or 1,
+                    "amount": amount, "gst_amount": gst, "total": round(amount + gst, 2), "is_laptop": r.is_laptop,
+                    "person": r.person, "payment_mode": r.payment_mode,
+                    "when": "overdue" if left < 0 else "today" if left == 0 else "week" if left <= 7
+                    else "month" if ym(due) == ym(today) else "later"})
+
+    for e in db.query(Expense).filter(Expense.source == "recurring", Expense.status == "pending"):
+        if e.recurring_id in recs:
+            r = recs[e.recurring_id]
+            add(r, e.month, due_day(e.month, r.day_of_month), e.amount, e.gst_amount)
+    for r in recs.values():
+        m = next_due_month(r, have.get(r.id, set())) if r.active else ""
+        if m:
+            add(r, m, due_day(m, r.day_of_month), r.amount, r.gst_amount)
+    return sorted(out, key=lambda x: (x["due"], x["payee"]))
 
 
 def _ai_day_cost(db: Session, start: date, end: date) -> list[tuple[date, float, float, float]]:
@@ -112,26 +177,31 @@ def ai_cost_by_month(db: Session, from_month: str, to_month: str) -> dict[str, f
 
 
 def sync_ai_cost(db: Session, today: date | None = None, back: int = 2) -> None:
-    """One paid "AI / API" expense per month = that month's OpenAI cost in rupees (this month and `back` before),
-    kept up to date while the month runs. A month with no cost gets none."""
+    """One paid expense per month for each OpenAI account, in rupees (this month and `back` before), kept up to date
+    while the month runs: production's (API Cost & Usage) and, when its key is saved, SIT's (app/core/sit_ai_cost.py).
+    A month with no cost gets none."""
+    from app.core import sit_ai_cost
     from app.models.expense import Expense
 
     today = today or date.today()
     frm = add_months(ym(today), -back)
-    cost = ai_cost_by_month(db, frm, ym(today))
-    cat = category_of_kind(db, "ai")
-    for m in months(frm, ym(today)):
-        amount = round(cost.get(m, 0.0), 2)
-        row = db.query(Expense).filter(Expense.source == "ai", Expense.month == m).first()
-        if amount <= 0:
-            continue
-        paid_on = min(month_days(m)[1], today)
-        if row is None:
-            db.add(Expense(paid_on=paid_on, category_id=cat.id, payee="OpenAI", description=f"AI cost {m} (from API Cost & Usage)",
-                           amount=amount, gst_amount=0.0, total=amount, payment_mode="card", status="paid",
-                           source="ai", month=m, created_by="AI cost (automatic)"))
-        elif abs(row.amount - amount) > 0.005 or row.paid_on != paid_on:
-            row.amount, row.total, row.paid_on = amount, amount, paid_on
+    for source, cost, where in (("ai", ai_cost_by_month(db, frm, ym(today)), "AI cost {} (from API Cost & Usage)"),
+                                ("ai_sit", sit_ai_cost.by_month(db, frm, ym(today)), "AI cost of our test server (SIT) {}")):
+        if source == "ai_sit" and not cost:
+            continue                      # no SIT key: no empty category either
+        cat = category_of_kind(db, source)
+        for m in months(frm, ym(today)):
+            amount = round(cost.get(m, 0.0), 2)
+            row = db.query(Expense).filter(Expense.source == source, Expense.month == m).first()
+            if amount <= 0:
+                continue
+            paid_on = min(month_days(m)[1], today)
+            if row is None:
+                db.add(Expense(paid_on=paid_on, category_id=cat.id, payee="OpenAI", description=where.format(m),
+                               amount=amount, gst_amount=0.0, total=amount, payment_mode="card", status="paid",
+                               source=source, month=m, created_by="AI cost (automatic)"))
+            elif abs(row.amount - amount) > 0.005 or row.paid_on != paid_on:
+                row.amount, row.total, row.paid_on = amount, amount, paid_on
     db.commit()
 
 
