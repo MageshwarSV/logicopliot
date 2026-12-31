@@ -180,7 +180,7 @@ def create_chat_completion_with_retry(client=None, *, timeout: float = 30, tenan
     global _prompt_cache_refused
     from openai import AuthenticationError, BadRequestError, RateLimitError
 
-    from app.core import ai_practice
+    from app.core import ai_practice, kept_answers
     from app.core.openai_pool import get_openai_client, get_pool_size, mark_key_cooldown
 
     # An oversized scan is scaled down to what the model accepts - refused, it failed the whole
@@ -192,6 +192,12 @@ def create_chat_completion_with_retry(client=None, *, timeout: float = 30, tenan
     practice = ai_practice.current_mode()
     if practice == "replay":
         return ai_practice.replay(kwargs)
+
+    # A job's read keeps every answer, so that one a restart interrupted can go on (kept_answers.py).
+    kept = kept_answers.current()
+    ticket = kept.ticket(kwargs) if kept is not None else None
+    if ticket and (before := kept.answer(ticket)) is not None:
+        return before
 
     own_client = client is None
     # Bounded by total PASSES, not distinct keys tried: if every pooled key is cooling down
@@ -251,6 +257,8 @@ def create_chat_completion_with_retry(client=None, *, timeout: float = 30, tenan
                     resp = client.chat.completions.create(**kwargs)
                 if practice == "record":
                     ai_practice.save(kwargs, resp, time.monotonic() - started)
+                if ticket:
+                    kept.save(ticket, resp)
                 return resp
             except RateLimitError as exc:
                 last_exc = exc

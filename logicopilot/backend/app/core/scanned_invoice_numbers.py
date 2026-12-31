@@ -137,6 +137,8 @@ def fill_scanned_page_texts(doc_type: str | None, page_texts: dict[int, str],
             return known
         return _read_number(path, tenant_id)
 
+    from app.core.kept_answers import in_this_context
+
     read = reader or read_one
     if reader is None:
         kept = sum(1 for path in images.values() if recall(path))
@@ -145,7 +147,7 @@ def fill_scanned_page_texts(doc_type: str | None, page_texts: dict[int, str],
                         "no extra call", kept, len(images))
     try:
         with ThreadPoolExecutor(max_workers=min(6, len(images))) as pool:
-            numbers = dict(zip(images, pool.map(read, images.values())))
+            numbers = dict(zip(images, pool.map(in_this_context(read), images.values())))
     except Exception:  # noqa: BLE001 - never a reason to lose a document: it stays whole
         logger.warning("could not read invoice numbers off %d scanned page(s)", len(images), exc_info=True)
         return page_texts

@@ -38,6 +38,7 @@ from app.core.classifier_common import (
     UNREAD_LABEL_PREFIX, AIServiceUnavailable, classifier_module, withhold_unread_title_pages,
 )
 from app.core.docai import get_page_ocr, locate_value_bbox, ocr_page_image
+from app.core.kept_answers import forget as forget_kept_answers, keeps_answers
 from app.core.line_fallback import apply_line_fallbacks
 from app.core.document_dates import own_number, received_day, settle_day_month
 from app.core import document_samples
@@ -1417,6 +1418,7 @@ def _begin_extraction(
     db.add(JobEvent(tenant_id=job.tenant_id, job_id=job.id, status=job.status,
                     stage="Data Validation", note=note))
     db.commit()
+    forget_kept_answers(job.id)      # a read asked for now is read anew; only an interrupted one goes on
     if not only_job_document_id:
         # A large consolidation on a template using the large-job lane: its extraction waits its
         # turn on the lane instead of taking a shared worker (app/core/large_job_lane.py). A
@@ -11930,6 +11932,7 @@ def _dedupe_excel_rows(rows: list[dict], sheet, labels: list[str]) -> list[dict]
     return kept
 
 
+@keeps_answers
 def run_extraction(
     db: Session, job: Job, only_job_document_id: str | None = None, *, is_rerun: bool = False,
 ) -> None:

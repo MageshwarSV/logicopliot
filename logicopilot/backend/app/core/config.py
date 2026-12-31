@@ -327,6 +327,9 @@ class Settings(BaseSettings):
     # side by side must not multiply into a burst Document AI throttles.
     parallel_ocr_max_total: int = 12
 
+    # A read interrupted by a restart goes on from the AI answers it already had (app/core/kept_answers.py).
+    # Needs Redis. False = it starts again from the first document, as before 31 Dec 2026.
+    extract_keep_answers: bool = True
     # Parallel extraction (app/core/parallel_extract.py): how many of ONE job's AI extraction
     # calls run at once (prefetched before the per-document loop). 1 = one at a time, exactly as
     # before. A large-job-lane job uses Platform Settings' "parallel calls" when this is > 1.

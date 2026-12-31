@@ -131,6 +131,8 @@ class Prefetch:
                 seen.add(key)
                 todo.append((key, name, args, kwargs))
 
+        from app.core.kept_answers import in_this_context
+
         def _one(key, name, args, kwargs):
             try:
                 with _global_gate():
@@ -144,7 +146,8 @@ class Prefetch:
 
         started = time.monotonic()
         with ThreadPoolExecutor(max_workers=min(self.workers, len(todo)), thread_name_prefix="xpf") as pool:
-            futures = [pool.submit(_one, *t) for t in todo]
+            run_one = in_this_context(_one)
+            futures = [pool.submit(run_one, *t) for t in todo]
             # Collected here, as each finishes: the progress callback runs in this thread only.
             for n, fut in enumerate(as_completed(futures), start=1):
                 fut.result()
