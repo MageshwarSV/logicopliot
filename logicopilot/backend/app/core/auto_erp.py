@@ -597,7 +597,7 @@ def maybe_auto_submit(db: Session, job) -> bool:
     branch = ""
     branch_note = ""
     learned_how = ""
-    moved: list = []        # the branch and customs house the bill's place of delivery changed
+    moved: list = []        # the branch and customs house the bill, or the importer's usual airport, changed
     if branch_field:
         values, _rows = entry_values_and_rows(db, job)
         branch = str(values.get(branch_field) or "").strip()
@@ -621,6 +621,11 @@ def maybe_auto_submit(db: Session, job) -> bool:
         from app.core.delivery_branch import safe_move
 
         moved = safe_move(db, job, branch_field, branch)
+        if not moved:
+            # An air import read as landing at an airport its importer does not use: BLR/AI/4640.
+            from app.core import arrival_branch
+
+            moved = arrival_branch.safe_move(db, job, branch_field, branch)
         if moved:
             branch = moved[0][1]
     if not branch_matches(rule, branch):
