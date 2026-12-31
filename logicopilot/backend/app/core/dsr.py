@@ -314,7 +314,7 @@ def container_sizes(numbers: list, types: list) -> tuple:
 
 
 def is_cleared(row, ooc: date | None) -> bool:
-    return ooc is not None or (row.pending_for or "").strip().upper() in DONE_STAGES
+    return ooc is not None or (row.pending_for or row.pending_before or "").strip().upper() in DONE_STAGES
 
 
 def live_jobs(db: Session, p) -> list:

@@ -6,9 +6,13 @@ Branch = Check All, Generate, Show: All - the result table is read with the regi
 (erp_job_register.read_report), then Completed Jobs the same way, then log out. Rows go to
 erp_job_register.save_rows (source "robot").
 
+Since 31 Dec 2026 (Senthil's way) the report's own "Export to Excel" is used: up to EXCEL_DAYS days and every
+branch in one Generate - 21 days, 4,966 jobs, about a minute, where one day and one branch at a time took half an
+hour. If the Excel does not come or misses a job the page shows, the run reads the old way, day by day.
+
 Read only. The request guard blocks every data-changing post as always; the one exception is the
-report's own Generate button (its post names "generate"), allowed ONLY while the robot stands on a
-report screen it opened itself. Built 6 Dec 2026 from screenshots of the screens - the Reports screens
+report's own Generate button (its post names "generate") and its Export to Excel, allowed ONLY while the
+robot stands on a report screen it opened itself. Built 6 Dec 2026 from screenshots of the screens - the Reports screens
 are not in the ERP screen map yet - so a run that cannot find a step saves a screenshot and the page's
 HTML in its folder (uploads/erp_learning/register/<stamp>/) to finish the step from evidence.
 
@@ -23,6 +27,7 @@ import time
 from dataclasses import dataclass
 from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
+from urllib.parse import parse_qsl, urlparse
 
 from sqlalchemy.orm import Session
 
@@ -34,6 +39,10 @@ KIND = "register"
 REPORTS = {"pending": "Pending Jobs", "completed": "Completed Jobs"}
 DATE_BOX = re.compile(r"^\s*\d{2}\.\d{2}\.\d{2}\s*-\s*\d{2}\.\d{2}\.\d{2}\s*$")
 STEP_WAIT_S = 30
+EXCEL_DAYS = 31            # the days asked for in one Excel
+EXCEL_GAP = 7              # days read before between two that are not: read again with them, not a report of their own
+EXCEL_WAIT_S = 120
+FIRST_LOGIN = "chennai"    # its report lists every branch (Bangalore's leaves Chennai out): asked first
 CAP = 200                  # Live IMPEX shows at most this many rows in one report
 # A branch-day that reaches CAP is read again in four pieces with the report's own filters
 # (Trans Mode: B any, A air, S sea; Job Type: A all, I import, E export) - seen 6 Dec 2026: Chennai
@@ -44,9 +53,11 @@ SPLITS = (("A", "I", "Air Import"), ("A", "E", "Air Export"), ("S", "I", "Sea Im
 @dataclass
 class ReportGuard(ex.RequestGuard):
     """The usual guard, plus: while on_report is set, a post blocked ONLY for naming "generate" (the
-    report's Generate button) goes through. Everything else stays blocked."""
+    report's Generate button) goes through; while on_export is set, the report's Export to Excel (a post to
+    its list printer with act_type "e" and nothing else). Everything else stays blocked."""
 
     on_report: bool = False
+    on_export: bool = False
 
     def handle(self, route) -> None:
         req = route.request
@@ -63,7 +74,26 @@ class ReportGuard(ex.RequestGuard):
                                        "why": "the report's Generate (read only)"})
                 route.continue_()
                 return
+        if self.on_export and req.method.upper() == "POST" and is_excel_post(req):
+            allowed, _ = ex.request_verdict(req.method, req.url, self.logged_in)
+            if allowed:
+                if len(self.posts) < 300:
+                    self.posts.append({"method": req.method, "url": ex._short_url(req.url), "allowed": True,
+                                       "why": "the report's Export to Excel (read only)"})
+                route.continue_()
+                return
         super().handle(route)
+
+
+def is_excel_post(req) -> bool:
+    """The post Live IMPEX's "Export to Excel" sends (seen 31 Dec 2026): LIDBListPrinter.aspx with exactly these
+    three fields and act_type "e"."""
+    try:
+        fields = dict(parse_qsl(req.post_data or "", keep_blank_values=True))
+    except Exception:  # noqa: BLE001
+        return False
+    return (urlparse(req.url).path.lower().endswith("/lidblistprinter.aspx") and fields.get("act_type") == "e"
+            and set(fields) == {"submitbutton", "myhdn", "act_type"})
 
 
 def _frames(page):
@@ -166,8 +196,9 @@ class StopRequested(Exception):
 def read_one_report(page, guard: ReportGuard, kind: str, date_from: date, date_to: date, folder: Path,
                     warnings: list[str] | None = None, on_rows=None, should_stop=None, skip_days=(),
                     on_day=None, pick=None, before=None) -> list[dict]:
-    """Open one report and read every job of the days: one day and one branch at a time (the ERP shows
-    at most CAP rows per report). Reads that reach CAP are noted in `warnings`.
+    """Open one report and read every job of the days: as Excel, many days and branches at once; the days no Excel
+    came for one day and one branch at a time (the ERP shows at most CAP rows per report). Reads that reach CAP
+    are noted in `warnings`.
     pick(branches): which of the report's branches to read here (several branch logins share the work).
     before(): called before every Generate (on a branch login: an ERP entry goes first)."""
     warnings = warnings if warnings is not None else []
@@ -206,6 +237,29 @@ def read_one_report(page, guard: ReportGuard, kind: str, date_from: date, date_t
     # 200) - so one day and one branch at a time, each well under it; a read that still reaches CAP is flagged
     out: list[dict] = []
     seen: set[str] = set()
+    skip_days = set(skip_days or ())
+    for lo, hi in spans(date_from, date_to, skip_days) if branches else ():
+        if should_stop is not None and should_stop():
+            raise StopRequested()
+        if before is not None:
+            before()
+        try:
+            rows = _read_excel(fr, page, guard, folder, kind, lo, hi, branches)
+        except Exception as exc:  # noqa: BLE001 - the old way below reads these days and the later ones
+            logger.warning("%s %s - %s: no Excel, read day by day", kind, lo, hi, exc_info=True)
+            warnings.append(f"{title} {lo:%d.%m.%y} - {hi:%d.%m.%y}: no Excel ({str(exc)[:200]}) - read day by day")
+            break
+        rows = [r for r in rows if r["erp_job_no"] not in seen and (r["job_date"] is None or lo <= r["job_date"] <= hi)]
+        seen.update(r["erp_job_no"] for r in rows)
+        out += rows
+        if on_rows is not None and rows:
+            on_rows(kind, rows)
+        for n in range((hi - lo).days + 1):
+            d = lo + timedelta(days=n)
+            if d not in skip_days:
+                skip_days.add(d)
+                if on_day is not None:
+                    on_day(kind, d)
     day = date_from
     while day <= date_to:
         if day in skip_days:                       # read fully before: never again (6 Dec 2026)
@@ -314,6 +368,84 @@ def _read_in_pieces(fr, page, guard, folder: Path, kind: str, title: str, day: d
     return out
 
 
+def spans(date_from: date, date_to: date, skip_days=()) -> list[tuple[date, date]]:
+    """The days to read as a few ranges of at most EXCEL_DAYS days, each beginning and ending with a day to read."""
+    out: list[tuple[date, date]] = []
+    for n in range((date_to - date_from).days + 1):
+        d = date_from + timedelta(days=n)
+        if d in skip_days:
+            continue
+        if out and (d - out[-1][1]).days <= EXCEL_GAP + 1 and (d - out[-1][0]).days < EXCEL_DAYS:
+            out[-1] = (out[-1][0], d)
+        else:
+            out.append((d, d))
+    return out
+
+
+def _read_excel(fr, page, guard: ReportGuard, folder: Path, kind: str, lo: date, hi: date, branches: list[str]) -> list[dict]:
+    """The days and branches in one Generate, then the report's own Excel. Raises when the file does not come, misses
+    a job the page shows, or could be cut off at CAP."""
+    from app.core.erp_job_register import read_report
+
+    name = f"{kind}-{lo:%Y%m%d}-{hi:%Y%m%d}"
+    _set_date(fr, lo, hi, folder, kind)
+    _only_branches(fr, branches, folder, kind)
+    shown = {r["erp_job_no"] for r in _generate_and_read(fr, page, guard, folder, name)}
+    data, file_name = _export(fr, page, guard)
+    try:
+        rows = read_report(data, file_name)
+        missing = shown - {r["erp_job_no"] for r in rows}
+        if missing:
+            raise RuntimeError(f"{len(missing)} job(s) on the page are not in the Excel")
+        if len(rows) == CAP:
+            raise RuntimeError(f"exactly {CAP} jobs - it may be cut off")
+    except Exception:
+        (folder / f"{name}-excel{Path(file_name).suffix[:6]}").write_bytes(data)      # kept to see why
+        raise
+    return rows
+
+
+def _export(fr, page, guard: ReportGuard) -> tuple[bytes, str]:
+    """Click the report's "Export to Excel" icon and take the file: (its bytes, its name)."""
+    got: list = []
+    ctx = page.context
+    before = list(ctx.pages)
+
+    def take(d) -> None:                             # a plain function: Playwright cannot hook a list's own append
+        got.append(d)
+
+    def hook(p) -> None:
+        p.on("download", take)
+
+    for p in before:
+        hook(p)
+    ctx.on("page", hook)                            # the file may come through a window of its own
+    guard.on_export = True
+    try:
+        if not fr.evaluate("() => { const a = document.getElementById('ToolBarsCtrl1_dvExport'); if (!a) return false;"
+                           " a.click(); return true; }"):
+            raise RuntimeError("the report has no Export to Excel icon")
+        end = time.time() + EXCEL_WAIT_S
+        while not got and time.time() < end:
+            page.wait_for_timeout(300)
+        if not got:
+            raise RuntimeError(f"no file came within {EXCEL_WAIT_S} seconds")
+        if got[0].failure():
+            raise RuntimeError(f"the file did not come: {got[0].failure()}")
+        return Path(got[0].path()).read_bytes(), got[0].suggested_filename or "report.csv"
+    finally:
+        guard.on_export = False
+        ctx.remove_listener("page", hook)
+        for p in before:
+            p.remove_listener("download", take)
+        for p in list(ctx.pages):
+            if p not in before:
+                try:
+                    p.close(run_before_unload=False)
+                except Exception:  # noqa: BLE001
+                    pass
+
+
 def _set_date(fr, date_from: date, date_to: date, folder: Path, kind: str) -> None:
     """The report's job date. The Date box is READ-ONLY (<input id="dtDocDate_dtrange" readonly>): the
     range is posted as the box AND hidden fields that must agree with it (start / end "Y,M,D,0,0,0", the
@@ -339,16 +471,19 @@ def _set_date(fr, date_from: date, date_to: date, folder: Path, kind: str) -> No
 
 
 def _only_branch(fr, branch: str, folder: Path, kind: str) -> None:
-    """Exactly one branch ticked: the list's UnCheck All link, then that branch's box (their own actions fill
+    """Exactly one branch ticked."""
+    _only_branches(fr, [branch], folder, kind)
+
+
+def _only_branches(fr, names: list[str], folder: Path, kind: str) -> None:
+    """Exactly these branches ticked: the list's UnCheck All link, then their boxes (their own actions fill
     the hidden list of branch ids the server reads); the branch box's own hidden value is set to match."""
     got = fr.evaluate(
-        """(name) => {
+        """(names) => {
             const un = document.getElementById('CustomBranch_UnchkAll');
             if (un) un.click();
             const boxes = [...document.querySelectorAll('input[type=checkbox][name*="chkLstBranch"]')];
-            boxes.forEach(c => { if (c.checked && c.value !== name) c.click(); });
-            const mine = boxes.find(c => c.value === name);
-            if (mine && !mine.checked) mine.click();
+            boxes.forEach(c => { if (c.checked !== names.includes(c.value)) c.click(); });
             const ids = (document.getElementById('MultiBranchSelector_hdnSelectedID') || {}).value || '';
             const text = (document.getElementById('MultiBranchSelector_hdnSelectedText') || {}).value || '';
             const cbHidden = document.getElementById('ob_CbBranchLstHidden');
@@ -356,10 +491,11 @@ def _only_branch(fr, branch: str, folder: Path, kind: str) -> None:
             if (cbHidden && ids) cbHidden.value = ids;
             if (cbText && text) cbText.value = text;
             return {ticked: boxes.filter(c => c.checked).map(c => c.value), ids, text};
-        }""", branch)
-    if not got or got.get("ticked") != [branch] or "," in (got.get("ids") or ""):
+        }""", list(names))
+    ids = [i for i in ((got or {}).get("ids") or "").split(",") if i.strip()]
+    if not got or sorted(got.get("ticked") or []) != sorted(names) or len(ids) > len(names) or (len(names) > 1 and len(ids) != len(names)):
         _evidence(fr.page, folder, f"{kind}-branch")
-        raise RuntimeError(f"branch {branch} alone could not be chosen: {got}")
+        raise RuntimeError(f"branch {', '.join(names)} alone could not be chosen: {got}")
 
 
 def _generate_and_read(fr, page, guard: ReportGuard, folder: Path, name: str) -> list[dict]:
@@ -433,7 +569,7 @@ def read_reports_from_erp(date_from: date, date_to: date, *, folder: Path, headl
         with sync_playwright() as pw:
             browser = pw.chromium.launch(headless=headless, args=["--no-sandbox", "--disable-dev-shm-usage", "--disable-gpu"])
             ctx = browser.new_context(viewport=ex.VIEWPORT, user_agent=ex.USER_AGENT, ignore_https_errors=True,
-                                      accept_downloads=False)
+                                      accept_downloads=True)          # the report's Excel
             ctx.set_default_timeout(15_000)
             ctx.route("**/*", guard.handle)
             page = ctx.new_page()
@@ -489,6 +625,7 @@ def read_reports_on_branches(logins: list[dict], date_from: date, date_to: date,
     from app.core import branch_reads as br
 
     kinds = list(kinds or REPORTS)
+    logins = sorted(logins, key=lambda b: b["branch"].strip().casefold() != FIRST_LOGIN)       # the others keep their order
     out: dict = {**{k: [] for k in kinds}, "report": {"login": "branch logins", "blocked": [], "steps": [], "warnings": [],
                                                       "branches": {}}}
     rep = out["report"]
@@ -523,7 +660,7 @@ def read_reports_on_branches(logins: list[dict], date_from: date, date_to: date,
                 browser = pw.chromium.launch(headless=headless, args=["--no-sandbox", "--disable-dev-shm-usage", "--disable-gpu"])
                 try:
                     ctx = browser.new_context(viewport=ex.VIEWPORT, user_agent=ex.USER_AGENT, ignore_https_errors=True,
-                                              accept_downloads=False, storage_state=ses["state"])
+                                              accept_downloads=True, storage_state=ses["state"])
                     ctx.set_default_timeout(15_000)
                     ctx.route("**/*", br.keep_signed_in(guard.handle, guard))
                     page = ctx.new_page()
