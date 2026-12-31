@@ -1,8 +1,8 @@
 /** Finance > Payment Reminders (31 Dec 2026): what we have to pay, soonest first - servers, rent, laptop EMIs - with one
  *  "Made payment" button that also records the expense. One form adds anything; a laptop also says who has it (empty =
- *  spare). Took the place of the Repeating tab of Income & Expense. Logic: backend app/core/expenses.py payments_due. */
+ *  spare). Each kind has its own icon and colour, and the buttons on top show one kind only. Took the place of the Repeating tab of Income & Expense. Logic: backend app/core/expenses.py payments_due. */
 import { useCallback, useEffect, useState, type FormEvent } from "react";
-import { BellRing, CheckCircle2, Laptop, Pencil, Plus, Repeat } from "lucide-react";
+import { AppWindow, BellRing, Building2, CheckCircle2, Laptop, Pencil, Plus, Receipt, Server, Wifi, type LucideIcon } from "lucide-react";
 import { AppShell } from "../../components/AppShell";
 import { Card } from "../../components/ui/Card";
 import { Button } from "../../components/ui/Button";
@@ -29,6 +29,20 @@ const WHEN: { key: api.DueWhen; label: string; tone: Tone; edge: string }[] = [
 ];
 const daysText = (n: number) => n < 0 ? `${-n} ${n === -1 ? "day" : "days"} late` : n === 0 ? "Today" : n === 1 ? "Tomorrow" : `In ${n} days`;
 
+/** What a payment is for: a laptop, else its expense type. An expense type without an entry here gets the plain bill icon. */
+type Kind = { key: string; label: string; icon: LucideIcon; chip: string; on: string };
+const LAPTOPS: Kind = { key: "laptop", label: "Laptops", icon: Laptop, chip: "bg-violet-100 text-violet-700", on: "border-violet-600 bg-violet-600" };
+const KINDS: Kind[] = [
+  LAPTOPS,
+  { key: "Servers & cloud", label: "Servers", icon: Server, chip: "bg-sky-100 text-sky-700", on: "border-sky-700 bg-sky-700" },
+  { key: "Software subscriptions", label: "Software", icon: AppWindow, chip: "bg-emerald-100 text-emerald-700", on: "border-emerald-700 bg-emerald-700" },
+  { key: "Office rent", label: "Office rent", icon: Building2, chip: "bg-orange-100 text-orange-700", on: "border-orange-700 bg-orange-700" },
+  { key: "Internet & phone", label: "Internet & phone", icon: Wifi, chip: "bg-pink-100 text-pink-700", on: "border-pink-700 bg-pink-700" },
+];
+const ALWAYS = 3;   // laptops, servers and software have their button even before the first one is added
+const kindOf = (r: { is_laptop: boolean; category: string }): Kind => r.is_laptop ? LAPTOPS
+  : KINDS.find((k) => k.key === r.category) ?? { key: r.category, label: r.category, icon: Receipt, chip: "bg-slate-100 text-slate-600", on: "border-slate-600 bg-slate-600" };
+
 type Draft = {
   id: string | null; is_laptop: boolean; payee: string; description: string; person: string; category_id: string; amount: number;
   gst_amount: number; every_months: number; next_due: string; was_due: string; day_of_month: number; payments_left: string;
@@ -42,6 +56,7 @@ export function PaymentRemindersPage() {
   const [cats, setCats] = useState<api.ExpenseCategory[]>([]);
   const [draft, setDraft] = useState<Draft | null>(null);
   const [paying, setPaying] = useState<Paying | null>(null);
+  const [only, setOnly] = useState("");   // the kind shown; empty = all
   const [error, setError] = useState("");
   const [info, setInfo] = useState("");
   const [busy, setBusy] = useState(false);
@@ -65,7 +80,7 @@ export function PaymentRemindersPage() {
     setError("");
     setDraft({ id: null, is_laptop, payee: "", description: "", person: "", amount: 0, gst_amount: 0, every_months: 1, next_due: today(),
       was_due: "", day_of_month: 1, payments_left: "", payment_mode: "bank", active: true,
-      category_id: (cats.find((c) => c.name === (is_laptop ? "Other" : "Servers & cloud")) ?? cats[0])?.id ?? "" });
+      category_id: (cats.find((c) => c.name === (is_laptop ? "Other" : only && only !== LAPTOPS.key ? only : "Servers & cloud")) ?? cats[0])?.id ?? "" });
   };
   const edit = (r: api.Recurring) => {
     setError("");
@@ -93,14 +108,31 @@ export function PaymentRemindersPage() {
       `Paid: ${p.row.payee} - ${formatInr(p.amount + p.gst_amount)}. It is under Expenses now.`);
   };
 
-  const rows = due?.rows ?? [];
-  const laptops = all.filter((r) => r.is_laptop);
-  const others = all.filter((r) => !r.is_laptop);
+  const extra = [...new Map([...all, ...(due?.rows ?? [])].map((r) => [kindOf(r).key, kindOf(r)])).values()];
+  const kinds = [...KINDS.filter((k, i) => i < ALWAYS || extra.some((x) => x.key === k.key)), ...extra.filter((x) => !KINDS.some((k) => k.key === x.key))];
+  const shown = kinds.find((k) => k.key === only);   // gone when the last one of a kind got another type: then all
+  const rows = (due?.rows ?? []).filter((r) => !shown || kindOf(r).key === shown.key);
+  const lists = kinds.filter((k) => shown ? k.key === shown.key : all.some((r) => kindOf(r).key === k.key));
   return (
     <AppShell title="Payment Reminders" icon={<BellRing className="h-6 w-6" />} subtitle="Everything we have to pay, with its date - amounts with GST.">
       <div className="flex flex-col gap-5">
         {error && !draft && !paying && <Alert>{error}</Alert>}
         {info && <Card className="border-emerald-200 bg-emerald-50 px-4 py-2.5 text-sm text-emerald-800">{info}</Card>}
+
+        <div className="flex flex-wrap gap-2" role="group" aria-label="Show">
+          {[null, ...kinds].map((k) => {
+            const on = (shown?.key ?? "") === (k?.key ?? "");
+            const Icon = k?.icon ?? BellRing;
+            return (
+              <button key={k?.key ?? "all"} type="button" aria-pressed={on} onClick={() => setOnly(k?.key ?? "")}
+                className={`flex items-center gap-2 rounded-full border px-3.5 py-1.5 text-sm font-semibold transition focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-brand-500 ${
+                  on ? `${k?.on ?? "border-brand-600 bg-brand-600"} text-white` : "border-slate-200 bg-white text-slate-700 hover:bg-slate-50"}`}>
+                <Icon className={`h-4 w-4 ${on ? "" : k?.chip.split(" ")[1] ?? "text-brand-600"}`} /> {k?.label ?? "All"}
+                <span className={`tabular-nums ${on ? "text-white" : "text-slate-500"}`}>{k ? all.filter((r) => kindOf(r).key === k.key).length : all.length}</span>
+              </button>
+            );
+          })}
+        </div>
 
         <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
           {WHEN.slice(0, 4).map((w) => {
@@ -131,8 +163,9 @@ export function PaymentRemindersPage() {
                       <p className="text-xl font-bold tabular-nums text-ink">{date(r.due).getDate()}</p>
                       <p className="text-xs text-slate-500">{date(r.due).toLocaleDateString("en-IN", { month: "short" })}</p>
                     </div>
+                    <KindIcon kind={kindOf(r)} />
                     <div className="min-w-40 flex-1">
-                      <p className="flex items-center gap-1.5 font-semibold text-ink">{r.is_laptop && <Laptop className="h-4 w-4 text-slate-400" />}{r.payee}</p>
+                      <p className="font-semibold text-ink">{r.payee}</p>
                       <p className="text-xs text-slate-500">{[r.is_laptop ? r.person || "Spare" : r.description, every(r.every_months)].filter(Boolean).join(" · ")}</p>
                     </div>
                     <Pill tone={w.tone}>{daysText(r.days_left)}</Pill>
@@ -143,18 +176,19 @@ export function PaymentRemindersPage() {
                   </div>))}
               </div>
             </div>))}
-          {due && !rows.length && <p className="py-4 text-sm text-slate-500">Nothing to pay. Add a server, rent, subscription or laptop once - its date then comes up here by itself.</p>}
+          {due && !rows.length && <p className="py-4 text-sm text-slate-500">{shown ? `${shown.label}: nothing to pay.` : "Nothing to pay."} Add a server, rent, subscription or laptop once - its date then comes up here by itself.</p>}
         </Card>
 
         <div className="grid items-start gap-5 lg:grid-cols-2">
-          <Card className="px-5 py-4">
-            <SectionHeading icon={<Laptop className="h-5 w-5" />} title={`Laptops (${laptops.length})`} />
-            <ItemList rows={laptops} onEdit={edit} empty="No laptops added yet." />
-          </Card>
-          <Card className="px-5 py-4">
-            <SectionHeading icon={<Repeat className="h-5 w-5" />} title={`Other repeating payments (${others.length})`} />
-            <ItemList rows={others} onEdit={edit} empty="None yet." />
-          </Card>
+          {lists.map((k) => {
+            const mine = all.filter((r) => kindOf(r).key === k.key);
+            return (
+              <Card key={k.key} className="px-5 py-4">
+                <SectionHeading icon={<k.icon className="h-5 w-5" />} title={`${k.label} (${mine.length})`} />
+                <ItemList rows={mine} onEdit={edit} empty="None added yet." />
+              </Card>
+            );
+          })}
         </div>
       </div>
 
@@ -215,12 +249,17 @@ export function PaymentRemindersPage() {
   );
 }
 
+function KindIcon({ kind }: { kind: Kind }) {
+  return <span title={kind.label} className={`flex h-9 w-9 shrink-0 items-center justify-center rounded-lg ${kind.chip}`}><kind.icon className="h-5 w-5" aria-label={kind.label} /></span>;
+}
+
 function ItemList({ rows, onEdit, empty }: { rows: api.Recurring[]; onEdit: (r: api.Recurring) => void; empty: string }) {
   if (!rows.length) return <p className="py-2 text-sm text-slate-500">{empty}</p>;
   return (
     <div className="divide-y divide-slate-100">
       {rows.map((r) => (
         <div key={r.id} className={`flex items-center gap-3 py-2.5 ${r.active ? "" : "opacity-60"}`}>
+          <KindIcon kind={kindOf(r)} />
           <div className="min-w-0 flex-1">
             <p className="truncate font-medium text-ink">{r.payee}</p>
             <p className="truncate text-xs text-slate-500">
