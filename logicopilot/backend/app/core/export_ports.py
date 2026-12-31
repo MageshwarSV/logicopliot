@@ -21,6 +21,10 @@ columns of an export template, when the column reads a box that holds the bare 5
 
 An empty country box takes the country of its port, and an open port of loading the exporter's usual one.
 A port read on another paper goes into the empty box of the paper the ERP column reads (from_document).
+So do a country abroad, the weights and their unit, and the consignee's / buyer's name and address
+(_blanks_from_other_paper, 31 Dec 2026); the consignee's country is then read from the address, and a
+destination printed as a town only takes the code the ERP itself has under exactly that name. Exports
+only: on an import the same columns are kept to one paper because the others' figures were wrong.
 
 A destination is only replaced together with an unsure discharge port (also when both boxes held the
 same code): an inland final destination
@@ -248,6 +252,145 @@ def _from_other_paper(db: Session, job, group, by_label: dict, settled: set[str]
     return notes
 
 
+# ERP columns a blank of may be filled from another paper: header -> what kind of value it is.
+_OTHER_PAPER = {"discharge_country_code": "country", "destination_country_code": "country",
+                "gross_weight": "weight", "net_weight": "weight", "weight_unit_code": "unit",
+                "consignee_name": "party", "consignee_address": "party",
+                "buyer_name": "party", "buyer_address": "party"}
+_PARTNER = {"consignee_name": "consignee_address", "consignee_address": "consignee_name",
+            "buyer_name": "buyer_address", "buyer_address": "buyer_name"}
+CONSIGNEE_COUNTRY = "consignee_country_code"
+_SHORT_COUNTRIES = {"USA", "UAE", "UK", "U.K.", "U.S.A.", "U.A.E."}
+
+
+def _put(label: str, value: str, why: str, boxes: list, items: list | None) -> str:
+    """Write one value into its boxes, on the checklist as "to check"."""
+    from app.core.auto_erp_items import field_item
+
+    for fv in boxes:
+        fv.extracted_value, fv.value_source, fv.source_note = value, SOURCE, why
+        fv.corrected_value = None              # a blank "correction" would hide it
+    if items is not None:
+        row = field_item(label, value, why, boxes)
+        row["status"] = "confirm"
+        items[:] = [i for i in items if i.get("label") != label]
+        items.append(row)
+    return f"{label} = {value} ({why})"
+
+
+def _blanks_from_other_paper(db: Session, job, group, by_label: dict, items: list | None) -> list[str]:
+    """JOB-E873F4 (weight only on the invoice, the column reads the packing list) and JOB-1E8DBD
+    (countries only on the packing list, the column reads the invoice): the ERP got a blank and
+    refused the entry. The value must stand in ONE box of the other papers: with several invoices one
+    box is only a part of the weight, and which one is the consignee's is not known."""
+    from app.models.template_document import TemplateDocument
+
+    cols = {h: c for s in (group.excel_config or {}).get("sheets") or [] for c in s.get("columns") or []
+            if (h := (c.get("header") or "").strip().lower()) in _OTHER_PAPER
+            and c.get("field") and c.get("from_document")}
+    papers = {d.id: (d.name or "").strip() for d in
+              db.query(TemplateDocument).filter(TemplateDocument.group_id == group.id)} if cols else {}
+
+    def text(fv) -> str:
+        return (fv.value or "").strip()
+
+    def split(col) -> tuple[list, list]:
+        boxes = by_label.get(col["field"], [])
+        own = [fv for fv in boxes if papers.get(fv.template_document_id) == str(col["from_document"]).strip()]
+        return own, [fv for fv in boxes if fv not in own and papers.get(fv.template_document_id)]
+
+    def usable(kind: str, v: str) -> bool:
+        if kind == "country":
+            return bool(_country([v]))
+        if kind == "weight":
+            return bool(re.fullmatch(r"\d+(?:[.,]\d+)*", v)) and bool(re.search(r"[1-9]", v))
+        if kind == "unit":
+            return bool(re.fullmatch(r"[A-Za-z]{3}", v))
+        return bool(re.search(r"[A-Za-z]{3}", v))
+
+    def agrees(head: str, kind: str, paper_id) -> bool:
+        """The other half already on the column's own paper says the same as this paper: a name is not
+        put beside another party's address, nor a weight beside another unit."""
+        half = cols.get(_PARTNER.get(head, "")) if kind == "party" else (
+            cols.get("weight_unit_code") if kind == "weight" else None)
+        if half is None:
+            return True
+        own, other = split(half)
+        mine = {_words(text(fv)) for fv in own if text(fv)}
+        theirs = {_words(text(fv)) for fv in other if text(fv) and fv.template_document_id == paper_id}
+        return not mine or not theirs or mine == theirs
+
+    ready = []
+    for head, col in cols.items():
+        own, other = split(col)
+        found = [fv for fv in other if text(fv)]
+        if not own or len(other) != 1 or not found or any(text(fv) or fv.value_source == "skill" for fv in own):
+            continue
+        kind = _OTHER_PAPER[head]
+        if usable(kind, text(found[0])) and agrees(head, kind, found[0].template_document_id):
+            ready.append((col, own, text(found[0]), papers[found[0].template_document_id]))
+    notes, done = [], set()
+    for col, own, value, where in ready:       # checked first, written after: one half never judges the other
+        if col["field"] in done:
+            continue
+        done.add(col["field"])
+        why = f"not on the {str(col['from_document']).strip()}; taken from the {where} - please check"
+        notes.append(_put(col["field"], value, why, own, items))
+    return notes
+
+
+def _country_of_address(address: str) -> str:
+    """The country written in full at the end of an address ("..., 62971 ARRAS CEDEX 9, FRANCE" -> FR).
+    A 2-letter ending may be a state (CA, IN), and Georgia is one too: neither is taken."""
+    parts = [p.strip(" .") for p in re.split(r"[,\n;]", address or "") if p.strip(" .")]
+    last = parts[-1] if parts else ""
+    if last.upper() == "GEORGIA" or (len(last) < 4 and last.upper() not in _SHORT_COUNTRIES):
+        return ""
+    return _country([last])
+
+
+def _consignee_country(group, by_label: dict, items: list | None) -> list[str]:
+    cols = _columns(group.excel_config, (CONSIGNEE_COUNTRY, "consignee_address"))
+    label = cols.get(CONSIGNEE_COUNTRY)
+    boxes = by_label.get(label or "", [])
+    if not boxes or any((fv.value or "").strip() or fv.value_source == "skill" for fv in boxes):
+        return []
+    found = {_country_of_address(v) for fv in by_label.get(cols.get("consignee_address") or "", [])
+             if (v := (fv.value or "").strip())}
+    if len(found) != 1 or not (code := found.pop()):
+        return []
+    return [_put(label, code, "the country at the end of the consignee's address - please check", boxes, items)]
+
+
+def _destination_town(group, by_label: dict, names: dict[str, set[str]], settled: set[str],
+                      items: list | None) -> list[str]:
+    """"Sausheim" was sent as the destination port code. The ERP's own jobs have it as (FRSHM) Sausheim:
+    that code, when exactly one port has the name and it lies in the job's destination country."""
+    from app.core.excel_entry import _code_in_brackets
+
+    head = "destination_port_code"
+    col = next((c for s in (group.excel_config or {}).get("sheets") or [] for c in s.get("columns") or []
+                if (c.get("header") or "").strip().lower() == head and c.get("field")), None)
+    label = col["field"] if col else ""
+    boxes = by_label.get(label, [])
+    if label in settled or not boxes or any((fv.value or "").strip() or fv.value_source == "skill" for fv in boxes):
+        return []
+    towns = {v for f in col.get("fallback_fields") or [] for fv in by_label.get(f, [])
+             if (v := (fv.value or "").strip())}
+    if len(towns) != 1 or _CODE.match(_code_in_brackets(town := towns.pop()).upper()):
+        return []
+    country_label = _columns(group.excel_config, ("destination_country_code",)).get("destination_country_code")
+    country = _country([v for lb in (country_label, _COUNTRY_CODES[head]) for fv in by_label.get(lb or "", [])
+                        if (v := (fv.value or "").strip())])
+    codes = [c for c, known in names.items() if country and c.startswith(country)
+             and any(_words(n) == _words(town) for n in known)]
+    if len(codes) != 1:
+        return []
+    settled.add(label)
+    return [_put(label, codes[0], f"the papers say '{town}'; the ERP's own code of that name - please check",
+                 boxes, items)]
+
+
 def _is_sure(code: str, names: set[str], printed: list[str]) -> bool:
     """The papers name this port: the ERP's name of the code is in the printed text."""
     texts = [f" {_words(re.sub(r'[(].*?[)]', ' ', p))} " for p in printed]
@@ -312,6 +455,9 @@ def fill_ports(db: Session, job, items: list | None = None) -> list[str]:
 
     notes, settled = _settle_open(db, job, group, by_label, own, everyone, own_loading, items)
     notes += _from_other_paper(db, job, group, by_label, settled, items)
+    notes += _blanks_from_other_paper(db, job, group, by_label, items)
+    notes += _consignee_country(group, by_label, items)
+    notes += _destination_town(group, by_label, names, settled, items)
     replaced = ""               # the port the unsure discharge box was given
     was = ""                    # ... and the code it held
     for head in _HEADERS:
