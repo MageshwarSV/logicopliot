@@ -64,6 +64,8 @@ class ErpJobRegister(Base, UUIDPrimaryKeyMixin, TimestampMixin):
     gross_wt: Mapped[str] = mapped_column(String(100), nullable=False, default="")          # "147.570 KGS"
     net_wt: Mapped[str] = mapped_column(String(100), nullable=False, default="")
     pending_for: Mapped[str] = mapped_column(String(255), nullable=False, default="")       # "Duty Paid"
+    # The word before the ERP emptied "Pending for" (31 Dec 2026): a job past Delivery stays past it for OOC and DSR
+    pending_before: Mapped[str] = mapped_column(String(255), nullable=False, default="", server_default="")
     doc_type: Mapped[str] = mapped_column(String(100), nullable=False, default="")          # Green | White | Home
     customer: Mapped[str] = mapped_column(String(255), nullable=False, default="")
     customer_branch: Mapped[str] = mapped_column(String(255), nullable=False, default="")

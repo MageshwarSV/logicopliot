@@ -250,6 +250,8 @@ def _cargora_jobs(db: Session, tenant_id: str) -> dict[str, str]:
 
 def save_rows(db: Session, tenant_id: str, rows: list[dict], *, report: str = "", source: str = "excel") -> dict:
     """Add or update one register row per ERP job, then match them to Cargora's jobs.
+    An empty value never clears one read before, except the robot's "Pending for" (31 Dec 2026): the ERP empties it
+    when nothing is left to wait for, and the old word made finished jobs look late. The word goes to pending_before.
     Returns {"read": n, "added": n, "updated": n, "matched": n}."""
     from app.models.erp_job_register import ErpJobRegister
 
@@ -269,6 +271,10 @@ def save_rows(db: Session, tenant_id: str, rows: list[dict], *, report: str = ""
         for k, v in x.items():
             if k != "erp_job_no" and (v not in ("", None) or getattr(r, k) in ("", None)):
                 setattr(r, k, v)
+        if x.get("pending_for"):
+            r.pending_before = ""
+        elif source == "robot" and report == "pending" and x.get("party_name") and r.pending_for:   # a row read in full
+            r.pending_before, r.pending_for = r.pending_for, ""
         r.report = report or r.report
         r.source, r.last_seen_at = source, now
     db.flush()

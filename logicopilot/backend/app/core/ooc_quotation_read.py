@@ -65,7 +65,7 @@ def is_daytime(now: datetime, sch: dict | None = None) -> bool:
 
 
 def past_ooc(row) -> bool:
-    return (row.report or "") == "completed" or (row.pending_for or "").strip().upper() in PAST_OOC
+    return (row.report or "") == "completed" or (row.pending_for or row.pending_before or "").strip().upper() in PAST_OOC
 
 
 def waiting_jobs(db: Session, tenant_id: str) -> set[str]:
@@ -89,7 +89,7 @@ def _needs(db: Session, tenant_id: str, now: datetime):
     # Only the columns the queue sorts and filters on (about 3,700 rows, read every scheduler minute):
     # the full register rows were ~8 GB of database traffic in two days. A row picked for a read loads
     # the rest of itself when it is used.
-    return db.query(R).options(load_only(R.id, R.tenant_id, R.erp_job_no, R.report, R.pending_for, R.be_sb_date,
+    return db.query(R).options(load_only(R.id, R.tenant_id, R.erp_job_no, R.report, R.pending_for, R.pending_before, R.be_sb_date,
                                          R.job_date, R.quotation_next_at, R.quotation_tries)).filter(
         R.tenant_id == tenant_id, R.job_type == "Import", R.be_sb_no != "",
         or_(R.quotation == "", R.quotation_branch == ""), R.quotation_tries < MAX_TRIES,
