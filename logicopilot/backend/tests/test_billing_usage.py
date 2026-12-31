@@ -378,3 +378,14 @@ def test_an_invoice_raised_before_go_live_can_be_deleted(client, db_session):
     assert inv["removable"] is True
     assert client.delete(f"/api/v1/tenants/{tenant.id}/billing/invoices/{inv['id']}").status_code == 204
     assert client.get(f"/api/v1/tenants/{tenant.id}/billing/invoices").json() == []   # not raised again
+
+
+def test_every_page_has_the_same_rate_however_many():
+    from datetime import date
+
+    from app.core.billing import calculate_bill, default_billing_config
+
+    cfg = default_billing_config("t")
+    cfg.billing_start_date, cfg.cargora_tier1_rate_per_page, cfg.cargora_tier1_page_limit = "2026-01-01", 2.25, 50000
+    bill = calculate_bill(cfg, 120_000, date(2027, 1, 1))
+    assert (bill.tier1_pages, bill.tier1_amount, bill.tier2_pages, bill.tier2_amount) == (120_000, 270_000.0, 0, 0.0)

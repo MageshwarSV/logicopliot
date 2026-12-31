@@ -248,31 +248,28 @@ export function DemoMoveModal({ demo, cancel, onClose, onDone }: { demo: S.Demo;
 
 // ------------------------------------------------------------------ commercials and closing
 
-function estimate(p: { platform_fee: number; price_page: number; price_page_above: number; tier_pages: number; est_pages: number }) {
-  const usage = Math.min(p.est_pages, p.tier_pages) * p.price_page + Math.max(0, p.est_pages - p.tier_pages) * p.price_page_above;
-  return p.platform_fee + usage;
+function estimate(p: { platform_fee: number; price_page: number; est_pages: number }) {
+  return p.platform_fee + p.est_pages * p.price_page;
 }
 
 export function ProposalModal({ lead, last, onClose, onDone }: { lead: S.Lead; last?: S.Proposal; onClose: () => void; onDone: () => void }) {
   const [pricing, setPricing] = useState<S.Pricing | null>(null);
   const [f, setF] = useState({ plan: last?.plan ?? "annual", platform_fee: String(last?.platform_fee ?? ""), price_page: String(last?.price_page ?? ""),
-    price_page_above: String(last?.price_page_above ?? ""), tier_pages: String(last?.tier_pages ?? ""),
     est_pages: String(last?.est_pages ?? ((lead.jobs_month ?? 0) * 10 || "")), shared: false, expected_close: last?.expected_close ?? "", notes: "" });
   useEffect(() => {
     S.getPricing().then((p) => {
       setPricing(p);
-      if (!last) setF((x) => ({ ...x, platform_fee: String(p.plans[0].platform_fee), price_page: String(p.price_page),
-        price_page_above: String(p.price_page_above), tier_pages: String(p.tier_pages) }));
+      if (!last) setF((x) => ({ ...x, platform_fee: String(p.plans[0].platform_fee), price_page: String(p.price_page) }));
     }).catch(() => {});
   }, [last]);
   const n = (v: string) => Number(v) || 0;
-  const est = estimate({ platform_fee: n(f.platform_fee), price_page: n(f.price_page), price_page_above: n(f.price_page_above), tier_pages: n(f.tier_pages), est_pages: n(f.est_pages) });
+  const est = estimate({ platform_fee: n(f.platform_fee), price_page: n(f.price_page), est_pages: n(f.est_pages) });
   const s = useSubmit();
   return (
     <Modal open onClose={onClose} title={last ? `New proposal version - ${lead.company}` : `Proposal - ${lead.company}`} maxWidth="max-w-2xl">
       <form className="space-y-5" onSubmit={(e) => { e.preventDefault(); void s.run(async () => {
-        await S.addProposal(lead.id, { plan: f.plan, platform_fee: n(f.platform_fee), price_page: n(f.price_page), price_page_above: n(f.price_page_above),
-          tier_pages: n(f.tier_pages), est_pages: n(f.est_pages), shared_at: f.shared ? todayIst() : null, expected_close: f.expected_close || null, notes: f.notes });
+        await S.addProposal(lead.id, { plan: f.plan, platform_fee: n(f.platform_fee), price_page: n(f.price_page),
+          est_pages: n(f.est_pages), shared_at: f.shared ? todayIst() : null, expected_close: f.expected_close || null, notes: f.notes });
         onDone();
       }); }}>
         <p className="text-sm text-slate-500">Reference prices are filled in; change any of them for this customer. Amounts are before GST.</p>
@@ -285,8 +282,6 @@ export function ProposalModal({ lead, last, onClose, onDone }: { lead: S.Lead; l
           </Select>
           <Input label="Platform fee (₹ a month)" value={f.platform_fee} inputMode="decimal" onChange={(e) => setF({ ...f, platform_fee: e.target.value })} />
           <Input label="AI processing price a page (₹)" value={f.price_page} inputMode="decimal" onChange={(e) => setF({ ...f, price_page: e.target.value })} />
-          <Input label="Price a page above the tier (₹)" value={f.price_page_above} inputMode="decimal" onChange={(e) => setF({ ...f, price_page_above: e.target.value })} />
-          <Input label="Tier (pages a month)" value={f.tier_pages} inputMode="numeric" onChange={(e) => setF({ ...f, tier_pages: e.target.value })} />
           <Input label="Estimated pages a month" value={f.est_pages} inputMode="numeric" onChange={(e) => setF({ ...f, est_pages: e.target.value })} />
           <Input label="Expected closing date" type="date" value={f.expected_close} onChange={(e) => setF({ ...f, expected_close: e.target.value })} />
           <div className="flex flex-col justify-end rounded-xl bg-brand-50 px-4 py-3">

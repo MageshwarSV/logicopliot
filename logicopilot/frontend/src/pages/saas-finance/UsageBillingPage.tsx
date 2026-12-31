@@ -110,7 +110,7 @@ export function SaasFinanceUsageBillingPage() {
                   <SectionHeading icon={<Receipt className="h-5 w-5" />} title={live ? "Bill so far" : "Bill"} />
                   <dl className="text-sm">
                     <Line label="Platform fee" note={platformFeeNote(usage)} value={formatInr(usage.platform_fee)} />
-                    <Line label="Pages up to the limit" note={`${n(usage.tier1_pages)} × ₹${usage.tier1_rate}`} value={formatInr(usage.tier1_amount)} />
+                    <Line label={usage.tier2_pages > 0 ? "Pages up to the limit" : "Pages"} note={`${n(usage.tier1_pages)} × ₹${usage.tier1_rate}`} value={formatInr(usage.tier1_amount)} />
                     {usage.tier2_pages > 0 && <Line label="Pages above the limit" note={`${n(usage.tier2_pages)} × ₹${usage.tier2_rate}`} value={formatInr(usage.tier2_amount)} />}
                     {(usage.ooc_copies ?? 0) > 0 && <Line label="OOC / LEO copies" note={`${usage.ooc_copies} × ₹${usage.ooc_rate}`} value={formatInr(usage.ooc_amount ?? 0)} />}
                     {(usage.exbond_entries ?? 0) > 0 && <Line label="Ex-Bond entries" note={`${usage.exbond_entries} × ₹${usage.exbond_rate}`} value={formatInr(usage.exbond_amount ?? 0)} />}
