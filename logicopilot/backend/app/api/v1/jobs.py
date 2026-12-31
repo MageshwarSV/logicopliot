@@ -8984,6 +8984,22 @@ def _drop_lines_without_a_document(db: Session, job: Job, set_index: int) -> Non
     db.flush()
 
 
+def _lines_another_copy_holds(db: Session, job: Job, jd: JobDocument) -> set[int]:
+    """The product lines of this document that another file of the same slot and invoice set reads the same."""
+    copies = {d for (d,) in db.query(JobDocument.id).filter(
+        JobDocument.job_id == job.id, JobDocument.id != jd.id,
+        JobDocument.template_document_id == jd.template_document_id,
+        func.coalesce(JobDocument.set_index, 1) == (jd.set_index or 1)).all()}
+    read: dict[str, dict[int, dict]] = {}
+    for fv in (db.query(JobFieldValue)
+               .filter(JobFieldValue.job_document_id.in_([jd.id, *copies]), JobFieldValue.row_index.isnot(None)).all()):
+        read.setdefault(fv.job_document_id, {}).setdefault(fv.row_index, {})[fv.label_name] = (
+            " ".join((fv.value or "").split()).upper())
+    ours = read.pop(jd.id, {})
+    return {n for n, line in ours.items() if any(line.values())
+            and any(other.get(n) == line for other in read.values())}
+
+
 def _drop_document_values(db: Session, job: Job, jd: JobDocument) -> None:
     """A whole file is leaving its slot: remove what was read from IT, and nothing else.
 
@@ -8996,7 +9012,9 @@ def _drop_document_values(db: Session, job: Job, jd: JobDocument) -> None:
       - every value read from it (they carry its job_document_id);
       - the per-row fields of its product lines, when it is the document that carries them
         (_line_owner) - the lines themselves are gone. Fixed (hardcoded) ones are kept only on
-        a line another document still reads (_drop_lines_without_a_document);
+        a line another document still reads (_drop_lines_without_a_document). A line the other
+        copy of the same invoice still holds, reading the same, keeps them: on JOB-9C2F18 (31 Dec
+        2026) the second copy was removed and both lines lost their CTH, so the ERP refused the job;
       - a calculated field that reads ONLY this document, when no other file is left in its
         slot: emptied, with anything an operator typed over it kept.
     Every other calculated field is left exactly as it is. Does not commit.
@@ -9006,6 +9024,7 @@ def _drop_document_values(db: Session, job: Job, jd: JobDocument) -> None:
     had_lines = (db.query(JobFieldValue.id)
                  .filter(JobFieldValue.job_document_id == jd.id,
                          JobFieldValue.row_index.isnot(None)).first() is not None)
+    same_lines = _lines_another_copy_holds(db, job, jd) if had_lines else set()
     db.query(JobFieldValue).filter(JobFieldValue.job_document_id == jd.id).delete()
     if job.status == "draft":
         return
@@ -9015,6 +9034,7 @@ def _drop_document_values(db: Session, job: Job, jd: JobDocument) -> None:
         if per_row:
             db.query(JobFieldValue).filter(
                 JobFieldValue.job_id == job.id, JobFieldValue.row_index.isnot(None),
+                JobFieldValue.row_index.notin_(same_lines),
                 JobFieldValue.custom_field_id.in_(per_row),
                 func.coalesce(JobFieldValue.set_index, 1) == (jd.set_index or 1),
             ).delete(synchronize_session=False)
@@ -9816,6 +9836,12 @@ def _classify_and_place_files(
             pages_by_file.append(rows)
         db.commit()
 
+        if prepared and db.query(JobDocument.id).join(
+                TemplateDocument, TemplateDocument.id == JobDocument.template_document_id).filter(
+                JobDocument.job_id == job.id, JobDocument.file_path.isnot(None),
+                func.lower(TemplateDocument.doc_type) == "invoice").first():
+            for item in prepared:       # classifier_common._is_the_only_invoice
+                item["job_has_invoice"] = True
         claims_per_file = (
             clf.assign_documents_detailed(
                 prepared, candidates, engine=extraction_engine, vision_model=vision_engine_model,

@@ -288,3 +288,35 @@ def test_a_pack_of_separate_invoices_is_never_run_together(tmp_path):
                          4: "2 of 2", 5: "1 of 2", 6: "2 of 2"})
     assert [(d["key"], d["pages"]) for d in got] == [
         ("inv", [1, 2]), ("pl", [3]), ("inv", [4, 5, 6])]
+
+
+# ---------------------------------------------- the first page's own title (JOB-E7A385, 31 Dec 2026)
+
+def _flowserve(titles, first=PL):
+    order = [1, 2, 3]
+    keys = {1: model(first), 2: model(INV), 3: model(INV)}
+    out, moved = pc.repair(order, keys, {n: (n, 3) for n in order}, dict.fromkeys(order, "SBF-26-210"), GROUPABLE, titles)
+    return [out[n][0][0] for n in order]
+
+
+def test_a_packing_list_is_what_its_first_page_says_it_is():
+    """Page 1 "PACKING LIST", pages 2 and 3 only repeat "INVOICE NO / INVOICE DATE"."""
+    assert _flowserve({1: "PACKING LIST", 2: "", 3: None}) == [PL, PL, PL]
+    assert _flowserve({1: "PACKING LIST", 2: "PACKING LIST", 3: "INVOICE NO SBF-26-210"}) == [PL, PL, PL]
+
+
+def test_the_pages_vote_when_the_title_does_not_settle_it():
+    for titles in (None, {}, {1: ""}, {1: "INVOICE CUM PACKING LIST"}, {1: "PACKING LIST", 2: "COMMERCIAL INVOICE"}):
+        assert _flowserve(titles) == [INV, INV, INV]
+
+
+def test_every_classifier_reads_the_title_kept_beside_the_picture(tmp_path):
+    from app.core.classifier_common import remember_page_title
+
+    for name in ("air_import", "air_export", "sea_import", "sea_export"):
+        folder = tmp_path / name
+        folder.mkdir()
+        remember_page_title(folder / "p1.png", "PACKING LIST")
+        module = __import__(f"app.core.classifier_{name}", fromlist=["x"])
+        got = _run(module, folder, answers={1: "pl", 2: "inv", 3: "inv"}, counters={1: "1 of 3", 2: "2 of 3", 3: "3 of 3"})
+        assert [(d["key"], d["pages"]) for d in got] == [("pl", [1, 2, 3])], name

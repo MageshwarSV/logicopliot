@@ -61,3 +61,39 @@ def test_the_other_invoice_and_the_containers_stay(db_session):
 def test_a_line_the_packing_list_still_reads_keeps_its_fixed_values(db_session):
     left = _job(db_session, packing_reads_line=True)
     assert ("IGST Duty", 1) in left and ("item_quantity", 1) in left
+
+
+def _copies(db, first="PUMP", second="PUMP"):
+    """One invoice filed twice; each copy reads line 1, and the line has its CTH. The second copy is removed."""
+    t = make_tenant(db)
+    g = TemplateGroup(tenant_id=t.id, name="Air Import", mode="Air Import")
+    db.add(g)
+    db.flush()
+    inv = TemplateDocument(tenant_id=t.id, group_id=g.id, name="Invoice", doc_type="Invoice")
+    cth = CustomField(tenant_id=t.id, group_id=g.id, label_name="CTH", kind="lookup")
+    job = Job(tenant_id=t.id, group_id=g.id, reference="JOB-1", status="extracted")
+    db.add_all([inv, cth, job])
+    db.flush()
+    docs = [JobDocument(tenant_id=t.id, job_id=job.id, template_document_id=inv.id, set_index=1, original_name="i.pdf")
+            for _ in range(2)]
+    db.add_all(docs)
+    db.flush()
+    add = lambda label, value, **kw: db.add(JobFieldValue(tenant_id=t.id, job_id=job.id, label_name=label,
+                                                          extracted_value=value, row_index=1, **kw))
+    for d, text in zip(docs, (first, second)):
+        add("product_description", text, job_document_id=d.id, template_document_id=inv.id)
+        add("item_quantity", "1", job_document_id=d.id, template_document_id=inv.id)
+    add("CTH", "85235100", custom_field_id=cth.id, set_index=1)
+    db.commit()
+    _drop_document_values(db, job, docs[1])
+    db.commit()
+    return sorted((f.label_name, f.extracted_value) for f in db.query(JobFieldValue).filter_by(job_id=job.id))
+
+
+def test_removing_the_second_copy_of_an_invoice_keeps_the_cth_of_its_lines(db_session):
+    """JOB-9C2F18 (31 Dec 2026): both lines lost their CTH and the ERP refused the job."""
+    assert _copies(db_session) == [("CTH", "85235100"), ("item_quantity", "1"), ("product_description", "PUMP")]
+
+
+def test_a_line_that_reads_differently_does_not_inherit_the_cth(db_session):
+    assert "CTH" not in dict(_copies(db_session, second="VALVE"))

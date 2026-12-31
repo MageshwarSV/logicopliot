@@ -166,7 +166,7 @@ def one_document_runs(order: list[int], counters: dict[int, tuple[int, int] | No
 
 def repair(order: list[int], keys_by_page: dict[int, list[tuple[str, str, str]]],
            counters: dict[int, tuple[int, int] | None], numbers: dict[int, str],
-           groupable_keys: set[str]) -> tuple[dict[int, list[tuple[str, str, str]]],
+           groupable_keys: set[str], titles: dict[int, str | None] | None = None) -> tuple[dict[int, list[tuple[str, str, str]]],
                                               list[tuple[int, str | None, str]]]:
     """`keys_by_page` with each provable document's pages put in ONE slot, and what changed.
 
@@ -180,8 +180,15 @@ def repair(order: list[int], keys_by_page: dict[int, list[tuple[str, str, str]]]
     is the page that carries the title: MAA/AI/39165's packing list read PL, INV, PL, INV (2-2,
     first page PL - the whole document is the packing list), MAA/AI/39151's read PL x3, INV,
     PL x3 (6-1, one stray page). A tie its first page cannot break is left alone.
+
+    The first page's own printed title (`titles`) comes before the vote: Flowserve's packing list
+    (JOB-E7A385, 31 Dec 2026) is headed "PACKING LIST" on page 1, its pages 2 and 3 carry only
+    "INVOICE NO / INVOICE DATE" - 2-1 for Invoice, and its 16 lines without a price went in as an
+    invoice. Not when a later page has a title of the other kind.
     """
     from collections import Counter
+
+    from app.core.classifier_common import title_kind
 
     out = {n: list(v) for n, v in keys_by_page.items()}
     changes: list[tuple[int, str | None, str]] = []
@@ -206,6 +213,10 @@ def repair(order: list[int], keys_by_page: dict[int, list[tuple[str, str, str]]]
         top = max(counts.values())
         leaders = [k for k, c in counts.items() if c == top]
         winner = leaders[0] if len(leaders) == 1 else votes.get(run[0])
+        kinds = [title_kind((titles or {}).get(n)) for n in run]
+        if kinds[0] and run[0] in votes and all(k in (None, kinds[0]) for k in kinds):
+            winner = votes[run[0]]
+            leaders = [winner]
         if winner is None or winner not in leaders:
             continue
         number = (numbers.get(run[0]) or "").strip()

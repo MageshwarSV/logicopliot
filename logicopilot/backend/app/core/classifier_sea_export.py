@@ -21,6 +21,7 @@ import re
 from pathlib import Path
 
 from app.core.classifier_common import (
+    page_titles,
     PAGE_TITLE_QUESTION, AIServiceUnavailable, headed_packing_list_only, remember_page_title,
     title_is_invoice_and_packing_list,
 )
@@ -1026,7 +1027,7 @@ def classify_pages_from_images(filename: str, page_images: list[tuple[int, Path]
         counters = {n: page_counter.parse(page_counter.recall(path_by_page[n])) for n in order}
         numbers = {n: ((results.get(n) or {}).get("invoice_number") or "") for n in order}
         keys_by_page, moved = page_counter.repair(
-            order, keys_by_page, counters, numbers, groupable)
+            order, keys_by_page, counters, numbers, groupable, page_titles(path_by_page))
         for page_no_moved, was, now in moved:
             logger.info("classify %s page %s: %s -> %s, by the page counter printed on it",
                         filename, page_no_moved, was or "unplaced", now)

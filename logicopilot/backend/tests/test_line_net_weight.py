@@ -187,3 +187,16 @@ def test_counts_that_slipped_to_the_next_line(db_session):
     # one box with a weight of its own: nothing is touched
     job = _job(db_session, lines=lines, weights=["40", "3.5", "7", "95"], pieces="NOS", total="25")
     assert w.fill(db_session, job, reader=_never) == 0
+
+
+def test_a_line_the_tariff_counts_in_tonnes_gets_tonnes(db_session):
+    """JOB-3CC26D (Carborundum, 31 Dec 2026): tiles 69022020 in MTS beside goods in KGS, sold by the set and the pound."""
+    lines = [("CERAMIC TILES FOR 300T SILO CONE W030101001213", "4"), ("CERAMIC BEADS W010201000077", "7500")]
+    rows = [{"Product": "CERAMIC TILES FOR 300T SILO CONE", "Part No": "W030101001213", "Net Weight": "6896.000", "Quantity": "4"},
+            {"Product": "CERAMIC BEADS", "Part No": "W010201000077", "Net Weight": "3397.500", "Quantity": "7500"}]
+    job = _job(db_session, lines=lines, weights=("4", "7500"), pieces="LBS", total="10293.500", packing=0)
+    for fv in db_session.query(JobFieldValue).filter_by(job_id=job.id, label_name="SQC Quantity Unit", row_index=1):
+        fv.extracted_value = "MTS"
+    db_session.commit()
+    assert w.fill(db_session, job, reader=lambda d: rows) == 2
+    assert _got(db_session, job) == [(1, False, "6.896"), (1, True, "6.896000"), (2, False, "3397.500"), (2, True, "3397.500000")]

@@ -17,6 +17,8 @@ HOW    1. one product: the invoice's net weight.
           the invoice's net weight.
        3. no packing list that does: the net weight shared by quantity - a guess, shown "to check", so the job
           still goes in.
+TONNES JOB-3CC26D (Carborundum, 31 Dec 2026): the tariff counts 69022020 in MTS, its other lines in KGS. The
+       lines are weighed together and a line in MTS gets its kilograms / 1000 (4 sets of 6896 kg are 6.896, not 4).
 NEVER  a job already in the ERP. Nothing here can stop or fail a job.
 """
 from __future__ import annotations
@@ -36,6 +38,7 @@ GUESS = "shared_weight"         # ... the net weight shared by quantity, "to che
 QUANTITY, UNIT = "sqc quantity", ("sqc quantity unit", "sqc unit")
 PART = ("part number", "item_material_code", "material code")
 KILOS = {"KG", "KGS", "KGM", "KILOGRAM", "KILOGRAMS"}
+TONNES = {"MT", "MTS", "TON", "TONS", "TONNE", "TONNES"}    # the tariff's unit for some goods: kilograms / 1000
 # words many products carry: never enough to call two of them the same
 _COMMON = {"TABLET", "TABLETS", "CAPSULE", "CAPSULES", "EXTENDED", "DELAYED", "RELEASE", "INJECTION", "SOLUTION",
            "CALCIUM", "SODIUM", "HYDROCHLORIDE", "SUCCINATE", "COATED", "BOTTLE", "BOTTLES", "NORTHSTAR"}
@@ -247,7 +250,8 @@ def fill(db: Session, job, *, reader=None) -> int:
         same = lambda row: [fv for fv in values if fv.job_document_id is None and fv.row_index == row
                             and label(fv) == QUANTITY and fv.set_index == inv.set_index]
         boxes = {r: v.get(QUANTITY, []) + same(r) for r, v in lines.items()}
-        kilos = lambda v: any((fv.value or "").strip().upper().rstrip(".") in KILOS for u in UNIT for fv in v.get(u, []))
+        unit = lambda v: {(fv.value or "").strip().upper().rstrip(".") for u in UNIT for fv in v.get(u, [])}
+        kilos = lambda v: bool(unit(v) & (KILOS | TONNES))
         quantities = {r: next((number(fv.value) for fv in v.get("quantity", [])), None) for r, v in lines.items()}
         counts = {q for q in quantities.values() if q}
         if not lines or any(not boxes[r] or not kilos(v) or any(not _is_open(fv, v, counts) for fv in boxes[r])
@@ -261,7 +265,7 @@ def fill(db: Session, job, *, reader=None) -> int:
         if total is None:
             continue
         counted = [next((n for fv in boxes[r] if (n := number(fv.value))), None) for r in lines]
-        if all(counted) and sum(counted) == total:
+        if all(counted) and sum(counted) == total and not any(unit(v) & TONNES for v in lines.values()):
             continue                    # goods of one kilogram a piece: the count is the weight
         text = {r: next((fv.value or "" for fv in v.get("description", [])), "") for r, v in lines.items()}
         part = {r: " ".join(fv.value or "" for lb in PART for fv in v.get(lb, [])) for r, v in lines.items()}
@@ -295,6 +299,8 @@ def fill(db: Session, job, *, reader=None) -> int:
             why = (f"no weight per product found: the invoice's net weight {total} KGS shared by quantity "
                    "- check it on the packing list")
         for row, kg in got.items():
+            if unit(lines[row]) & TONNES:
+                kg = kg / 1000
             for fv in boxes[row]:
                 fv.extracted_value = f"{kg:.6f}" if fv.job_document_id is None else f"{kg:.3f}"
                 fv.value_source, fv.source_note = source, why
