@@ -19,7 +19,7 @@ import threading
 import uuid
 import weakref
 
-from app.core import job_papers
+from app.core import job_papers, repeat_steps
 
 logger = logging.getLogger(__name__)
 
@@ -898,8 +898,9 @@ def _resolve_val(step: dict, values: dict) -> str:
     if not v:
         return ""
     if v.startswith("[[") and v.endswith("]]"):
-        return values.get(v[2:-2], "")
-    return v
+        v = values.get(v[2:-2], "")
+    # "Work out the number" - an empty value (nothing to work out while recording) stays empty.
+    return repeat_steps.worked_out(step, v) if v else v
 
 
 def _visible_index(loc) -> tuple[int, int | None]:
@@ -4874,6 +4875,22 @@ class RecorderSession:
                             raise RuntimeError(f"document step {done_n + 1} of {len(todo)} failed")
                     i += 1
                     continue
+                if act == repeat_steps.ACTION:
+                    items = repeat_steps.wait_found(page, _scoped(page, frames, st.get("selector")),
+                                                    repeat_steps.seconds_to_wait(st))
+                    log.append(f"{i + 1}. {repeat_steps.said(items)}")
+                    if not items and not st.get("is_optional"):
+                        raise RuntimeError("nothing on the screen to repeat for")
+                    todo = repeat_steps.copies(st, items)
+                    if todo:
+                        done_n = self._replay_span(page, todo, values, 0, len(todo), log,
+                                                   uploads=uploads, keep_going=keep_going,
+                                                   _nested=True)
+                        page = getattr(self, "_page", None) or page
+                        if done_n < len(todo) and not keep_going:
+                            raise RuntimeError(f"repeated step {done_n + 1} of {len(todo)} failed")
+                    i += 1
+                    continue
                 if act == "if_else":
                     # Test the screen, run the chosen branch's own steps right here, then go on
                     # from "continue at step N" (or the next step). See _if_condition_met.
@@ -5578,6 +5595,26 @@ class RecorderSession:
                                 "note": f"{why}; step {n + 1} failed: "
                                         + (str(sub_log[-1]) if sub_log else ""),
                                 "ran": [str(x) for x in sub_log]}
+                self._done_set.add(self._idx)
+                self._idx += 1
+                self._done_components += 1
+                return {"ok": True, "status": "ok", "action": action, "description": why,
+                        "ran": [str(x) for x in sub_log]}
+            if action == repeat_steps.ACTION:
+                # One press: every choice / row on the screen.
+                items = repeat_steps.wait_found(
+                    p, _scoped(p, step.get("frames") or [], step.get("selector")),
+                    repeat_steps.seconds_to_wait(step))
+                todo, why = repeat_steps.copies(step, items), repeat_steps.said(items)
+                sub_log = []
+                n = self._replay_span(getattr(self, "_page", None) or p, todo, values, 0, len(todo),
+                                      sub_log, uploads=getattr(self, "_uploads", None),
+                                      _nested=True) if todo else 0
+                if n < len(todo) or not (items or step.get("is_optional")):
+                    return {"ok": False, "status": "error", "action": action,
+                            "note": f"{why}" + (f"; step {n + 1} failed: "
+                                                + (str(sub_log[-1]) if sub_log else "") if todo else ""),
+                            "ran": [str(x) for x in sub_log]}
                 self._done_set.add(self._idx)
                 self._idx += 1
                 self._done_components += 1
@@ -7143,6 +7180,21 @@ def _play_steps(
                     val = resolve_ai_value(step["prompt"], values, step.get("options"))
                 else:
                     val = resolve(step.get("value") or (f"[[{step['field_label']}]]" if step.get("field_label") else None))
+                if repeat_steps.works_out(step) and not step.get("prompt"):
+                    try:
+                        _from, val = val, repeat_steps.worked_out(step, val)
+                        log.append(f"step {i + 1} worked out {val} from {_from!r}")
+                    except ValueError as exc:
+                        # Never type a wrong number; the rest still runs, so a job the ERP has
+                        # already saved is closed properly.
+                        log.append(f"step {i + 1} {action} FAILED: {exc}")
+                        if repeat_steps.must_happen(step):
+                            value_error = repeat_steps.stop(step, i, str(exc))
+                            break
+                        if not step.get("is_optional"):
+                            hard_failures.append(f"step {i + 1} ({action}, {intent}): {exc}")
+                        i += 1
+                        continue
                 if action == "select" and step.get("value_fields") and not step.get("prompt"):
                     # Several job fields that may hold this dropdown's answer, tried in order -
                     # the first whose value is really one of the options on screen wins.
@@ -7168,6 +7220,28 @@ def _play_steps(
                         log.append(f"step {i + 1} {why}")
                         # The run's time was set for the entry alone: every document adds its own.
                         time_budget += job_papers.extra_seconds(new)
+                        delta = len(new) - 1
+                        steps = steps[:i] + new + steps[i + 1:]
+                        orig_no = orig_no[:i] + [None] * len(new) + orig_no[i + 1:]
+                        _shifted = {k if k < i else k + delta for k in executed if k != i}
+                        executed.clear()
+                        executed.update(_shifted)
+                        if checkpoint_index is not None and checkpoint_index > i:
+                            checkpoint_index += delta
+                        continue
+                    if action == repeat_steps.ACTION:
+                        # Its steps once per choice / row the ERP shows now, put where this step
+                        # was, the same way as an IF / ELSE.
+                        _settle(page)
+                        items = repeat_steps.wait_found(page, _scoped(page, frames, sel),
+                                                        repeat_steps.seconds_to_wait(step))
+                        log.append(f"step {i + 1} {repeat_steps.said(items)}"
+                                   + (": " + "; ".join(x["text"][:30] for x in items[:12]) if items else ""))
+                        if not items and not step.get("is_optional"):
+                            value_error = repeat_steps.stop(step, i, "the ERP shows nothing to repeat for")
+                            break
+                        new = repeat_steps.copies(step, items)
+                        time_budget += repeat_steps.extra_seconds(new)
                         delta = len(new) - 1
                         steps = steps[:i] + new + steps[i + 1:]
                         orig_no = orig_no[:i] + [None] * len(new) + orig_no[i + 1:]
@@ -7974,6 +8048,10 @@ def _play_steps(
                         if blocked:
                             break
                         continue
+                    if repeat_steps.must_happen(step):
+                        value_error = repeat_steps.stop(step, i, "it is not on the screen")
+                        log.append(f"step {i + 1} {action}: {value_error['message']}")
+                        break
                     # The break-point element never reappeared, so this step isn't part of
                     # this run (e.g. the login form when a session already exists). Skip ONLY
                     # this step and continue the recorded sequence in order.
@@ -8000,6 +8078,9 @@ def _play_steps(
                         i += 1
                         continue
                     log.append(f"step {i + 1} {action} FAILED: {exc}")
+                    if repeat_steps.must_happen(step):
+                        value_error = repeat_steps.stop(step, i, str(exc).splitlines()[0][:160])
+                        break
                     if not step.get("is_optional"):
                         what = (step.get("description") or step.get("field_label")
                                 or step.get("selector") or action)

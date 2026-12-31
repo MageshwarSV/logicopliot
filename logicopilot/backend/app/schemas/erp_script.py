@@ -149,6 +149,13 @@ class ErpStep(BaseModel):
     # A step inside an each_document's closing IF: the form was still open after Save, so the ERP
     # did not take that document (it is reported as not attached).
     not_saved: bool | None = None
+    # action "each_item" (core/repeat_steps.py): run then_steps once for every choice of the dropdown
+    # `selector` points at, or once for every row it matches. One may sit inside another. `timeout`
+    # = seconds to wait for the first one.
+    # "Work out the number" on a step that types a value: take its n-th number (1 = the first) and
+    # divide it - "MAA/SI/04229/26-27", take_number 1, divide_by 10 -> 422.9.
+    take_number: int | None = None
+    divide_by: float | None = None
     # Switched off in the script editor (eye closed): kept in the script, never performed.
     disabled: bool | None = None
     # RECORDING ONLY: the example value typed for a Manual Entry field while recording, kept on
