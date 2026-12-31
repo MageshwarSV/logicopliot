@@ -52,6 +52,11 @@ export interface IntakeSource {
   possible_misses_today: number;
   /** AI check: off / watch / on - asks the AI about mails no rule took (app/core/mail_ai.py). */
   ai_check?: AiCheck;
+  /** Each check works on mail that arrived from this moment; null = every mail. */
+  shipment_check_from?: string | null;
+  ai_check_from?: string | null;
+  /** A reply about a shipment with no job is sent on only with a file named as an invoice (or an AI yes). */
+  reply_needs_invoice?: boolean;
   /** Ignore list: subject words, or senders (with "@"), never sent on - checked first, before the rules and the AI. */
   ignore_list?: string[];
   /** AI answers of the last 24 h. */
@@ -165,7 +170,7 @@ export async function addSource(tenantId: string, email: string, appPassword: st
 }
 export async function updateSource(id: string, patch: { name?: string; mode?: IntakeMode; app_password?: string; check_every_minutes?: number;
   start_from?: string; clear_start?: boolean; shipment_type?: string; shipment_check?: ShipmentCheck;
-  ai_check?: AiCheck; ignore_list?: string[] }): Promise<IntakeSource> {
+  ai_check?: AiCheck; checks_from?: string; reply_needs_invoice?: boolean; ignore_list?: string[] }): Promise<IntakeSource> {
   const { data } = await apiClient.patch<IntakeSource>(`/mail-intake/sources/${id}`, patch);
   return data;
 }

@@ -41,6 +41,9 @@ class IntakeSourceOut(BaseModel):
     shipment_check: str = "off"      # off / watch / on (app/core/shipment_check.py)
     possible_misses_today: int = 0   # skipped mails of the last 24 h naming a number Cargora has not seen
     ai_check: str = "off"            # off / watch / on (app/core/mail_ai.py)
+    shipment_check_from: datetime | None = None   # each check works on mail that arrived from this moment; None = all
+    ai_check_from: datetime | None = None
+    reply_needs_invoice: bool = False   # a reply about a shipment with no job needs a file named as an invoice
     ignore_list: list[str] = []      # subject words / senders (with "@") never sent on - checked first
     ai_today: dict = {}              # AI answers of the last 24 h: {"yes": n, "no": n, "unsure": n}
     suggestions_open: int = 0        # suggested rules waiting for a person
@@ -135,6 +138,8 @@ class IntakeSourceUpdate(BaseModel):
     clear_start: bool = False                # true = no start time (from the next check on)
     shipment_check: str | None = None        # off / watch / on
     ai_check: str | None = None              # off / watch / on
+    checks_from: datetime | None = None      # with a check switched on: from when it works; omitted = from now
+    reply_needs_invoice: bool | None = None
     ignore_list: list[str] | None = None     # replace the ignore list (subject words / senders with "@")
     shipment_type: str | None = None         # change it (the active rules must already fit the new type)
 
