@@ -140,3 +140,40 @@ def test_a_numberless_invoice_that_only_nearly_adds_up_stays():
                     [("362000", "33647.9"), ("", "1247.4"), ("5000", "4410")],           # a line has no pieces
                     [("22500", "10687.5"), ("5000", "4410")]):                           # sets 1 and 3: not neighbours
         assert copy_sets(_job_2a05ea(summary), sets) == {}
+
+
+def _tax(k, number, total, lines, currency, date="30-Dec-2026"):
+    out = [_fv(k, "invoice number", number), _fv(k, "total_amount", total), _fv(k, "currency_type", currency),
+           _fv(k, "invoice date", date)]
+    for i, (pieces, amount) in enumerate(lines, 1):
+        out += [_fv(k, "quantity", pieces, i), _fv(k, "Product Amount", amount, i)]
+    return out
+
+
+def test_the_rupee_tax_invoice_beside_the_export_invoice_is_a_copy():
+    """JOB-1E319A, 31 Dec 2026: two invoices, each with its GST tax invoice, went to the ERP as four."""
+    fvs = _tax(1, "OS6360136434", "4676162.40", [("73008.000", "4676162.40")], "INR") \
+        + _tax(2, "9013571941", "51105.60", [("73008.000", "51105.60")], "USD") \
+        + _tax(3, "OS6360136442", "7461349.20", [("133680.000", "7461349.20")], "INR") \
+        + _tax(4, "9013571949", "81544.80", [("35040.000", "21374.40"), ("98640.000", "60170.40")], "USD")
+    assert copy_sets(fvs, {1, 2, 3, 4}) == {1: 2, 3: 4}
+    # HYD/SE/1781 and JOB-8EE2C0: the same number, read two ways
+    for rupee, dollar in (("EXEOU/26-27/0658", "EXEO/26-27/0658"), ("EXEOU/26-27/0627", "EXE00/26-27/0627")):
+        fvs = _tax(1, rupee, "21913779.41", [("22", "638868.33"), ("44", "21274911.08")], "INR") \
+            + _tax(2, dollar, "234686.98", [("22", "6842.00"), ("44", "227844.98")], "USD")
+        assert copy_sets(fvs, {1, 2}) == {1: 2}
+
+
+def test_a_rupee_invoice_of_its_own_stays():
+    usd = _tax(2, "EXEOU/26-27/0648", "197280.00", [("4800", "197280.00")], "USD")
+    # the next invoice of the series, the same pieces and price (JOB-55FB42)
+    assert copy_sets(_tax(1, "EXEOU/26-27/0649", "18420921.36", [("4800", "18420921.36")], "INR") + usd, {1, 2}) == {}
+    # other pieces, another day, a price that is no exchange rate, no pieces read
+    for total, pieces, date in (("18420921.36", "4700", "30-Dec-2026"), ("18420921.36", "4800", "28-Dec-2026"),
+                                ("184209.21", "4800", "30-Dec-2026"), ("18420921.36", "", "30-Dec-2026")):
+        assert copy_sets(_tax(1, "GST-77", total, [(pieces, total)], "INR", date) + usd, {1, 2}) == {}
+    # two export invoices it could belong to: not decided. Two rupee invoices: neither is a copy
+    twin = _tax(3, "A-9", "197280.00", [("4800", "197280.00")], "USD")
+    assert copy_sets(_tax(1, "GST-77", "18420921.36", [("4800", "18420921.36")], "INR") + usd + twin, {1, 2, 3}) == {}
+    assert copy_sets(_tax(1, "GST-77", "5000", [("48", "5000")], "INR") + _tax(2, "GST-78", "5000", [("48", "5000")], "INR"),
+                     {1, 2}) == {}

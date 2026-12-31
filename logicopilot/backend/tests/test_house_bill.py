@@ -169,17 +169,18 @@ def test_a_saved_format_of_brackets_only_is_no_format(db_session):
 
 
 def test_a_drawback_number_is_sent_as_the_erp_lists_it(db_session):
-    """JOB-8998F9, 30 Dec 2026: "DBK SLNo 761699" on the invoice, 761699B in the ERP's master."""
+    """JOB-8998F9, 30 Dec 2026: "DBK SLNo 761699" on the invoice, 761699B in the ERP's master. JOB-1E8DBD, 31 Dec:
+    870811 had never been sent before, so it went without its letter and was refused."""
     j = _Job(db_session, mode="Sea Export")
-    lines = [j.value("DBK_Sr_No", "761699", set_index=1, row=1), j.value("DBK_Sr_No", "732599", set_index=1, row=2),
-             j.value("DBK_Sr_No", "761699", set_index=1, row=3, typed="761699A")]
-    assert safe_fill_import(db_session, j.job) == []                        # the ERP has not taken it yet: not guessed
     earlier = Job(tenant_id=j.tenant.id, group_id=j.group.id, reference="MAA/SE/1", status="completed", gk2_status="submitted")
     db_session.add(earlier)
     db_session.commit()
-    db_session.add(JobFieldValue(tenant_id=j.tenant.id, job_id=earlier.id, label_name="DBK_Sr_No", row_index=1,
-                                 corrected_value="761699B"))
+    for row, taken in ((1, "761699B"), (2, "8483")):                        # 8483 went in as printed
+        db_session.add(JobFieldValue(tenant_id=j.tenant.id, job_id=earlier.id, label_name="DBK_Sr_No", row_index=row,
+                                     corrected_value=taken))
+    lines = [j.value("DBK_Sr_No", v, set_index=1, row=i, typed=t) for i, (v, t) in enumerate(
+        (("761699", None), ("870811", None), ("761699", "761699A"), ("8483", None), ("6804B", None), ("", None)), 1)]
     db_session.commit()
     items = []
-    assert len(safe_fill_import(db_session, j.job, items)) == 1 and len(items) == 1
-    assert [fv.value for fv in lines] == ["761699B", "732599", "761699A"]
+    assert len(safe_fill_import(db_session, j.job, items)) == 2 and len(items) == 1
+    assert [fv.value or "" for fv in lines] == ["761699B", "870811B", "761699A", "8483", "6804B", ""]
