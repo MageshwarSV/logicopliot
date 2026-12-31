@@ -136,16 +136,14 @@ def test_lead_to_demo_to_followup_to_proposal_to_won(client, db_session):
     assert lead["stage"] == "decision_pending" and lead["next_followup"]["kind"] == "whatsapp"
 
     assert client.get(f"{API}/pricing").json()["plans"][0]["platform_fee"] == 4999
-    p = client.post(f"{API}/leads/{lid}/proposals", json={"plan": "annual", "platform_fee": 4999, "price_page": 2.5,
-                                                          "price_page_above": 2.0, "tier_pages": 50000, "est_pages": 60000}).json()
-    assert p["version"] == 1 and p["est_revenue"] == 4999 + 50000 * 2.5 + 10000 * 2.0
+    p = client.post(f"{API}/leads/{lid}/proposals", json={"plan": "annual", "platform_fee": 4999, "price_page": 2.5,  "est_pages": 60000}).json()
+    assert p["version"] == 1 and p["est_revenue"] == 4999 + 60000 * 2.5
     client.patch(f"{API}/proposals/{p['id']}", json={"shared_at": datetime.now().date().isoformat(), "expected_close": "2026-12-31"})
     assert client.get(f"{API}/leads/{lid}").json()["stage"] == "decision_pending"
     ho = client.post(f"{API}/leads/{lid}/handover", json={"price_page": 2.4, "platform_fee": 4500, "start_date": "2027-01-01",
                                                          "streams": ["Air Import"], "setup_contact": "Kumar"})   # 2026-12-22
     assert ho.status_code == 200, ho.text
-    p2 = client.post(f"{API}/leads/{lid}/proposals", json={"plan": "annual", "platform_fee": 4500, "price_page": 2.4,
-                                                           "price_page_above": 2.0, "est_pages": 4000}).json()
+    p2 = client.post(f"{API}/leads/{lid}/proposals", json={"plan": "annual", "platform_fee": 4500, "price_page": 2.4,  "est_pages": 4000}).json()
     assert p2["version"] == 2 and client.get(f"{API}/leads/{lid}").json()["stage"] == "implementation_pending"   # never pulled back
     assert client.get(f"{API}/reports").json()["expected_revenue"]["total"] == p2["est_revenue"]
 

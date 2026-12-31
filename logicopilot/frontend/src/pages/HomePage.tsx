@@ -827,7 +827,7 @@ export function HomePage() {
             <div className="rounded-3xl bg-white p-6 ring-1 ring-slate-200">
               <p className="text-sm font-bold uppercase tracking-widest text-ink">2. Usage · pay only for pages processed</p>
               <div className="mt-4 divide-y divide-slate-100 rounded-2xl ring-1 ring-slate-200">
-                {[["First 50,000 pages a month", "Ask for a quote"], ["Above 50,000 pages a month", "Ask for a quote"]].map(([tier, rate]) => (
+                {[["One rate for every page, however many you process", "Ask for a quote"]].map(([tier, rate]) => (
                   <div key={tier} className="flex items-center justify-between gap-4 px-4 py-3">
                     <span className="flex items-center gap-2 text-slate-700"><FileText className="h-4 w-4 text-brand-600" /> {tier}</span>
                     <span className="text-sm font-semibold text-ink">{rate}</span>

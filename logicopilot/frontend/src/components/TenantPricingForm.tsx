@@ -106,8 +106,7 @@ export function TenantPricingForm() {
         {draft && (
           <div className="mt-4 grid grid-cols-2 gap-4 border-t border-slate-100 pt-4 lg:grid-cols-5">
             <Fact label="Platform fee" value={`${inr(draft.cargora_monthly_fee)} / month`} note={`${plan?.label ?? "Monthly"} plan`} />
-            <Fact label="Page rate" value={`${inr(draft.cargora_tier1_rate_per_page)} / page`}
-              note={`${inr(draft.cargora_tier2_rate_per_page)} above ${draft.cargora_tier1_page_limit.toLocaleString("en-IN")} pages`} />
+            <Fact label="Page rate" value={`${inr(draft.cargora_tier1_rate_per_page)} / page`} note="the same for every page" />
             <Fact label="Add-ons" value={draft.addon_billing === "usage" ? "Billed by usage" : "Not billed"} />
             <Fact label="TrackContainer.in" value={draft.trackcontainer_plan === "starter" ? "Starter" : draft.trackcontainer_plan === "professional" ? "Professional" : "Not subscribed"} />
             <Fact label="GST" value={`${draft.gst_percent}%`} note="added on the invoice" />
@@ -155,9 +154,7 @@ export function TenantPricingForm() {
             )}
             {tab === "pages" && (
               <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
-                <Field hint="Per page, up to the page limit.">{num("cargora_tier1_rate_per_page", draft.cargora_tier1_rate_per_page, "Rate up to the limit (₹)", "0.01")}</Field>
-                <Field hint="Pages a month at the first rate.">{num("cargora_tier1_page_limit", draft.cargora_tier1_page_limit, "Page limit")}</Field>
-                <Field hint="Per page, for the pages after the limit.">{num("cargora_tier2_rate_per_page", draft.cargora_tier2_rate_per_page, "Rate above the limit (₹)", "0.01")}</Field>
+                <Field hint="Per page, the same however many pages.">{num("cargora_tier1_rate_per_page", draft.cargora_tier1_rate_per_page, "Rate per page (₹)", "0.01")}</Field>
                 <Field hint="Per OOC / LEO copy sent. 0 = free.">{num("ooc_copy_rate", draft.ooc_copy_rate ?? 1, "OOC / LEO copy (₹)", "0.01")}</Field>
               </div>
             )}

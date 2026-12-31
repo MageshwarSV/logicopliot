@@ -89,16 +89,18 @@ export function SaasFinanceCustomerDetailPage() {
               </div>
               <div className="flex justify-between">
                 <dt className="text-slate-500 dark:text-slate-400">
-                  Tier 1 ({usage.tier1_pages.toLocaleString()} pages × ₹{usage.tier1_rate})
+                  {usage.tier2_pages > 0 ? "Tier 1" : "Pages"} ({usage.tier1_pages.toLocaleString()} × ₹{usage.tier1_rate})
                 </dt>
                 <dd className="font-medium text-slate-900 dark:text-slate-100">{formatInr(usage.tier1_amount)}</dd>
               </div>
-              <div className="flex justify-between">
-                <dt className="text-slate-500 dark:text-slate-400">
-                  Tier 2 ({usage.tier2_pages.toLocaleString()} pages × ₹{usage.tier2_rate})
-                </dt>
-                <dd className="font-medium text-slate-900 dark:text-slate-100">{formatInr(usage.tier2_amount)}</dd>
-              </div>
+              {usage.tier2_pages > 0 && (
+                <div className="flex justify-between">
+                  <dt className="text-slate-500 dark:text-slate-400">
+                    Tier 2 ({usage.tier2_pages.toLocaleString()} pages × ₹{usage.tier2_rate})
+                  </dt>
+                  <dd className="font-medium text-slate-900 dark:text-slate-100">{formatInr(usage.tier2_amount)}</dd>
+                </div>
+              )}
               {(usage.ooc_copies ?? 0) > 0 && (
                 <div className="flex justify-between">
                   <dt className="text-slate-500">OOC / LEO copy forwarding ({usage.ooc_copies} copies × ₹{usage.ooc_rate})</dt>

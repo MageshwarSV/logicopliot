@@ -801,9 +801,9 @@ def calculate_bill(
     ooc_copies: int = 0, ooc_amount: float = 0.0, addons: dict[str, int] | None = None,
 ) -> BillBreakdown:
     """total_pages is EVERY billed page - Not Required pages are NOT carved out, they count
-    toward tier1_pages/tier2_pages exactly like any other page. The ₹/page flat-rate
+    toward tier1_pages exactly like any other page. The ₹/page flat-rate
     Not Required billing tried earlier (2026-11-09) was reverted by the user the same day:
-    those pages must flow through the normal tier math, not a separate rate. The
+    those pages must be billed like any other page, not at a separate rate. The
     not_required_pages param and BillBreakdown's not_required_* fields are kept only so the
     already-migrated columns/schema stay populated (always 0), not because they affect billing."""
     platform_fee, billed_days, month_days, plan, cycle_start, cycle_end = _platform_fee(config, period_start)
@@ -820,8 +820,10 @@ def calculate_bill(
     exbond_amount = round(exbond_entries * exbond_rate, 2)
     bond_amount = round(bond_pages * bond_page_rate, 2)
     not_required_pages = 0
-    tier1_pages = min(total_pages, config.cargora_tier1_page_limit)
-    tier2_pages = max(0, total_pages - config.cargora_tier1_page_limit)
+    # One rate for every page, however many (Senthil, 1 Jan 2027): the customer's own
+    # cargora_tier1_rate_per_page. The limit and the lower rate above it are no longer used; the
+    # tier 2 columns stay for invoices of before (no customer ever went over the limit).
+    tier1_pages, tier2_pages = total_pages, 0
     tier1_amount = round(tier1_pages * config.cargora_tier1_rate_per_page, 2)
     tier2_amount = round(tier2_pages * config.cargora_tier2_rate_per_page, 2)
     not_required_amount = 0.0

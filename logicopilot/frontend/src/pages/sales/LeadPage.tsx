@@ -514,7 +514,7 @@ function Commercials({ lead, onNew, onChanged, onHandover }: { lead: S.LeadFull;
                   <span className="text-lg font-bold text-ink">{rupees(p.est_revenue)}<span className="text-sm font-normal text-slate-500"> / month</span></span>
                 </div>
                 <p className="mt-1 text-sm text-slate-600">
-                  {PLAN_LABEL[p.plan] ?? p.plan} · platform {rupees(p.platform_fee)}/month · ₹{p.price_page}/page up to {p.tier_pages.toLocaleString("en-IN")} pages, ₹{p.price_page_above} above · about {p.est_pages.toLocaleString("en-IN")} pages a month
+                  {PLAN_LABEL[p.plan] ?? p.plan} · platform {rupees(p.platform_fee)}/month · ₹{p.price_page}/page{p.tier_pages > 0 && p.price_page_above !== p.price_page ? ` up to ${p.tier_pages.toLocaleString("en-IN")} pages, ₹${p.price_page_above} above` : ""} · about {p.est_pages.toLocaleString("en-IN")} pages a month
                 </p>
                 <p className="text-xs text-slate-500">{istDate(p.created_at)} by {p.created_by_name}{p.expected_close ? ` · expected close ${plainDate(p.expected_close)}` : ""}</p>
                 {p.notes && <p className="mt-2 whitespace-pre-line text-sm text-slate-700">{p.notes}</p>}

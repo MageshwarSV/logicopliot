@@ -337,7 +337,7 @@ export function BillingUsagePage() {
               </div>
               <div className="flex justify-between">
                 <dt className="text-slate-500 dark:text-slate-400">
-                  Tier 1 ({usage.tier1_pages.toLocaleString()} pages × ₹{usage.tier1_rate})
+                  {usage.tier2_pages > 0 ? "Tier 1" : "Pages"} ({usage.tier1_pages.toLocaleString()} × ₹{usage.tier1_rate})
                 </dt>
                 <dd className="font-medium text-slate-900 dark:text-slate-100">{formatInr(usage.tier1_amount)}</dd>
               </div>

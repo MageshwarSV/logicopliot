@@ -11,25 +11,6 @@ function formatInr(n: number): string {
   return `₹${n.toLocaleString("en-IN", { maximumFractionDigits: 2 })}`;
 }
 
-function ProgressBar({ used, limit }: { used: number; limit: number }) {
-  const pct = limit > 0 ? Math.min(100, Math.round((used / limit) * 100)) : 0;
-  const over = used > limit;
-  return (
-    <div>
-      <div className="h-2 w-full overflow-hidden rounded-full bg-slate-100 dark:bg-slate-800">
-        <div
-          className={`h-full rounded-full ${over ? "bg-rose-500" : "bg-brand-500"}`}
-          style={{ width: `${pct}%` }}
-        />
-      </div>
-      <p className="mt-1.5 text-xs text-slate-500 dark:text-slate-400">
-        {used.toLocaleString()} of {limit.toLocaleString()} pages this month
-        {over && <span className="ml-1 font-medium text-rose-600 dark:text-rose-400">— over Tier 1, billing at Tier 2 rate</span>}
-      </p>
-    </div>
-  );
-}
-
 /** Read-only: a tenant admin can SEE their plan and this month's usage against it, but cannot
  *  change anything here - the rate/plan itself is still Super-Admin-only
  *  (update_tenant_billing_config stays gated). */
@@ -77,14 +58,10 @@ export function SubscriptionPlansPage() {
             </div>
             <dl className="space-y-2 text-sm">
               <div className="flex justify-between">
-                <dt className="text-slate-500 dark:text-slate-400">Tier 1 rate</dt>
+                <dt className="text-slate-500 dark:text-slate-400">Page rate</dt>
                 <dd className="text-slate-900 dark:text-slate-100">
-                  {formatInr(config.cargora_tier1_rate_per_page)} / page, up to {config.cargora_tier1_page_limit.toLocaleString()} pages
+                  {formatInr(config.cargora_tier1_rate_per_page)} / page
                 </dd>
-              </div>
-              <div className="flex justify-between">
-                <dt className="text-slate-500 dark:text-slate-400">Tier 2 rate</dt>
-                <dd className="text-slate-900 dark:text-slate-100">{formatInr(config.cargora_tier2_rate_per_page)} / page, beyond that</dd>
               </div>
               {config.billing_start_date && (
                 <div className="flex justify-between">
@@ -95,7 +72,7 @@ export function SubscriptionPlansPage() {
             </dl>
             {usage && (
               <div className="mt-5 border-t border-slate-100 pt-4 dark:border-slate-800">
-                <ProgressBar used={usage.total_pages} limit={config.cargora_tier1_page_limit} />
+                <p className="text-sm text-slate-600 dark:text-slate-300">{usage.total_pages.toLocaleString("en-IN")} pages this month</p>
               </div>
             )}
           </Card>

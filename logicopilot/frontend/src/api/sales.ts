@@ -98,10 +98,10 @@ export interface DemoIn {
   erp?: string; manual_process?: string; jobs_month?: number | null; pain_points?: string; note?: string; remind?: boolean; remind_to?: DemoPerson[];
 }
 export interface ProposalIn {
-  plan: string; platform_fee: number; price_page: number; price_page_above: number; tier_pages: number; est_pages: number;
+  plan: string; platform_fee: number; price_page: number; est_pages: number;
   shared_at?: string | null; expected_close?: string | null; notes?: string;
 }
-export interface Pricing { plans: { key: string; label: string; platform_fee: number }[]; price_page: number; price_page_above: number; tier_pages: number }
+export interface Pricing { plans: { key: string; label: string; platform_fee: number }[]; price_page: number }
 
 export interface Dashboard {
   kpis: { total: number; new: number; demos_scheduled: number; demos_completed: number; active: number; won: number };

@@ -71,7 +71,7 @@ PRICING = {
     "plans": [{"key": "annual", "label": "Annual (billed yearly)", "platform_fee": 4999},
               {"key": "half_yearly", "label": "Half-yearly", "platform_fee": 6999},
               {"key": "monthly", "label": "Monthly", "platform_fee": 8999}],
-    "price_page": 2.50, "price_page_above": 2.00, "tier_pages": 50000,
+    "price_page": 2.50,
 }
 PLAN_KEYS = tuple(p["key"] for p in PRICING["plans"])
 STAGE_LABEL = {"new": "New", "trying": "Trying", "discussion": "Discussion", "demo_scheduled": "Demo Scheduled", "decision_pending": "Decision Pending",
@@ -2587,9 +2587,7 @@ def pricing(_c: Ctx = Depends(_ctx)) -> dict:
 class ProposalIn(BaseModel):
     plan: str = "annual"
     platform_fee: float
-    price_page: float
-    price_page_above: float
-    tier_pages: int = 50000
+    price_page: float                       # one rate for every page (1 Jan 2027)
     est_pages: int = 0
     shared_at: str | None = None
     expected_close: str | None = None
@@ -2597,10 +2595,7 @@ class ProposalIn(BaseModel):
 
 
 def estimate(p: ProposalIn | SalesProposal) -> float:
-    pages = max(0, int(p.est_pages or 0))
-    tier = max(0, int(p.tier_pages or 0))
-    usage = min(pages, tier) * float(p.price_page) + max(0, pages - tier) * float(p.price_page_above)
-    return round(float(p.platform_fee) + usage, 2)
+    return round(float(p.platform_fee) + max(0, int(p.est_pages or 0)) * float(p.price_page), 2)
 
 
 @router.post("/leads/{lead_id}/proposals")
@@ -2611,12 +2606,12 @@ def add_proposal(lead_id: str, payload: ProposalIn, db: Session = Depends(get_db
         raise HTTPException(status_code=400, detail="This lead is closed.")
     if payload.plan not in PLAN_KEYS:
         raise HTTPException(status_code=400, detail="Pick a plan.")
-    if min(payload.platform_fee, payload.price_page, payload.price_page_above) < 0 or payload.est_pages < 0 or payload.tier_pages < 0:
+    if min(payload.platform_fee, payload.price_page) < 0 or payload.est_pages < 0:
         raise HTTPException(status_code=400, detail="Prices and pages cannot be negative.")
     last = db.query(SalesProposal).filter(SalesProposal.lead_id == lead.id).order_by(SalesProposal.version.desc()).first()
     p = SalesProposal(lead_id=lead.id, version=(last.version + 1) if last else 1, plan=payload.plan,
-                      platform_fee=payload.platform_fee, price_page=payload.price_page, price_page_above=payload.price_page_above,
-                      tier_pages=payload.tier_pages, est_pages=payload.est_pages, est_revenue=estimate(payload),
+                      platform_fee=payload.platform_fee, price_page=payload.price_page, price_page_above=payload.price_page,
+                      tier_pages=0, est_pages=payload.est_pages, est_revenue=estimate(payload),
                       shared_at=_date_or_none(payload.shared_at, "Shared date"),
                       expected_close=_date_or_none(payload.expected_close, "Expected closing date"),
                       notes=payload.notes.strip(), created_by_name=ctx.name)
