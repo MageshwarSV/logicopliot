@@ -18,7 +18,7 @@ CHOSEN = ("Destination", ch.LABEL)
 
 @pytest.fixture()
 def make(db_session):
-    def build(*, ports=("BANGALORE", "CHENNAI"), bill=FEDEX, address=SANDAVELLORE, chennai=60, bangalore=5, party=FLEX,
+    def build(*, ports=("BANGALORE", "CHENNAI"), bill=FEDEX, address=SANDAVELLORE, chennai=60, bangalore=5, party=FLEX, papers=None,
               typed=None, skill=None, mode="Air Import"):
         db = db_session
         _, group, job = _setup(db, branch_field="Destination")
@@ -38,7 +38,7 @@ def make(db_session):
         for city, code in (("CHENNAI", "INMAA4"), ("BANGALORE", "INBLR4")):
             db.add(Ref(custom_field_id=cf.id, match_value_1=city, match_value_2="A", resolved_value=code))
         db.query(JobFieldValue).filter(JobFieldValue.job_id == job.id, JobFieldValue.label_name.in_(
-            [*CHOSEN, "ERP Consignee Name", "port_of_entry", "TransportModeCode", a.ADDRESS])).delete()
+            [*CHOSEN, "ERP Consignee Name", "Consignee", "consignee_full_name", "Document Importer Name", "port_of_entry", "TransportModeCode", a.ADDRESS])).delete()
         for n, port in enumerate(ports):
             jd = JobDocument(tenant_id=job.tenant_id, job_id=job.id, template_document_id=slot.id, original_name=f"{n}.pdf",
                              file_path=f"{n}.pdf", extracted_json={"pages": [bill]})
@@ -47,7 +47,7 @@ def make(db_session):
             db.add(JobFieldValue(tenant_id=job.tenant_id, job_id=job.id, job_document_id=jd.id, label_name="port_of_entry",
                                  extracted_value=port))
         for label, value in {"Destination": ports[0].title(), ch.LABEL: "INBLR4" if ports[0] == "BANGALORE" else "INMAA4",
-                             "ERP Consignee Name": party, "TransportModeCode": "A", a.ADDRESS: address}.items():
+                             "ERP Consignee Name": party, "Consignee": papers, "TransportModeCode": "A", a.ADDRESS: address}.items():
             db.add(JobFieldValue(tenant_id=job.tenant_id, job_id=job.id, label_name=label, extracted_value=value,
                                  corrected_value=value if label == typed else None,
                                  value_source="skill" if label == skill else None))
@@ -66,7 +66,8 @@ def _now(db, job, *labels):
 
 def test_two_waybills_that_disagree_follow_the_importers_usual_airport(db_session, make):
     job = make()
-    moved = a.move(db_session, job, "Destination", "Bangalore")
+    moved, doubt = a.move(db_session, job, "Destination", "Bangalore")
+    assert doubt == ""
     assert [(m[0], m[1]) for m in moved] == [("Destination", "Chennai"), (ch.LABEL, "INMAA4")]
     assert "60 of 65" in moved[0][2] and "please check" in moved[0][2]
     assert _now(db_session, job, *CHOSEN, "port_of_entry") == ["Chennai", "INMAA4", "CHENNAI", "CHENNAI"]
@@ -74,12 +75,12 @@ def test_two_waybills_that_disagree_follow_the_importers_usual_airport(db_sessio
 
 def test_one_courier_label_gives_way_to_the_consignees_pin(db_session, make):
     job = make(ports=("BANGALORE",))
-    assert [m[1] for m in a.move(db_session, job, "Destination", "Bangalore")] == ["Chennai", "INMAA4"]
+    assert [m[1] for m in a.move(db_session, job, "Destination", "Bangalore")[0]] == ["Chennai", "INMAA4"]
 
 
 def test_it_works_the_other_way_round(db_session, make):
     job = make(ports=("CHENNAI",), chennai=1, bangalore=50, address="Whitefield, Bengaluru 560 066")
-    assert [m[1] for m in a.move(db_session, job, "Destination", "Chennai")] == ["Bangalore", "INBLR4"]
+    assert [m[1] for m in a.move(db_session, job, "Destination", "Chennai")[0]] == ["Bangalore", "INBLR4"]
 
 
 @pytest.mark.parametrize("case", [
@@ -96,7 +97,7 @@ def test_it_works_the_other_way_round(db_session, make):
 def test_otherwise_nothing_changes(db_session, make, case):
     job = make(**case)
     before = _now(db_session, job, *CHOSEN, "port_of_entry")
-    assert a.move(db_session, job, "Destination", "Bangalore") == []
+    assert a.move(db_session, job, "Destination", "Bangalore") == ([], "")
     assert _now(db_session, job, *CHOSEN, "port_of_entry") == before
 
 
@@ -104,4 +105,45 @@ def test_history_alone_moves_nothing(db_session, make):
     """MAA/AI/39477: Terex (Hosur, Tamil Nadu) goes through Bangalore, this waybill says Chennai."""
     job = make(ports=("CHENNAI",), chennai=2, bangalore=225, address="SIPCOT, HOSUR, Tamil Nadu 635109",
                bill="CRK / BLR MAA\nAirport of Destination\nCHENNAI")
-    assert a.move(db_session, job, "Destination", "Chennai") == []
+    assert a.move(db_session, job, "Destination", "Chennai") == ([], "")
+
+
+@pytest.mark.parametrize("papers", ["FLEXTRONICS TECH (I) Pvt Ltd", "Flextronics Technologies India Private Limited - MOOWR UNIT",
+                                    "FLEXTRONICS TECHINOLOGIES INDIA PVT LTD", "Flextronics Technol. India Pri. Ltd"])
+def test_the_importer_is_known_before_auto_erp_fills_its_erp_name(db_session, make, papers):
+    """As a job really is at that moment: no ERP name yet, only what the papers call the importer."""
+    job = make(party=None, papers=papers)
+    assert [m[1] for m in a.move(db_session, job, "Destination", "Bangalore")[0]] == ["Chennai", "INMAA4"]
+
+
+def test_another_company_with_the_same_first_word_is_not_taken_for_it(db_session, make):
+    assert a.move(db_session, make(party=None, papers="FLEXTRONICS DESIGN SERVICES PVT LTD"), "Destination", "Bangalore") == ([], "")
+
+
+def test_a_scanned_waybill_does_not_stand_against_the_pin_when_the_erp_is_certain(db_session, make):
+    job = make(ports=("BANGALORE",), bill="", chennai=200, bangalore=1)
+    assert [m[1] for m in a.move(db_session, job, "Destination", "Bangalore")[0]] == ["Chennai", "INMAA4"]
+
+
+@pytest.mark.parametrize("case", [{"address": ""}, {"bill": "Airport of Destination BANGALORE"}])
+def test_papers_that_settle_nothing_wait_for_a_person(db_session, make, case):
+    job = make(ports=("BANGALORE",), chennai=200, bangalore=1, **case)
+    before = _now(db_session, job, *CHOSEN, "port_of_entry")
+    moved, doubt = a.move(db_session, job, "Destination", "Bangalore")
+    assert moved == [] and "200 of 201" in doubt and "Destination" in doubt
+    assert _now(db_session, job, *CHOSEN, "port_of_entry") == before
+
+
+def test_a_bangalore_unit_of_a_chennai_importer_goes_in_at_bangalore(db_session, make):
+    """BLR/AI/4656: Flextronics, consignee in Bengaluru 560083."""
+    job = make(ports=("BANGALORE",), chennai=200, bangalore=1, address="NEAR CHRIST ACADEMY 560083 Bengaluru")
+    assert a.move(db_session, job, "Destination", "Bangalore") == ([], "")
+
+
+def test_auto_erp_holds_the_job_it_is_told_to(db_session, make, monkeypatch):
+    from app.core import auto_erp
+
+    job = make()
+    monkeypatch.setattr(a, "safe_move", lambda *_: ([], "look at the waybill"))
+    assert auto_erp.maybe_auto_submit(db_session, job) is False
+    assert "look at the waybill" in (job.auto_erp_note or "") and job.gk2_status is None
