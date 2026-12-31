@@ -145,6 +145,15 @@ def update_mailbox(
 
         mb.prealert_subjects = clean_phrases(updates["prealert_subjects"] or [])
 
+    if "exception_senders" in updates:
+        from app.core.exception_senders import clean_senders
+
+        good, bad = clean_senders(updates["exception_senders"])
+        if bad:
+            raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST,
+                                detail="Not a mail address: " + ", ".join(bad)[:200])
+        mb.exception_senders = good
+
     if "table_run_config" in updates:
         from app.core.mail_table_runs import clean_config
         from app.models.erp_script import ErpScript
