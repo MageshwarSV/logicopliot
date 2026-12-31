@@ -69,6 +69,8 @@ export const superAdminFeatures = [
   // (Jobs removed from the Super Admin menu 2026-11-29; jobs still open from links, e.g. the dashboard.)
 
   // OpenAI's real daily cost next to the pages it paid for - collected nightly (app/core/api_cost.py).
+  // Everything that runs by itself, its time, last and next run (app/core/automatic_jobs.py). Read only.
+  { path: "/super-admin/automatic-jobs", navLabel: "Automatic Jobs", group: "Platform Settings", order: 13.4 },
   { path: "/super-admin/api-cost", navLabel: "API Cost & Usage", group: "Platform Settings", order: 13.45 },
   // Platform Settings (2026-11-29): the platform's users, then one Settings item (2026-12-25) - the page's
   // own tabs open Controls, Workers, AI, Keys and Reference data, each at /super-admin/settings/<tab>.

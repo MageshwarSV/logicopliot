@@ -75,6 +75,7 @@ import { OnboardingTemplateSettingsPage } from "../pages/super-admin/OnboardingT
 import { OnboardingPromptsPage } from "../pages/super-admin/OnboardingPromptsPage";
 import { ErpDocumentMappingPage } from "../pages/super-admin/ErpDocumentMappingPage";
 import { ApiCostPage } from "../pages/super-admin/ApiCostPage";
+import { AutomaticJobsPage } from "../pages/super-admin/AutomaticJobsPage";
 import { CommonListsPage } from "../pages/super-admin/CommonListsPage";
 import { CustomsTariffPage } from "../pages/super-admin/CustomsTariffPage";
 import { DutyNotificationsPage } from "../pages/super-admin/DutyNotificationsPage";
@@ -347,6 +348,14 @@ export function AppRoutes() {
         element={
           <ProtectedRoute allowedRoles={["tenant_admin"]}>
             <ProductMasterPage />
+          </ProtectedRoute>
+        }
+      />
+      <Route
+        path="/super-admin/automatic-jobs"
+        element={
+          <ProtectedRoute allowedRoles={["super_admin"]}>
+            <AutomaticJobsPage />
           </ProtectedRoute>
         }
       />
