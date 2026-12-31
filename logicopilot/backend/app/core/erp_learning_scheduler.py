@@ -32,6 +32,7 @@ TICK_SECONDS = 60
 RUN_TIMEOUT_SECONDS = 90 * 60
 MAX_RESUMES = 2              # queue engine: a run cut off by a restart goes on, at most this often
 RESUME_WITHIN = timedelta(hours=6)   # an ERP read cut off by a restart goes on only this long after it began
+LOGINS_WAIT_SECONDS = 10 * 60        # after a start of the server: this long for the branch logins to come back
 BACKEND_DIR = Path(__file__).resolve().parents[2]
 _started = False
 
@@ -560,6 +561,21 @@ def _fail_interrupted(db) -> None:
         logger.warning("learning queue: could not put interrupted jobs back", exc_info=True)
 
 
+def _logins_coming_back(db, waited: float) -> bool:
+    """Just after a start of the server the branch logins need a moment to come back (31 Dec 2026: a read begun 5
+    seconds after a deploy failed, they were live 20 seconds later). True = wait: one is not live yet, and the
+    server started less than LOGINS_WAIT_SECONDS ago (`waited` seconds)."""
+    if waited >= LOGINS_WAIT_SECONDS:
+        return False
+    from app.core.branch_reads import BRANCH, reads_with
+    from app.core.branch_sessions import live_state
+    from app.models.erp_branch_session import ErpBranchSession as B
+
+    if reads_with(db) != BRANCH:
+        return False
+    return any(live_state(i)[0] is None for (i,) in db.query(B.id).filter(B.enabled.is_(True)).all())
+
+
 def start() -> None:
     """Start the loop (once per process): the ERP job register's runs. Called only where runs('learning') and
     the singleton hold."""
@@ -579,9 +595,14 @@ def start() -> None:
             logger.exception("ERP learning scheduler: could not tidy interrupted runs")
         finally:
             db.close()
+        began, ready = time.monotonic(), False
         while True:
             db = SessionLocal()
             try:
+                if not ready and _logins_coming_back(db, time.monotonic() - began):
+                    time.sleep(10)
+                    continue                                  # `finally` closes the session
+                ready = True
                 # The ERP job register only. Learning from the ERP (tick) was removed on 13 Dec 2026 - skills
                 # are learnt from the checklist comparisons - so no learning run starts here any more, night or
                 # requested. tick() stays for its tests and the old runs' history.
