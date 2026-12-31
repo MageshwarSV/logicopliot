@@ -160,15 +160,48 @@ def _book_rows(path, sheet: str) -> list[dict]:
         book.close()
 
 
+def _named_row(rows: list[dict], column: str, number) -> dict | None:
+    """The row whose number a document prints - alone, in a list ("A-1, A-2") or as a range
+    ("STI-426121429-32" for four invoices): then the first one it names."""
+    by = {_norm(r.get(column)): r for r in reversed(rows) if _norm(r.get(column))}
+    if _norm(number) in by:
+        return by[_norm(number)]
+    for part in re.split(r"[,;&\n]|\band\b", str(number), flags=re.I):
+        if _norm(part) in by:
+            return by[_norm(part)]
+    span = re.fullmatch(r"\s*(.*\d)\s*(?:-|~|\bto\b)\s*(\d{1,4})\s*", str(number), flags=re.I)
+    if span:
+        first, end = _norm(span[1]), span[2]
+        if first in by and first[:-len(end)] + end in by:      # both ends are invoices of this job
+            return by[first]
+    return None
+
+
+def _one_letter_off(a, b) -> bool:
+    a, b = _norm(a), _norm(b)
+    return len(a) == len(b) >= 8 and sum(x != y for x, y in zip(a, b)) == 1
+
+
 def _book_values(step: dict, rows: list[dict], number: str | None) -> dict[str, str]:
-    """The workbook row one document belongs to. A document that prints a number no row has gets
-    none (it must not be filed under another invoice); one that prints none gets the first."""
+    """The workbook row one document belongs to. An invoice that prints a number no row has gets
+    none (it must not be filed under another invoice); a document that prints none gets the first.
+
+    With only one row there is no other to mix it up with, so two more documents get it
+    (31 Dec 2026: the ERP refused them for an empty box):
+    - one that goes WITH the invoice, like a packing list whose number was a customer's typo;
+    - one filed under the job, like a waybill whose date was not read. It keeps the number it
+      prints, unless that is one letter off the job's own (a misread)."""
     column = str(step.get("book_match") or "")
     if column and _norm(number):
-        row = next((r for r in rows if _norm(r.get(column)) == _norm(number)), None)
-        if row is None:             # one packing list for several invoices: the first it names
-            parts = [_norm(p) for p in re.split(r"[,;&\n]|\band\b", str(number), flags=re.I)]
-            row = next((r for p in parts if p for r in rows if _norm(r.get(column)) == p), None)
+        row = _named_row(rows, column, number)
+        if row is None and len(rows) == 1:
+            kind = str(step.get("value") or "").strip().lower()
+            own_kind = kind in ("", str(step.get("match_document") or "Invoice").strip().lower())
+            if not own_kind:
+                row = rows[0]
+            elif not step.get("book_text"):
+                row = rows[0] if _one_letter_off(rows[0].get(column), number) \
+                    else {**rows[0], column: str(number).strip()}
     else:
         row = rows[0] if rows else None
     if not row:
@@ -298,6 +331,15 @@ def copies(step: dict, uploads: dict | None, values: dict | None) -> tuple[list[
 
 _DOES = {"autocomplete", "check", "click", "double_click", "fill", "pick_date", "radio", "select",
          "submit", "upload"}
+
+
+def may_skip(step: dict, captured: dict) -> bool:
+    """A box of ONE document's form the ERP will not take: leave that document out and go on, so the
+    other documents still go in and the job is closed properly (stopping there left MAA/SE/04497
+    and 04498 open, which locks them). Only once the ERP gave the job its number - without one the
+    job itself was not saved, and the run must stop and say so."""
+    number = str(((captured or {}).get("ERP_Job_No") or {}).get("value") or "")
+    return bool(step.get("_paper")) and not step.get("_tidy") and any(c.isdigit() for c in number)
 
 
 def unfinished(steps: list, upto: int, executed: set) -> set[str]:
