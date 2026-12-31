@@ -251,3 +251,72 @@ def test_filter_pages_sends_the_forwarder_terms_page_away_and_keeps_the_invoice(
     kept, dropped = filter_pages([invoice, FORWARDER_TERMS_PAGE], "Tax Invoice.pdf")
     assert kept == [invoice]
     assert dropped == [2]
+
+
+# ---- the back of an air waybill (31 Dec 2026) -------------------------------------------
+# Worded like the conditions printed there; not a copy of any forwarder's page.
+AIR_WAYBILL_BACK = """NOTICE CONCERNING CARRIER’S LIMITATION OF LIABILITY
+If the carriage has an ultimate destination or stop in another country, the Montreal
+Convention or the Warsaw Convention may apply and may limit what the carrier has to pay.
+CONDITIONS OF CONTRACT
+1. In this contract "carrier" includes every air carrier that carries the goods, and
+"Special Drawing Rights" are those of the International Monetary Fund.
+2. Agreed stopping places may be changed by the carrier in case of necessity.
+3. The carrier undertakes to complete the carriage with reasonable dispatch.
+4. Any right to damages ends unless an action is brought within the time allowed.
+5. A complaint must be made in writing by the person entitled to delivery.
+""" + "The carrier's liability is not limited where wilful misconduct is proved against it.\n" * 40
+
+# The FACE of the same waybill names the notice and the conditions too - and holds the data.
+AIR_WAYBILL_FACE = """921 / HAN 6440 6904 HAWB No: ESHAN26C0093
+Shipper's Name and Address: DTDS TECHNOLOGY PTE LTD, Blk 19 Kallang Ave
+It is agreed that the goods described herein are accepted in apparent good order and condition
+and SUBJECT TO THE CONDITIONS OF CONTRACT ON THE REVERSE HEREOF. THE SHIPPER'S ATTENTION IS
+DRAWN TO THE NOTICE CONCERNING CARRIER'S LIMITATION OF LIABILITY.
+Pieces 3 Gross Weight 156.0 K Chargeable Weight 170.5 Total Collect 1,245.50
+""" + "Consignee, agent, airport of departure, handling information and nature of goods.\n" * 40
+
+
+def test_the_back_of_an_air_waybill_is_terms():
+    is_boilerplate, why = classify_page(AIR_WAYBILL_BACK)
+    assert is_boilerplate
+    assert why.startswith("air waybill conditions:"), why
+
+
+def test_a_phrase_broken_over_two_lines_still_counts():
+    broken = AIR_WAYBILL_BACK.replace("the Warsaw Convention", "the Warsaw\nConvention")
+    assert classify_page(broken)[0] is True
+
+
+def test_the_face_of_an_air_waybill_is_never_terms():
+    assert len(AIR_WAYBILL_FACE) >= 3000
+    assert classify_page(AIR_WAYBILL_FACE)[0] is False
+
+
+def test_an_air_waybill_keeps_its_face_and_loses_its_back():
+    kept, dropped = filter_pages([AIR_WAYBILL_FACE, AIR_WAYBILL_BACK], "1079663136.pdf")
+    assert kept == [AIR_WAYBILL_FACE]
+    assert dropped == [2]
+
+
+def test_a_scanned_face_with_no_text_never_leaves_the_waybill_empty():
+    """Only the back could be read: the filter stands down, both pages stay."""
+    pages = ["", AIR_WAYBILL_BACK]
+    assert filter_pages(pages, "scan.pdf") == (pages, [])
+
+
+def test_conditions_full_of_figures_are_kept():
+    data = AIR_WAYBILL_BACK + "Invoice 12345 dated 29/11/2026 amount 35,713.00 weight 820.00 kgs\n" * 30
+    assert classify_page(data)[0] is False
+
+
+def test_general_terms_of_sale_are_terms_by_their_title():
+    prose = "Seller and Buyer agree that delivery is subject to these provisions in every respect.\n" * 45
+    for title in ("GENERAL TERMS AND CONDITIONS OF SALE", "General Terms", "Conditions of Sale"):
+        assert classify_page(f"{title}\n{prose}")[0] is True, title
+
+
+def test_a_heading_that_is_not_terms_keeps_its_page():
+    prose = "The goods are packed in cartons and stored in a dry place before they are loaded.\n" * 45
+    for title in ("Terms of Payment", "Terms of Delivery", "Conditions of Licence", "General Cargo"):
+        assert classify_page(f"{title}\n{prose}")[0] is False, title

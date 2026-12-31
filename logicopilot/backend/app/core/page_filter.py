@@ -10,7 +10,7 @@ The page position is NOT fixed — a BL may arrive with 4 pages and the terms si
 so every page is tested on its own content. Pure pattern matching, no AI: the decision must be
 identical on every run and explainable from the text.
 
-Three independent rules, any one of which drops a page:
+Four independent rules, any one of which drops a page:
 
 1. SIGNATURE — distinctive clause headings and legal phrases from a carrier's terms. Measured
    across 17 real pages (3 bills of lading, 3 freight certificates, invoices, packing lists):
@@ -25,6 +25,11 @@ Three independent rules, any one of which drops a page:
 3. TITLE — the page's own heading says it is terms ("TERMS AND CONDITIONS OF SERVICE"), it is
    long, and it is almost digit-free. A freight FORWARDER's service terms are written in Title
    Case with headings inline, so rules 1 and 2 both miss them (JOB-5BD175).
+
+4. AIR WAYBILL CONDITIONS - the back of a house air waybill ("NOTICE CONCERNING CARRIER'S
+   LIMITATION OF LIABILITY"): the Warsaw / Montreal wording, which none of the rules above
+   knows. Over 31 days (Dec 2026, 14,439 pages) 490 such pages were read as part of the Air
+   Waybill or left in Unclassified; each scores 10 or 11 here, and no other page above 4.
 
 Safety net: never drop every page. If a document looks entirely like boilerplate the filter
 stands down and passes it through, because a wrongly dropped page silently loses real data.
@@ -86,9 +91,9 @@ _SHAPE_MIN_HEADINGS = 4
 
 # A page whose own TITLE announces it as terms - see rule 3 in classify_page.
 _TERMS_TITLE = re.compile(
-    r"^\(?\s*(standard\s+)?(terms\s+(and|&)\s+conditions"
-    r"|conditions\s+of\s+(service|contract|carriage|trading)"
-    r"|standard\s+trading\s+conditions)\b",
+    r"^\(?\s*(standard\s+|general\s+)?(terms\s+(and|&)\s+conditions"
+    r"|conditions\s+of\s+(service|contract|carriage|trading|sale|purchase|supply)"
+    r"|standard\s+trading\s+conditions|(?<=general )terms)\b",
     re.IGNORECASE,
 )
 # How far down to look for that title, and how long the page must be. 3,000 is twice the shape
@@ -96,6 +101,29 @@ _TERMS_TITLE = re.compile(
 # (an invoice with a conditions footnote) keeps every character it has.
 _TITLE_SCAN_LINES = 3
 _TITLE_MIN_CHARS = 3000
+
+# Rule 4: the conditions of contract on the back of an air waybill. The FACE of a waybill
+# prints up to four of these ("subject to the conditions of contract on the reverse hereof ...
+# notice concerning carrier's limitation of liability"), so the bar sits well above that.
+_AWB_TERMS_PATTERNS = [
+    r"Warsaw Convention",
+    r"Montreal Convention",
+    r"Special Drawing Rights?",
+    r"limitations? of liabilit",
+    r"agreed stopping places?",
+    r"ultimate destination or (?:a )?stop",
+    r"right to damages",
+    r"complaints? (?:must|shall)|written (?:claim|complaint)",
+    r"notice concerning carrier",
+    r"conditions of contract",
+    r"carriers?'?s? (?:liability|tariffs?|conditions of carriage)",
+    r"reasonable dispatch",
+    r"gross negligence|will?ful misconduct",
+]
+_AWB_TERMS = [re.compile(p, re.IGNORECASE) for p in _AWB_TERMS_PATTERNS]
+_AWB_TERMS_MIN = 7
+_AWB_TERMS_MIN_CHARS = 3000
+_AWB_TERMS_MAX_DIGIT_PCT = 2.5
 
 
 def _head_lines(body: str) -> list[str]:
@@ -160,6 +188,17 @@ def classify_page(text: str) -> tuple[bool, str]:
                 f"title: page headed {head[0][:40]!r}, "
                 f"{length} chars, {digit_pct:.1f}% digits"
             )
+
+        # 4. AIR WAYBILL CONDITIONS - see _AWB_TERMS_PATTERNS.
+        if length >= _AWB_TERMS_MIN_CHARS and digit_pct <= _AWB_TERMS_MAX_DIGIT_PCT:
+            # OCR breaks a phrase over two lines ("the Montreal / Convention").
+            flat = " ".join(body.split())
+            found = sum(1 for rx in _AWB_TERMS if rx.search(flat))
+            if found >= _AWB_TERMS_MIN:
+                return True, (
+                    f"air waybill conditions: {found} of {len(_AWB_TERMS)} markers, "
+                    f"{length} chars, {digit_pct:.1f}% digits"
+                )
     return False, ""
 
 
