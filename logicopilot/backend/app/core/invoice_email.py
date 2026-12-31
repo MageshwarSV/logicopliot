@@ -18,6 +18,7 @@ from __future__ import annotations
 import re
 import smtplib
 import ssl
+from contextlib import contextmanager
 from datetime import date, datetime, timedelta, timezone
 from email.message import EmailMessage
 from email.utils import formataddr, getaddresses, parseaddr
@@ -148,6 +149,36 @@ def _site_base(s) -> str:
     return (getattr(s, "print_render_base_url", "") or (s.cors_origins_list[0] if s.cors_origins_list else "")).rstrip("/")
 
 
+@contextmanager
+def _browser():
+    try:
+        from playwright.sync_api import sync_playwright
+    except ImportError as exc:  # pragma: no cover - playwright is in requirements.txt
+        raise RuntimeError("The PDF maker (Playwright) is not installed on this server.") from exc
+    with sync_playwright() as p:
+        try:
+            browser = p.chromium.launch(headless=True)
+        except Exception:  # noqa: BLE001 - Playwright's own Chromium not downloaded: try installed Chrome
+            try:
+                browser = p.chromium.launch(headless=True, channel="chrome")
+            except Exception as exc:  # noqa: BLE001
+                raise RuntimeError("The PDF browser is not installed on this server "
+                                   "(run: venv/bin/playwright install --with-deps chromium).") from exc
+        try:
+            yield browser
+        finally:
+            browser.close()
+
+
+def html_pdf(html: str) -> bytes:
+    """A page of our own, complete in itself (nothing is loaded from anywhere), as an A4 PDF."""
+    with _browser() as browser:
+        page = browser.new_page()
+        page.set_content(html, wait_until="load", timeout=30000)
+        return page.pdf(format="A4", print_background=True,
+                        margin={"top": "14mm", "bottom": "14mm", "left": "14mm", "right": "14mm"})
+
+
 def render_pdf(user, kind: str, tenant_id: str, invoice_id: str) -> bytes:
     """The tax invoice page, printed to A4 PDF by a headless browser signed in as `user` (the
     Finance user pressing Send). Raises RuntimeError with a plain reason on failure."""
@@ -159,35 +190,20 @@ def render_pdf(user, kind: str, tenant_id: str, invoice_id: str) -> bytes:
     base = _site_base(s)
     if not base:
         raise RuntimeError("No website address to draw the invoice from (PRINT_RENDER_BASE_URL).")
-    try:
-        from playwright.sync_api import sync_playwright
-    except ImportError as exc:  # pragma: no cover - playwright is in requirements.txt
-        raise RuntimeError("The PDF maker (Playwright) is not installed on this server.") from exc
     url = f"{base}/saas-finance/invoices/{tenant_id}/{invoice_id}/print" + ("?manual=1" if kind == "manual" else "")
     token = create_access_token(user_id=user.id, role=user.role, tenant_id=user.tenant_id)
-    with sync_playwright() as p:
+    with _browser() as browser:
+        ctx = browser.new_context(viewport={"width": 1000, "height": 1400})
+        ctx.add_cookies([{"name": ACCESS_TOKEN_COOKIE, "value": token, "url": base}])
+        page = ctx.new_page()
+        page.goto(url, wait_until="networkidle", timeout=45000)
         try:
-            browser = p.chromium.launch(headless=True)
-        except Exception:  # noqa: BLE001 - Playwright's own Chromium not downloaded: try installed Chrome
-            try:
-                browser = p.chromium.launch(headless=True, channel="chrome")
-            except Exception as exc:  # noqa: BLE001
-                raise RuntimeError("The PDF browser is not installed on this server "
-                                   "(run: venv/bin/playwright install --with-deps chromium).") from exc
-        try:
-            ctx = browser.new_context(viewport={"width": 1000, "height": 1400})
-            ctx.add_cookies([{"name": ACCESS_TOKEN_COOKIE, "value": token, "url": base}])
-            page = ctx.new_page()
-            page.goto(url, wait_until="networkidle", timeout=45000)
-            try:
-                page.get_by_text("TAX INVOICE", exact=False).first.wait_for(timeout=20000)
-            except Exception as exc:  # noqa: BLE001
-                raise RuntimeError("The invoice page did not load for the PDF.") from exc
-            page.add_style_tag(content="html,body,#root,#root>div{background:#fff !important}")   # white page
-            return page.pdf(format="A4", print_background=True,
-                            margin={"top": "10mm", "bottom": "10mm", "left": "8mm", "right": "8mm"})
-        finally:
-            browser.close()
+            page.get_by_text("TAX INVOICE", exact=False).first.wait_for(timeout=20000)
+        except Exception as exc:  # noqa: BLE001
+            raise RuntimeError("The invoice page did not load for the PDF.") from exc
+        page.add_style_tag(content="html,body,#root,#root>div{background:#fff !important}")   # white page
+        return page.pdf(format="A4", print_background=True,
+                        margin={"top": "10mm", "bottom": "10mm", "left": "8mm", "right": "8mm"})
 
 
 # ------------------------------------------------------------------ sending

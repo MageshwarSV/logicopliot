@@ -10,7 +10,7 @@ import type { FinanceInvoiceRow } from "../../api/saasFinance";
 import { useFinanceInvoices } from "./useFinanceInvoices";
 import { formatInr, isOverdue, monthLabel } from "./financeFormat";
 import { ManualInvoicesPanel } from "./ManualInvoices";
-import { InvoiceEmailModal, emailedNote } from "./InvoiceEmailModal";
+import { InvoiceEmailModal, MailNotes, confirmPaid } from "./InvoiceEmailModal";
 
 function InvoiceStatusBadge({ row }: { row: FinanceInvoiceRow }) {
   if (row.status === "paid") {
@@ -53,13 +53,14 @@ export function SaasFinanceInvoicesPage() {
 
   const columns: Column<FinanceInvoiceRow>[] = [
     { header: "Customer", render: (r) => <span className="font-medium text-slate-900 dark:text-slate-100">{r.tenant_name}</span> },
-    { header: "Invoice #", render: (r) => r.invoice_number },
-    { header: "Period", render: (r) => monthLabel(r.period_start.slice(0, 7)) },
+    { header: "Invoice", render: (r) => (
+      <div>{r.invoice_number}<span className="mt-0.5 block text-xs text-slate-500">{monthLabel(r.period_start.slice(0, 7))}</span></div>
+    ) },
     { header: "Total Amount", render: (r) => <span className="font-medium">{formatInr(r.total_amount)}</span> },
     { header: "Status", render: (r) => (
       <div>
         <InvoiceStatusBadge row={r} />
-        {emailedNote(r.emailed_at) && <span className="mt-1 block text-xs text-slate-400">{emailedNote(r.emailed_at)}</span>}
+        <MailNotes row={r} />
       </div>
     ) },
     {
@@ -77,7 +78,7 @@ export function SaasFinanceInvoicesPage() {
             Email
           </Button>
           {r.status === "unpaid" && (
-            <Button variant="secondary" size="sm" isLoading={markingId === r.id} onClick={() => markPaid(r.id, r.tenant_id)}>
+            <Button variant="secondary" size="sm" isLoading={markingId === r.id} onClick={() => { if (confirmPaid(r.invoice_number)) void markPaid(r.id, r.tenant_id); }}>
               Mark Paid
             </Button>
           )}

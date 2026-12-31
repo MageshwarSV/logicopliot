@@ -11,7 +11,7 @@ import * as tenantsApi from "../../api/tenants";
 import type { ManualInvoice, ManualInvoiceDraft, ManualInvoiceLine } from "../../api/saasFinance";
 import type { Tenant } from "../../types/tenant";
 import { formatInr } from "./financeFormat";
-import { InvoiceEmailModal, emailedNote } from "./InvoiceEmailModal";
+import { InvoiceEmailModal, MailNotes, confirmPaid } from "./InvoiceEmailModal";
 
 function errText(err: unknown, fallback: string): string {
   return axios.isAxiosError(err) && typeof err.response?.data?.detail === "string" ? err.response.data.detail : fallback;
@@ -267,7 +267,7 @@ export function ManualInvoicesPanel() {
                 <td className="whitespace-nowrap px-4 py-3 text-right font-semibold tabular-nums">{formatInr(r.total_amount)}</td>
                 <td className="px-4 py-3">
                   <span className={`rounded-full px-2.5 py-0.5 text-xs font-semibold ring-1 ring-inset ${STATUS[r.status]}`}>{STATUS_LABEL[r.status]}</span>
-                  {emailedNote(r.emailed_at) && <span className="mt-1 block whitespace-nowrap text-xs text-slate-400">{emailedNote(r.emailed_at)}</span>}
+                  <MailNotes row={r} />
                 </td>
                 <td className="px-4 py-3">
                   <div className="flex flex-wrap justify-end gap-1.5">
@@ -294,7 +294,7 @@ export function ManualInvoicesPanel() {
                         <button type="button" disabled={busy === r.id} className={`${btn} border border-brand-300 text-brand-700 dark:text-brand-300`}
                           onClick={() => edit(r)}>Edit</button>
                         <button type="button" disabled={busy === r.id} className={`${btn} bg-emerald-600 text-white hover:bg-emerald-500`}
-                          onClick={() => act(r, () => financeApi.markManualInvoicePaid(r.id, true))}>Mark paid</button>
+                          onClick={() => { if (confirmPaid(r.invoice_number)) void act(r, () => financeApi.markManualInvoicePaid(r.id, true)); }}>Mark paid</button>
                       </>
                     )}
                     {r.status === "paid" && (

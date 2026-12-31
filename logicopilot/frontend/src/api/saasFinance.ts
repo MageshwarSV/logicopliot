@@ -58,6 +58,8 @@ export interface FinanceInvoiceRow {
   /** Unpaid and for a month before the customer's go-live date - Finance may delete it. */
   removable?: boolean;
   emailed_at?: string | null;
+  receipt_emailed_at?: string | null;
+  auto_email_error?: string | null;
 }
 
 export interface FinanceInvoiceFilters {
@@ -138,6 +140,11 @@ export interface InvoiceSettings {
   email_from_name?: string | null;
   email_from?: string | null;
   email_cc?: string | null;
+  /** Mails that go by themselves (backend app/core/invoice_auto.py). */
+  auto_invoice_email?: boolean | null;
+  auto_receipt_email?: boolean | null;
+  /** Read only: is a billing mailbox set up on this server? */
+  mail_ready?: boolean | null;
 }
 
 export async function getInvoiceSettings(): Promise<InvoiceSettings> {
@@ -221,6 +228,7 @@ export interface ManualInvoice {
   notes: string | null; issued_at: string | null; paid_at: string | null; cancelled_at: string | null;
   cancel_reason: string | null; created_at: string | null;
   emailed_at?: string | null; emailed_to?: string | null;
+  receipt_emailed_at?: string | null; auto_email_error?: string | null;
 }
 export interface ManualInvoiceDraft {
   tenant_id: string; invoice_date: string; due_date: string; period_label: string;

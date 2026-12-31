@@ -49,6 +49,10 @@ class ManualInvoice(Base, UUIDPrimaryKeyMixin, TimestampMixin):
     # Last time this invoice was emailed (app/core/invoice_email.py) and the addresses it went to.
     emailed_at: Mapped[str | None] = mapped_column(String(30), nullable=True)
     emailed_to: Mapped[str | None] = mapped_column(Text, nullable=True)
+    # Sent by itself (app/core/invoice_auto.py): the payment receipt, and why a mail could not go.
+    receipt_emailed_at: Mapped[str | None] = mapped_column(String(30), nullable=True)
+    receipt_emailed_to: Mapped[str | None] = mapped_column(Text, nullable=True)
+    auto_email_error: Mapped[str | None] = mapped_column(Text, nullable=True)
     cancelled_at: Mapped[str | None] = mapped_column(String(30), nullable=True)
     cancel_reason: Mapped[str | None] = mapped_column(Text, nullable=True)
     created_by_id: Mapped[str | None] = mapped_column(

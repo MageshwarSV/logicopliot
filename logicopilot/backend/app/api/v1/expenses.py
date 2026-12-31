@@ -88,11 +88,22 @@ def list_expenses(from_month: str = "", to_month: str = "", category_id: str = "
                                      or_(Expense.status == "pending", Expense.paid_on.between(start, end)))
     if status_ in ("paid", "pending"):
         query = query.filter(Expense.status == status_)
-    if category_id:
-        query = query.filter(Expense.category_id == category_id)
     if q.strip():
         like = f"%{q.strip()}%"
         query = query.filter(or_(Expense.payee.ilike(like), Expense.description.ilike(like), Expense.note.ilike(like)))
+    # The page shows one line per category first; its expenses open on a click. Spent = paid only, as in the summary.
+    groups: dict[str, dict] = {}
+    for cid, st, amount, gst in query.with_entities(Expense.category_id, Expense.status, Expense.amount, Expense.gst_amount):
+        g = groups.setdefault(cid, {"id": cid, "count": 0, "pending": 0, "amount": 0.0, "gst": 0.0, "pending_amount": 0.0})
+        if st == "pending":
+            g["pending"] += 1
+            g["pending_amount"] += amount + gst
+        else:
+            g["count"] += 1
+            g["amount"] += amount
+            g["gst"] += gst
+    if category_id:
+        query = query.filter(Expense.category_id == category_id)
     page, page_size = max(page, 1), min(max(page_size, 10), 200)
     total = query.count()
     rows = query.order_by(Expense.status.desc(), Expense.paid_on.desc(), Expense.created_at.desc()) \
@@ -104,6 +115,9 @@ def list_expenses(from_month: str = "", to_month: str = "", category_id: str = "
     return {"total": total, "page": page, "page_size": page_size, "from": frm, "to": to,
             "summary": {"spent": round(sum(a for a, _ in paid), 2), "gst": round(sum(g for _, g in paid), 2),
                         "count": len(paid), "pending": pending},
+            "categories": sorted(({**g, "name": cats.get(g["id"], "?"),
+                                   **{k: round(g[k], 2) for k in ("amount", "gst", "pending_amount")}} for g in groups.values()),
+                                 key=lambda g: (-g["amount"], g["name"])),
             "rows": [_out(e, cats, staff) for e in rows]}
 
 

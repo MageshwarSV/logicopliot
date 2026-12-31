@@ -63,6 +63,7 @@ def _out(inv: ManualInvoice, names: dict[str, str]) -> dict:
         "total_amount": inv.total_amount, "notes": inv.notes, "issued_at": inv.issued_at,
         "paid_at": inv.paid_at, "cancelled_at": inv.cancelled_at, "cancel_reason": inv.cancel_reason,
         "emailed_at": inv.emailed_at, "emailed_to": inv.emailed_to,
+        "receipt_emailed_at": inv.receipt_emailed_at, "auto_email_error": inv.auto_email_error,
         "created_at": inv.created_at.isoformat() if inv.created_at else None,
     }
 
@@ -178,6 +179,8 @@ def mark_paid(inv_id: str, p: PaidIn, db: Session = Depends(get_db), _u: User = 
         raise HTTPException(status_code=409, detail="Only an issued invoice can be marked paid")
     inv.status = "paid" if p.paid else "issued"
     inv.paid_at = datetime.now(timezone.utc).isoformat(timespec="seconds") if p.paid else None
+    if not p.paid:                  # paid again later: a new receipt goes (app/core/invoice_auto.py)
+        inv.receipt_emailed_at = inv.receipt_emailed_to = inv.auto_email_error = None
     db.commit()
     return _out(inv, _names(db))
 
