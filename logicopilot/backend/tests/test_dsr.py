@@ -293,3 +293,25 @@ def test_the_register_goes_on_without_the_days_it_finished(db_session, monkeypat
     assert cut_off(stop_requested=True).status == "failed"                                           # a person had stopped it
     monkeypatch.setattr(sched, "_now", lambda: began + timedelta(hours=7))
     assert cut_off().status == "failed"                                                              # too long ago
+
+
+def test_after_a_restart_the_reads_wait_for_the_branch_logins(db_session, monkeypatch):
+    """31 Dec 2026: the read that went on 5 seconds after a deploy failed - "branch login is not live now"."""
+    from app.core import branch_reads, branch_sessions
+    from app.models.erp_branch_session import ErpBranchSession
+
+    t = make_tenant(db_session, name="4S")
+    for b, on in (("Chennai", True), ("Mumbai", True), ("FTWZ", False)):
+        db_session.add(ErpBranchSession(tenant_id=t.id, branch=b, enabled=on, login_script_id="s"))
+    db_session.commit()
+    ids = {b.branch: b.id for b in db_session.query(ErpBranchSession).all()}
+    live = {ids["Chennai"]}
+    monkeypatch.setattr(branch_sessions, "live_state", lambda i, branch=None: ({}, "u") if i in live else (None, None))
+    monkeypatch.setattr(branch_reads, "reads_with", lambda db: branch_reads.BRANCH)
+    assert sched._logins_coming_back(db_session, 5) is True
+    assert sched._logins_coming_back(db_session, sched.LOGINS_WAIT_SECONDS) is False       # one that stays down never blocks
+    live.add(ids["Mumbai"])                                                                # the one switched off is not waited for
+    assert sched._logins_coming_back(db_session, 5) is False
+    monkeypatch.setattr(branch_reads, "reads_with", lambda db: branch_reads.SPARE)
+    live.clear()
+    assert sched._logins_coming_back(db_session, 5) is False
