@@ -842,7 +842,7 @@ def run_item(item_id: str) -> None:
             else:
                 _finish(db, item, "failed", error=_reason(result))
         elif got:
-            _finish(db, item, "done", result=got)
+            _finish(db, item, "done", result=got, error=_left_after_save(result))
             _bill_entry(db, item)
         elif _reached_success_check(result):
             # Every step up to the job-number read ran - Save included - but no number came
@@ -865,6 +865,28 @@ def run_item(item_id: str) -> None:
             pass
     finally:
         db.close()
+
+
+_NOT_DONE = re.compile(r"^step (\d+) (\w+)(?: FAILED: |: (?=not on this screen|value ))(.*)", re.S)
+
+
+def _left_after_save(result: dict | None) -> str | None:
+    """The job is in the ERP under its number, but something the script types AFTER that did not go
+    in (Ex-Bond: packages and weight). Said beside the number, so a person completes that job -
+    it is never entered again. None when everything went in, or the script types nothing there."""
+    lines = [str(x) for x in (result or {}).get("log") or []]
+    # the job number is the last thing such a script reads
+    read = max((n for n, x in enumerate(lines) if re.match(r"step \d+ get_text (?:ok|\S+ = )", x)), default=None)
+    if read is None:
+        return None
+    missed = []
+    for text in lines[read + 1:]:
+        m = _NOT_DONE.match(text)
+        if m and m.group(2) in ("fill", "select", "autocomplete", "click", "submit"):
+            missed.append(f"step {m.group(1)} ({m.group(2)}): {' '.join(m.group(3).split())[:120]}")
+    if not missed:
+        return None
+    return ("Saved in the ERP, but not complete - fill this in by hand: " + "; ".join(missed[:4]))[:500]
 
 
 def _reached_success_check(result: dict | None) -> bool:

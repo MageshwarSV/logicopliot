@@ -86,6 +86,21 @@ export const ACTION_HELP: Record<string, ActionHelp> = {
     example: "action:      row_action\nvalue:       INV-002\ndescription: Edit",
   },
 
+  each_item: {
+    title: "Repeat for each (each_item)",
+    what:
+      "Runs the steps recorded inside it once for every choice of a dropdown, or once for every " +
+      "row of a table - however many the ERP shows for that job. If one of its steps cannot be " +
+      "done, the run stops there, so an entry is never saved with only some rows filled.",
+    how: [
+      "Choose each_item as the action",
+      "Selector = the dropdown, or the table's rows (it must match every row)",
+      "Press record on the step and do one row by hand",
+      "Leave the screen where the next row can be clicked",
+    ],
+    example: "action:   each_item\nselector: #ddlInvNos\nrepeats:  the recorded steps, per invoice",
+  },
+
   // ---------------------------------------------------------------- existing
   navigate: {
     title: "Go to page (navigate)",

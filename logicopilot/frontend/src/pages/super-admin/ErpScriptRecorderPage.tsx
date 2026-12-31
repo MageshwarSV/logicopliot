@@ -149,7 +149,7 @@ const ACTIONS = [
   "wait_for", "wait_gone", "wait_full_load",
   "hover", "send_keys", "check", "radio", "clear", "dialog",
   "pick_date", "upload", "row_action", "double_click", "scroll",
-  "manual_entry",
+  "manual_entry", "each_item",
 ];
 
 /** One press of ▲ / ▼. Just under a screen, so a couple of rows stay visible across the
@@ -2865,6 +2865,7 @@ export function ErpScriptRecorderPage() {
                   <span className="text-violet-600">example while recording: “{s.example_result}” · </span>
                 ) : null}
                 {s.value && s.action !== "dialog" ? <span className="font-semibold text-brand-600 dark:text-brand-400">= {displayValue(s)} </span> : null}
+                {s.take_number || s.divide_by ? <span className="text-cyan-700">number {s.take_number ?? 1}{s.divide_by ? ` ÷ ${s.divide_by}` : ""} · </span> : null}
                 {s.description && s.action !== "dialog" ? <span className="text-slate-500">{s.description} · </span> : null}
                 <span className="font-mono text-xs text-slate-400">{s.selector || "—"}</span>
                 {s.disabled ? <span className="ml-1 rounded bg-rose-50 px-1 text-[10px] font-medium text-rose-600 dark:bg-rose-500/10 dark:text-rose-300">off - skipped</span> : null}
@@ -3211,9 +3212,9 @@ export function ErpScriptRecorderPage() {
                 </button>
               </span>
             </div>
-            {s.action === "if_else" && (
+            {(s.action === "if_else" || s.action === "each_item") && (
               <div className="ml-9 grid gap-2 rounded-lg border border-accent-200 bg-accent-50/40 p-2 text-xs dark:border-accent-500/30 dark:bg-accent-500/5 sm:grid-cols-2">
-                {(["then", "else"] as const).map((ph) => {
+                {(s.action === "each_item" ? (["then"] as const) : (["then", "else"] as const)).map((ph) => {
                   const list = (ph === "then" ? s.then_steps : s.else_steps) ?? [];
                   const goto = ph === "then" ? s.then_goto : s.else_goto;
                   const recording = branchCapture?.index === i && branchCapture.phase === ph;
@@ -3221,7 +3222,7 @@ export function ErpScriptRecorderPage() {
                     <div key={ph} className="flex flex-col gap-1">
                       <div className="flex items-center gap-2">
                         <span className={`rounded px-1.5 py-0.5 text-[10px] font-semibold ${ph === "then" ? "bg-emerald-100 text-emerald-800 dark:bg-emerald-500/20 dark:text-emerald-200" : "bg-rose-100 text-rose-800 dark:bg-rose-500/20 dark:text-rose-200"}`}>
-                          {ph === "then" ? "IF found" : "ELSE not found"}
+                          {s.action === "each_item" ? "Repeat for each" : ph === "then" ? "IF found" : "ELSE not found"}
                         </span>
                         <span className="text-slate-500">{list.length} step{list.length === 1 ? "" : "s"}</span>
                         <button
@@ -3237,7 +3238,8 @@ export function ErpScriptRecorderPage() {
                           <button
                             type="button"
                             onClick={() => {
-                              if (!window.confirm(`Remove all ${list.length} ${ph === "then" ? "IF" : "ELSE"} step(s) of step ${i + 1}?`)) return;
+                              const which = s.action === "each_item" ? "repeated" : ph === "then" ? "IF" : "ELSE";
+                              if (!window.confirm(`Remove all ${list.length} ${which} step(s) of step ${i + 1}?`)) return;
                               const key = ph === "then" ? "then_steps" : "else_steps";
                               setSteps((arr) => arr.map((st, j) => (j === i ? { ...st, [key]: [] } : st)));
                             }}
@@ -3254,11 +3256,20 @@ export function ErpScriptRecorderPage() {
                               <span className="font-medium">{b.action}</span>{" "}
                               {b.field_label ? <span className="text-emerald-600">[{b.field_label}] </span> : null}
                               {b.description || b.selector || ""}
+                              {b.action === "each_item" && (
+                                <ol className="list-decimal space-y-0.5 pl-4">
+                                  {(b.then_steps ?? []).map((c, m) => (
+                                    <li key={m} className="truncate">
+                                      <span className="font-medium">{c.action}</span> {c.description || c.selector || ""}
+                                    </li>
+                                  ))}
+                                </ol>
+                              )}
                             </li>
                           ))}
                         </ol>
                       )}
-                      <label className="flex items-center gap-1 text-[11px] text-slate-500">
+                      {s.action === "if_else" && <label className="flex items-center gap-1 text-[11px] text-slate-500">
                         then continue at step
                         <input
                           type="number"
@@ -3274,7 +3285,7 @@ export function ErpScriptRecorderPage() {
                           className="w-14 rounded border border-slate-300 px-1 py-0.5 text-[11px] dark:border-slate-600 dark:bg-slate-800"
                         />
                         <span className="text-slate-400">(empty = next)</span>
-                      </label>
+                      </label>}
                     </div>
                   );
                 })}
@@ -3480,6 +3491,24 @@ export function ErpScriptRecorderPage() {
                         <option value="">— none (use Value) —</option>
                         {mappableFields.map((f) => <option key={f} value={f}>{f}</option>)}
                       </Select>
+                    </>
+                  )}
+                  {s.action === "fill" && s.row_key == null && (
+                    <>
+                      <Input
+                        label="Take which number of the value (1 = first, empty = type it as it is)"
+                        type="number"
+                        min={1}
+                        value={String(s.take_number ?? "")}
+                        onChange={(e) => patchStep(i, { take_number: Math.floor(Number(e.target.value)) || null })}
+                      />
+                      <Input
+                        label="Divide it by (empty = no)"
+                        type="number"
+                        min={0}
+                        value={String(s.divide_by ?? "")}
+                        onChange={(e) => patchStep(i, { divide_by: Number(e.target.value) || null })}
+                      />
                     </>
                   )}
                   {(s.action === "wait_for" || s.action === "wait_gone" || s.action === "wait_full_load") && (

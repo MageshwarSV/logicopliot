@@ -82,6 +82,9 @@ export interface ErpStep {
    *  goes on; not shown within must_see_wait seconds (default 60) = the entry is Failed there. */
   must_see?: string | null;
   must_see_wait?: number | null;
+  /** Work out the number to type: the value's n-th number (1 = first), divided by `divide_by`. */
+  take_number?: number | null;
+  divide_by?: number | null;
   multi_mode?: "all_at_once" | "per_row" | null;
   join_with?: string | null;
   row_steps?: ErpStep[] | null;
@@ -93,6 +96,8 @@ export interface ErpStep {
    *  frame. cond "element": `selector` is on screen. `timeout` = seconds to keep looking.
    *  *_goto = step number (1-based) to continue at afterwards; empty = the next step. */
   cond?: "text" | "element" | null;
+  /** Also the steps of action "each_item": run once for every choice of the dropdown `selector`
+   *  points at, or for every row it matches. */
   then_steps?: ErpStep[] | null;
   else_steps?: ErpStep[] | null;
   then_goto?: number | null;
