@@ -514,6 +514,40 @@ def test_the_erp_job_is_also_recognised_by_its_invoice_number_alone(db_session):
     assert same_house_bill(db_session, new).id == first.id
 
 
+def test_a_hand_entered_erp_job_saying_various_is_recognised_by_packages_and_weight(db_session):
+    t, g, inv, bl, first = _waiting(db_session)
+    now = datetime.now(timezone.utc)
+    row = ErpJobRegister(tenant_id=t.id, erp_job_no="MAA/AI/39996/26-27", job_date=now.date(), invoice_no="Various",
+                         no_of_packages="4 PKG", gross_wt="778.000 KGS", first_seen_at=now, last_seen_at=now)
+    db_session.add(row)
+    db_session.commit()
+    new = _job(db_session, t, g, "JOB-NEW", "HEL0174769", status="extracting")
+    _file(db_session, new, bl, "HAWB.pdf")
+    _file(db_session, new, inv, "invoice.pdf")
+    _vals(db_session, t, new, package_count="4", Gross_Wt="778.00")
+    assert same_house_bill(db_session, new).id == first.id
+    # the same figures on another Cargora job's ERP job, or on one older than the first mail, say nothing
+    row.cargora_job_id = "another-job"
+    db_session.commit()
+    assert same_house_bill(db_session, new) is None
+
+
+def test_a_shipment_whose_invoice_came_hours_later_is_not_entered_by_itself(db_session):
+    from app.core.duplicate_hbl import may_be_entered_by_hand
+
+    t, g, inv, bl, first = _waiting(db_session)
+    new = _job(db_session, t, g, "JOB-NEW", "HEL0174769", status="extracting")
+    _file(db_session, new, bl, "HAWB.pdf")
+    _file(db_session, new, inv, "invoice.pdf")
+    assert may_be_entered_by_hand(db_session, new) is None              # an ordinary job is not held
+    assert same_house_bill(db_session, new) is None
+    db_session.commit()
+    assert "JOB-F48DA1" in may_be_entered_by_hand(db_session, new)
+    first.created_at = new.created_at - timedelta(minutes=5)            # both mails together: nobody typed it
+    db_session.commit()
+    assert may_be_entered_by_hand(db_session, new) is None
+
+
 def test_the_first_mail_read_last_does_not_hide_the_one_with_the_invoice(db_session):
     t, g, inv, bl, first = _waiting(db_session, status="extracting")
     later = _job(db_session, t, g, "JOB-LATER", "HEL0174769")
