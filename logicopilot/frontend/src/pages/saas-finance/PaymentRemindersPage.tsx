@@ -34,7 +34,7 @@ type Kind = { key: string; label: string; icon: LucideIcon; chip: string; on: st
 const LAPTOPS: Kind = { key: "laptop", label: "Laptops", icon: Laptop, chip: "bg-violet-100 text-violet-700", on: "border-violet-600 bg-violet-600" };
 const KINDS: Kind[] = [
   LAPTOPS,
-  { key: "Servers & cloud", label: "Servers", icon: Server, chip: "bg-sky-100 text-sky-700", on: "border-sky-700 bg-sky-700" },
+  { key: "Servers & cloud", label: "Servers", icon: Server, chip: "bg-cyan-100 text-cyan-700", on: "border-cyan-700 bg-cyan-700" },
   { key: "Software subscriptions", label: "Software", icon: AppWindow, chip: "bg-emerald-100 text-emerald-700", on: "border-emerald-700 bg-emerald-700" },
   { key: "Office rent", label: "Office rent", icon: Building2, chip: "bg-orange-100 text-orange-700", on: "border-orange-700 bg-orange-700" },
   { key: "Internet & phone", label: "Internet & phone", icon: Wifi, chip: "bg-pink-100 text-pink-700", on: "border-pink-700 bg-pink-700" },
