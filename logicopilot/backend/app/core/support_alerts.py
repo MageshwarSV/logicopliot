@@ -79,6 +79,9 @@ def get_config(db: Session) -> dict:
             # Duplicate jobs whose first job is fine are archived by themselves
             # (app/core/duplicate_archive.py). On unless switched off.
             "auto_archive_duplicates": bool(raw.get("auto_archive_duplicates", True)),
+            # Customers whose mail-made jobs without an invoice / waybill / packing list are archived
+            # instead of waiting under Missing Documents (app/core/missing_docs_archive.py).
+            "archive_missing_docs_tenants": list(raw.get("archive_missing_docs_tenants") or []),
             # OpenAI credit (app/core/ai_balance.py): warn when it lasts less than this many days, and when one
             # day costs more than this (None = twice the usual day).
             "ai_low_days": int(raw.get("ai_low_days") or 1), "ai_day_limit_usd": raw.get("ai_day_limit_usd") or None}
@@ -87,7 +90,8 @@ def get_config(db: Session) -> dict:
 def set_config(db: Session, sla: dict | None, alert_emails: list[str] | None,
                auto_recover_tenants: list[str] | None = None,
                auto_retry_tenants: list[str] | None = None,
-               auto_archive_duplicates: bool | None = None, ai_credit: dict | None = None) -> dict:
+               auto_archive_duplicates: bool | None = None, ai_credit: dict | None = None,
+               archive_missing_docs_tenants: list[str] | None = None) -> dict:
     from app.core.system_settings import get_system_settings
 
     row = get_system_settings(db)
@@ -102,6 +106,8 @@ def set_config(db: Session, sla: dict | None, alert_emails: list[str] | None,
         cur["auto_retry_tenants"] = sorted({t for t in auto_retry_tenants if t})
     if auto_archive_duplicates is not None:
         cur["auto_archive_duplicates"] = bool(auto_archive_duplicates)
+    if archive_missing_docs_tenants is not None:
+        cur["archive_missing_docs_tenants"] = sorted({t for t in archive_missing_docs_tenants if t})
     if ai_credit is not None:
         cur["ai_low_days"], cur["ai_day_limit_usd"] = ai_credit["low_days"], ai_credit["day_limit_usd"]
     row.support_config = cur

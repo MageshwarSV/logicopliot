@@ -14160,6 +14160,12 @@ def after_extraction(db: Session, job: Job) -> None:
     safe_maybe_auto_submit(db, job)
     _suggest_importer_for_review(db, job)
     _apply_returnable_defaults_late(db, job)
+    # A mail-made job without its invoice / waybill / packing list is not kept under Missing
+    # Documents, for the customers that asked (app/core/missing_docs_archive.py). Last, so a job
+    # Auto ERP sent is never touched.
+    from app.core.missing_docs_archive import safe_archive_if_incomplete
+
+    safe_archive_if_incomplete(db, job)
 
 
 def _apply_returnable_defaults_late(db: Session, job: Job) -> None:

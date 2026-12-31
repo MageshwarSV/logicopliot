@@ -949,6 +949,7 @@ class SettingsIn(BaseModel):
     auto_recover_tenants: list[str] | None = None
     auto_retry_tenants: list[str] | None = None
     auto_archive_duplicates: bool | None = None
+    archive_missing_docs_tenants: list[str] | None = None
 
 
 @router.get("/settings")
@@ -973,7 +974,8 @@ def put_settings(payload: SettingsIn, db: Session = Depends(get_db), _user: User
 
     try:
         cfg = set_config(db, payload.sla, payload.alert_emails, payload.auto_recover_tenants, payload.auto_retry_tenants,
-                         payload.auto_archive_duplicates)
+                         payload.auto_archive_duplicates,
+                         archive_missing_docs_tenants=payload.archive_missing_docs_tenants)
     except (TypeError, ValueError):
         raise HTTPException(status_code=422, detail="SLA values must be whole minutes")
     return {**cfg, "defaults": DEFAULT_SLA, "email_configured": email_configured(), "labels": STAGE_LABEL,

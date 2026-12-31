@@ -27,6 +27,7 @@ export function SupportHealthPage() {
   const [recover, setRecover] = useState<string[]>([]);
   const [retry, setRetry] = useState<string[]>([]);
   const [archiveDups, setArchiveDups] = useState(true);
+  const [archiveMissing, setArchiveMissing] = useState<string[]>([]);
 
   const load = useCallback(async () => {
     setError(null);
@@ -41,6 +42,7 @@ export function SupportHealthPage() {
           setRecover(s.auto_recover_tenants ?? []);
           setRetry(s.auto_retry_tenants ?? []);
           setArchiveDups(s.auto_archive_duplicates ?? true);
+          setArchiveMissing(s.archive_missing_docs_tenants ?? []);
         }
         return s;
       });
@@ -62,7 +64,7 @@ export function SupportHealthPage() {
     try {
       const s = await supportApi.saveSettings({
         sla, alert_emails: emails.split(/[,\s;]+/).map((e) => e.trim()).filter(Boolean), auto_recover_tenants: recover, auto_retry_tenants: retry,
-        auto_archive_duplicates: archiveDups,
+        auto_archive_duplicates: archiveDups, archive_missing_docs_tenants: archiveMissing,
       });
       setSettings(s);
       setEmails(s.alert_emails.join(", "));
@@ -70,6 +72,7 @@ export function SupportHealthPage() {
       setRecover(s.auto_recover_tenants ?? []);
       setRetry(s.auto_retry_tenants ?? []);
       setArchiveDups(s.auto_archive_duplicates ?? true);
+      setArchiveMissing(s.archive_missing_docs_tenants ?? []);
       setNote("Saved.");
     } catch (err) {
       setError(errText(err, "Could not save."));
@@ -219,6 +222,23 @@ export function SupportHealthPage() {
                 </p>
               </div>
               <Toggle checked={archiveDups} onChange={() => setArchiveDups(!archiveDups)} label="Archive duplicate jobs by themselves" />
+            </div>
+            <div className="mt-3 rounded-lg border border-slate-200 p-3">
+              <p className="text-sm font-semibold text-ink">Archive jobs without the invoice, waybill and packing list</p>
+              <p className="mb-2 text-xs text-slate-500">
+                A job made from a mail that, after its first read, would wait under Missing Documents for an invoice, bill of
+                lading / air waybill or packing list is archived instead: hidden from the Jobs lists, nothing deleted. Jobs a person
+                made or re-read, and jobs waiting for a zip password, are left alone. The job's history says why.
+              </p>
+              <div className="flex flex-wrap gap-x-4 gap-y-1.5">
+                {(settings?.customers ?? []).map((c) => (
+                  <label key={c.id} className="flex items-center gap-2 text-sm text-slate-700">
+                    <input type="checkbox" className="h-4 w-4 rounded border-slate-300 text-brand-600" checked={archiveMissing.includes(c.id)}
+                      onChange={(e) => setArchiveMissing(e.target.checked ? [...archiveMissing, c.id] : archiveMissing.filter((x) => x !== c.id))} />
+                    {c.name}
+                  </label>
+                ))}
+              </div>
             </div>
             <div className="mt-4 flex items-center gap-2">
               <button type="button" onClick={save} disabled={busy} className="rounded-lg bg-brand-600 px-4 py-2 text-sm font-semibold text-white hover:bg-brand-500 disabled:opacity-60">Save</button>

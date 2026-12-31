@@ -181,6 +181,8 @@ export interface SupportSettings {
   auto_retry_tenants: string[];
   /** Duplicate jobs whose first job is fine are archived by themselves. */
   auto_archive_duplicates: boolean;
+  /** Customers whose mail-made jobs without an invoice / waybill / packing list are archived, not kept under Missing Documents. */
+  archive_missing_docs_tenants: string[];
   customers: { id: string; name: string }[];
 }
 
@@ -189,7 +191,7 @@ export async function getSettings(): Promise<SupportSettings> {
   return data;
 }
 
-export async function saveSettings(body: { sla?: Record<string, number>; alert_emails?: string[]; auto_recover_tenants?: string[]; auto_retry_tenants?: string[]; auto_archive_duplicates?: boolean }): Promise<SupportSettings> {
+export async function saveSettings(body: { sla?: Record<string, number>; alert_emails?: string[]; auto_recover_tenants?: string[]; auto_retry_tenants?: string[]; auto_archive_duplicates?: boolean; archive_missing_docs_tenants?: string[] }): Promise<SupportSettings> {
   const { data } = await apiClient.put<SupportSettings>("/support/settings", body);
   return data;
 }
