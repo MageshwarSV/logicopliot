@@ -44,6 +44,15 @@ COLUMNS = [
     ("system_settings", "id", "notify_smtp_password_encrypted"),
     ("checklist_mail_settings", "id", "password_encrypted"),
     ("system_settings", "id", "erp_spare_login_password_encrypted"),
+    ("bi_channels", "id", "session_enc"),
+    ("support_wa_channel", "id", "session_enc"),
+    ("mail_intake_sources", "id", "app_password_encrypted"),
+    ("ooc_mailboxes", "id", "app_password_encrypted"),
+    ("portal_sources", "id", "password_encrypted"),
+    ("portal_sources", "id", "code_password_encrypted"),
+    ("portal_sources", "id", "answer_encrypted"),
+    ("portal_sources", "id", "session_encrypted"),
+    ("sales_onboardings", "id", "erp_password_encrypted"),
 ]
 
 
