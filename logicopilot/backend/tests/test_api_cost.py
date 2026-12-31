@@ -171,3 +171,32 @@ def test_only_billed_pages_count_and_saved_days_refresh(db_session, data, monkey
     db_session.commit()
     db_session.refresh(tot)
     assert tot.pages_billed == 20
+
+
+def test_our_own_tests_stay_in_the_cost_and_out_of_the_cost_per_page(db_session, data, monkeypatch):
+    from app.models.api_cost import ApiTestSpend
+
+    _fake_openai(monkeypatch)                                   # $0.42 that day, 20 billed pages
+    api_cost.record_day(db_session, DAY, "manual", "k")
+    before = api_cost.between(db_session, DAY, DAY)
+    pages = before["totals"]["pages_billed"]
+    assert before["totals"]["test_usd"] == 0
+    assert before["days"][0]["cost_per_page_usd"] == pytest.approx(0.42 / pages, abs=1e-6)
+
+    db_session.add_all([ApiTestSpend(usage_date=DAY, amount_usd=0.10, note="cache"),
+                        ApiTestSpend(usage_date=DAY, amount_usd=0.12),
+                        ApiTestSpend(usage_date=DAY + timedelta(days=1), amount_usd=9)])   # another day
+    db_session.commit()
+    after = api_cost.between(db_session, DAY, DAY)
+    for got in (after["days"][0], after["totals"], api_cost.monthly(db_session)["months"][0],
+                api_cost.daily(db_session, "2026-11")["totals"]):
+        assert got["cost_usd"] == pytest.approx(0.42)
+        assert got["test_usd"] == pytest.approx(0.22)
+        assert got["cost_per_page_usd"] == pytest.approx(0.20 / pages, abs=1e-6)
+        assert got["cost_per_page_inr"] == pytest.approx(0.20 * 84 / pages, abs=1e-4)
+    assert [t["amount_usd"] for t in after["test_spend"]] and len(after["test_spend"]) == 2
+
+    db_session.add(ApiTestSpend(usage_date=DAY, amount_usd=5))  # more than the day has cost so far
+    db_session.commit()
+    day = api_cost.between(db_session, DAY, DAY)["days"][0]
+    assert day["test_usd"] == pytest.approx(0.42) and day["cost_per_page_usd"] == 0

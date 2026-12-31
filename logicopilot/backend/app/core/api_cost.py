@@ -356,8 +356,9 @@ def between(db: Session, start: date, end: date) -> dict:
              "original_pages": c.original_pages, "rerun_pages": c.rerun_pages,
              "classified_pages": c.classified_pages, "unclassified_pages": c.unclassified_pages,
              "total_jobs": c.total_jobs})
-    days = [_row(r) | {"customers": by_day.get(r.usage_date.isoformat(), [])} for r in rows]
-    return {"date_from": start.isoformat(), "date_to": end.isoformat(), "days": days, "totals": _sum(days)}
+    days = [r | {"customers": by_day.get(r["usage_date"], [])} for r in _rows(db, rows)]
+    return {"date_from": start.isoformat(), "date_to": end.isoformat(), "days": days, "totals": _sum(days),
+            "test_spend": test_spend(db, start, end)}
 
 
 def _mark_failed(db: Session, day: date, error: str) -> None:
@@ -502,6 +503,39 @@ def _row(r) -> dict:
         "reconciled_at": r.reconciled_at.isoformat() if r.reconciled_at else None}
 
 
+def test_spend(db: Session, start: date | None = None, end: date | None = None) -> list[dict]:
+    """What was typed as spent on our own tests, newest day first."""
+    from app.models.api_cost import ApiTestSpend as T
+
+    q = db.query(T)
+    if start:
+        q = q.filter(T.usage_date >= start)
+    if end:
+        q = q.filter(T.usage_date <= end)
+    return [{"id": t.id, "usage_date": t.usage_date.isoformat(), "amount_usd": t.amount_usd, "note": t.note,
+             "by_name": t.by_name} for t in q.order_by(T.usage_date.desc(), T.created_at.desc())]
+
+
+def _rows(db: Session, rows) -> list[dict]:
+    """ACCOUNT TOTAL rows for the screen: each day's test money, and the cost per page worked out without it.
+    The cost itself stays OpenAI's whole amount. Never more than the day cost (a day still being collected)."""
+    spent: dict[str, float] = {}
+    if rows:
+        for t in test_spend(db, min(r.usage_date for r in rows), max(r.usage_date for r in rows)):
+            spent[t["usage_date"]] = spent.get(t["usage_date"], 0.0) + t["amount_usd"]
+    out = []
+    for r in rows:
+        d = _row(r)
+        usd, rate, pages = d["cost_usd"] or 0.0, d["usd_inr_rate"], d["pages_billed"]
+        test = round(min(spent.get(d["usage_date"], 0.0), usd), 6)
+        d["test_usd"], d["test_inr"] = test, round(test * rate, 4) if rate else None
+        if test:
+            d["cost_per_page_usd"] = round((usd - test) / pages, 6) if pages else None
+            d["cost_per_page_inr"] = round((usd - test) * rate / pages, 4) if pages and rate else None
+        out.append(d)
+    return out
+
+
 def daily(db: Session, month: str) -> dict:
     from app.models.api_cost import TOTAL_PROJECT, ApiCostDaily, ApiCostDailyCustomer
 
@@ -519,16 +553,17 @@ def daily(db: Session, month: str) -> dict:
              "original_pages": c.original_pages, "rerun_pages": c.rerun_pages,
              "classified_pages": c.classified_pages, "unclassified_pages": c.unclassified_pages,
              "total_jobs": c.total_jobs})
-    days = [_row(r) | {"customers": by_day.get(r.usage_date.isoformat(), [])} for r in rows]
+    days = [r | {"customers": by_day.get(r["usage_date"], [])} for r in _rows(db, rows)]
     return {"month": month, "days": days, "totals": _sum(days)}
 
 
 def _sum(days: list[dict]) -> dict:
     keys = ("cost_usd", "cost_inr", "pages_billed", "original_pages", "rerun_pages",
-            "classified_pages", "unclassified_pages", "total_jobs", "input_tokens", "output_tokens", "requests")
+            "classified_pages", "unclassified_pages", "total_jobs", "input_tokens", "output_tokens", "requests",
+            "test_usd", "test_inr")
     t = {k: round(sum((d.get(k) or 0) for d in days), 4) for k in keys}
-    t["cost_per_page_usd"] = round(t["cost_usd"] / t["pages_billed"], 6) if t["pages_billed"] else None
-    t["cost_per_page_inr"] = round(t["cost_inr"] / t["pages_billed"], 4) if t["pages_billed"] and t["cost_inr"] else None
+    t["cost_per_page_usd"] = round((t["cost_usd"] - t["test_usd"]) / t["pages_billed"], 6) if t["pages_billed"] else None
+    t["cost_per_page_inr"] = round((t["cost_inr"] - t["test_inr"]) / t["pages_billed"], 4) if t["pages_billed"] and t["cost_inr"] else None
     t["provisional_days"] = sum(1 for d in days if d.get("status") == "provisional")
     t["failed_days"] = sum(1 for d in days if d.get("status") == "failed")
     return t
@@ -540,8 +575,8 @@ def monthly(db: Session, months: int = 12) -> dict:
     rows = (db.query(ApiCostDaily).filter(ApiCostDaily.project_id == TOTAL_PROJECT)
             .order_by(ApiCostDaily.usage_date).all())
     groups: dict[str, list] = {}
-    for r in rows:
-        groups.setdefault(r.usage_date.strftime("%Y-%m"), []).append(_row(r))
+    for r in _rows(db, rows):
+        groups.setdefault(r["usage_date"][:7], []).append(r)
     cust: dict[tuple, dict] = {}
     for c in db.query(ApiCostDailyCustomer).all():
         k = (c.usage_date.strftime("%Y-%m"), c.tenant_id)
