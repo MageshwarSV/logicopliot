@@ -625,7 +625,10 @@ def maybe_auto_submit(db: Session, job) -> bool:
             # An air import read as landing at an airport its importer does not use: BLR/AI/4640.
             from app.core import arrival_branch
 
-            moved = arrival_branch.safe_move(db, job, branch_field, branch)
+            moved, doubt = arrival_branch.safe_move(db, job, branch_field, branch)
+            if doubt:
+                _hold(db, job, doubt)
+                return False
         if moved:
             branch = moved[0][1]
     if not branch_matches(rule, branch):
