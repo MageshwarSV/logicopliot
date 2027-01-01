@@ -324,3 +324,16 @@ def test_success_lists_only_who_is_a_customer_now(client, db_session):
         db_session.add(SalesCustomer(lead_id=lead.id, company=stage, won_at=datetime.now(timezone.utc)))
     db_session.commit()
     assert sorted(c["company"] for c in client.get(f"{BASE}/customers").json()["customers"]) == ["implementation_pending", "won"]
+
+
+def test_editing_a_demo_saves_its_place_and_time(client, db_session):
+    _sales(client, db_session)
+    lead = _lead(client, company="Place", phone="9840000661")
+    at, later = (datetime.now(timezone.utc) + timedelta(days=n) for n in (2, 3))
+    d = client.post(f"{BASE}/leads/{lead['id']}/demos", json={"at": at.isoformat(), "demo_type": "in_person", "place": "Parrys"}).json()
+    edit = lambda **k: client.patch(f"{BASE}/demos/{d['id']}", json={"action": "edit", "details": {"at": at.isoformat(), **k}}).json()  # noqa: E731
+    assert edit(demo_type="in_person", place="Choolai")["place"] == "Choolai"
+    assert edit(demo_type="in_person")["place"] == "Choolai"                       # not sent: as it was
+    assert edit(demo_type="online", place="https://meet.google.com/new")["place"] == "https://meet.google.com/new"
+    assert edit(demo_type="online", at=later.isoformat())["at"][:16] != d["at"][:16]
+    assert db_session.query(SalesActivity).filter(SalesActivity.lead_id == lead["id"], SalesActivity.note.like("Demo moved to%")).count() == 1
