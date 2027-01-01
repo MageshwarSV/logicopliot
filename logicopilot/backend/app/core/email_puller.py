@@ -2857,6 +2857,7 @@ def _process_one_message(
             per_page_vision=True,
             tenant_id=job.tenant_id,
             unread_titles=getattr(group, "unread_page_titles", None),
+            freight_bills_apart=bool(getattr(group, "freight_bills_apart", False)),
         ))
         # ---- consolidation rule: a zip with a MAIN folder and sub-folders (an air consol -
         # master waybill in the main folder, one sub-folder per house shipment). The Air Waybill
@@ -2883,7 +2884,8 @@ def _process_one_message(
                     try:
                         solo = run_queued(lambda it=prepared[i]: classifier_module(group.mode).assign_documents_detailed(
                             [it], cand_slots, engine=extraction_engine, vision_model=vision_engine_model,
-                            per_page_vision=True, tenant_id=job.tenant_id))
+                            per_page_vision=True, tenant_id=job.tenant_id,
+                            freight_bills_apart=bool(getattr(group, "freight_bills_apart", False))))
                         claims_per_file[i] = (solo or [[]])[0]
                         logger.info("email classify: %s (main folder) classified on its own -> %s",
                                     prepared[i]["name"],

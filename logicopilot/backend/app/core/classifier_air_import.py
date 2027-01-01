@@ -24,6 +24,7 @@ from app.core.classifier_common import AIServiceUnavailable, headed_packing_list
 from app.core.config import get_settings
 from app.core import page_counter
 from app.core.doc_sets import GROUPABLE_DOC_TYPES, PAGE_INVOICE_NUMBER_QUESTION
+from app.core.freight_bills import keep_out_of_invoice
 from app.core.invoice_slot_contest import own_invoice_number
 from app.core.scanned_invoice_numbers import remember as remember_number
 from app.core.page_turn import TURN_QUESTION, image_for_ai, record as record_turn
@@ -1134,6 +1135,7 @@ def assign_documents_detailed(
     # what happened when this file was restored without it.
     tenant_id: str | None = None,
     unread_titles: list[str] | None = None,
+    freight_bills_apart: bool = False,          # app/core/freight_bills.py
 ) -> list[list[dict]]:
     """Same as assign_documents, but keeps each match's page numbers instead of collapsing
     to a bare key: [{"key", "pages": [int], "evidence": str}] per file.
@@ -1183,6 +1185,8 @@ def assign_documents_detailed(
     # it gave every page of a file a second slot because the words were somewhere in it.
     if not per_page:
         _augment_combined_document_claims(files, candidates, claims)
+
+    keep_out_of_invoice(files, claims, candidates, freight_bills_apart)
 
     # 1. The SAME key may never claim a page twice - a file can genuinely hold several
     #    invoices, and each is its own document with its own, non-overlapping pages, so only

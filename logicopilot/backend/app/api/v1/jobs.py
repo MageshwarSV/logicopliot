@@ -9851,6 +9851,7 @@ def _classify_and_place_files(
                 per_page_vision=True,
                 tenant_id=job.tenant_id,
                 unread_titles=getattr(group, "unread_page_titles", None),
+                freight_bills_apart=bool(getattr(group, "freight_bills_apart", False)),
             )
             if prepared else []
         )
