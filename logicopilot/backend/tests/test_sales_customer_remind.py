@@ -99,3 +99,19 @@ def test_the_leads_people_once_each_with_two_in_the_phone_field(db_session):
     db_session.commit()
     assert [(p["name"], p["role"], p["phone"]) for p in cr.people(db_session, lead)] == [
         ("Ram", "Operations", "+91 98400 00002"), ("Kumar", "MD", "98400 00001")]
+
+
+def test_told_once_when_booked(db_session, out):
+    soon = datetime.now(timezone.utc) + timedelta(days=3)
+    a = _demo(db_session, at=soon, demo_type="in_person", place="")
+    assert cr.send_booked(db_session, a.id) == 1 and cr.send_booked(db_session, a.id) == 0
+    assert out.sent[0][:2] == ("919840000000", "cargora_ai_demo_booked_office") and out.sent[0][2][0] == "Ram" and out.sent[0][2][-1] == "Viswa"
+    b = _demo(db_session, at=soon)
+    assert cr.send_booked(db_session, b.id) == 1 and out.sent[-1][1] == "cargora_ai_demo_booked_online"
+    assert cr.send_due(db_session, soon - timedelta(minutes=60)) == 2          # the reminders still go
+    for k in ({"remind": None}, {"status": "cancelled"}, {"at": datetime.now(timezone.utc) - timedelta(hours=1)}):
+        assert cr.send_booked(db_session, _demo(db_session, **{"at": soon, **k}).id) == 0
+    assert not out.told
+    out.fail = True
+    assert cr.send_booked(db_session, _demo(db_session, at=soon).id) == 0
+    assert out.told[0][1] == "Booking WhatsApp not sent - please tell the customer"

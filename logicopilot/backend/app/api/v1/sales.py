@@ -1742,6 +1742,9 @@ def _book_demo(db: Session, lead: SalesLead, payload: DemoIn, ctx: Ctx, backgrou
     _advance(db, lead, ctx.user, "demo_scheduled")
     lead.no_followup_reason = ""
     _sync_next(db, lead)
+    if a.remind:
+        db.flush()           # its id, for the WhatsApp that goes once this is saved
+        background.add_task(sales_customer_remind.booked_later, _sessions(db), a.id)
     if who.id != ctx.user.id:
         _notify(background, db, [who.id], "Demo booked for you", f"{lead.company}, {_when(payload.at)}", f"/sales/lead/{lead.id}", f"demo-{a.id}")
     return a

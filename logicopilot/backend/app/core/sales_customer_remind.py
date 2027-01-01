@@ -1,5 +1,5 @@
-"""The customer's own reminder of a demo (Senthil, 30 Dec 2026): one WhatsApp message from Cargora AI's official number
-(Meta Cloud API) an hour before, to each person at the customer chosen in the demo (the operations team, not the owner, say). The two texts are
+"""The customer's own messages about a demo (Senthil, 30 Dec 2026 and 1 Jan 2027): one WhatsApp from Cargora AI's official
+number (Meta Cloud API) the moment it is booked (send_booked) and one an hour before, to each person at the customer chosen in the demo (the operations team, not the owner, say). The texts are
 templates Meta approves; nothing else can be sent to someone who has not written to us first.
 
 The teammate who joins every demo (Sales > Team) needs no login: at 09:00 one WhatsApp with
@@ -21,6 +21,7 @@ from app.core import sales_push, wa_cloud
 log = logging.getLogger(__name__)
 IST = ZoneInfo("Asia/Kolkata")
 ONLINE, OFFICE = "cargora_ai_demo_online", "cargora_ai_demo_office"
+BOOKED_ONLINE, BOOKED_OFFICE = "cargora_ai_demo_booked_online", "cargora_ai_demo_booked_office"
 TEAM, TEAM_DAY = "cargora_ai_demo_team", "cargora_ai_demo_team_day"
 EARLIEST, LATEST = timedelta(minutes=62), timedelta(minutes=45)      # the text says "in 1 hour"
 CONTACT = "Viswa"                                                    # who the customer calls; Sales > Team changes it
@@ -65,14 +66,14 @@ def _when(a) -> list[str]:
     return [f"{at:%A}, {at.day} {at:%b}", at.strftime("%I:%M %p").lstrip("0")]
 
 
-def message(db: Session, a, name: str) -> tuple[str, list[str]]:
-    """The template and its values for one demo and one person."""
+def message(db: Session, a, name: str, booked: bool = False) -> tuple[str, list[str]]:
+    """The template and its values for one demo and one person; the booking's templates take the same values."""
     c = contact(db)
     call = c["contact_name"] + (f": {c['contact_phone']}" if c["contact_phone"] else "")
     values = [name or "Sir / Madam", *_when(a)]
     if a.demo_type == "online":
-        return ONLINE, [*values, a.place.strip(), call]
-    return OFFICE, [*values, call]
+        return BOOKED_ONLINE if booked else ONLINE, [*values, a.place.strip(), call]
+    return BOOKED_OFFICE if booked else OFFICE, [*values, call]
 
 
 def _send(db: Session, to: str, template: str, values: list[str], key: str, client) -> str:
@@ -106,6 +107,51 @@ def _day(db: Session, now: datetime, join: dict, client) -> int:
                          f"joins-day:{day.date().isoformat()}", client))
 
 
+def _to_customer(db: Session, a, company: str, client, booked: bool = False, now: datetime | None = None) -> int:
+    """The booking's message or the reminder, once to each person chosen; the team is told when one cannot go."""
+    at = a.at if a.at.tzinfo else a.at.replace(tzinfo=timezone.utc)
+    sent, failed = 0, {}
+    for p in chosen(a):
+        phone = wa_number(p["phone"])[-10:]
+        mark = f"booked:{a.id}:{phone}" if booked else f"customer:{a.id}:{at.isoformat()}:{phone}"
+        if not sales_push.claim(db, mark):
+            continue
+        why = "the demo has no meeting link"
+        if a.demo_type != "online" or a.place.strip().startswith("https://"):
+            key = f"demo-booked:{a.id}:{phone}" if booked else f"demo:{a.id}:{int(at.timestamp())}:{phone}"
+            why = _send(db, p["phone"], *message(db, a, p.get("name") or "", booked), key, client)
+        sent += not why
+        if why:
+            failed[p.get("name") or p["phone"]] = why
+    if failed:
+        title = "Booking WhatsApp not sent - please tell the customer" if booked else "Customer not reminded - please call"
+        sales_push.notify(db, [a.with_id, a.booked_by_id], title, f"{company}, {', '.join(failed)}: {next(iter(failed.values()))}.",
+                          f"/sales/lead/{a.lead_id}", f"{'booked' if booked else 'customer'}-{a.id}", now=now)
+    return sent
+
+
+def send_booked(db: Session, demo_id: str, client=None) -> int:
+    """"Your demo is booked", to the same people as the reminder. Not for a demo already past or cancelled."""
+    from app.models.sales import SalesAppointment, SalesLead
+
+    a = db.get(SalesAppointment, demo_id)
+    if a is None or a.status != "planned" or (a.at if a.at.tzinfo else a.at.replace(tzinfo=timezone.utc)) <= datetime.now(timezone.utc):
+        return 0
+    lead = db.get(SalesLead, a.lead_id)
+    return _to_customer(db, a, lead.company if lead else "A lead", client, booked=True)
+
+
+def booked_later(session_factory, demo_id: str) -> None:
+    """For BackgroundTasks: after the reply has gone, in its own session."""
+    db = session_factory()
+    try:
+        send_booked(db, demo_id)
+    except Exception:
+        log.exception("booking WhatsApp of demo %s", demo_id)
+    finally:
+        db.close()
+
+
 def send_due(db: Session, now: datetime | None = None, client=None) -> int:
     """One pass (every 5 minutes, with the team's reminders). Returns how many Meta accepted."""
     from app.models.sales import SalesAppointment, SalesLead
@@ -127,19 +173,7 @@ def send_due(db: Session, now: datetime | None = None, client=None) -> int:
             if why:
                 sales_push.notify(db, [a.with_id, a.booked_by_id], f"{join['join_name'] or 'Your teammate'} not reminded - please tell them",
                                   f"{company}: {why}.", f"/sales/lead/{a.lead_id}", f"joins-{a.id}", now=now)
-        failed: dict[str, str] = {}
-        for p in chosen(a):
-            if not sales_push.claim(db, f"customer:{a.id}:{at.isoformat()}:{wa_number(p['phone'])[-10:]}"):
-                continue
-            why = "the demo has no meeting link"
-            if a.demo_type != "online" or a.place.strip().startswith("https://"):
-                why = _send(db, p["phone"], *message(db, a, p.get("name") or ""), f"demo:{a.id}:{int(at.timestamp())}:{wa_number(p['phone'])[-10:]}", client)
-            sent += not why
-            if why:
-                failed[p.get("name") or p["phone"]] = why
-        if failed:
-            sales_push.notify(db, [a.with_id, a.booked_by_id], "Customer not reminded - please call",
-                              f"{company}, {', '.join(failed)}: {next(iter(failed.values()))}.", f"/sales/lead/{a.lead_id}", f"customer-{a.id}", now=now)
+        sent += _to_customer(db, a, company, client, now=now)
     return sent
 
 
