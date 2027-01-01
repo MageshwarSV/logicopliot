@@ -1864,6 +1864,13 @@ def update_demo(demo_id: str, payload: DemoPatch, background: BackgroundTasks, d
         if payload.details is not None:
             _demo_fields(a, payload.details)
             _set_remind(db, lead, a, payload.details, ctx)
+            if "place" in payload.details.model_fields_set:
+                a.place = payload.details.place.strip()[:500]
+            # the form edits a planned demo's time too; it works in whole minutes
+            if payload.action == "edit" and a.status == "planned" and \
+                    _aware(payload.details.at).replace(second=0, microsecond=0) != _aware(a.at).replace(second=0, microsecond=0):
+                a.at = payload.details.at
+                _log(db, lead, ctx.user, "demo", f"Demo moved to {_when(a.at)}")
             if payload.details.with_id and payload.details.with_id != a.with_id:
                 who = _member(db, payload.details.with_id)
                 if who is None:
