@@ -156,7 +156,7 @@ export function DemoModal({ lead, demo, onClose, onDone }: { lead: Pick<S.Lead, 
           <Input label={f.demo_type === "online" ? "Meeting link" : "Place"} value={f.place} onChange={(e) => setF({ ...f, place: e.target.value })} />
           <div className="space-y-3 rounded-lg border border-slate-200 p-3 sm:col-span-2">
             <label className="flex min-h-11 items-center gap-2.5 text-sm font-medium text-ink">
-              <input type="checkbox" className="h-5 w-5" checked={f.remind} onChange={(e) => setF({ ...f, remind: e.target.checked })} />WhatsApp reminder to the customer, 1 hour before</label>
+              <input type="checkbox" className="h-5 w-5" checked={f.remind} onChange={(e) => setF({ ...f, remind: e.target.checked })} />WhatsApp to the customer: {demo ? "1 hour before" : "when booked, and 1 hour before"}</label>
             {f.remind && <DemoPeople leadId={lead.id} isNew={!demo} value={f.remind_to} onChange={(remind_to) => setF((x) => ({ ...x, remind_to }))} />}
           </div>
           <div className="sm:col-span-2"><Input label="Attendees" value={f.attendees} onChange={(e) => setF({ ...f, attendees: e.target.value })} placeholder="Mr. Kumar (MD), Priya (operations)" /></div>
