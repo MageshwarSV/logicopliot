@@ -92,6 +92,9 @@ class TemplateGroup(Base, UUIDPrimaryKeyMixin, TimestampMixin):
     # Importer names (whole word, any case, matched in the importer fields) whose jobs keep the carrier
     # document's freight when no certificate came, e.g. ["TEREX", "ITW"]. None = no exceptions.
     charges_certificate_exempt_importers: Mapped[list | None] = mapped_column(JSON, nullable=True)
+    # A forwarder's freight bill ("PRO FORMA TAX INVOICE" with freight charges) is filed as Freight only, never as
+    # the invoice (app/core/freight_bills.py). Off by default.
+    freight_bills_apart: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False, server_default="false")
     # Which paper docket this template's jobs print (E-Docket page, Print pages, auto print):
     # sea_import | sea_export | air_import | air_export, or None = no docket (the default,
     # 2026-11-30). Set by a Super Admin on Document Processing.

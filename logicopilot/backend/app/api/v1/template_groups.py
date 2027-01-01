@@ -455,6 +455,7 @@ class ProcessingSettingsPayload(BaseModel):
     large_doc_count: int | None = None
     use_customs_tariff: bool | None = None
     charges_need_certificate: bool | None = None      # Air / Sea Import only (app/core/awb_charges.py)
+    freight_bills_apart: bool | None = None           # a freight bill is never the invoice (app/core/freight_bills.py)
     # Importers that keep the carrier document's freight when no certificate came; [] clears.
     charges_certificate_exempt_importers: list[str] | None = None
     excel_mode: str | None = None                     # "legacy" | "sheet"
@@ -512,6 +513,8 @@ def set_group_processing_settings(
         group.use_customs_tariff = payload.use_customs_tariff
     if payload.charges_need_certificate is not None:
         group.charges_need_certificate = payload.charges_need_certificate
+    if payload.freight_bills_apart is not None:
+        group.freight_bills_apart = payload.freight_bills_apart
     if payload.charges_certificate_exempt_importers is not None:
         group.charges_certificate_exempt_importers = [
             n.strip()[:80] for n in payload.charges_certificate_exempt_importers if n.strip()][:20] or None
