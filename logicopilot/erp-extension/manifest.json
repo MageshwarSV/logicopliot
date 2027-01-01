@@ -2,7 +2,7 @@
   "manifest_version": 3,
   "name": "Cargora AI",
   "version": "1.6.0",
-  "description": "Cargora AI Job Buddy beside Live IMPEX: job details, values to check, documents, jobs that did not go in. Learns when you save. Never saves by itself.",
+  "description": "For Cargora AI customers: shows a job's documents, values to check and failed jobs beside Live IMPEX.",
   "icons": {
     "128": "icons/icon128.png"
   },
