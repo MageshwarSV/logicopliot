@@ -157,8 +157,8 @@ def printable(invoice, tenant, settings) -> dict:
     elif invoice.platform_fee_billed_days != invoice.platform_fee_month_days:
         fee_desc += f" ({invoice.platform_fee_billed_days} of {invoice.platform_fee_month_days} days)"
     add(fee_desc, settings.sac_platform or "998315", 1, invoice.platform_fee, invoice.platform_fee)
-    # One rate since the December 2026 invoice; the ones issued before keep their wording.
-    tier = "" if invoice.period_start >= "2026-12-01" and not invoice.tier2_pages else " – Tier 1"
+    # One rate since January 2027; the invoices issued before keep their wording.
+    tier = "" if invoice.period_start >= "2027-01-01" and not invoice.tier2_pages else " – Tier 1"
     add(f"Document processing{tier} (per page) – {month}", settings.sac_usage or "998313",
         invoice.tier1_pages, invoice.tier1_rate, invoice.tier1_amount)
     if invoice.tier2_pages:
