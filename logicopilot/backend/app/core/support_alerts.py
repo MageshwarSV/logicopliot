@@ -66,6 +66,7 @@ _guard = threading.Lock()
 # ---------------------------------------------------------------- settings
 
 def get_config(db: Session) -> dict:
+    from app.core import manager_alerts
     from app.core.system_settings import get_system_settings
 
     raw = get_system_settings(db).support_config or {}
@@ -82,6 +83,8 @@ def get_config(db: Session) -> dict:
             # Customers whose mail-made jobs without an invoice / waybill / packing list are archived
             # instead of waiting under Missing Documents (app/core/missing_docs_archive.py).
             "archive_missing_docs_tenants": list(raw.get("archive_missing_docs_tenants") or []),
+            # Alert mails to a customer's own managers (app/core/manager_alerts.py), per customer. Off unless set.
+            "manager_mail": manager_alerts.clean(raw.get("manager_mail")),
             # OpenAI credit (app/core/ai_balance.py): warn when it lasts less than this many days, and when one
             # day costs more than this (None = twice the usual day).
             "ai_low_days": int(raw.get("ai_low_days") or 1), "ai_day_limit_usd": raw.get("ai_day_limit_usd") or None}
@@ -91,7 +94,8 @@ def set_config(db: Session, sla: dict | None, alert_emails: list[str] | None,
                auto_recover_tenants: list[str] | None = None,
                auto_retry_tenants: list[str] | None = None,
                auto_archive_duplicates: bool | None = None, ai_credit: dict | None = None,
-               archive_missing_docs_tenants: list[str] | None = None) -> dict:
+               archive_missing_docs_tenants: list[str] | None = None, manager_mail: dict | None = None) -> dict:
+    from app.core import manager_alerts
     from app.core.system_settings import get_system_settings
 
     row = get_system_settings(db)
@@ -108,6 +112,8 @@ def set_config(db: Session, sla: dict | None, alert_emails: list[str] | None,
         cur["auto_archive_duplicates"] = bool(auto_archive_duplicates)
     if archive_missing_docs_tenants is not None:
         cur["archive_missing_docs_tenants"] = sorted({t for t in archive_missing_docs_tenants if t})
+    if manager_mail is not None:
+        cur["manager_mail"] = manager_alerts.clean(manager_mail)
     if ai_credit is not None:
         cur["ai_low_days"], cur["ai_day_limit_usd"] = ai_credit["low_days"], ai_credit["day_limit_usd"]
     row.support_config = cur
@@ -471,6 +477,13 @@ def check_once(db: Session, since: datetime) -> list[str]:
     except Exception:  # noqa: BLE001 - WhatsApp never holds up the other alerts
         db.rollback()
         logger.exception("support alert: our WhatsApp group could not be told")
+    try:
+        from app.core import manager_alerts
+
+        manager_alerts.run(db)
+    except Exception:  # noqa: BLE001 - the customers' managers never hold up our own alerts
+        db.rollback()
+        logger.exception("manager alert mails failed")
     return [t for _k, t in raised]
 
 

@@ -6,13 +6,18 @@ import { Card } from "../../components/ui/Card";
 import { Alert } from "../../components/ui/Alert";
 import { Toggle } from "../../components/ui/Toggle";
 import * as supportApi from "../../api/support";
-import type { SupportActivity, SupportHealth, SupportSettings } from "../../api/support";
+import type { ManagerMail, SupportActivity, SupportHealth, SupportSettings } from "../../api/support";
 import { MonitorIcon } from "../../components/ui/icons";
 import { PrintingMonitorPanel } from "../../components/PrintingMonitorPanel";
 import { ActivityList, Badge, SectionCard, STATUS_STYLE, formatWhen, SupportFrame } from "./supportUi";
 
 function errText(err: unknown, fallback: string): string {
   return axios.isAxiosError(err) && typeof err.response?.data?.detail === "string" ? err.response.data.detail : fallback;
+}
+
+/** The Cc box is typed as text. */
+function toDraft(saved: Record<string, ManagerMail> | undefined) {
+  return Object.fromEntries(Object.entries(saved ?? {}).map(([id, m]) => [id, { mode: m.mode, cc: m.cc.join(", ") }]));
 }
 
 export function SupportHealthPage() {
@@ -28,6 +33,7 @@ export function SupportHealthPage() {
   const [retry, setRetry] = useState<string[]>([]);
   const [archiveDups, setArchiveDups] = useState(true);
   const [archiveMissing, setArchiveMissing] = useState<string[]>([]);
+  const [managerMail, setManagerMail] = useState<Record<string, { mode: ManagerMail["mode"]; cc: string }>>({});
 
   const load = useCallback(async () => {
     setError(null);
@@ -43,6 +49,7 @@ export function SupportHealthPage() {
           setRetry(s.auto_retry_tenants ?? []);
           setArchiveDups(s.auto_archive_duplicates ?? true);
           setArchiveMissing(s.archive_missing_docs_tenants ?? []);
+          setManagerMail(toDraft(s.manager_mail));
         }
         return s;
       });
@@ -65,6 +72,7 @@ export function SupportHealthPage() {
       const s = await supportApi.saveSettings({
         sla, alert_emails: emails.split(/[,\s;]+/).map((e) => e.trim()).filter(Boolean), auto_recover_tenants: recover, auto_retry_tenants: retry,
         auto_archive_duplicates: archiveDups, archive_missing_docs_tenants: archiveMissing,
+        manager_mail: Object.fromEntries(Object.entries(managerMail).map(([id, m]) => [id, { mode: m.mode, cc: m.cc.split(/[,\s;]+/).filter(Boolean) }])),
       });
       setSettings(s);
       setEmails(s.alert_emails.join(", "));
@@ -73,6 +81,7 @@ export function SupportHealthPage() {
       setRetry(s.auto_retry_tenants ?? []);
       setArchiveDups(s.auto_archive_duplicates ?? true);
       setArchiveMissing(s.archive_missing_docs_tenants ?? []);
+      setManagerMail(toDraft(s.manager_mail));
       setNote("Saved.");
     } catch (err) {
       setError(errText(err, "Could not save."));
@@ -238,6 +247,36 @@ export function SupportHealthPage() {
                     {c.name}
                   </label>
                 ))}
+              </div>
+            </div>
+            <div className="mt-3 rounded-lg border border-slate-200 p-3">
+              <p className="text-sm font-semibold text-ink">Alert mails to the customer's managers</p>
+              <p className="mb-2 text-xs text-slate-500">
+                OOC / LEO copies that did not go out, and documents that could not be attached in the ERP. Each manager hears about
+                the shipment types and branches set under Users &amp; Access &gt; Looks after, in one mail an hour at most, each item once.
+                Test sends the same mails to the alert emails above instead.
+              </p>
+              <div className="space-y-2">
+                {(settings?.customers ?? []).map((c) => {
+                  const m = managerMail[c.id] ?? { mode: "off" as const, cc: "" };
+                  return (
+                    <div key={c.id} className="flex flex-wrap items-center gap-2 text-sm text-slate-700">
+                      <span className="w-40 truncate" title={c.name}>{c.name}</span>
+                      <select value={m.mode} aria-label={`Manager mails for ${c.name}`}
+                        onChange={(e) => setManagerMail({ ...managerMail, [c.id]: { ...m, mode: e.target.value as ManagerMail["mode"] } })}
+                        className="rounded-lg border border-slate-300 px-2 py-1 dark:border-slate-700 dark:bg-slate-900">
+                        <option value="off">Off</option>
+                        <option value="test">Test</option>
+                        <option value="on">On</option>
+                      </select>
+                      {m.mode !== "off" && (
+                        <input value={m.cc} onChange={(e) => setManagerMail({ ...managerMail, [c.id]: { ...m, cc: e.target.value } })}
+                          placeholder="Cc (comma separated)" aria-label={`Cc for ${c.name}`}
+                          className="min-w-0 flex-1 rounded-lg border border-slate-300 px-2 py-1 dark:border-slate-700 dark:bg-slate-900" />
+                      )}
+                    </div>
+                  );
+                })}
               </div>
             </div>
             <div className="mt-4 flex items-center gap-2">
