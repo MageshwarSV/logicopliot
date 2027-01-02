@@ -252,11 +252,9 @@ def ai_page_numbers(doc_type: str | None, page_texts: dict[int, str],
     def again(path: Path) -> str | None:
         return _read_number(path, tenant_id) if reader is None and path.exists() else None
 
-    from app.core.kept_answers import in_this_context
-
     try:
         with ThreadPoolExecutor(max_workers=6) as pool:
-            read = dict(zip(images, pool.map(in_this_context(reader or read_one), images.values())))
+            read = dict(zip(images, pool.map(reader or read_one, images.values())))
         numbers: dict[int, str | None] = {}
         for p, value in read.items():
             value = _as_printed(value, page_texts[p])
@@ -267,7 +265,7 @@ def ai_page_numbers(doc_type: str | None, page_texts: dict[int, str],
         numbers = _without_shared(numbers, page_texts)
         _next_in_series(numbers, page_texts)
         if reader is None and len(page_texts) > 1:
-            _ask_about_doubts(numbers, page_texts, images, in_this_context(again))
+            _ask_about_doubts(numbers, page_texts, images, again)
             numbers = _without_shared(numbers, page_texts)
             _next_in_series(numbers, page_texts)
     except Exception:  # noqa: BLE001 - never a reason to lose a document: the old way goes on
