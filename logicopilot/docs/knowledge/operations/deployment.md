@@ -56,6 +56,10 @@ read-only). A restart makes a job start reading again from its first document, s
 (30+ documents) or has been reading 10+ minutes it stops and asks you to type **yes** - better to
 wait until it has finished.
 
+It also waits for ERP entries in progress (`deploy/busy-erp-entries.py`), before the first server and again right
+before `cargora-erp`: a restart cuts an entry in the middle (JOB-AEDC65, 2 Jan 2027). After 15 minutes
+(`ERP_WAIT_MINUTES`) it stops and says so; `SKIP_ERP_WAIT=1` deploys without waiting.
+
 Rules: never force-push; never deploy production before SIT; stop if `--check` reports edits made directly on a server; the other pm2 apps on the servers are not ours.
 
 ## Configuration that is NOT in git
