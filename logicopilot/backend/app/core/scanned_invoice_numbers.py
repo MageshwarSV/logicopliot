@@ -172,14 +172,20 @@ def ai_page_numbers(doc_type: str | None, page_texts: dict[int, str],
         logger.warning("could not use the AI's invoice numbers", exc_info=True)
         return None
     keys = _one_key_per_number(numbers)
-    # A page the AI gave no number for, that prints exactly one of the numbers it read on the other
-    # pages, is a page of that one (MAA/AI/38164: number read on page 8, printed from page 5 on).
-    known = {k for k in keys.values() if len(k) >= doc_sets.MIN_CONFUSABLE_LEN}
+    # A page the AI gave no number for is a page of the document before it - or of the one after,
+    # when it prints that one's number (MAA/AI/38164: number read on page 8, printed from page 5 on).
+    read_on = sorted(keys)
     for p in sorted(page_texts):
-        if p not in keys:
-            printed = [k for k in known if k in doc_sets.normalise_key(page_texts[p])]
-            if len(printed) == 1:
-                keys[p] = printed[0]
+        if p in read_on:
+            continue
+        before = next((keys[q] for q in reversed(read_on) if q < p), None)
+        after = next((keys[q] for q in read_on if q > p), None)
+        if before == after:
+            continue
+        here = doc_sets.normalise_key(page_texts[p])
+        printed = [k for k in (before, after) if k and len(k) >= doc_sets.MIN_CONFUSABLE_LEN and k in here]
+        if len(printed) == 1:
+            keys[p] = printed[0]
     if keys:
         logger.info("%s pages: invoice numbers as the AI read them %s", doc_type, dict(sorted(keys.items())))
     return keys or None

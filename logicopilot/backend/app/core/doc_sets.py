@@ -748,6 +748,11 @@ def _number_is_only_under_the_title(doc_type: str, tokens: list[dict] | None) ->
                 and not invoice_number_from_tokens(doc_type, tokens, under_title=False))
 
 
+def _shape(number: str | None) -> str:
+    """How a number is built: "95160507" -> "99999999", "HB12" -> "AA99"."""
+    return re.sub(r"[A-Z]", "A", re.sub(r"[0-9]", "9", normalise_key(number)))
+
+
 def split_claim_pages_by_invoice_number(
     doc_type: str, page_texts: dict[int, str],
     page_tokens: dict[int, list[dict]] | None = None,
@@ -778,8 +783,9 @@ def split_claim_pages_by_invoice_number(
     case this exists to split apart).
 
     `numbers` is what the AI read off each page's picture (scanned_invoice_numbers.ai_page_numbers),
-    page -> number. Given, it decides alone: a page missing from it prints no number of its own.
-    The text and layout rules below it are only for pages no AI answer exists for.
+    page -> number. Given, it comes first. For a page missing from it, what the text rules read
+    counts only when it is built like the numbers the AI did read (JOB-28355D: seven invoices
+    5502535312, 5502535325, ..., the AI answered for one page) - a plant code is not.
     """
     pages = sorted(page_texts)
     if len(pages) <= 1:
@@ -787,10 +793,12 @@ def split_claim_pages_by_invoice_number(
     groups: list[list[int]] = []
     current: list[int] = []
     current_number: str | None = None
+    shapes = {_shape(n) for n in (numbers or {}).values()}
     for p in pages:
         tokens = (page_tokens or {}).get(p)
-        number = (numbers.get(p) if numbers
-                  else page_invoice_number(doc_type, page_texts[p], tokens))
+        number = page_invoice_number(doc_type, page_texts[p], tokens)
+        if numbers and (p in numbers or _shape(number) not in shapes):
+            number = numbers.get(p)
         if (not numbers and number and current and _continues(page_texts[current[-1]], page_texts[p])
                 and _number_is_only_under_the_title(doc_type, tokens)):
             number = None
