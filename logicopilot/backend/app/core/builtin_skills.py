@@ -187,6 +187,8 @@ def code_rules(skills_by_key: dict[str, dict]) -> list[dict]:
 
 
 def _cond_text(cond: dict) -> str:
+    if cond.get("filled"):
+        return f"{cond.get('field')} has a value"
     vals = ", ".join(str(v) for v in (cond.get("in") or [])[:8])
     return f"{cond.get('field')} is {vals}" if vals else str(cond.get("field") or "")
 
@@ -266,6 +268,12 @@ def template_rules(db: Session, skills_by_key: dict[str, dict]) -> list[dict]:
                                            f"on the job screen as well as in the spreadsheet. An operator's own "
                                            f"value is never replaced.",
                                      rule_type="mapping", job_field=field, where=at, **common))
+                if col.get("keep_on_lcl"):
+                    out.append(_item(id_=base + ":keep_on_lcl", skill=skills_by_key.get("field_mapping"),
+                                     title=f"{field or header}: kept on LCL shipments too",
+                                     plain=f"{field or header} keeps what the bill of lading prints on LCL as well as "
+                                           f"FCL shipments. Without this it is left blank unless the shipment is FCL.",
+                                     rule_type="condition", job_field=field, where=at, **common))
                 if isinstance(col.get("declared"), dict):
                     c = col["declared"]
                     what = c.get("what") or "the text it looks for"

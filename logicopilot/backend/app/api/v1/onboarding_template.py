@@ -47,7 +47,7 @@ router = APIRouter(prefix="/onboarding/template", tags=["onboarding: live templa
 # Every per-column key app.core.excel_entry reads.
 RULE_KEYS = ("field", "value", "values", "pick_by", "from_document", "fallback_fields", "transform", "max_len",
              "ai_map", "only_if", "required_if", "country_from", "default_by", "fill_from", "first_row_only",
-             "declared")
+             "declared", "keep_on_lcl")
 SCOPES = ("job", "line", "invoice", "fixed")
 
 
@@ -268,6 +268,8 @@ def _clean_rule(db: Session, group: TemplateGroup, rule: dict) -> dict:
             out[key] = _clean_ai_map(val)
         elif key == "first_row_only":
             out[key] = bool(val)   # the value on the sheet's first row only (freight on invoice 1)
+        elif key == "keep_on_lcl":
+            out[key] = bool(val)   # Container Type kept on an LCL shipment too (lcl_containers.py)
         elif key == "only_if" and isinstance(val, dict) and val.get("filled"):
             # {"field": ..., "filled": true}: only on rows where that field has a value
             if not str(val.get("field") or "").strip():
@@ -393,7 +395,8 @@ class SheetIn(BaseModel):
     scope: str | None = None
     header_row: int | None = Field(default=None, ge=1)
     remove: bool = False
-    # Only lines meeting this get a row: {"field": "Scheme Code", "in": ["03"]}; {} removes it.
+    # Only lines meeting this get a row: {"field": "Scheme Code", "in": ["03"]}, or any value at
+    # all: {"field": "container_number", "filled": true}; {} removes it.
     rows_only_if: dict | None = None
 
 
@@ -429,9 +432,10 @@ def set_sheet(group_id: str, body: SheetIn, db: Session = Depends(get_db),
         else:
             allowed = [str(v).strip() for v in (cond.get("in") or []) if str(v).strip()]
             field = str(cond.get("field") or "").strip()
-            if not field or not allowed:
+            if not field or not (allowed or cond.get("filled")):
                 raise HTTPException(status_code=422, detail="Rows only if needs a field and at least one value.")
-            plan["rows_only_if"] = {"field": field, "in": allowed}
+            plan["rows_only_if"] = ({"field": field, "filled": True} if cond.get("filled")
+                                    else {"field": field, "in": allowed})
     _save_config(db, group, cfg)
     db.commit()
     return {"sheet": {k: plan.get(k) for k in ("sheet", "header_row", "scope", "rows_only_if")}}
