@@ -39,13 +39,18 @@ _LOOKALIKE = str.maketrans({"I": "1", "J": "1", "L": "1", "O": "0", "Q": "0", "D
                             "S": "5", "B": "8", "R": "8", "Z": "2", "G": "6"})
 _LABEL = "Invoice Number"
 _PROMPT = (
-    "Return the number of THIS commercial invoice as printed on this page - the value under or "
-    "beside \"Invoice No\", \"Invoice Number\", \"Commercial Invoice No\" or \"Comm. Inv.\" (Vishay "
-    "prints it under \"Comm. Inv. / Delivery Note\"). On a packing list: the invoice number it "
-    "names, else its delivery number. Never a purchase order, sales order, billing reference, "
-    "waybill, customer or tax number, and never a date. Return only the number exactly as printed, "
-    "or an empty string when this page prints none (a terms and conditions page, a continuation "
-    "page)."
+    "Return the number of THIS commercial invoice as printed on this page - whatever the page heads "
+    "it with (\"Invoice No\", \"Invoice Number\", \"Commercial Invoice No\", \"CI No\", \"Comm. Inv.\" - "
+    "Vishay prints it under \"Comm. Inv. / Delivery Note\") and wherever it stands, also with no "
+    "heading at all when it is clearly the number that identifies this document. Judge by what each "
+    "value means, not by which one is nearest to the heading. On a packing list: the invoice number it "
+    "names, else the number that identifies this packing list or its shipment (packing list / packing "
+    "slip / packing no, shipping ref, consignment, delivery number). On an invoice that "
+    "heads no number as its invoice number: the number that identifies this document the same way. "
+    "Never a purchase order, sales order, billing reference, shipment id, waybill, customer or tax number, never a "
+    "plant, vendor, order type or item code, and never a date. Read every digit; return only the number "
+    "exactly as printed, or an empty string when this page prints none (a terms and conditions page, a "
+    "continuation page)."
 )
 
 
@@ -126,6 +131,97 @@ def _as_printed(value: str | None, text: str | None) -> str | None:
     return value if doc_sets.normalise_key(value) in doc_sets.normalise_key(text) else None
 
 
+def _misread(a: str, b: str) -> bool:
+    """Up to two characters apart (wrong, missing or extra): a scan misread as often as the next
+    invoice of the series."""
+    a, b = doc_sets.normalise_key(a), doc_sets.normalise_key(b)
+    if a == b or min(len(a), len(b)) < doc_sets.MIN_CONFUSABLE_LEN or abs(len(a) - len(b)) > 2:
+        return False
+    row = list(range(len(b) + 1))
+    for i, x in enumerate(a, 1):
+        left = row[:]
+        row[0] = i
+        for j, y in enumerate(b, 1):
+            row[j] = min(left[j] + 1, row[j - 1] + 1, left[j - 1] + (x != y))
+    return row[-1] <= 2
+
+
+def _ask_about_doubts(numbers: dict[int, str], page_texts: dict[int, str], images: dict[int, Path],
+                      again: Callable[[Path], str | None]) -> None:
+    """Put the question once more, for the doubtful pages only, and correct `numbers`:
+
+    - a page left without a number that does not print another page's number either. The AI names a
+      number on one page and leaves the same form's next page empty (Flex MAA/AI/38809: six invoices,
+      three numbers), and the pages were kept as one invoice. Once other pages have numbers, the
+      second answer counts only when it is built like one of them: on a page with no invoice number
+      the AI, asked twice, offers a part lot or a waybill;
+    - two scanned pages in a row whose numbers are nearly the same: Betech's one invoice came back
+      9062595 and 90625895. Merged only when the second look says so - the next invoice of a series
+      reads the same again and stays apart."""
+    key = doc_sets.normalise_key
+
+    def blank(p: int) -> bool:
+        return len((page_texts.get(p) or "").strip()) < _MIN_TEXT
+
+    known = {key(n) for n in numbers.values()}
+    shapes = {doc_sets._shape(n) for n in known}
+    known = {n for n in known if len(n) >= doc_sets.MIN_CONFUSABLE_LEN}
+    empty = [p for p in images if p not in numbers and not any(n in key(page_texts.get(p)) for n in known)]
+    read_on = sorted(numbers)
+    pairs = [(a, b) for a, b in zip(read_on, read_on[1:])
+             if blank(a) and blank(b) and _misread(numbers[a], numbers[b])]
+    asked = sorted(set(empty) | {p for pair in pairs for p in pair})
+    if not asked:
+        return
+    with ThreadPoolExecutor(max_workers=6) as pool:
+        second = dict(zip(asked, pool.map(again, [images[p] for p in asked])))
+    for p in empty:
+        value = _as_printed(second[p], page_texts.get(p))
+        if value and (not shapes or doc_sets._shape(key(value)) in shapes):
+            numbers[p] = value
+    for a, b in pairs:
+        if not second[a] or not second[b]:
+            continue
+        if key(second[b]) in (key(numbers[a]), key(second[a])):
+            numbers[b] = numbers[a]
+        elif key(second[a]) == key(numbers[b]):
+            numbers[a] = numbers[b]
+
+
+#: The last characters that count one invoice after the other: 00346898-001, -002, ...
+_SERIES_TAIL = 3
+_SERIES_STEM = 5
+
+
+def _next_in_series(numbers: dict[int, str], page_texts: dict[int, str]) -> None:
+    """A page the AI left empty that prints one number of the same series as another page's (the same
+    but for its last characters), and not that page's own, has that number. Flex heads its invoice
+    number "DN #": the AI gave 00346898-002 and -003 and left the pages of -001 and -004 empty."""
+    key = doc_sets.normalise_key
+    known = {key(n) for n in numbers.values()}
+    stems = {(k[:-_SERIES_TAIL], len(k)) for k in known if len(k) >= _SERIES_STEM + _SERIES_TAIL}
+    if not stems:
+        return
+    for p, text in page_texts.items():
+        if p in numbers:
+            continue
+        words = {key(w) for w in doc_sets._WORD_ON_PAGE.findall(text or "")}
+        found = {w for w in words if (w[:-_SERIES_TAIL], len(w)) in stems}
+        if len(found) == 1 and not any(k in key(text) for k in known):
+            numbers[p] = found.pop()
+
+
+def _without_shared(numbers: dict[int, str], page_texts: dict[int, str]) -> dict[int, str]:
+    """`numbers` without a value that every page of the file prints while another page has a number
+    of a different build: that value names the whole shipment, not one document (Flex prints the
+    shipment id FCS261211016 on each of six invoices)."""
+    texts = [doc_sets.normalise_key(t) for t in page_texts.values()]
+    keys = {doc_sets.normalise_key(n) for n in numbers.values()}
+    shared = {k for k in keys if all(k in t for t in texts)
+              and any(doc_sets._shape(k) != doc_sets._shape(other) for other in keys)}
+    return {p: n for p, n in numbers.items() if doc_sets.normalise_key(n) not in shared}
+
+
 def ai_page_numbers(doc_type: str | None, page_texts: dict[int, str],
                     page_images: dict[int, Path | str], tenant_id: str | None = None,
                     ask: bool = False,
@@ -168,6 +264,12 @@ def ai_page_numbers(doc_type: str | None, page_texts: dict[int, str],
                 value = _as_printed(again(images[p]), page_texts[p])
             if value:
                 numbers[p] = value
+        numbers = _without_shared(numbers, page_texts)
+        _next_in_series(numbers, page_texts)
+        if reader is None and len(page_texts) > 1:
+            _ask_about_doubts(numbers, page_texts, images, in_this_context(again))
+            numbers = _without_shared(numbers, page_texts)
+            _next_in_series(numbers, page_texts)
     except Exception:  # noqa: BLE001 - never a reason to lose a document: the old way goes on
         logger.warning("could not use the AI's invoice numbers", exc_info=True)
         return None

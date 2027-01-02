@@ -48,8 +48,11 @@ PAGE_INVOICE_NUMBER_QUESTION = (
     'beside, under or above its heading, in a corner, or with no heading at all when it is '
     'clearly the number that identifies this document. Judge by what each value means, not by '
     'which one is nearest to the heading. On a packing list, the '
-    'invoice number it names, else its delivery number. Never a purchase order, sales order, '
-    'billing reference, waybill, customer or tax number, never a plant, vendor, sales, order '
+    'invoice number it names, else the number that identifies this packing list or its shipment '
+    '(packing list / packing slip / packing no, shipping ref, consignment, delivery '
+    'number). On an invoice that heads no number as its invoice number, the number that '
+    'identifies this document the same way. Never a purchase order, sales order, '
+    'billing reference, shipment id, waybill, customer or tax number, never a plant, vendor, sales, order '
     'type or item code, and never a date. Copy it exactly as printed. Use "" when this '
     'page is not an invoice or packing list, or prints no such number of its own.'
 )

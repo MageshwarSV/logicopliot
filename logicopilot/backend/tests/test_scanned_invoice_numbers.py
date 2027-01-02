@@ -217,15 +217,82 @@ def test_a_code_under_the_number_no_longer_keeps_twelve_invoices_together(tmp_pa
 def test_the_classifications_own_answer_is_used_without_a_call(tmp_path, monkeypatch):
     from app.core import scanned_invoice_numbers as s
 
-    monkeypatch.setattr(s, "_read_number", lambda *a: (_ for _ in ()).throw(AssertionError("asked")))
+    asked = []
+    monkeypatch.setattr(s, "_read_number", lambda path, tenant: asked.append(path))
     images = _images(tmp_path, 3)
-    texts = {1: "INVOICE NO: INV-1001", 2: "terms and conditions", 3: "INVOICE NO: INV-1002"}
-    assert s.ai_page_numbers("Invoice", texts, images) is None            # nothing kept: as before
+    texts = {1: "INVOICE NO: INV-1001 " + "x" * 40, 2: "terms and conditions " + "x" * 40,
+             3: "INVOICE NO: INV-1002 " + "x" * 40}
     s.remember(images[1], "INV-1001")
     s.remember(images[3], "INV-1002")
     read = s.ai_page_numbers("Invoice", texts, images)
     assert read == {1: "INV1001", 3: "INV1002"}
+    assert asked == [images[2]]                      # only the page it left empty is looked at again
     assert doc_sets.split_claim_pages_by_invoice_number("Invoice", texts, numbers=read) == [[1, 2], [3]]
+
+
+def test_a_page_the_ai_left_empty_is_asked_for_once_more(tmp_path, monkeypatch):
+    """Gold Circuit MAA/AI/39136: a packing list a page, its number under "PACKING-NO:", not read."""
+    from app.core import scanned_invoice_numbers as s
+
+    images = _images(tmp_path, 4)
+    printed = {1: "2492177", 2: "3105248", 3: "4417903", 4: "4417903"}
+    texts = {p: f"PACKING LIST PACKING-NO: {n} " + "x" * 40 for p, n in printed.items()}
+    s.remember(images[1], "2492177")
+    s.remember(images[3], "4417903")
+    asked = []
+    monkeypatch.setattr(s, "_read_number", lambda path, tenant: asked.append(path) or "3105248")
+    read = s.ai_page_numbers("PackingList", texts, images)
+    assert asked == [images[2]]                      # page 4 prints page 3's number: nothing to ask
+    assert doc_sets.split_claim_pages_by_invoice_number("PackingList", texts, numbers=read) == [[1], [2], [3, 4]]
+
+
+def test_a_scan_misread_by_one_character_is_looked_at_again(tmp_path, monkeypatch):
+    """Betech MAA/AI/34676: one invoice came back 9062595 and 90625895, and became two."""
+    from app.core import scanned_invoice_numbers as s
+
+    images = _images(tmp_path, 2)
+    texts = {1: "", 2: ""}
+    s.remember(images[1], "9062595")
+    s.remember(images[2], "90625895")
+    monkeypatch.setattr(s, "_read_number", lambda path, tenant: "90625895")
+    read = s.ai_page_numbers("Invoice", texts, images)
+    assert doc_sets.split_claim_pages_by_invoice_number("Invoice", texts, numbers=read) == [[1, 2]]
+    # Two invoices of one series read the same the second time, and stay two.
+    s.remember(images[1], "6820023460")
+    s.remember(images[2], "6820023461")
+    monkeypatch.setattr(s, "_read_number", lambda path, tenant: s.recall(path))
+    read = s.ai_page_numbers("Invoice", texts, images)
+    assert doc_sets.split_claim_pages_by_invoice_number("Invoice", texts, numbers=read) == [[1], [2]]
+
+
+def test_a_number_every_page_prints_names_the_shipment_not_the_invoice(tmp_path):
+    """MAA/AI/38809: the AI gave the shipment id on one of six invoices, and it joined the one before."""
+    from app.core.scanned_invoice_numbers import ai_page_numbers
+
+    texts = {p: f"INVOICE DN# 00346898-00{p} Shipment Id FCS261211016 " + "x" * 40 for p in range(1, 4)}
+    read = ai_page_numbers("Invoice", texts, _images(tmp_path, 3), reader=_reader(
+        {1: "00346898-001", 2: "FCS261211016", 3: "00346898-003"}))
+    assert read == {1: "00346898001", 2: "00346898002", 3: "00346898003"}
+
+
+def test_a_page_left_empty_has_the_next_number_of_the_series_it_prints(tmp_path):
+    from app.core.scanned_invoice_numbers import ai_page_numbers
+
+    texts = {p: f"INVOICE DN# 00346898-00{min(p, 4)} PO 86HG07262 " + "x" * 40 for p in range(1, 6)}
+    read = ai_page_numbers("Invoice", texts, _images(tmp_path, 5),
+                           reader=_reader({1: None, 2: "00346898-002", 3: "00346898-003", 4: None, 5: None}))
+    assert doc_sets.split_claim_pages_by_invoice_number(
+        "Invoice", texts, numbers=read) == [[1], [2], [3], [4, 5]]
+
+
+def test_a_second_look_does_not_make_an_invoice_of_a_certificate(tmp_path, monkeypatch):
+    """BLR/AI/4361: a page with no invoice number, asked twice, gave a 14-digit part lot."""
+    from app.core import scanned_invoice_numbers as s
+
+    images = _images(tmp_path, 2)
+    s.remember(images[1], "57647")
+    monkeypatch.setattr(s, "_read_number", lambda path, tenant: "13018164353637")
+    assert s.ai_page_numbers("Invoice", {1: "", 2: ""}, images) == {1: "57647"}
 
 
 def test_a_number_the_page_does_not_print_is_not_believed(tmp_path):
