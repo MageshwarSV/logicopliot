@@ -162,7 +162,9 @@ def test_every_split_call_site_drops_the_tokens_once_the_images_have_answered():
             if at == -1:
                 break
             before = src[max(0, at - 2000):at]
-            assert ("page_tokens = None" in before
+            # (the AI's page numbers, handed over as numbers=, come before text and tokens anyway)
+            assert ("numbers=ai_numbers" in src[at:at + 200]
+                    or "page_tokens = None" in before
                     or "texts, tokens = filled, None" in before), (
                 "%s: a split that can still be overridden by the tokens" % module.__name__)
 
@@ -271,3 +273,22 @@ def test_a_page_the_ai_left_empty_goes_by_the_number_it_prints(tmp_path):
         {1: "30982144", 2: None, 3: None, 4: None, 5: "30982145", 6: None}))
     assert doc_sets.split_claim_pages_by_invoice_number(
         "PackingList", texts, numbers=read) == [[1, 2], [3, 4, 5, 6]]
+
+
+def test_pages_the_ai_left_empty_still_split_by_a_number_built_the_same():
+    """JOB-28355D: an invoice a page, the AI answered for one page only."""
+    texts = {1: "Invoice No: 5502535312", 2: "Invoice No: 5502535325", 3: "Invoice No: 5502535331",
+             4: "Invoice No: HB12"}
+    assert doc_sets.split_claim_pages_by_invoice_number(
+        "Invoice", texts, numbers={2: "5502535325"}) == [[1], [2], [3, 4]]
+
+
+def test_an_earlier_documents_number_printed_on_a_later_page_does_not_cut_it(tmp_path):
+    """MAA/AI/39703: page 3, between two pages of 526580, also prints the earlier 526579."""
+    from app.core.scanned_invoice_numbers import ai_page_numbers
+
+    texts = {1: "PACKING LIST 526579 " + "x" * 40, 2: "PACKING LIST 526580 " + "x" * 40,
+             3: "continued, see 526579 " + "x" * 40, 4: "PACKING LIST 526580 " + "x" * 40}
+    read = ai_page_numbers("PackingList", texts, _images(tmp_path, 4), reader=_reader(
+        {1: "526579", 2: "526580", 3: None, 4: "526580"}))
+    assert doc_sets.split_claim_pages_by_invoice_number("PackingList", texts, numbers=read) == [[1], [2, 3, 4]]
