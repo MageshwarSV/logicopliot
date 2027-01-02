@@ -13955,7 +13955,11 @@ def run_extraction(
     )
     has_shipment_type_field = shipment_type_row is not None
     is_fcl = has_shipment_type_field and (shipment_type_row[0] or "").strip().upper() == "FCL"
-    container_field_labels = {"container_type", "ContainerTypeCode"}
+    # A template may keep them on every shipment (`keep_on_lcl`) - app/core/lcl_containers.py.
+    from app.core.lcl_containers import CONTAINER_TYPE_FIELDS, keeps_on_lcl
+
+    blank_container_type = (has_shipment_type_field and not is_fcl
+                            and not keeps_on_lcl(group.excel_config))
     # A value read into a field with a dropdown becomes one of its options ("CHENNAI" ->
     # "Chennai (INMAA4)", "Korea" -> "KR") - see app/core/dropdown_snap.py. Before the summary
     # below is built, so it records what the boxes now hold.
@@ -14001,7 +14005,7 @@ def run_extraction(
             restored = old_corrections.get(_correction_key(fv))
             if restored is not None:
                 fv.corrected_value = restored
-        if has_shipment_type_field and not is_fcl and fv.label_name in container_field_labels:
+        if blank_container_type and fv.label_name in CONTAINER_TYPE_FIELDS:
             fv.extracted_value = ""
             fv.corrected_value = None
         if fv.custom_field_id:
