@@ -264,7 +264,7 @@ export function SupportHealthPage() {
                       <span className="w-40 truncate" title={c.name}>{c.name}</span>
                       <select value={m.mode} aria-label={`Manager mails for ${c.name}`}
                         onChange={(e) => setManagerMail({ ...managerMail, [c.id]: { ...m, mode: e.target.value as ManagerMail["mode"] } })}
-                        className="rounded-lg border border-slate-300 px-2 py-1 dark:border-slate-700 dark:bg-slate-900">
+                        className="rounded-lg border border-slate-300 px-2 py-1">
                         <option value="off">Off</option>
                         <option value="test">Test</option>
                         <option value="on">On</option>
@@ -272,7 +272,7 @@ export function SupportHealthPage() {
                       {m.mode !== "off" && (
                         <input value={m.cc} onChange={(e) => setManagerMail({ ...managerMail, [c.id]: { ...m, cc: e.target.value } })}
                           placeholder="Cc (comma separated)" aria-label={`Cc for ${c.name}`}
-                          className="min-w-0 flex-1 rounded-lg border border-slate-300 px-2 py-1 dark:border-slate-700 dark:bg-slate-900" />
+                          className="min-w-0 flex-1 rounded-lg border border-slate-300 px-2 py-1" />
                       )}
                     </div>
                   );
