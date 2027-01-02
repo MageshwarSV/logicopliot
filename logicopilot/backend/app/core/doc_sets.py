@@ -44,9 +44,13 @@ INVOICE_LABELS = (
 PAGE_INVOICE_NUMBER_QUESTION = (
     ' Also return "invoice_number": the number of THIS commercial invoice or packing list as '
     'printed on this page - whatever this page heads it with ("Invoice No", "Invoice Number", '
-    '"Commercial Invoice No", "CI No", "Comm. Inv.", or anything else). On a packing list, the '
+    '"Commercial Invoice No", "CI No", "Comm. Inv.", or anything else), and wherever it stands: '
+    'beside, under or above its heading, in a corner, or with no heading at all when it is '
+    'clearly the number that identifies this document. Judge by what each value means, not by '
+    'which one is nearest to the heading. On a packing list, the '
     'invoice number it names, else its delivery number. Never a purchase order, sales order, '
-    'billing reference, waybill, customer or tax number, and never a date. Use "" when this '
+    'billing reference, waybill, customer or tax number, never a plant, vendor, sales, order '
+    'type or item code, and never a date. Copy it exactly as printed. Use "" when this '
     'page is not an invoice or packing list, or prints no such number of its own.'
 )
 
@@ -747,6 +751,7 @@ def _number_is_only_under_the_title(doc_type: str, tokens: list[dict] | None) ->
 def split_claim_pages_by_invoice_number(
     doc_type: str, page_texts: dict[int, str],
     page_tokens: dict[int, list[dict]] | None = None,
+    numbers: dict[int, str] | None = None,
 ) -> list[list[int]]:
     """Split ONE classified claim's own pages into separate invoices, wherever the invoice
     number actually printed on them changes partway through.
@@ -771,6 +776,10 @@ def split_claim_pages_by_invoice_number(
     `page_texts` is this claim's own pages only, keyed by their 1-based page number within the
     claim - never the whole file's text, which may hold several invoices at once (exactly the
     case this exists to split apart).
+
+    `numbers` is what the AI read off each page's picture (scanned_invoice_numbers.ai_page_numbers),
+    page -> number. Given, it decides alone: a page missing from it prints no number of its own.
+    The text and layout rules below it are only for pages no AI answer exists for.
     """
     pages = sorted(page_texts)
     if len(pages) <= 1:
@@ -780,9 +789,17 @@ def split_claim_pages_by_invoice_number(
     current_number: str | None = None
     for p in pages:
         tokens = (page_tokens or {}).get(p)
-        number = page_invoice_number(doc_type, page_texts[p], tokens)
-        if (number and current and _continues(page_texts[current[-1]], page_texts[p])
+        number = (numbers.get(p) if numbers
+                  else page_invoice_number(doc_type, page_texts[p], tokens))
+        if (not numbers and number and current and _continues(page_texts[current[-1]], page_texts[p])
                 and _number_is_only_under_the_title(doc_type, tokens)):
+            number = None
+        # A continuation page that carries only the delivery number, already printed on the page
+        # that began this document, is still that document (MAA/AI/39817's packing lists).
+        if (numbers and number and current_number and len(number) >= MIN_CONFUSABLE_LEN
+                and not same_number(number, current_number)
+                and not page_invoice_number(doc_type, page_texts[p], tokens)
+                and any(number in normalise_key(page_texts[q]) for q in current if q in numbers)):
             number = None
         if (
             number and current_number and current

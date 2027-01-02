@@ -95,6 +95,96 @@ def _read_number(image: Path, tenant_id: str | None) -> str | None:
     return value if doc_sets.looks_like_invoice_number(value) else None
 
 
+def _one_key_per_number(numbers: dict[int, str | None]) -> dict[int, str]:
+    """Page -> number key, a reading that differs from an earlier page's only in look-alike
+    characters taken as that same number misread: Christie's one 4-page invoice "3144318 RI" came
+    back "3144318-B1" on two of its pages (BLR/AI/4285/26-27), Pegasus' "IV6122445A" once as
+    "JV6122445A" (MAA/AI/37168). Two numbers made only of digits are never merged - 6819953336
+    and 6819953337 are two Vishay invoices."""
+    keys: dict[int, str] = {}
+    first_by_shape: dict[str, str] = {}
+    for p in sorted(numbers):
+        if numbers[p]:
+            key = doc_sets.normalise_key(numbers[p])
+            keys[p] = first_by_shape.setdefault(key.translate(_LOOKALIKE), key)
+    return keys
+
+
+#: Fewer characters than this is a scan with a stray mark, not a page whose text can check anything.
+_MIN_TEXT = 40
+
+
+def _as_printed(value: str | None, text: str | None) -> str | None:
+    """The AI's number when it can be believed: printed on the page (or one misread character away
+    from a word that is), or on a scan, where there is nothing to check it against. Else None."""
+    if not value or not doc_sets.looks_like_invoice_number(value):
+        return None
+    text = text or ""
+    if len(text.strip()) < _MIN_TEXT:
+        return value
+    value = doc_sets.corrected_invoice_number(value, text)
+    return value if doc_sets.normalise_key(value) in doc_sets.normalise_key(text) else None
+
+
+def ai_page_numbers(doc_type: str | None, page_texts: dict[int, str],
+                    page_images: dict[int, Path | str], tenant_id: str | None = None,
+                    ask: bool = False,
+                    reader: Callable[[Path], str | None] | None = None) -> dict[int, str] | None:
+    """Page -> invoice number as the AI read it off the page's picture, or None: nothing was read,
+    and the caller goes on as before (fill_scanned_page_texts, then the text and layout rules).
+
+    The AI looks at the whole page and knows what each value means; the text rules only know where
+    a value stands. WT Microelectronics prints "INVOICE NO: 95160507" with "PLANT: HB12" right under
+    it: the rules took HB12 on all twelve pages, and twelve invoices went to the ERP as one
+    (MAA/AI/40142/26-27, 2 Jan 2027). Classification had read every page's number already; its
+    answer was asked for only when the text had none.
+
+    The text still CHECKS it: on a page with text, a number that is not printed there is put right
+    when it is one misread character away, else the AI is asked once more, and if that is not
+    printed either the page counts as having none.
+
+    `ask`: put the question to the AI for pages classification never saw (a PDF put straight into
+    a slot). Without it only the answers already kept are used, at no cost."""
+    if (doc_type not in doc_sets.GROUPABLE_DOC_TYPES
+            or not 1 <= len(page_texts) <= MAX_PAGES):
+        return None
+    images = {p: Path(page_images[p]) for p in sorted(page_texts) if page_images.get(p)}
+
+    def read_one(path: Path) -> str | None:
+        return recall(path) or (_read_number(path, tenant_id) if ask and path.exists() else None)
+
+    def again(path: Path) -> str | None:
+        return _read_number(path, tenant_id) if reader is None and path.exists() else None
+
+    from app.core.kept_answers import in_this_context
+
+    try:
+        with ThreadPoolExecutor(max_workers=6) as pool:
+            read = dict(zip(images, pool.map(in_this_context(reader or read_one), images.values())))
+        numbers: dict[int, str | None] = {}
+        for p, value in read.items():
+            value = _as_printed(value, page_texts[p])
+            if value is None and read[p]:
+                value = _as_printed(again(images[p]), page_texts[p])
+            if value:
+                numbers[p] = value
+    except Exception:  # noqa: BLE001 - never a reason to lose a document: the old way goes on
+        logger.warning("could not use the AI's invoice numbers", exc_info=True)
+        return None
+    keys = _one_key_per_number(numbers)
+    # A page the AI gave no number for, that prints exactly one of the numbers it read on the other
+    # pages, is a page of that one (MAA/AI/38164: number read on page 8, printed from page 5 on).
+    known = {k for k in keys.values() if len(k) >= doc_sets.MIN_CONFUSABLE_LEN}
+    for p in sorted(page_texts):
+        if p not in keys:
+            printed = [k for k in known if k in doc_sets.normalise_key(page_texts[p])]
+            if len(printed) == 1:
+                keys[p] = printed[0]
+    if keys:
+        logger.info("%s pages: invoice numbers as the AI read them %s", doc_type, dict(sorted(keys.items())))
+    return keys or None
+
+
 def fill_scanned_page_texts(doc_type: str | None, page_texts: dict[int, str],
                             page_images: dict[int, Path | str], tenant_id: str | None = None,
                             reader: Callable[[Path], str | None] | None = None) -> dict[int, str]:
@@ -149,17 +239,7 @@ def fill_scanned_page_texts(doc_type: str | None, page_texts: dict[int, str],
     except Exception:  # noqa: BLE001 - never a reason to lose a document: it stays whole
         logger.warning("could not read invoice numbers off %d scanned page(s)", len(images), exc_info=True)
         return page_texts
-    # A reading that differs from an earlier page's only in look-alike characters is that same
-    # number misread: Christie's one 4-page invoice "3144318 RI" came back "3144318-B1" on two of
-    # its pages (BLR/AI/4285/26-27), Pegasus' "IV6122445A" once as "JV6122445A" (MAA/AI/37168).
-    # Two numbers made only of digits are never merged - 6819953336 and 6819953337 are two
-    # Vishay invoices.
-    keys: dict[int, str] = {}
-    first_by_shape: dict[str, str] = {}
-    for p in sorted(numbers):
-        if numbers[p]:
-            key = doc_sets.normalise_key(numbers[p])
-            keys[p] = first_by_shape.setdefault(key.translate(_LOOKALIKE), key)
+    keys = _one_key_per_number(numbers)
     if len(set(keys.values())) < 2:
         return page_texts
     logger.info("%s pages the text could not tell apart: invoice numbers read off the page "

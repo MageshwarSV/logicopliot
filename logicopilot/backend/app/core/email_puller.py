@@ -2970,9 +2970,13 @@ def _process_one_message(
                         and len(c_pages) > 1 and len(page_texts) > 1):
                     # A scanned PDF has no text to read the numbers in: they are read off the
                     # page images, and become those pages' text for every step after this one.
-                    from app.core.scanned_invoice_numbers import fill_scanned_page_texts
+                    from app.core.scanned_invoice_numbers import (ai_page_numbers,
+                                                                  fill_scanned_page_texts)
 
-                    scanned_texts = fill_scanned_page_texts(
+                    # What the AI read off each page comes first; the text only where it has none.
+                    ai_numbers = ai_page_numbers(
+                        c_doc_type, page_texts, dict(item.get("page_images") or []))
+                    scanned_texts = page_texts if ai_numbers else fill_scanned_page_texts(
                         c_doc_type, page_texts, dict(item.get("page_images") or []),
                         tenant_id=job.tenant_id if job is not None else None)
                     filled_from_images = scanned_texts is not page_texts
@@ -2992,7 +2996,7 @@ def _process_one_message(
                     if filled_from_images:
                         page_tokens = None
                     groups = doc_sets.split_claim_pages_by_invoice_number(
-                        c_doc_type, page_texts, page_tokens) or [c_pages]
+                        c_doc_type, page_texts, page_tokens, numbers=ai_numbers) or [c_pages]
                 else:
                     groups = [c_pages]
                 if len(groups) > 1:
