@@ -322,6 +322,7 @@ class TemplateGroupOut(BaseModel):
     use_customs_tariff: bool = False
     charges_need_certificate: bool = False
     freight_bills_apart: bool = False
+    invoice_split: dict | None = None        # TemplateGroup.invoice_split
     charges_certificate_exempt_importers: list[str] | None = None
     # See TemplateGroup.docket_format (None = no docket).
     docket_format: str | None = None

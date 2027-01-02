@@ -13273,6 +13273,19 @@ def run_extraction(
                        job.reference, ", ".join(unpaired))
     db.flush()
 
+    # Several invoices of an exporter that gets one job per invoice (TemplateGroup.invoice_split,
+    # app/core/invoice_split.py): the others leave as jobs of their own, and this one is read again
+    # with the invoice it keeps - its own checks and totals, like any job. Once per job, never twice.
+    if not only_job_document_id:
+        from app.core.invoice_split import split_after_pairing
+
+        _children = split_after_pairing(db, job, group, docs_by_tdoc, per_file, written, text_for_doc,
+                                        is_rerun=is_rerun)
+        if _children is not None:
+            for _child in _children:
+                _begin_extraction(db, _child)
+            return run_extraction(db, job)
+
     # ---- one compact JSON record per file --------------------------------------------------
     # The map step's output, and what lets a field reason across twenty documents. Each file
     # was read in full on its own; a record keeps what was READ and drops the paper around it
