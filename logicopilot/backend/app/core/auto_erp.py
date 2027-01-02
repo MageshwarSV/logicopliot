@@ -200,9 +200,10 @@ def _exporter_branch(db: Session, job, name_label: str, branch_label: str, name:
 
 def _mail_subject(db: Session, job) -> str:
     """The subject of the mail the job was made from ("" when it came another way)."""
+    from app.core.invoice_split import mail_job_id
     from app.models.email_seen import EmailSeen
 
-    row = db.query(EmailSeen.subject).filter(EmailSeen.job_id == job.id).first()
+    row = db.query(EmailSeen.subject).filter(EmailSeen.job_id == mail_job_id(job)).first()
     return (row[0] or "") if row else ""
 
 
