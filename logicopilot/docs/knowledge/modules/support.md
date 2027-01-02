@@ -300,7 +300,7 @@ ERP job after 4 hours or on two, no quotation, no PDF) and documents the robot c
 
 - **Who:** active Managers and Tenant Admins whose *Looks after* (Users & Access) has the job's shipment type and branch.
   Nobody is named in the code. A copy whose branch is not known goes to everybody who looks after that shipment type.
-- **How often:** one mail per manager an hour at most, each thing once (`support_activities`, kind `manager_alert`).
+- **How often:** one mail per manager an hour at most, each thing once (`support_activity`, kind `manager_alert`).
 - **Switch:** Production Support > Alerts & SLA, per customer: Off (default) / Test (only our alert emails) / On, and a Cc.
 - **From:** the customer's own OOC / LEO mailbox that is On; answers go to our alert emails (Reply-To).
 
