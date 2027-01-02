@@ -3678,7 +3678,8 @@ def erp_resubmit(
     if _resubmit.running(job):
         raise HTTPException(status_code=status.HTTP_409_CONFLICT,
                             detail="The ERP entry is running now - wait for it to finish.")
-    if (job.erp_status or "") != "ok" or not _resubmit.erp_job_no(job):
+    # Its ERP job number is what says it is in the ERP - a resubmit that failed can be pressed again.
+    if not _resubmit.erp_job_no(job):
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST,
                             detail="This job is not in the ERP yet - send it with the normal approval.")
     if not _resubmit.can_resubmit(db, job):
@@ -5289,7 +5290,7 @@ def _build_detail(db: Session, job: Job) -> JobDetailOut:
     from app.core import erp_resubmit as _resubmit
 
     return JobDetailOut(
-        erp_resubmit_job_no=(_resubmit.erp_job_no(job) or None) if (job.erp_status or "") == "ok"
+        erp_resubmit_job_no=(_resubmit.erp_job_no(job) or None) if not _resubmit.running(job)
         and _resubmit.can_resubmit(db, job) else None,
         docket_letterhead=getattr(db.get(Tenant, job.tenant_id), "docket_letterhead", None)
         if group.docket_format else None,
@@ -7261,8 +7262,14 @@ def persist_run_outcome(db: Session, job: Job, script, result: dict,
     # reference on the job is one WE put there (and may move) rather than a label a person
     # typed (which it must leave alone).
     previous_job_no = ((job.erp_captured or {}).get("ERP_Job_No") or {}).get("value", "").strip()
+    before_run = dict(job.erp_captured) if isinstance(job.erp_captured, dict) else {}
     if result.get("captured"):
         job.erp_captured = {k: v for k, v in result["captured"].items() if v}
+    # A resubmit that stopped early reads nothing back, but the job is still that ERP job: without its
+    # number the next try would go "+ New" and file the shipment twice (5WAY job 290, 2 Jan 2027).
+    from app.core.erp_resubmit import keep_erp_identity
+
+    kept_job_no = keep_erp_identity(job, script, before_run, ok=result.get("status") == "ok")
     # A picture of where a FAILED run actually stopped, persisted the same way a successful
     # run's own screenshot already is (captured["erp_success_screenshot"], written to disk
     # by browser.py itself) - without this, the screen a failure happened on only ever
@@ -7437,7 +7444,7 @@ def persist_run_outcome(db: Session, job: Job, script, result: dict,
     # "Invalid Data Found" validation popup, or an unrelated Excel import/export dialog, never
     # the genuine success confirmation. Reaching the end of the script is not proof anything
     # was actually entered; only a real captured job number is.
-    if not erp_job_no:
+    if not erp_job_no or kept_job_no:  # a number kept from an earlier run is no proof of THIS one
         _report(
             result.get("reason") or "The ERP run finished without ever producing a job number.",
             "The script reported "
