@@ -8090,15 +8090,17 @@ def _invoices_in_upload(db: Session, template_document_id: str, content: bytes,
         texts = {i: (g.get("text") or "") for i, g in enumerate(got, start=1)}
         tokens = {i: (g.get("tokens") or []) for i, g in enumerate(got, start=1)}
         # A scanned PDF has no text layer (OCR_ENGINE=pdftext): numbers off the page images.
-        from app.core.scanned_invoice_numbers import fill_scanned_page_texts
+        from app.core.scanned_invoice_numbers import ai_page_numbers, fill_scanned_page_texts
 
-        filled = fill_scanned_page_texts(doc_type, texts, {i: work / "pages" / f"page_{i}.png" for i in texts},
-                                         tenant_id=tenant_id)
+        # The AI looks at each page and says its number; the text rules only when it says none.
+        images = {i: work / "pages" / f"page_{i}.png" for i in texts}
+        numbers = ai_page_numbers(doc_type, texts, images, tenant_id=tenant_id, ask=True)
+        filled = texts if numbers else fill_scanned_page_texts(doc_type, texts, images, tenant_id=tenant_id)
         # Same reason as the Smart Upload site below: the tokens are the OCR that could not
         # read these numbers, and page_invoice_number tries them FIRST.
         if filled is not texts:
             texts, tokens = filled, None
-        groups = doc_sets.split_claim_pages_by_invoice_number(doc_type, texts, tokens)
+        groups = doc_sets.split_claim_pages_by_invoice_number(doc_type, texts, tokens, numbers=numbers)
     except Exception:  # noqa: BLE001 - never a reason to refuse an upload
         logger.warning("could not check %s for several invoices - landing it whole", name,
                        exc_info=True)
@@ -10026,11 +10028,20 @@ def _classify_and_place_files(
                 # Whether the numbers for these pages had to be read off the page IMAGES.
                 # Set below; needed again when each group is named, further down.
                 filled_from_images = False
-                if doc_type in doc_sets.GROUPABLE_DOC_TYPES and len(claim_pages) > 1:
+                # What the AI read off each page when it sorted them - it comes first.
+                ai_numbers = None
+                if doc_type in doc_sets.GROUPABLE_DOC_TYPES:
+                    from app.core.scanned_invoice_numbers import ai_page_numbers
+
                     page_texts = {
                         p: item["kept_pages"][p - 1] for p in claim_pages
                         if 1 <= p <= len(item["kept_pages"])
                     }
+                    ai_numbers = ai_page_numbers(doc_type, page_texts, dict(item.get("page_images") or []))
+                if ai_numbers and len(claim_pages) > 1:
+                    sub_page_groups = doc_sets.split_claim_pages_by_invoice_number(
+                        doc_type, page_texts, numbers=ai_numbers)
+                elif doc_type in doc_sets.GROUPABLE_DOC_TYPES and len(claim_pages) > 1:
                     # A scanned PDF has no text to read the numbers in: they are read off the
                     # page images, and become those pages' text for the grouping below too.
                     from app.core.scanned_invoice_numbers import fill_scanned_page_texts
@@ -10076,7 +10087,7 @@ def _classify_and_place_files(
                         # 5 invoice documents where there should be 7, and two invoices with no
                         # document at all). item["kept_pages"] already holds what the images
                         # read - "Invoice No: <number>" - so the text path answers correctly.
-                        number = next(
+                        number = next((ai_numbers[p] for p in pages if p in (ai_numbers or {})), None) or next(
                             (n for n in (
                                 doc_sets.page_invoice_number(
                                     doc_type, item["kept_pages"][p - 1],
