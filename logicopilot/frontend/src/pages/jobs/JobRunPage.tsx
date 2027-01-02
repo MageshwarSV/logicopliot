@@ -1785,7 +1785,7 @@ export function JobRunPage({ popup = false }: { popup?: boolean } = {}) {
   /** What the ERP Excel editor's Submit does - exactly what this page's own button would. */
   function erpExcelSubmit(j: JobDetail): ErpExcelSubmit | null {
     if (readOnly) return null;
-    if (j.erp_status === "ok" && j.erp_resubmit_job_no) {
+    if (j.erp_resubmit_job_no) {
       return { label: `Resubmit to ERP job ${j.erp_resubmit_job_no}`, disabled: gk2Busy, run: runErpResubmit };
     }
     if (user?.role === "gk2") {
@@ -4099,7 +4099,7 @@ export function JobRunPage({ popup = false }: { popup?: boolean } = {}) {
                       PDF yet, "Download Checklist" once it has it (ErpActionButtons). */}
                   <ErpActionButtons jobId={job.id} onFinished={() => { void load(); }} />
                   {/* Already in the ERP, and its script can update that ERP job: send it again. */}
-                  {!readOnly && job.erp_status === "ok" && job.erp_resubmit_job_no && (
+                  {!readOnly && job.erp_resubmit_job_no && (
                     <Button
                       variant="secondary"
                       onClick={() => { void runErpResubmit(); }}

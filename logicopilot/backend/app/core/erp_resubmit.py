@@ -35,7 +35,11 @@ def script_can_resubmit(script) -> bool:
 
 def erp_job_no(job) -> str:
     """The ERP job number the entry read back - what the script's IF tests."""
-    cap = (job.erp_captured or {}).get(KEY) if isinstance(job.erp_captured, dict) else None
+    return erp_job_no_of(job.erp_captured)
+
+
+def erp_job_no_of(captured) -> str:
+    cap = captured.get(KEY) if isinstance(captured, dict) else None
     return str((cap.get("value") if isinstance(cap, dict) else cap) or "").strip()
 
 
@@ -62,6 +66,23 @@ def can_resubmit(db: Session, job) -> bool:
 
 def running(job) -> bool:
     return (job.gk2_status or "") in ("preparing_erp", "entering_erp")
+
+
+def keep_erp_identity(job, script, before: dict, ok: bool) -> bool:
+    """After a run of a script that updates an existing ERP job: put back what the run did not read
+    again of the job's ERP identity (number, job date, file reference - and, when the run failed, the
+    checklist of the entry still in the ERP). `before` is erp_captured as it was before the run.
+    True when the job NUMBER was put back, i.e. this run did not read one itself."""
+    if not script_can_resubmit(script) or not erp_job_no_of(before):
+        return False
+    now = dict(job.erp_captured or {})
+    missing = not erp_job_no_of(now)
+    for k, v in before.items():
+        kind = v.get("kind") if isinstance(v, dict) else None
+        if not now.get(k) and (kind == "value" or k == KEY or (not ok and kind == "document")):
+            now[k] = v
+    job.erp_captured = now
+    return missing
 
 
 def mark(job) -> None:
