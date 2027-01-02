@@ -169,6 +169,8 @@ export async function getCustomers(date_from: string, date_to: string): Promise<
   return data.items;
 }
 
+export interface ManagerMail { mode: "off" | "test" | "on"; cc: string[] }
+
 export interface SupportSettings {
   sla: Record<string, number>;
   alert_emails: string[];
@@ -183,6 +185,8 @@ export interface SupportSettings {
   auto_archive_duplicates: boolean;
   /** Customers whose mail-made jobs without an invoice / waybill / packing list are archived, not kept under Missing Documents. */
   archive_missing_docs_tenants: string[];
+  /** Alert mails to a customer's own managers ("Looks after"), per customer id. A customer not here is off. */
+  manager_mail: Record<string, ManagerMail>;
   customers: { id: string; name: string }[];
 }
 
@@ -191,7 +195,7 @@ export async function getSettings(): Promise<SupportSettings> {
   return data;
 }
 
-export async function saveSettings(body: { sla?: Record<string, number>; alert_emails?: string[]; auto_recover_tenants?: string[]; auto_retry_tenants?: string[]; auto_archive_duplicates?: boolean; archive_missing_docs_tenants?: string[] }): Promise<SupportSettings> {
+export async function saveSettings(body: { sla?: Record<string, number>; alert_emails?: string[]; auto_recover_tenants?: string[]; auto_retry_tenants?: string[]; auto_archive_duplicates?: boolean; archive_missing_docs_tenants?: string[]; manager_mail?: Record<string, ManagerMail> }): Promise<SupportSettings> {
   const { data } = await apiClient.put<SupportSettings>("/support/settings", body);
   return data;
 }

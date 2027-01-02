@@ -319,6 +319,9 @@ def play_on_branch(bs: dict, run, *, priority: bool = False, on_wait=None) -> di
                 }
             res = run({"state": state, "url": url})
             if not (isinstance(res, dict) and res.get("session_lost")):
+                from app.core import erp_locks
+
+                erp_locks.after_entry({"state": state, "url": url}, res)
                 return res
             logger.warning("branch session %s (%s): login dropped under a job - logging in again",
                            bs["id"], bs["branch"])
@@ -825,3 +828,6 @@ def start() -> None:
 
     _supervisor = threading.Thread(target=loop, name="branch-sessions", daemon=True)
     _supervisor.start()
+    from app.core import erp_locks
+
+    erp_locks.start(_stop)

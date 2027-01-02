@@ -288,6 +288,9 @@ def _watchers(db, now, names):
                 [line(every(stuck_watchdog.CHECK_SECONDS // 60), on=guarded > 0, now=now)]),
             job("alerts", "Support alerts", "Mails the support team about a failed job, a silent mailbox or low AI credit.", OFTEN, "",
                 [line(every(support_alerts.CHECK_EVERY // 60), now=now)]),
+            job("manager_mail", "Alert mails to managers", "Mails a customer's managers what waits for their team: copies not sent, "
+                "documents not attached.", OFTEN, "", [line(every(support_alerts.CHECK_EVERY // 60), now=now, on=any(
+                    c["mode"] != "off" for c in support_alerts.get_config(db)["manager_mail"].values()))]),
             job("job_push", "New job messages to phones", "Tells operators which jobs reached the ERP or stopped.", OFTEN, "",
                 [line(every(operator_todo.PUSH_EVERY_S // 60), now=now)])]
 

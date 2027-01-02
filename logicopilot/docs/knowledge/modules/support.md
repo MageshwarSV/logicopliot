@@ -291,3 +291,21 @@ have filled 271 the same way in 269.
 - **WhatsApp alerts were dropped** by request; email plus phone push instead.
 - **SLA defaults** came from the agreed mock-up: email to AI 2, extraction 4, queue 3, ERP 5 minutes.
 - **Retry reuses the job endpoints** instead of new ones, so every channel follows the same rules.
+
+## Alert mails to a customer's managers (2 Jan 2027)
+`app/core/manager_alerts.py`, run with the other support alerts. Mails a customer's own managers what waits for THEIR
+people: OOC / LEO copies that did not go out (customer mail not found, more than one fits, no email address, number on no
+ERP job after 4 hours or on two, no quotation, no PDF) and documents the robot could not attach in the ERP. Our own faults
+(failed entries, dropped logins) are never in it.
+
+- **Who:** active Managers and Tenant Admins whose *Looks after* (Users & Access) has the job's shipment type and branch.
+  Nobody is named in the code. A copy whose branch is not known goes to everybody who looks after that shipment type.
+- **How often:** one mail per manager an hour at most, each thing once (`support_activity`, kind `manager_alert`).
+- **Switch:** Production Support > Alerts & SLA, per customer: Off (default) / Test (only our alert emails) / On, and a Cc.
+- **From:** the customer's own OOC / LEO mailbox that is On; answers go to our alert emails (Reply-To).
+
+## ERP jobs left locked by our robots (2 Jan 2027)
+`app/core/erp_locks.py`, Live IMPEX only. A job window that was not closed properly leaves the job locked for the customer's
+staff. After each entry on a branch login that job's own lock is released if it stayed; and every 5 minutes each login that
+is idle releases its own locks without activity for 20 minutes (night reads leave them too). It uses the ERP's own list
+(Administration > Logs > Locked Transactions), which shows a login only its own locks; nothing in the job changes.
